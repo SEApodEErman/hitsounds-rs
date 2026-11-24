@@ -167,10 +167,12 @@ release; the phases are build order.
   preview's limit of 8 overlapping playbacks per file, 5 for skin defaults (OQ-11,
   design.md §12.8). Build-time calls are D-106. The *cut short* issue-list entry
   (§12.8) moves to phase 3, with the issue list.
-- [ ] **Phase 2, sound sources.** Kit detection, note names, middle-C guess, variants,
+- [x] **Phase 2, sound sources.** Kit detection, note names, middle-C guess, variants,
   missing keys, copying used keys (D-99); SoundFont list, rendering with `rustysynth`
   and the render cache (D-100); decoding 32-bit float and integer WAVs. Synthetic
-  fixtures only.
+  fixtures only. Kit detection was also run (ignored test, `HITSOUNDS_RS_KIT_LIBRARY`)
+  against the user's own library: four length variants of one piano grouped, C5
+  guessed from A1–C9, numbered samples not taken for a kit (D-106).
 - [ ] **Phase 3, piano roll.** Instrument lanes in the rack; the piano roll dock with
   tools, fold, velocity lane, object guides, Group selection, difficulty-layer limits
   (D-97); kittest
