@@ -1,0 +1,449 @@
+//! Instrument channels: notes and where their sound comes from (D-96, D-99, D-100).
+//!
+//! An instrument channel is one rack row however many keys it plays. Its notes carry a
+//! MIDI key, a length and a volume; its `events` are the distinct note start times
+//! (the *moments*), kept equal to the notes by every core edit, so projection and
+//! everything else that reads `events` works unchanged (D-96).
+
+use crate::Ms;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// One note of an instrument channel.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub time: Ms,
+    /// MIDI note number 0–127, 60 = middle C.
+    pub key: u8,
+    /// At least 1 ms. Picks the kit variant or the render length; a sample always
+    /// plays to its end in osu! (findings §13).
+    pub length: Ms,
+    /// Linear 0–1, the note's hit volume (D-98).
+    pub volume: f32,
+}
+
+/// A note's identity within its channel: no two notes share a time and a key.
+pub type NoteKey = (Ms, u8);
+
+impl Note {
+    pub fn id(&self) -> NoteKey {
+        (self.time, self.key)
+    }
+
+    pub fn end(&self) -> Ms {
+        self.time.saturating_add(self.length)
+    }
+
+    /// Clamps the fields into range: key 0–127, length ≥ 1 ms, volume 0–1.
+    pub fn normalized(mut self) -> Self {
+        self.key = self.key.min(127);
+        self.length = self.length.max(1);
+        self.volume = if self.volume.is_finite() {
+            self.volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self
+    }
+
+    /// Merges a duplicate on the same key and time: the larger volume and the longer
+    /// length win (D-102, D-103).
+    pub fn merge(&mut self, other: &Note) {
+        self.volume = self.volume.max(other.volume);
+        self.length = self.length.max(other.length);
+    }
+}
+
+/// What a channel holds (D-96).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelKind {
+    /// One sample on step-pad events (format 1 channels).
+    #[default]
+    Sample,
+    /// Notes with keys, sounded by a kit or SoundFont preset.
+    Instrument,
+}
+
+/// The kit convention for octave numbers: which name MIDI 60 has (findings §13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MiddleC {
+    /// Yamaha, Cubase: A−1–C7 for 88 keys.
+    C3,
+    /// Scientific pitch: A0–C8.
+    C4,
+    /// FL Studio: A1–C9.
+    C5,
+}
+
+impl MiddleC {
+    pub const ALL: [Self; 3] = [Self::C3, Self::C4, Self::C5];
+
+    /// The octave number MIDI 60 has under this convention.
+    pub fn octave(self) -> i32 {
+        match self {
+            Self::C3 => 3,
+            Self::C4 => 4,
+            Self::C5 => 5,
+        }
+    }
+}
+
+/// How a kit with length variants picks one for a note (D-99).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VariantRule {
+    /// The shortest variant at least as long as the note, or the longest.
+    #[default]
+    ByLength,
+    /// Always the named variant.
+    Fixed { variant: String },
+}
+
+/// One variant of a kit: a folder of per-note files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KitVariant {
+    /// Subfolder name in the kit, or empty for a kit without variants.
+    #[serde(default)]
+    pub name: String,
+    /// Median duration of the variant's files.
+    #[serde(default)]
+    pub length_ms: u32,
+    /// MIDI key → file name inside the variant's folder. Written as `[key, file]` pairs:
+    /// JSON object keys are strings, which a tagged enum can't read back as numbers.
+    #[serde(default, with = "key_pairs")]
+    pub keys: std::collections::BTreeMap<u8, String>,
+}
+
+mod key_pairs {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<S: Serializer>(keys: &BTreeMap<u8, String>, s: S) -> Result<S::Ok, S::Error> {
+        keys.iter().collect::<Vec<_>>().serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u8, String>, D::Error> {
+        Ok(Vec::<(u8, String)>::deserialize(d)?.into_iter().collect())
+    }
+}
+
+/// A keysound kit from the library (D-99). The library is never written to: the keys
+/// a note needs are copied into the project ([`Kit::copy_path`]) and play from there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kit {
+    /// The kit's folder in the user's library.
+    pub library_path: PathBuf,
+    /// Folder name of the copies under `samples/kits/`, unique within the project.
+    pub name: String,
+    /// `None` for kits named by MIDI number.
+    #[serde(default)]
+    pub middle_c: Option<MiddleC>,
+    pub variants: Vec<KitVariant>,
+    #[serde(default)]
+    pub variant_rule: VariantRule,
+}
+
+impl Kit {
+    /// The variant a note of `length` ms plays (D-99).
+    pub fn variant_for(&self, length: Ms) -> Option<&KitVariant> {
+        match &self.variant_rule {
+            VariantRule::Fixed { variant } => self
+                .variants
+                .iter()
+                .find(|v| &v.name == variant)
+                .or(self.variants.first()),
+            VariantRule::ByLength => {
+                let length = u32::try_from(length.max(0)).unwrap_or(0);
+                let mut sorted: Vec<&KitVariant> = self.variants.iter().collect();
+                sorted.sort_by_key(|v| v.length_ms);
+                sorted
+                    .iter()
+                    .find(|v| v.length_ms >= length)
+                    .or(sorted.last())
+                    .copied()
+            }
+        }
+    }
+
+    /// Where the project keeps its copy of a variant's file, relative to the project
+    /// folder: `samples/kits/<kit>/<variant>/<file>`.
+    pub fn copy_path(&self, variant: &KitVariant, file: &str) -> PathBuf {
+        let mut path = Path::new("samples").join("kits").join(&self.name);
+        if !variant.name.is_empty() {
+            path.push(&variant.name);
+        }
+        path.join(file)
+    }
+
+    /// Where the library holds a variant's file.
+    pub fn library_file(&self, variant: &KitVariant, file: &str) -> PathBuf {
+        let mut path = self.library_path.clone();
+        if !variant.name.is_empty() {
+            path.push(&variant.name);
+        }
+        path.join(file)
+    }
+
+    /// Whether any variant has a file for `key`.
+    pub fn has_key(&self, key: u8) -> bool {
+        self.variants.iter().any(|v| v.keys.contains_key(&key))
+    }
+}
+
+/// A SoundFont preset (D-100). Notes are rendered once per key and length bucket into
+/// `samples/rendered/` and cached by [`SoundFontPreset::render_path`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundFontPreset {
+    pub path: PathBuf,
+    /// SHA-256 of the SoundFont file, lowercase hex.
+    pub sha256: String,
+    #[serde(default)]
+    pub bank: u16,
+    #[serde(default)]
+    pub preset: u8,
+    #[serde(default = "full_velocity")]
+    pub render_velocity: u8,
+}
+
+fn full_velocity() -> u8 {
+    127
+}
+
+/// Render lengths a SoundFont note is rounded up to (D-100); longer notes use the last.
+pub const LENGTH_BUCKETS_MS: [Ms; 6] = [125, 250, 500, 1000, 2000, 4000];
+
+/// The render length for a note of `length` ms.
+pub fn length_bucket(length: Ms) -> Ms {
+    LENGTH_BUCKETS_MS
+        .iter()
+        .copied()
+        .find(|&b| b >= length)
+        .unwrap_or(LENGTH_BUCKETS_MS[LENGTH_BUCKETS_MS.len() - 1])
+}
+
+impl SoundFontPreset {
+    /// The cached render of one key at one length bucket, relative to the project
+    /// folder. The name holds every part of the cache key (D-100), so a file that
+    /// exists never needs rendering again.
+    pub fn render_path(&self, key: u8, length: Ms) -> PathBuf {
+        let sha: String = self.sha256.chars().take(16).collect();
+        Path::new("samples")
+            .join("rendered")
+            .join(sha)
+            .join(format!(
+                "b{}-p{}-k{}-v{}-{}ms.wav",
+                self.bank,
+                self.preset,
+                key,
+                self.render_velocity,
+                length_bucket(length)
+            ))
+    }
+}
+
+/// Where an instrument channel's sound comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InstrumentSource {
+    Kit(Kit),
+    #[serde(rename = "soundfont")]
+    SoundFont(SoundFontPreset),
+}
+
+impl InstrumentSource {
+    /// The project-relative file a note plays, or `None` when the source has no sample
+    /// for its key (a missing key makes no sound, D-99).
+    pub fn note_file(&self, note: &Note) -> Option<PathBuf> {
+        match self {
+            Self::Kit(kit) => {
+                let variant = kit.variant_for(note.length)?;
+                let file = variant.keys.get(&note.key)?;
+                Some(kit.copy_path(variant, file))
+            }
+            Self::SoundFont(sf) => Some(sf.render_path(note.key, note.length)),
+        }
+    }
+
+    /// Whether the source can sound `key` at all.
+    pub fn has_key(&self, key: u8) -> bool {
+        match self {
+            Self::Kit(kit) => kit.has_key(key),
+            Self::SoundFont(_) => key <= 127,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn variant(name: &str, length_ms: u32, keys: &[(u8, &str)]) -> KitVariant {
+        KitVariant {
+            name: name.into(),
+            length_ms,
+            keys: keys
+                .iter()
+                .map(|&(k, f)| (k, f.to_string()))
+                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    fn kit(variants: Vec<KitVariant>, rule: VariantRule) -> Kit {
+        Kit {
+            library_path: "lib/Piano".into(),
+            name: "Piano".into(),
+            middle_c: Some(MiddleC::C5),
+            variants,
+            variant_rule: rule,
+        }
+    }
+
+    fn note(time: Ms, key: u8, length: Ms) -> Note {
+        Note {
+            time,
+            key,
+            length,
+            volume: 1.0,
+        }
+    }
+
+    #[test]
+    fn by_length_takes_the_shortest_long_enough_variant() {
+        let k = kit(
+            vec![
+                variant("long", 2000, &[(60, "C5.wav")]),
+                variant("short", 300, &[(60, "C5.wav")]),
+                variant("mid", 800, &[(60, "C5.wav")]),
+            ],
+            VariantRule::ByLength,
+        );
+        assert_eq!(k.variant_for(100).unwrap().name, "short");
+        assert_eq!(k.variant_for(300).unwrap().name, "short");
+        assert_eq!(k.variant_for(301).unwrap().name, "mid");
+        assert_eq!(
+            k.variant_for(5000).unwrap().name,
+            "long",
+            "the longest when none is long enough"
+        );
+        let fixed = Kit {
+            variant_rule: VariantRule::Fixed {
+                variant: "mid".into(),
+            },
+            ..k
+        };
+        assert_eq!(fixed.variant_for(5000).unwrap().name, "mid");
+    }
+
+    #[test]
+    fn a_note_plays_the_projects_copy_and_a_missing_key_plays_nothing() {
+        let source = InstrumentSource::Kit(kit(
+            vec![
+                variant("short", 300, &[(60, "Piano_C5.wav")]),
+                variant("", 0, &[]),
+            ],
+            VariantRule::Fixed {
+                variant: "short".into(),
+            },
+        ));
+        assert_eq!(
+            source.note_file(&note(0, 60, 100)),
+            Some(
+                Path::new("samples")
+                    .join("kits")
+                    .join("Piano")
+                    .join("short")
+                    .join("Piano_C5.wav")
+            )
+        );
+        assert_eq!(source.note_file(&note(0, 61, 100)), None);
+        assert!(source.has_key(60) && !source.has_key(61));
+        let single = kit(
+            vec![variant("", 0, &[(60, "C5.wav")])],
+            VariantRule::ByLength,
+        );
+        assert_eq!(
+            single.copy_path(&single.variants[0], "C5.wav"),
+            Path::new("samples")
+                .join("kits")
+                .join("Piano")
+                .join("C5.wav")
+        );
+    }
+
+    #[test]
+    fn soundfont_renders_are_bucketed_by_length() {
+        assert_eq!(length_bucket(1), 125);
+        assert_eq!(length_bucket(125), 125);
+        assert_eq!(length_bucket(126), 250);
+        assert_eq!(length_bucket(60_000), 4000);
+        let sf = InstrumentSource::SoundFont(SoundFontPreset {
+            path: "gm.sf2".into(),
+            sha256: "0123456789abcdef0123".into(),
+            bank: 0,
+            preset: 4,
+            render_velocity: 127,
+        });
+        let path = sf.note_file(&note(0, 60, 400)).unwrap();
+        assert_eq!(
+            path,
+            Path::new("samples")
+                .join("rendered")
+                .join("0123456789abcdef")
+                .join("b0-p4-k60-v127-500ms.wav")
+        );
+    }
+
+    #[test]
+    fn notes_normalize_and_merge() {
+        let n = Note {
+            time: 0,
+            key: 200,
+            length: 0,
+            volume: 1.5,
+        }
+        .normalized();
+        assert_eq!((n.key, n.length, n.volume), (127, 1, 1.0));
+        let mut a = Note {
+            time: 0,
+            key: 60,
+            length: 100,
+            volume: 0.4,
+        };
+        a.merge(&Note {
+            time: 0,
+            key: 60,
+            length: 50,
+            volume: 0.9,
+        });
+        assert_eq!((a.length, a.volume), (100, 0.9));
+    }
+
+    #[test]
+    fn sources_serialize_with_a_kind_tag() {
+        let sf = InstrumentSource::SoundFont(SoundFontPreset {
+            path: "a.sf2".into(),
+            sha256: "ff".into(),
+            bank: 0,
+            preset: 0,
+            render_velocity: 127,
+        });
+        let json = serde_json::to_value(&sf).unwrap();
+        assert_eq!(json["kind"], "soundfont");
+        assert_eq!(
+            serde_json::from_value::<InstrumentSource>(json).unwrap(),
+            sf
+        );
+        let k = InstrumentSource::Kit(kit(
+            vec![variant("", 0, &[(60, "C5.wav")])],
+            VariantRule::ByLength,
+        ));
+        let json = serde_json::to_value(&k).unwrap();
+        assert_eq!(json["kind"], "kit");
+        assert_eq!(json["middle_c"], "c5");
+        assert_eq!(json["variant_rule"]["kind"], "by_length");
+        assert_eq!(serde_json::from_value::<InstrumentSource>(json).unwrap(), k);
+    }
+}

@@ -149,31 +149,45 @@ pub struct ResolvedPackage {
 
 /// Builds packages for sounding edges and custom ticks. Muted ends are written
 /// directly by export.
+///
+/// An instrument channel adds one sample per note of the moments that landed on the
+/// hit, all on the channel's slot, at `channel.volume × note.volume` (D-98). The
+/// loudest sample of the package then sets the greenline volume and the rest mix in
+/// relative to it, as for any channel, so a lone note costs no extra file. A note
+/// whose key the source lacks makes no sound (D-99).
 pub fn packages_for(project: &Project, projection: &Projection) -> Vec<Package> {
     projection
         .hits
         .iter()
         .filter(|h| matches!(h.kind, HitKind::Matched | HitKind::Fallback))
-        .map(|hit| Package {
-            time: hit.time,
-            target: hit.target,
-            samples: hit
-                .channels
-                .iter()
-                .filter_map(|&id| {
-                    let ch = project.channel(id)?;
-                    Some(PackedSample {
-                        priority: project.priority(id)?,
-                        set: ch.sample_set,
-                        sound: ch.hitsound,
-                        source: match &ch.sample {
-                            SampleSource::SkinDefault => Source::Skin { set: ch.sample_set, sound: ch.hitsound },
-                            SampleSource::File { path } => Source::File { path: path.clone() },
-                        },
-                        volume: ch.volume,
-                    })
-                })
-                .collect(),
+        .map(|hit| {
+            let mut samples = Vec::new();
+            for &id in &hit.channels {
+                let (Some(ch), Some(priority)) = (project.channel(id), project.priority(id)) else {
+                    continue;
+                };
+                let sample = |source, volume| PackedSample { priority, set: ch.sample_set, sound: ch.hitsound, source, volume };
+                if ch.is_instrument() {
+                    let Some(instrument) = &ch.instrument else { continue };
+                    for &(c, t) in &hit.events {
+                        if c != id {
+                            continue;
+                        }
+                        for note in ch.notes_at(t) {
+                            if let Some(path) = instrument.note_file(note) {
+                                samples.push(sample(Source::File { path }, ch.volume * note.volume));
+                            }
+                        }
+                    }
+                } else {
+                    let source = match &ch.sample {
+                        SampleSource::SkinDefault => Source::Skin { set: ch.sample_set, sound: ch.hitsound },
+                        SampleSource::File { path } => Source::File { path: path.clone() },
+                    };
+                    samples.push(sample(source, ch.volume));
+                }
+            }
+            Package { time: hit.time, target: hit.target, samples }
         })
         .collect()
 }
@@ -513,6 +527,117 @@ mod tests {
         let idx = assign(&[a, b, c], &schema).unwrap();
         assert_eq!(idx[0], idx[1]);
         assert_ne!(idx[1], idx[2]);
+    }
+
+    mod instruments {
+        use super::*;
+        use crate::instrument::{Kit, KitVariant, MiddleC, Note, VariantRule};
+        use crate::{Channel, InstrumentSource, projection};
+
+        fn piano() -> InstrumentSource {
+            let keys = [(60, "C5.wav"), (64, "E5.wav"), (67, "G5.wav")];
+            InstrumentSource::Kit(Kit {
+                library_path: "lib/Piano".into(),
+                name: "Piano".into(),
+                middle_c: Some(MiddleC::C5),
+                variants: vec![KitVariant {
+                    name: String::new(),
+                    length_ms: 900,
+                    keys: keys.iter().map(|&(k, f)| (k, f.to_string())).collect(),
+                }],
+                variant_rule: VariantRule::ByLength,
+            })
+        }
+
+        fn n(time: Ms, key: u8, volume: f32) -> Note {
+            Note { time, key, length: 400, volume }
+        }
+
+        /// Packages of the base layer with a Piano channel (volume 0.8) holding `notes`.
+        fn packages(notes: Vec<Note>) -> Vec<Package> {
+            let mut p = Project::new("t", ".");
+            let mut c = Channel::instrument(0, "Piano", Some(piano()));
+            c.volume = 0.8;
+            c.add_notes(notes);
+            p.add_channel(c);
+            let (_, projection) = projection::base_view(&p, None);
+            packages_for(&p, &projection)
+        }
+
+        fn file(sample: &PackedSample) -> String {
+            match &sample.source {
+                Source::File { path } => path.file_name().unwrap().to_string_lossy().into_owned(),
+                other => panic!("{other:?}"),
+            }
+        }
+
+        #[test]
+        fn a_chord_is_one_package_with_one_sample_per_note() {
+            let pkgs = packages(vec![n(1000, 60, 1.0), n(1000, 64, 0.5), n(1000, 67, 0.5), n(2000, 60, 1.0)]);
+            assert_eq!(pkgs.len(), 2);
+            let chord = &pkgs[0];
+            assert_eq!(chord.samples.iter().map(file).collect::<Vec<_>>(), vec!["C5.wav", "E5.wav", "G5.wav"]);
+            assert!(chord.samples.iter().all(|s| (s.set, s.sound) == (SampleSet::Soft, Hitsound::Whistle)));
+            assert_eq!(chord.samples.iter().map(|s| s.volume).collect::<Vec<_>>(), vec![0.8, 0.4, 0.4]);
+
+            // All on the channel's slot, with the quieter notes at half the loudest.
+            let r = resolve(chord, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
+            assert_eq!(r.volume, 80);
+            let whistle = &r.requirement.slots["soft-hitwhistle"];
+            assert_eq!(whistle.iter().map(|m| m.gain_pct).collect::<Vec<_>>(), vec![100, 50, 50]);
+        }
+
+        #[test]
+        fn gains_quantise_to_the_step() {
+            let pkgs = packages(vec![n(1000, 60, 1.0), n(1000, 64, 0.33)]);
+            let r = resolve(&pkgs[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft);
+            let gains: Vec<u8> = r.requirement.slots["soft-hitwhistle"].iter().map(|m| m.gain_pct).collect();
+            assert_eq!(gains, vec![100, 35], "33 % rounds to the 5 % step");
+        }
+
+        #[test]
+        fn a_lone_note_sets_the_greenline_volume_and_needs_no_mix() {
+            let quiet = packages(vec![n(1000, 60, 0.5)]);
+            let loud = packages(vec![n(1000, 60, 1.0)]);
+            let (rq, rl) = (
+                resolve(&quiet[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft),
+                resolve(&loud[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft),
+            );
+            assert_eq!((rq.volume, rl.volume), (40, 80));
+            // Same file at full relative gain: one requirement, so one custom index.
+            assert_eq!(rq.requirement, rl.requirement);
+        }
+
+        #[test]
+        fn a_missing_key_makes_no_sound() {
+            let pkgs = packages(vec![n(1000, 61, 1.0), n(1000, 60, 1.0)]);
+            assert_eq!(pkgs[0].samples.iter().map(file).collect::<Vec<_>>(), vec!["C5.wav"]);
+        }
+
+        #[test]
+        fn a_difficulty_hears_every_moment_that_lands_on_its_object() {
+            // A chord drawn 3 ms apart: two moments, both matched to the circle at 1000.
+            let mut p = Project::new("t", ".");
+            let mut c = Channel::instrument(0, "Piano", Some(piano()));
+            c.add_notes([n(1000, 60, 1.0), n(1003, 64, 1.0), n(1400, 67, 1.0)]);
+            p.add_channel(c);
+            let timeline = crate::DiffTimeline {
+                edges: vec![crate::Edge {
+                    time: 1000,
+                    kind: crate::EdgeKind::Circle,
+                    object: 0,
+                    edge: 0,
+                    slides: 0,
+                    object_duration_ms: 0.0,
+                    point_set: SampleSet::Soft,
+                }],
+                ..crate::DiffTimeline::default()
+            };
+            let projection = projection::project(&p, &crate::DiffProfile::new("a.osu", "A"), &timeline);
+            let pkgs = packages_for(&p, &projection);
+            assert_eq!(pkgs[0].samples.iter().map(file).collect::<Vec<_>>(), vec!["C5.wav", "E5.wav"]);
+            assert!(projection.warnings.iter().any(|w| matches!(w, crate::Warning::Orphaned { time: 1400, .. })));
+        }
     }
 
     #[test]

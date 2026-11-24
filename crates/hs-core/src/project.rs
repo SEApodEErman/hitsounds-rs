@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const FORMAT_VERSION: u32 = 1;
+/// Format 2 (D-105) adds instrument channels with notes. Format 1 files load with
+/// every channel as a sample channel and are saved as format 2.
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -317,9 +319,33 @@ impl Project {
         if project.format_version > FORMAT_VERSION {
             return Err(ProjectError::TooNew { found: project.format_version });
         }
-        let last_id = project.channels.iter().map(|c| c.id).max().unwrap_or_default();
-        project.next_channel_id = project.next_channel_id.max(last_id.saturating_add(1)).max(1);
+        project.upgrade();
         Ok(project)
+    }
+
+    /// Brings a just-read project up to the current format: format 1 had only sample
+    /// channels (the serde default), and an instrument channel's moments are rebuilt
+    /// from its notes so a hand-edited file can't break the events invariant (D-96).
+    pub fn upgrade(&mut self) {
+        self.format_version = FORMAT_VERSION;
+        for channel in &mut self.channels {
+            if channel.is_instrument() {
+                channel.notes = channel.notes.iter().map(|n| n.normalized()).collect();
+                channel.notes.sort_by_key(crate::Note::id);
+                channel.notes.dedup_by(|b, a| {
+                    let same = a.id() == b.id();
+                    if same {
+                        a.merge(b);
+                    }
+                    same
+                });
+                channel.sync_moments();
+            } else {
+                channel.notes.clear();
+            }
+        }
+        let last_id = self.channels.iter().map(|c| c.id).max().unwrap_or_default();
+        self.next_channel_id = self.next_channel_id.max(last_id.saturating_add(1)).max(1);
     }
 
     /// Writes atomically (temp file + rename) so a crash never leaves a half project.
@@ -352,6 +378,79 @@ mod tests {
         let back: Project = serde_json::from_str(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.channels[0].events, vec![500, 1000]);
+    }
+
+    #[test]
+    fn format_1_loads_as_sample_channels_and_saves_as_format_2() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        let v1 = r##"{"format_version":1,"name":"t","mapset_dir":"m","channels":[
+            {"id":3,"name":"Kick","color":"#e5484d","sample_set":"drum","hitsound":"normal",
+             "sample":{"kind":"skin_default"},"volume":1.0,"events":[500,1000]}],
+            "next_channel_id":1}"##;
+        std::fs::write(&path, v1).unwrap();
+        let p = Project::load(&path).unwrap();
+        assert_eq!(p.format_version, FORMAT_VERSION);
+        assert_eq!(p.channels[0].kind, crate::ChannelKind::Sample);
+        assert_eq!(p.channels[0].events, vec![500, 1000]);
+        assert_eq!(p.next_channel_id, 4);
+        p.save(&path).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["format_version"], 2);
+        assert_eq!(json["channels"][0]["kind"], "sample");
+        assert!(json["channels"][0].get("notes").is_none(), "sample channels write no notes");
+        assert_eq!(Project::load(&path).unwrap(), p);
+    }
+
+    #[test]
+    fn instrument_channels_round_trip_and_rebuild_their_moments() {
+        use crate::instrument::{Kit, KitVariant, VariantRule};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        let mut p = Project::new("t", "m");
+        let kit = crate::InstrumentSource::Kit(Kit {
+            library_path: "lib/Piano".into(),
+            name: "Piano".into(),
+            middle_c: Some(crate::instrument::MiddleC::C5),
+            variants: vec![KitVariant { name: String::new(), length_ms: 900, keys: [(60, "C5.wav".to_string())].into() }],
+            variant_rule: VariantRule::ByLength,
+        });
+        let mut c = Channel::instrument(0, "Piano", Some(kit));
+        c.add_notes([
+            crate::Note { time: 1000, key: 64, length: 480, volume: 0.8 },
+            crate::Note { time: 1000, key: 60, length: 480, volume: 0.6 },
+            crate::Note { time: 1500, key: 60, length: 240, volume: 1.0 },
+        ]);
+        p.add_channel(c);
+        p.save(&path).unwrap();
+        let back = Project::load(&path).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.channels[0].events, vec![1000, 1500]);
+
+        // A hand-edited file with stale moments and a duplicate note is repaired.
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["channels"][0]["kind"], "instrument");
+        assert_eq!(json["channels"][0]["hitsound"], "whistle", "OQ-13: Soft hitwhistle");
+        json["channels"][0]["events"] = serde_json::json!([1, 2, 3]);
+        json["channels"][0]["notes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"time": 1500, "key": 60, "length": 900, "volume": 0.2}));
+        std::fs::write(&path, json.to_string()).unwrap();
+        let repaired = Project::load(&path).unwrap();
+        assert_eq!(repaired.channels[0].events, vec![1000, 1500]);
+        assert_eq!(repaired.channels[0].notes.len(), 3);
+        let merged = repaired.channels[0].note((1500, 60)).unwrap();
+        assert_eq!((merged.length, merged.volume), (900, 1.0));
+        assert!(repaired.channels.iter().all(Channel::moments_in_sync));
+    }
+
+    #[test]
+    fn a_newer_format_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        std::fs::write(&path, r#"{"format_version":3,"name":"t","mapset_dir":"m"}"#).unwrap();
+        assert!(matches!(Project::load(&path), Err(ProjectError::TooNew { found: 3 })));
     }
 
     #[test]

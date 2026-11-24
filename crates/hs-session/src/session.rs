@@ -852,6 +852,7 @@ mod tests {
                         )),
                         index: None,
                         events: vec![1000],
+                        notes: vec![],
                     },
                     Edit::AddEvents {
                         diff: Some("A - B (me) [Hard].osu".into()),

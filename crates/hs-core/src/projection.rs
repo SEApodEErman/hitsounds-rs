@@ -242,6 +242,9 @@ pub struct ProjectedHit {
     /// Empty for `Muted` and `Empty`.
     pub channels: Vec<ChannelId>,
     pub kind: HitKind,
+    /// The events that landed here as `(channel, event time)`, sorted. An instrument
+    /// channel sounds the notes of these moments (D-96, D-98). Empty for a fallback.
+    pub events: Vec<(ChannelId, Ms)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -275,20 +278,37 @@ fn nearest(times: &[Ms], t: Ms) -> Option<(usize, u32)> {
 /// priority, then time) and each joins the first-created moment within `leniency` ms,
 /// else starts a new one. A moment keeps the time of its first event.
 pub fn zip_events(events: impl IntoIterator<Item = (ChannelId, Ms)>, leniency: Ms) -> Vec<(Ms, Vec<ChannelId>)> {
+    zip_moments(events, leniency)
+        .into_iter()
+        .map(|(t, events)| {
+            let mut channels: Vec<ChannelId> = Vec::new();
+            for (c, _) in events {
+                if !channels.contains(&c) {
+                    channels.push(c);
+                }
+            }
+            (t, channels)
+        })
+        .collect()
+}
+
+/// [`zip_events`] keeping every event of a moment as `(channel, time)`, in visiting
+/// order, so callers can tell which original times were grouped (D-96, D-103).
+pub fn zip_moments(events: impl IntoIterator<Item = (ChannelId, Ms)>, leniency: Ms) -> Vec<(Ms, Vec<(ChannelId, Ms)>)> {
     let leniency = leniency.max(0);
-    let mut moments: Vec<(Ms, Vec<ChannelId>)> = Vec::new();
+    let mut moments: Vec<(Ms, Vec<(ChannelId, Ms)>)> = Vec::new();
     let mut by_time: std::collections::BTreeMap<Ms, usize> = std::collections::BTreeMap::new();
     for (channel, t) in events {
         let found = by_time.range(t.saturating_sub(leniency)..=t.saturating_add(leniency)).map(|(_, &i)| i).min();
         match found {
             Some(i) => {
-                if !moments[i].1.contains(&channel) {
-                    moments[i].1.push(channel);
+                if !moments[i].1.contains(&(channel, t)) {
+                    moments[i].1.push((channel, t));
                 }
             }
             None => {
                 by_time.insert(t, moments.len());
-                moments.push((t, vec![channel]));
+                moments.push((t, vec![(channel, t)]));
             }
         }
     }
@@ -303,14 +323,16 @@ pub fn zip_events(events: impl IntoIterator<Item = (ChannelId, Ms)>, leniency: M
 /// own.
 pub fn base_view(project: &Project, sets: Option<&DiffTimeline>) -> (DiffTimeline, Projection) {
     let leniency = project.export.grouping_leniency_ms.round() as Ms;
-    let moments = zip_events(project.base_events(), leniency);
+    let moments = zip_moments(project.base_events(), leniency);
     let mut timeline = DiffTimeline::default();
     let mut projection = Projection::default();
-    for (i, (time, mut channels)) in moments.into_iter().enumerate() {
+    for (i, (time, mut events)) in moments.into_iter().enumerate() {
         let point_set = sets.map_or(SampleSet::Auto, |tl| tl.point_set_at(time));
         timeline.edges.push(Edge { time, kind: EdgeKind::Circle, object: i, edge: 0, slides: 0, object_duration_ms: 0.0, point_set });
-        channels.sort_unstable();
-        projection.hits.push(ProjectedHit { time, target: Target::Edge(i), channels, kind: HitKind::Matched });
+        events.sort_unstable();
+        let mut channels: Vec<ChannelId> = events.iter().map(|&(c, _)| c).collect();
+        channels.dedup();
+        projection.hits.push(ProjectedHit { time, target: Target::Edge(i), channels, kind: HitKind::Matched, events });
     }
     (timeline, projection)
 }
@@ -322,8 +344,8 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
 
     let edge_times: Vec<Ms> = timeline.edges.iter().map(|e| e.time).collect();
     let tick_times: Vec<Ms> = timeline.ticks.iter().map(|k| k.time).collect();
-    let mut on_edge: Vec<Vec<ChannelId>> = vec![Vec::new(); timeline.edges.len()];
-    let mut on_tick: Vec<Vec<ChannelId>> = vec![Vec::new(); timeline.ticks.len()];
+    let mut on_edge: Vec<Vec<(ChannelId, Ms)>> = vec![Vec::new(); timeline.edges.len()];
+    let mut on_tick: Vec<Vec<(ChannelId, Ms)>> = vec![Vec::new(); timeline.ticks.len()];
     let mut orphans: Vec<(Ms, ChannelId)> = Vec::new();
 
     for (channel, t) in events {
@@ -334,47 +356,53 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
         if let Some((i, dist)) = nearest(&edge_times, t)
             && dist <= leniency
         {
-            on_edge[i].push(channel);
+            on_edge[i].push((channel, t));
             continue;
         }
         if diff.tick_policy == TickPolicy::Render
             && let Some((i, dist)) = nearest(&tick_times, t)
             && dist <= leniency
         {
-            on_tick[i].push(channel);
+            on_tick[i].push((channel, t));
             continue;
         }
         orphans.push((t, channel));
     }
 
-    let fallback = diff.fallback.filter(|&id| project.channel(id).is_some())
-        .or(project.fallback.filter(|&id| project.channel(id).is_some()));
+    // A fallback has no pitch, so an instrument channel never is one (D-96).
+    let usable = |id: &ChannelId| project.channel(*id).is_some_and(|c| !c.is_instrument());
+    let fallback = diff.fallback.filter(usable).or(project.fallback.filter(usable));
+    let channels_of = |events: &mut Vec<(ChannelId, Ms)>| {
+        events.sort_unstable();
+        events.dedup();
+        let mut channels: Vec<ChannelId> = events.iter().map(|&(c, _)| c).collect();
+        channels.dedup();
+        channels
+    };
     let mut out = Projection::default();
-    for (i, mut channels) in on_edge.into_iter().enumerate() {
+    for (i, mut events) in on_edge.into_iter().enumerate() {
         let edge = &timeline.edges[i];
         let time = edge.time;
-        channels.sort_unstable();
-        channels.dedup();
+        let channels = channels_of(&mut events);
         let target = Target::Edge(i);
         if !channels.is_empty() {
-            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Matched });
+            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Matched, events });
         } else if diff.slider_end_mute.as_ref().is_some_and(|m| m.should_mute(edge, timeline)) {
             // Events win over muting: only otherwise-empty ends are muted (Hitsound Copier rule).
-            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Muted });
+            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Muted, events });
         } else if let Some(fb) = fallback {
-            out.hits.push(ProjectedHit { time, target, channels: vec![fb], kind: HitKind::Fallback });
+            out.hits.push(ProjectedHit { time, target, channels: vec![fb], kind: HitKind::Fallback, events });
         } else {
-            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Empty });
+            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Empty, events });
             out.warnings.push(Warning::Unhitsounded { time });
         }
     }
-    for (i, mut channels) in on_tick.into_iter().enumerate() {
-        if channels.is_empty() {
+    for (i, mut events) in on_tick.into_iter().enumerate() {
+        if events.is_empty() {
             continue;
         }
-        channels.sort_unstable();
-        channels.dedup();
-        out.hits.push(ProjectedHit { time: timeline.ticks[i].time, target: Target::Tick(i), channels, kind: HitKind::Matched });
+        let channels = channels_of(&mut events);
+        out.hits.push(ProjectedHit { time: timeline.ticks[i].time, target: Target::Tick(i), channels, kind: HitKind::Matched, events });
     }
     out.hits.sort_by_key(|h| h.time);
 

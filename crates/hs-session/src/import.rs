@@ -7,7 +7,7 @@
 use crate::mapset::Mapset;
 use crate::session::Session;
 use hs_core::import::{ImportedDiff, LayerSample, import_hitsound_diff, layer_names};
-use hs_core::{ChannelId, ChannelProps, Edit, SampleSource};
+use hs_core::{ChannelId, ChannelKind, ChannelProps, Edit, SampleSource};
 use osu_format::OsuDocument;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -154,9 +154,12 @@ impl Session {
                         hitsound: layer.hitsound,
                         sample,
                         volume: layer.volume,
+                        kind: ChannelKind::Sample,
+                        instrument: None,
                     },
                     index: None,
                     events: layer.events.clone(),
+                    notes: Vec::new(),
                 }
             })
             .collect();

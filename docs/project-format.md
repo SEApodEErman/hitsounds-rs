@@ -1,4 +1,4 @@
-# Project file format (`project.json`, format_version 1)
+# Project file format (`project.json`, format_version 2)
 
 `hs_core::Project` is the authoritative definition. The file is serialised with
 serde, and fields with defaults may be omitted. Paths are relative to the project
@@ -6,7 +6,7 @@ folder unless absolute.
 
 ```jsonc
 {
-  "format_version": 1,
+  "format_version": 2,
   "name": "Artist - Title",
   "mapset_dir": "C:/Users/me/AppData/Local/osu!/Songs/123456 Artist - Title",
   "audio": {
@@ -34,6 +34,32 @@ folder unless absolute.
       "sample_set": "soft", "hitsound": "normal",
       "sample": { "kind": "skin_default" },
       "volume": 0.7, "events": []
+    },
+    // An instrument channel (D-96). New ones start on Soft hitwhistle (OQ-13). "events"
+    // is always the distinct note times (the moments); loading rebuilds it from "notes".
+    {
+      "id": 9, "kind": "instrument", "name": "Piano", "color": "#4dd6c8",
+      "sample_set": "soft", "hitsound": "whistle",
+      "sample": { "kind": "skin_default" },      // unused on an instrument channel
+      "volume": 1.0, "muted": false, "solo": false,
+      "instrument": {                            // omitted until a source is chosen
+        "kind": "kit",                           // D-99, D-106
+        "library_path": "<the kit's folder in the user's library>",
+        "name": "Piano",                         // copies go to samples/kits/Piano/
+        "middle_c": "c5",                        // "c3" | "c4" | "c5"; null for MIDI-number names
+        "variants": [
+          { "name": "short", "length_ms": 670, "keys": [[60, "Piano_C5.wav"], [61, "Piano_C#5.wav"]] }
+        ],
+        "variant_rule": { "kind": "by_length" }  // or { "kind": "fixed", "variant": "short" }
+      },
+      // or "instrument": { "kind": "soundfont", "path": "<sf2>", "sha256": "…",
+      //                    "bank": 0, "preset": 0, "render_velocity": 127 }   (D-100)
+      "events": [1000, 1500],
+      "notes": [                                 // sorted by time, then key; one per time and key
+        { "time": 1000, "key": 60, "length": 480, "volume": 0.8 },
+        { "time": 1000, "key": 64, "length": 480, "volume": 0.6 },
+        { "time": 1500, "key": 67, "length": 240, "volume": 1.0 }
+      ]
     }
   ],
   "fallback": 5,
@@ -95,9 +121,13 @@ The skin folder is not part of the project (D-40). It is an app setting. Older f
 may still contain `"skin_dir"`. It is read once on open (as the app-wide folder, when
 none is set yet) and dropped on the next save.
 
-**Planned: format_version 2** (D-105) adds instrument channels with notes and linked
-MIDI files. Draft in [design.md](design.md) §12.15; this page is updated when it's
-built.
+**Format 2** (D-105) adds the channel `kind` (`"sample"` or `"instrument"`), and on
+instrument channels `instrument` and `notes`. Format 1 files load with every channel as
+a sample channel and are written back as format 2. A kit's copied keys live at
+`samples/kits/<kit>/<variant>/<file>` and SoundFont renders at
+`samples/rendered/<sha>/b<bank>-p<preset>-k<key>-v<velocity>-<bucket>ms.wav` (D-106).
+Linked MIDI files (`midi_links`, D-104) are still to come; see
+[design.md](design.md) §12.15 for the draft.
 
 ## Compatibility rules
 - Bump `format_version` for any change that older builds would misread. `Project::load`

@@ -5,6 +5,7 @@
 //! as data makes them testable here and gives undo/redo one place to live.
 
 use crate::diff::{Override, TickPolicy};
+use crate::instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
 use crate::mute::SliderEndMute;
 use crate::project::{ExportSettings, StemOrigin};
 use crate::{Channel, ChannelId, Ms, Project, SampleSource, VolumeEnvelope, VolumePoint};
@@ -26,9 +27,25 @@ pub enum EditError {
     TimeOverflow,
     #[error("the move puts events outside the channel list")]
     ChannelOutOfRange,
+    #[error("channel {0} is not an instrument channel")]
+    NotInstrument(ChannelId),
+    #[error("a moment has no pitch: add notes to channel {0} in the piano roll")]
+    InstrumentMoment(ChannelId),
+    #[error("instrument moments and sample hits can't move between the two kinds of channel")]
+    KindMismatch,
+    #[error("a channel's kind can't change")]
+    KindChange,
+    #[error("an instrument channel can't be a fallback: a fallback has no pitch")]
+    InstrumentFallback,
+    #[error("instrument channels are edited on the base layer; a difficulty can only remove a moment")]
+    InstrumentOverride,
+    #[error("channel {channel} has no note at {time} ms on key {key}")]
+    NoNote { channel: ChannelId, time: Ms, key: u8 },
+    #[error("the move puts notes outside MIDI keys 0–127")]
+    KeyOutOfRange,
 }
 
-/// The editable properties of a channel (everything except its id and events).
+/// The editable properties of a channel (everything except its id, events and notes).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelProps {
     pub name: String,
@@ -37,6 +54,12 @@ pub struct ChannelProps {
     pub hitsound: Hitsound,
     pub sample: SampleSource,
     pub volume: f32,
+    /// Set when the channel is added; [`Edit::SetChannel`] can't change it (D-96).
+    #[serde(default)]
+    pub kind: ChannelKind,
+    /// An instrument channel's source. Replacing it keeps the notes (a kit swap, D-99).
+    #[serde(default)]
+    pub instrument: Option<InstrumentSource>,
 }
 
 impl From<&Channel> for ChannelProps {
@@ -48,6 +71,8 @@ impl From<&Channel> for ChannelProps {
             hitsound: channel.hitsound,
             sample: channel.sample.clone(),
             volume: channel.volume,
+            kind: channel.kind,
+            instrument: channel.instrument.clone(),
         }
     }
 }
@@ -84,8 +109,12 @@ pub enum Edit {
         /// Position in the priority order; `None` appends.
         #[serde(default)]
         index: Option<usize>,
+        /// A sample channel's events. An instrument channel takes its moments from
+        /// `notes` instead.
         #[serde(default)]
         events: Vec<Ms>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<Note>,
     },
     SetChannel {
         id: ChannelId,
@@ -156,6 +185,36 @@ pub enum Edit {
         diff: Option<String>,
         points: Option<Vec<VolumePoint>>,
     },
+    /// Adds notes to an instrument channel on the base layer (D-96). A note on the
+    /// time and key of an existing one replaces it.
+    AddNotes {
+        channel: ChannelId,
+        notes: Vec<Note>,
+    },
+    /// Removes notes by identity; notes that aren't there are ignored.
+    RemoveNotes {
+        channel: ChannelId,
+        notes: Vec<NoteKey>,
+    },
+    /// Shifts notes by `delta` ms and `keys` semitones. A moved note replaces any
+    /// note it lands on.
+    MoveNotes {
+        channel: ChannelId,
+        notes: Vec<NoteKey>,
+        delta: Ms,
+        #[serde(default)]
+        keys: i32,
+    },
+    /// Sets the lengths of notes (at least 1 ms).
+    ResizeNotes {
+        channel: ChannelId,
+        notes: Vec<(NoteKey, Ms)>,
+    },
+    /// Sets the hit volumes of notes, linear 0–1 (D-98).
+    SetNoteVolumes {
+        channel: ChannelId,
+        notes: Vec<(NoteKey, f32)>,
+    },
     /// Several edits as one undo step (paste, import).
     Batch {
         edits: Vec<Edit>,
@@ -183,6 +242,9 @@ fn apply_props(channel: &mut Channel, props: &ChannelProps) -> Result<(), EditEr
     channel.hitsound = props.hitsound;
     channel.sample = props.sample.clone();
     channel.volume = props.volume.clamp(0.0, 1.0);
+    if channel.is_instrument() {
+        channel.instrument = props.instrument.clone();
+    }
     Ok(())
 }
 
@@ -191,17 +253,44 @@ impl Project {
     pub fn apply(&mut self, edit: &Edit) -> Result<(), EditError> {
         let mut next = self.clone();
         next.apply_in_place(edit)?;
+        debug_assert!(
+            next.channels.iter().all(Channel::moments_in_sync),
+            "an edit broke the events invariant (D-96): {edit:?}"
+        );
         *self = next;
         Ok(())
     }
 
+    fn instrument_mut(&mut self, id: ChannelId) -> Result<&mut Channel, EditError> {
+        let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
+        if channel.is_instrument() { Ok(channel) } else { Err(EditError::NotInstrument(id)) }
+    }
+
+    fn is_instrument(&self, id: ChannelId) -> Result<bool, EditError> {
+        Ok(self.channel(id).ok_or(EditError::NoChannel(id))?.is_instrument())
+    }
+
+    fn check_fallback(&self, fallback: Option<ChannelId>) -> Result<(), EditError> {
+        match fallback {
+            Some(id) if self.is_instrument(id)? => Err(EditError::InstrumentFallback),
+            _ => Ok(()),
+        }
+    }
+
     fn apply_in_place(&mut self, edit: &Edit) -> Result<(), EditError> {
         match edit {
-            Edit::AddChannel { props, index, events } => {
+            Edit::AddChannel { props, index, events, notes } => {
                 let mut channel = Channel::new(0, "", SampleSet::Soft, Hitsound::Normal);
+                channel.kind = props.kind;
                 apply_props(&mut channel, props)?;
-                for &t in events {
-                    channel.add_event(t);
+                if channel.is_instrument() {
+                    channel.add_notes(notes.iter().copied());
+                } else if !notes.is_empty() {
+                    return Err(EditError::KindMismatch);
+                } else {
+                    for &t in events {
+                        channel.add_event(t);
+                    }
                 }
                 let id = self.add_channel(channel);
                 if let Some(to) = index {
@@ -210,6 +299,9 @@ impl Project {
             }
             Edit::SetChannel { id, props } => {
                 let channel = self.channel_mut(*id).ok_or(EditError::NoChannel(*id))?;
+                if channel.kind != props.kind {
+                    return Err(EditError::KindChange);
+                }
                 apply_props(channel, props)?;
             }
             Edit::SetMonitor { id, muted, solo } => {
@@ -241,26 +333,65 @@ impl Project {
             }
             Edit::AddEvents { diff: None, events } => {
                 for &(id, t) in events {
-                    self.channel_mut(id).ok_or(EditError::NoChannel(id))?.add_event(t);
+                    let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
+                    if channel.is_instrument() {
+                        return Err(EditError::InstrumentMoment(id));
+                    }
+                    channel.add_event(t);
                 }
             }
             Edit::RemoveEvents { diff: None, events } => {
                 for &(id, t) in events {
-                    self.channel_mut(id).ok_or(EditError::NoChannel(id))?.remove_event(t);
+                    let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
+                    if channel.is_instrument() {
+                        // A moment goes with its notes (D-96).
+                        channel.take_moments(&[t]);
+                    } else {
+                        channel.remove_event(t);
+                    }
                 }
             }
             Edit::MoveEvents { diff: None, events, delta, rows } => {
                 let moved = self.moved_events(events, *delta, *rows)?;
-                for &(id, t) in events {
-                    self.channel_mut(id).ok_or(EditError::NoChannel(id))?.remove_event(t);
+                for (&(from, _), &(to, _)) in events.iter().zip(&moved) {
+                    if self.is_instrument(from)? != self.is_instrument(to)? {
+                        return Err(EditError::KindMismatch);
+                    }
+                }
+                // Take everything first, so a moment moving onto another moved one
+                // doesn't carry it along.
+                let mut carried: Vec<(ChannelId, Vec<crate::Note>)> = Vec::new();
+                for (&(id, t), &(to, _)) in events.iter().zip(&moved) {
+                    let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
+                    if channel.is_instrument() {
+                        carried.push((to, channel.take_moments(&[t])));
+                    } else {
+                        channel.remove_event(t);
+                    }
                 }
                 for (id, t) in moved {
-                    self.channel_mut(id).ok_or(EditError::NoChannel(id))?.add_event(t);
+                    let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
+                    if !channel.is_instrument() {
+                        channel.add_event(t);
+                    }
+                }
+                for (to, notes) in carried {
+                    let mut shifted = Vec::with_capacity(notes.len());
+                    for mut n in notes {
+                        n.time = n.time.checked_add(*delta).ok_or(EditError::TimeOverflow)?;
+                        shifted.push(n);
+                    }
+                    self.channel_mut(to).ok_or(EditError::NoChannel(to))?.add_notes(shifted);
                 }
             }
             Edit::AddEvents { diff: Some(file), events } => {
-                for &(id, _) in events {
-                    self.channel(id).ok_or(EditError::NoChannel(id))?;
+                for &(id, t) in events {
+                    let channel = self.channel(id).ok_or(EditError::NoChannel(id))?;
+                    // A difficulty can bring back a base moment it removed, nothing else
+                    // (§12.13): a moment carries no pitch on its own.
+                    if channel.is_instrument() && !channel.events.contains(&t) {
+                        return Err(EditError::InstrumentOverride);
+                    }
                 }
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 for &(id, t) in events {
@@ -275,6 +406,11 @@ impl Project {
             }
             Edit::MoveEvents { diff: Some(file), events, delta, rows } => {
                 let moved = self.moved_events(events, *delta, *rows)?;
+                for &(id, _) in events.iter().chain(&moved) {
+                    if self.is_instrument(id)? {
+                        return Err(EditError::InstrumentOverride);
+                    }
+                }
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 for &(id, t) in events {
                     d.remove_event(id, t);
@@ -284,15 +420,11 @@ impl Project {
                 }
             }
             Edit::SetFallback { channel } => {
-                if let Some(id) = channel {
-                    self.channel(*id).ok_or(EditError::NoChannel(*id))?;
-                }
+                self.check_fallback(*channel)?;
                 self.fallback = *channel;
             }
             Edit::SetDiff { file, props } => {
-                if let Some(id) = props.fallback {
-                    self.channel(id).ok_or(EditError::NoChannel(id))?;
-                }
+                self.check_fallback(props.fallback)?;
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 d.enabled = props.enabled;
                 d.match_leniency_ms = props.match_leniency_ms.clamp(0.0, 50.0);
@@ -301,6 +433,17 @@ impl Project {
                 d.slider_end_mute = props.slider_end_mute.clone();
             }
             Edit::AddOverride { file, value } => {
+                // §12.13: no pitchless moments into or out of an instrument channel.
+                let refused = match value {
+                    Override::AddEvent { channel, .. } => self.is_instrument(*channel)?,
+                    Override::ReplaceChannel { from, to, .. } => {
+                        self.is_instrument(*from)? || self.is_instrument(*to)?
+                    }
+                    _ => false,
+                };
+                if refused {
+                    return Err(EditError::InstrumentOverride);
+                }
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 d.overrides.push(value.clone());
             }
@@ -322,6 +465,50 @@ impl Project {
             Edit::SetVolume { diff: Some(file), points } => {
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 d.volume = points.clone().map(VolumeEnvelope::new);
+            }
+            Edit::AddNotes { channel, notes } => {
+                self.instrument_mut(*channel)?.add_notes(notes.iter().copied());
+            }
+            Edit::RemoveNotes { channel, notes } => {
+                self.instrument_mut(*channel)?.take_notes(notes);
+            }
+            Edit::MoveNotes { channel, notes, delta, keys } => {
+                let id = *channel;
+                let channel = self.instrument_mut(id)?;
+                for &(time, key) in notes {
+                    channel.note((time, key)).ok_or(EditError::NoNote { channel: id, time, key })?;
+                }
+                let mut moved = channel.take_notes(notes);
+                for n in &mut moved {
+                    n.time = n.time.checked_add(*delta).ok_or(EditError::TimeOverflow)?;
+                    n.key = u8::try_from(i32::from(n.key) + keys)
+                        .ok()
+                        .filter(|&k| k <= 127)
+                        .ok_or(EditError::KeyOutOfRange)?;
+                }
+                channel.add_notes(moved);
+            }
+            Edit::ResizeNotes { channel, notes } => {
+                let id = *channel;
+                let channel = self.instrument_mut(id)?;
+                for &((time, key), length) in notes {
+                    let i = channel
+                        .notes
+                        .binary_search_by_key(&(time, key), crate::Note::id)
+                        .map_err(|_| EditError::NoNote { channel: id, time, key })?;
+                    channel.notes[i].length = length.max(1);
+                }
+            }
+            Edit::SetNoteVolumes { channel, notes } => {
+                let id = *channel;
+                let channel = self.instrument_mut(id)?;
+                for &((time, key), volume) in notes {
+                    let i = channel
+                        .notes
+                        .binary_search_by_key(&(time, key), crate::Note::id)
+                        .map_err(|_| EditError::NoNote { channel: id, time, key })?;
+                    channel.notes[i] = crate::Note { volume, ..channel.notes[i] }.normalized();
+                }
             }
             Edit::Batch { edits } => {
                 for e in edits {
@@ -420,13 +607,15 @@ mod tests {
             hitsound: sound,
             sample: SampleSource::SkinDefault,
             volume: 1.0,
+            kind: ChannelKind::Sample,
+            instrument: None,
         }
     }
 
     fn project() -> Project {
         let mut p = Project::new("t", ".");
-        p.apply(&Edit::AddChannel { props: props("Kick", SampleSet::Drum, Hitsound::Normal), index: None, events: vec![] }).unwrap();
-        p.apply(&Edit::AddChannel { props: props("Snare", SampleSet::Drum, Hitsound::Clap), index: None, events: vec![] }).unwrap();
+        p.apply(&Edit::AddChannel { props: props("Kick", SampleSet::Drum, Hitsound::Normal), index: None, events: vec![], notes: vec![] }).unwrap();
+        p.apply(&Edit::AddChannel { props: props("Snare", SampleSet::Drum, Hitsound::Clap), index: None, events: vec![], notes: vec![] }).unwrap();
         p.diffs.push(DiffProfile::new("hard.osu", "Hard"));
         p
     }
@@ -523,7 +712,7 @@ mod tests {
         p.apply(&Edit::RemoveChannel { id: 2 }).unwrap();
         assert_eq!((p.fallback, p.diffs[0].fallback), (None, None));
         // Ids are never reused.
-        p.apply(&Edit::AddChannel { props: props("Hat", SampleSet::Soft, Hitsound::Whistle), index: Some(0), events: vec![] }).unwrap();
+        p.apply(&Edit::AddChannel { props: props("Hat", SampleSet::Soft, Hitsound::Whistle), index: Some(0), events: vec![], notes: vec![] }).unwrap();
         assert_eq!(p.channels[0].id, 3);
     }
 
@@ -561,6 +750,146 @@ mod tests {
     fn monitoring_is_not_undoable() {
         assert!(!Edit::SetMonitor { id: 1, muted: true, solo: false }.undoable());
         assert!(Edit::SetFallback { channel: None }.undoable());
+    }
+
+    fn note(time: Ms, key: u8) -> Note {
+        Note { time, key, length: 100, volume: 1.0 }
+    }
+
+    /// Kick (1), Snare (2), then Piano (3) and Bass (4) instrument channels.
+    fn with_instruments() -> Project {
+        let mut p = project();
+        for name in ["Piano", "Bass"] {
+            let props = ChannelProps { kind: ChannelKind::Instrument, ..props(name, SampleSet::Soft, Hitsound::Whistle) };
+            p.apply(&Edit::AddChannel { props, index: None, events: vec![], notes: vec![] }).unwrap();
+        }
+        p
+    }
+
+    fn keys(p: &Project, id: ChannelId) -> Vec<NoteKey> {
+        p.channel(id).unwrap().notes.iter().map(Note::id).collect()
+    }
+
+    #[test]
+    fn note_edits_keep_moments_equal_to_note_times() {
+        let mut p = with_instruments();
+        p.apply(&Edit::AddNotes { channel: 3, notes: vec![note(1000, 64), note(1000, 60), note(1500, 67)] }).unwrap();
+        assert_eq!(keys(&p, 3), vec![(1000, 60), (1000, 64), (1500, 67)]);
+        assert_eq!(p.channel(3).unwrap().events, vec![1000, 1500]);
+
+        // Up an octave and later; the moment at 1000 moves with its last note.
+        p.apply(&Edit::MoveNotes { channel: 3, notes: vec![(1000, 60), (1000, 64)], delta: 250, keys: 12 }).unwrap();
+        assert_eq!(keys(&p, 3), vec![(1250, 72), (1250, 76), (1500, 67)]);
+        assert_eq!(p.channel(3).unwrap().events, vec![1250, 1500]);
+
+        p.apply(&Edit::ResizeNotes { channel: 3, notes: vec![((1250, 72), 0), ((1500, 67), 900)] }).unwrap();
+        p.apply(&Edit::SetNoteVolumes { channel: 3, notes: vec![((1250, 76), 0.25), ((1500, 67), 7.0)] }).unwrap();
+        let c = p.channel(3).unwrap();
+        assert_eq!(c.note((1250, 72)).unwrap().length, 1, "at least 1 ms");
+        assert_eq!(c.note((1500, 67)).unwrap().length, 900);
+        assert_eq!(c.note((1250, 76)).unwrap().volume, 0.25);
+        assert_eq!(c.note((1500, 67)).unwrap().volume, 1.0, "clamped");
+
+        p.apply(&Edit::RemoveNotes { channel: 3, notes: vec![(1500, 67), (9999, 1)] }).unwrap();
+        assert_eq!(p.channel(3).unwrap().events, vec![1250]);
+        assert!(p.channels.iter().all(Channel::moments_in_sync));
+    }
+
+    #[test]
+    fn note_edits_refuse_bad_targets_and_leave_the_project_alone() {
+        let mut p = with_instruments();
+        p.apply(&Edit::AddNotes { channel: 3, notes: vec![note(1000, 120)] }).unwrap();
+        let before = p.clone();
+        let cases = [
+            (Edit::AddNotes { channel: 1, notes: vec![note(0, 60)] }, EditError::NotInstrument(1)),
+            (Edit::MoveNotes { channel: 3, notes: vec![(1000, 120)], delta: 0, keys: 12 }, EditError::KeyOutOfRange),
+            (
+                Edit::MoveNotes { channel: 3, notes: vec![(5, 5)], delta: 10, keys: 0 },
+                EditError::NoNote { channel: 3, time: 5, key: 5 },
+            ),
+            (Edit::ResizeNotes { channel: 3, notes: vec![((1, 1), 10)] }, EditError::NoNote { channel: 3, time: 1, key: 1 }),
+            (Edit::AddEvents { diff: None, events: vec![(3, 2000)] }, EditError::InstrumentMoment(3)),
+            (Edit::SetFallback { channel: Some(3) }, EditError::InstrumentFallback),
+            (
+                Edit::AddChannel { props: props("X", SampleSet::Soft, Hitsound::Normal), index: None, events: vec![], notes: vec![note(0, 60)] },
+                EditError::KindMismatch,
+            ),
+        ];
+        for (edit, err) in cases {
+            assert_eq!(p.apply(&edit).unwrap_err(), err, "{edit:?}");
+            assert_eq!(p, before);
+        }
+        let mut sample_props = ChannelProps::from(p.channel(3).unwrap());
+        sample_props.kind = ChannelKind::Sample;
+        assert_eq!(p.apply(&Edit::SetChannel { id: 3, props: sample_props }).unwrap_err(), EditError::KindChange);
+    }
+
+    #[test]
+    fn moments_move_and_delete_with_their_notes_but_not_across_kinds() {
+        let mut p = with_instruments();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(2, 1000)] }).unwrap();
+        p.apply(&Edit::AddNotes { channel: 3, notes: vec![note(1000, 60), note(1000, 64), note(2000, 62)] }).unwrap();
+
+        // The timeline drags the moment at 1000 a beat later, then down to Bass.
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(3, 1000)], delta: 500, rows: 0 }).unwrap();
+        assert_eq!(keys(&p, 3), vec![(1500, 60), (1500, 64), (2000, 62)]);
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(3, 1500)], delta: 0, rows: 1 }).unwrap();
+        assert_eq!(keys(&p, 3), vec![(2000, 62)]);
+        assert_eq!(keys(&p, 4), vec![(1500, 60), (1500, 64)]);
+
+        // Snare → Piano and Piano → Snare are refused.
+        let before = p.clone();
+        let err = p.apply(&Edit::MoveEvents { diff: None, events: vec![(2, 1000)], delta: 0, rows: 1 }).unwrap_err();
+        assert_eq!(err, EditError::KindMismatch);
+        let err = p.apply(&Edit::MoveEvents { diff: None, events: vec![(3, 2000)], delta: 0, rows: -1 }).unwrap_err();
+        assert_eq!(err, EditError::KindMismatch);
+        assert_eq!(p, before);
+
+        // Deleting the moment deletes its notes.
+        p.apply(&Edit::RemoveEvents { diff: None, events: vec![(4, 1500)] }).unwrap();
+        assert!(p.channel(4).unwrap().notes.is_empty() && p.channel(4).unwrap().events.is_empty());
+    }
+
+    #[test]
+    fn a_difficulty_can_only_remove_an_instrument_moment() {
+        let mut p = with_instruments();
+        p.apply(&Edit::AddNotes { channel: 3, notes: vec![note(1000, 60)] }).unwrap();
+        let hard = || Some("hard.osu".to_string());
+        p.apply(&Edit::RemoveEvents { diff: hard(), events: vec![(3, 1000)] }).unwrap();
+        assert_eq!(p.diffs[0].overrides, vec![Override::RemoveEvent { channel: 3, time: 1000 }]);
+        // Bringing it back cancels the removal.
+        p.apply(&Edit::AddEvents { diff: hard(), events: vec![(3, 1000)] }).unwrap();
+        assert!(p.diffs[0].overrides.is_empty());
+
+        let refused = [
+            Edit::AddEvents { diff: hard(), events: vec![(3, 1250)] },
+            Edit::MoveEvents { diff: hard(), events: vec![(3, 1000)], delta: 10, rows: 0 },
+            Edit::AddOverride { file: "hard.osu".into(), value: Override::AddEvent { channel: 3, time: 5 } },
+            Edit::AddOverride { file: "hard.osu".into(), value: Override::ReplaceChannel { from: 1, to: 3, range: None } },
+            Edit::AddOverride { file: "hard.osu".into(), value: Override::ReplaceChannel { from: 3, to: 1, range: None } },
+        ];
+        for edit in refused {
+            assert_eq!(p.apply(&edit).unwrap_err(), EditError::InstrumentOverride, "{edit:?}");
+        }
+        p.apply(&Edit::AddOverride { file: "hard.osu".into(), value: Override::MuteChannel { channel: 3, range: None } }).unwrap();
+    }
+
+    #[test]
+    fn swapping_the_source_keeps_the_notes() {
+        use crate::instrument::{SoundFontPreset};
+        let mut p = with_instruments();
+        p.apply(&Edit::AddNotes { channel: 3, notes: vec![note(1000, 60)] }).unwrap();
+        let mut props = ChannelProps::from(p.channel(3).unwrap());
+        props.instrument = Some(InstrumentSource::SoundFont(SoundFontPreset {
+            path: "gm.sf2".into(),
+            sha256: "ab".into(),
+            bank: 0,
+            preset: 0,
+            render_velocity: 127,
+        }));
+        p.apply(&Edit::SetChannel { id: 3, props: props.clone() }).unwrap();
+        assert_eq!(p.channel(3).unwrap().instrument, props.instrument);
+        assert_eq!(keys(&p, 3), vec![(1000, 60)]);
     }
 
     #[test]

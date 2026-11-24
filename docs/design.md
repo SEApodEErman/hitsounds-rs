@@ -477,7 +477,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 
-Status: **planned 2026-11-24, nothing built yet.** It answers GitHub issue #2,
+Status: **planned 2026-11-24; being built** (the roadmap tracks the phases). It answers GitHub issue #2,
 *Midi Import (can be used as keysounds/drums)*. This section is the spec. §12.18 lists
 what the user already decided, so an implementing session doesn't ask again. §12.17
 lists what is still open. Where this section says *Claude's call*, the user didn't

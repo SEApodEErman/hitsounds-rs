@@ -109,7 +109,7 @@ pub struct SeparationCard {
 }
 
 enum Departure {
-    Job(Job),
+    Job(Box<Job>),
     Exit,
 }
 
@@ -356,8 +356,8 @@ impl Studio {
     fn depart(&mut self, departure: Departure, ctx: &Context, now: f64) {
         match departure {
             // D-82: a new project starts in the mapset picker.
-            Departure::Job(Job::Create) => self.open_picker(Purpose::Create, ctx),
-            Departure::Job(job) => self.start(job, now),
+            Departure::Job(job) if matches!(*job, Job::Create) => self.open_picker(Purpose::Create, ctx),
+            Departure::Job(job) => self.start(*job, now),
             Departure::Exit => {
                 self.exit_approved = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -655,7 +655,7 @@ impl Studio {
                 | Job::Open
                 | Job::OpenRecent(_)
                 | Job::Close => {
-                    self.request_departure(Departure::Job(job), ctx, now);
+                    self.request_departure(Departure::Job(Box::new(job)), ctx, now);
                 }
                 Job::WriteExport => {
                     if self.refresh_at.is_none()

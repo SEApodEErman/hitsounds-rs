@@ -7,7 +7,7 @@ use crate::{
     theme,
 };
 use eframe::egui::Context;
-use hs_core::{ChannelId, ChannelProps, DiffProps, Edit, Project, SampleSource, project::Monitor};
+use hs_core::{ChannelId, ChannelKind, ChannelProps, DiffProps, Edit, Project, SampleSource, project::Monitor};
 use hs_session::{
     Clock, Levels, OnMapsetChange, Session, Settings, Transport, import,
     library::{self, LibraryFolder},
@@ -1118,9 +1118,12 @@ fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Res
             hitsound: Hitsound::Normal,
             sample,
             volume: 1.0,
+            kind: ChannelKind::Sample,
+            instrument: None,
         },
         index: None,
         events: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
