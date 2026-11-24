@@ -54,6 +54,34 @@ impl Note {
     }
 }
 
+/// Groups notes into moments the way export groups hits (D-97, D-103): moments within
+/// `leniency` ms of each other merge, each taking the time of its first note in time
+/// order. A note keeps its end time (its length shrinks or grows to match, at least
+/// 1 ms), and notes landing on one key merge, keeping the larger volume and the longer
+/// length. Returns the grouped notes, sorted, and how many moments they make.
+pub fn group_notes(notes: &[Note], leniency: Ms) -> (Vec<Note>, usize) {
+    let mut sorted = notes.to_vec();
+    sorted.sort_by_key(Note::id);
+    let moments = crate::projection::zip_moments(sorted.iter().map(|n| (0, n.time)), leniency);
+    let mut moved = std::collections::HashMap::new();
+    for (time, events) in &moments {
+        for &(_, t) in events {
+            moved.insert(t, *time);
+        }
+    }
+    let mut out: Vec<Note> = Vec::with_capacity(sorted.len());
+    for note in sorted {
+        let time = moved.get(&note.time).copied().unwrap_or(note.time);
+        let grouped = Note { time, length: (note.end() - time).max(1), ..note };
+        match out.iter_mut().find(|n| n.id() == grouped.id()) {
+            Some(existing) => existing.merge(&grouped),
+            None => out.push(grouped),
+        }
+    }
+    out.sort_by_key(Note::id);
+    (out, moments.len())
+}
+
 /// What a channel holds (D-96).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -189,6 +217,27 @@ impl Kit {
     /// Whether any variant has a file for `key`.
     pub fn has_key(&self, key: u8) -> bool {
         self.variants.iter().any(|v| v.keys.contains_key(&key))
+    }
+
+    /// The kit read under another middle-C convention (D-99): every file moves by the
+    /// octaves between the two, so `C5.wav` is MIDI 72 under C4 and 60 under C5. Files
+    /// pushed past MIDI 0–127 drop out. Kits named by MIDI number are unchanged.
+    pub fn with_middle_c(&self, middle_c: MiddleC) -> Self {
+        let Some(old) = self.middle_c else { return self.clone() };
+        let shift = 12 * (old.octave() - middle_c.octave());
+        let variants = self
+            .variants
+            .iter()
+            .map(|v| KitVariant {
+                keys: v
+                    .keys
+                    .iter()
+                    .filter_map(|(&k, f)| Some((u8::try_from(i32::from(k) + shift).ok().filter(|k| *k <= 127)?, f.clone())))
+                    .collect(),
+                ..v.clone()
+            })
+            .collect();
+        Self { middle_c: Some(middle_c), variants, ..self.clone() }
     }
 }
 
@@ -371,6 +420,38 @@ mod tests {
                 .join("Piano")
                 .join("C5.wav")
         );
+    }
+
+    #[test]
+    fn grouping_pulls_a_rolled_chord_onto_its_first_note() {
+        let n = |time, key, length| Note { time, key, length, volume: 0.5 };
+        // A 12 ms roll, then a note 20 ms after the next one.
+        let (grouped, moments) = group_notes(&[n(1012, 67, 488), n(1000, 60, 500), n(1006, 64, 494), n(2000, 60, 100), n(2020, 62, 100)], 15);
+        assert_eq!(moments, 3);
+        let ids: Vec<_> = grouped.iter().map(|n| (n.time, n.key, n.length)).collect();
+        assert_eq!(ids, vec![(1000, 60, 500), (1000, 64, 500), (1000, 67, 500), (2000, 60, 100), (2020, 62, 100)], "end times kept");
+        // A flam on one key merges, keeping the louder and longer note.
+        let (flam, _) = group_notes(&[n(1000, 60, 50), Note { volume: 0.9, ..n(1005, 60, 50) }], 15);
+        assert_eq!(flam.len(), 1);
+        assert_eq!((flam[0].time, flam[0].length, flam[0].volume), (1000, 55, 0.9));
+        // Leniency 0 leaves everything where it is.
+        let (same, moments) = group_notes(&[n(1000, 60, 10), n(1003, 64, 10)], 0);
+        assert_eq!((same.len(), moments), (2, 2));
+    }
+
+    #[test]
+    fn changing_middle_c_moves_every_key_by_octaves() {
+        let k = kit(vec![variant("", 0, &[(72, "C5.wav"), (127, "G9.wav")])], VariantRule::ByLength);
+        let k = Kit { middle_c: Some(MiddleC::C4), ..k };
+        let fl = k.with_middle_c(MiddleC::C5);
+        assert_eq!(fl.middle_c, Some(MiddleC::C5));
+        assert_eq!(fl.variants[0].keys.get(&60).map(String::as_str), Some("C5.wav"));
+        assert_eq!(fl.variants[0].keys.get(&115).map(String::as_str), Some("G9.wav"));
+        let yamaha = k.with_middle_c(MiddleC::C3);
+        assert_eq!(yamaha.variants[0].keys.get(&84).map(String::as_str), Some("C5.wav"));
+        assert_eq!(yamaha.variants[0].keys.len(), 1, "G9 is past MIDI 127 under C3");
+        let numbered = Kit { middle_c: None, ..k.clone() };
+        assert_eq!(numbered.with_middle_c(MiddleC::C5), numbered);
     }
 
     #[test]

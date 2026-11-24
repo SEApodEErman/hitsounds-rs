@@ -670,6 +670,110 @@ impl Session {
         self.playback.audition(&audio, channel.volume)
     }
 
+    /// Makes a kit folder the sound of `channel`, keeping its notes (D-99), or of a new
+    /// instrument channel on Soft hitwhistle (OQ-13) when `channel` is `None`. The kit's
+    /// convention is `middle_c` when the user chose one for it before.
+    pub fn use_kit(
+        &mut self,
+        channel: Option<hs_core::ChannelId>,
+        dir: &Path,
+        middle_c: Option<hs_core::instrument::MiddleC>,
+        color: &str,
+    ) -> Result<(hs_core::ChannelId, crate::keysounds::KitScan), String> {
+        let mut scan = crate::keysounds::scan_kit(dir, middle_c)?;
+        scan.kit.name = crate::keysounds::unique_kit_name(&self.project, &scan.kit.name, dir);
+        let name = dir
+            .file_name()
+            .map_or_else(|| "Instrument".into(), |n| n.to_string_lossy().into_owned());
+        let source = hs_core::InstrumentSource::Kit(scan.kit.clone());
+        let id = self.use_instrument(channel, source, name, color)?;
+        Ok((id, scan))
+    }
+
+    /// Makes a SoundFont preset the sound of `channel`, or of a new instrument channel
+    /// (D-100).
+    pub fn use_soundfont(
+        &mut self,
+        channel: Option<hs_core::ChannelId>,
+        path: &Path,
+        bank: u16,
+        preset: u8,
+        color: &str,
+    ) -> Result<hs_core::ChannelId, String> {
+        let (source, presets) = crate::keysounds::soundfont_source(path, bank, preset)?;
+        let name = presets
+            .iter()
+            .find(|p| p.bank == bank && p.preset == preset)
+            .map_or_else(|| format!("Preset {bank}:{preset}"), |p| p.name.clone());
+        self.use_instrument(channel, hs_core::InstrumentSource::SoundFont(source), name, color)
+    }
+
+    fn use_instrument(
+        &mut self,
+        channel: Option<hs_core::ChannelId>,
+        source: hs_core::InstrumentSource,
+        name: String,
+        color: &str,
+    ) -> Result<hs_core::ChannelId, String> {
+        if let Some(id) = channel {
+            let current = self.project.channel(id).ok_or("This channel no longer exists.")?;
+            if !current.is_instrument() {
+                return Err("Drop a kit on an instrument channel, or on Add channel to make one.".into());
+            }
+            let mut props = hs_core::ChannelProps::from(current);
+            props.instrument = Some(source);
+            self.edit(&Edit::SetChannel { id, props })?;
+            return Ok(id);
+        }
+        let id = self.project.next_channel_id;
+        let mut new = hs_core::Channel::instrument(0, name, Some(source));
+        new.color = color.to_owned();
+        self.edit(&Edit::AddChannel {
+            props: hs_core::ChannelProps::from(&new),
+            index: None,
+            events: Vec::new(),
+            notes: Vec::new(),
+        })?;
+        Ok(id)
+    }
+
+    /// Reads a kit channel's files under another middle-C convention (D-99).
+    pub fn set_kit_middle_c(
+        &mut self,
+        id: hs_core::ChannelId,
+        middle_c: hs_core::instrument::MiddleC,
+    ) -> Result<PathBuf, String> {
+        let channel = self.project.channel(id).ok_or("This channel no longer exists.")?;
+        let Some(hs_core::InstrumentSource::Kit(kit)) = &channel.instrument else {
+            return Err("Only a keysound kit has a middle-C convention.".into());
+        };
+        let library = kit.library_path.clone();
+        let mut props = hs_core::ChannelProps::from(channel);
+        props.instrument = Some(hs_core::InstrumentSource::Kit(kit.with_middle_c(middle_c)));
+        self.edit(&Edit::SetChannel { id, props })?;
+        Ok(library)
+    }
+
+    /// Plays one key of an instrument channel once, as a note of `length` ms would.
+    pub fn audition_note(&mut self, id: hs_core::ChannelId, key: u8, length: Ms) -> Result<(), String> {
+        let channel = self.project.channel(id).ok_or("This channel no longer exists.")?;
+        let source = channel.instrument.clone().ok_or("Choose a kit or SoundFont preset for this channel first.")?;
+        let volume = channel.volume;
+        let root = self.root().to_path_buf();
+        let file = self.keysounds.file_for(&root, &source, key, length)?;
+        let audio = self.library.load(&Source::File { path: file }).map_err(err)?;
+        self.playback.audition(&audio, volume)
+    }
+
+    /// The object times of every difficulty, for the piano roll's guide lines (D-97).
+    pub fn object_times(&self) -> std::collections::BTreeMap<String, Vec<Ms>> {
+        self.mapset
+            .diffs
+            .iter()
+            .map(|(file, d)| (file.clone(), d.timeline.edges.iter().map(|e| e.time).collect()))
+            .collect()
+    }
+
     pub fn audition_file(&self, path: &Path) -> Result<(), String> {
         if !crate::library::is_audio(path) {
             return Err("Choose a WAV, OGG, MP3 or FLAC file.".into());
@@ -906,6 +1010,65 @@ mod tests {
         assert_eq!(session.project.mapset_dir, copy);
         assert!(session.project.diff(&old).is_some());
         assert_eq!(session.workspace().available_diffs.len(), 2);
+    }
+
+    #[test]
+    fn a_dropped_kit_makes_an_instrument_channel_and_a_swap_keeps_its_notes() {
+        use hs_core::instrument::MiddleC;
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        let wav = hs_export::wav::encode_pcm16(&hs_audio::AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.2; 441],
+        });
+        for (kit, octave) in [("Piano", 5), ("Rhodes", 5)] {
+            let kit_dir = root.path().join("lib").join(kit);
+            std::fs::create_dir_all(&kit_dir).unwrap();
+            for name in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] {
+                std::fs::write(kit_dir.join(format!("{name}{octave}.wav")), &wav).unwrap();
+            }
+        }
+        let piano = root.path().join("lib/Piano");
+        let (id, scan) = session.use_kit(None, &piano, Some(MiddleC::C5), "#4dd6c8").unwrap();
+        assert!(!scan.needs_middle_c);
+        let channel = session.project.channel(id).unwrap();
+        assert!(channel.is_instrument());
+        assert_eq!((channel.sample_set, channel.hitsound), (osu_format::SampleSet::Soft, osu_format::Hitsound::Whistle));
+        assert_eq!(channel.name, "Piano");
+        session
+            .edit(&Edit::AddNotes {
+                channel: id,
+                notes: vec![hs_core::Note { time: 1000, key: 60, length: 100, volume: 1.0 }],
+            })
+            .unwrap();
+        assert!(session.root().join("samples/kits/Piano/C5.wav").is_file());
+
+        // Under C4, C5.wav is MIDI 72, so the note on 60 has no key.
+        session.set_kit_middle_c(id, MiddleC::C4).unwrap();
+        assert_eq!(session.instruments.missing_keys[&id], vec![(1000, 60)]);
+        session.set_kit_middle_c(id, MiddleC::C5).unwrap();
+        assert!(session.instruments.missing_keys.is_empty());
+
+        // Dropping another kit on the channel swaps its sound and keeps the note.
+        session.use_kit(Some(id), &root.path().join("lib/Rhodes"), Some(MiddleC::C5), "#fff").unwrap();
+        let channel = session.project.channel(id).unwrap();
+        assert_eq!(channel.notes.len(), 1);
+        assert!(matches!(&channel.instrument, Some(hs_core::InstrumentSource::Kit(k)) if k.name == "Rhodes"));
+        assert!(session.root().join("samples/kits/Rhodes/C5.wav").is_file());
+        // A sample channel refuses a kit.
+        let kick = session.project.next_channel_id;
+        session
+            .edit(&Edit::AddChannel {
+                props: hs_core::ChannelProps::from(&hs_core::Channel::new(0, "Kick", osu_format::SampleSet::Normal, osu_format::Hitsound::Normal)),
+                index: None,
+                events: vec![],
+                notes: vec![],
+            })
+            .unwrap();
+        assert!(session.use_kit(Some(kick), &piano, None, "#fff").is_err());
     }
 
     #[test]

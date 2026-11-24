@@ -445,6 +445,33 @@ impl Keysounds {
         status
     }
 
+    /// The project-relative file one key plays at `length` ms, copied or rendered now if
+    /// needed: for an audition from the piano roll's keyboard, which has no note yet.
+    pub fn file_for(&mut self, root: &Path, source: &InstrumentSource, key: u8, length: hs_core::Ms) -> Result<PathBuf, String> {
+        let note = hs_core::Note { time: 0, key, length, volume: 1.0 };
+        let file = source.note_file(&note).filter(|_| source.has_key(key)).ok_or("This key has no sample in the kit.")?;
+        let target = root.join(&file);
+        if !self.present.contains(&file) && !target.is_file() {
+            match source {
+                InstrumentSource::Kit(kit) => {
+                    let variant = kit.variant_for(length).ok_or("The kit has no variants.")?;
+                    let name = variant.keys.get(&key).ok_or("This key has no sample in the kit.")?;
+                    let from = kit.library_file(variant, name);
+                    if !from.is_file() {
+                        return Err("The kit folder no longer has this key. Choose the kit again.".into());
+                    }
+                    copy(&from, &target)?;
+                }
+                InstrumentSource::SoundFont(sf) => {
+                    let bucket = u32::try_from(length_bucket(length)).unwrap_or(4000);
+                    self.render(sf, key, bucket, &target)?;
+                }
+            }
+        }
+        self.present.insert(file.clone());
+        Ok(file)
+    }
+
     fn font(&mut self, preset: &SoundFontPreset) -> Result<Font, String> {
         let entry = self.fonts.entry(preset.path.clone()).or_insert_with(|| {
             let bytes = std::fs::read(&preset.path)
