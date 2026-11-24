@@ -22,6 +22,6 @@ pub mod transport;
 pub use buffer::AudioBuffer;
 pub use decode::{DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim};
 pub use engine::{Engine, EngineError};
-pub use mixer::{Command, Mixer, Scheduled};
+pub use mixer::{Command, FILE_VOICES, Mixer, SKIN_DEFAULT_VOICES, Scheduled};
 pub use resample::{conform, resample};
 pub use transport::{MonitorSource, TransportState};

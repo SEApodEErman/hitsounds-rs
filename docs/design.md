@@ -757,10 +757,13 @@ each at its own anchor, each as its own link.
 - **Overlap limit** (OQ-11, verified in stable, findings §13). Replaying a file doesn't
   cut it short, but each file allows 8 simultaneous playbacks (5 for built-in skin
   defaults), and one more takes over the playback that has run longest. The preview
-  mixer (`hs-audio/src/mixer.rs`) has no limit today. Add one for D-26 parity:
+  mixer (`hs-audio/src/mixer.rs`) has the same limit, for D-26 parity (**built**,
+  `Scheduled::max_voices`):
   - Count voices per buffer (`Arc<AudioBuffer>` identity, which is one export file).
-  - At 8, the new voice replaces the one with the most frames played.
-  - Skin-default sources get 5. Auditions and the song don't count.
+  - At 8, the new voice replaces the one with the most frames played, stopping it on
+    the frame the new one starts.
+  - Skin-default sources get 5. Auditions, looped slider bodies and the song don't
+    count.
 
   This applies to every sample, not only keysounds, so it goes in phase 1 with its
   own mixer test. The Difficulty review issue list adds *cut short: more than 8 of

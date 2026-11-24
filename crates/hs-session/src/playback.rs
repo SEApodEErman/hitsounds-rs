@@ -1,10 +1,10 @@
 //! Binds project audio and the export simulator to the real-time mixer.
 
 use hs_audio::{
-    AudioBuffer, Command, Engine, MonitorSource, Mp3Trim, Scheduled, conform,
-    decode_file_with_mp3_trim, peaks::peaks,
+    AudioBuffer, Command, Engine, FILE_VOICES, MonitorSource, Mp3Trim, SKIN_DEFAULT_VOICES,
+    Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
 };
-use hs_core::packing::SourceMix;
+use hs_core::packing::{Source, SourceMix};
 use hs_core::project::Monitor;
 use hs_export::{SampleLibrary, auto_fix};
 use serde::Serialize;
@@ -266,6 +266,7 @@ impl Playback {
                                 end_ms: sound.end_ms.map(f64::from),
                                 buffer: buf.clone(),
                                 gain: sound.gain,
+                                max_voices: voice_limit(&key.0),
                             }),
                             Ok(_) => {}
                             Err(e) => {
@@ -318,9 +319,48 @@ impl Playback {
     }
 }
 
+/// stable's limit on simultaneous playbacks of one file (OQ-11, findings §13): 5 for a
+/// skin default, 8 for anything that plays from a file. A render shares one buffer per
+/// distinct content, so the mixer counts per exported file. The preview plays skin
+/// defaults from the skin folder, which stands in for the game's built-in samples.
+fn voice_limit(content: &BTreeSet<SourceMix>) -> u8 {
+    let skin = !content.is_empty()
+        && content
+            .iter()
+            .all(|m| matches!(m.source, Source::Skin { .. } | Source::SkinSlider { .. }));
+    if skin {
+        SKIN_DEFAULT_VOICES
+    } else {
+        FILE_VOICES
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_defaults_keep_five_playbacks_and_files_eight() {
+        use osu_format::{Hitsound, SampleSet};
+        let mix = |source| SourceMix {
+            source,
+            gain_pct: 100,
+        };
+        let skin = mix(Source::Skin {
+            set: SampleSet::Soft,
+            sound: Hitsound::Clap,
+        });
+        let file = mix(Source::File {
+            path: "a.wav".into(),
+        });
+        assert_eq!(
+            voice_limit(&BTreeSet::from([skin.clone()])),
+            SKIN_DEFAULT_VOICES
+        );
+        assert_eq!(voice_limit(&BTreeSet::from([file.clone()])), FILE_VOICES);
+        // A mix of a skin default and a file is a generated file.
+        assert_eq!(voice_limit(&BTreeSet::from([skin, file])), FILE_VOICES);
+    }
 
     #[test]
     fn generated_mp3_stem_uses_the_same_trim_for_audio_and_peaks() {

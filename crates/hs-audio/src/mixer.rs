@@ -17,7 +17,17 @@ pub struct Scheduled {
     pub buffer: Arc<AudioBuffer>,
     /// Linear gain.
     pub gain: f32,
+    /// How many playbacks of `buffer` may ring at once; 0 means no limit. stable
+    /// allows [`FILE_VOICES`] per file and [`SKIN_DEFAULT_VOICES`] for its built-in
+    /// defaults, and one more takes over the playback that has run longest (findings
+    /// §13, OQ-11). `buffer` identity stands for the file.
+    pub max_voices: u8,
 }
+
+/// Simultaneous playbacks stable allows per beatmap or skin sample file.
+pub const FILE_VOICES: u8 = 8;
+/// Simultaneous playbacks stable allows per built-in default sample.
+pub const SKIN_DEFAULT_VOICES: u8 = 5;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -61,7 +71,17 @@ struct Voice {
     hit: bool,
     /// Output frame within the current block at which the voice starts.
     start: usize,
+    /// Output frame within the current block at which a newer playback of the same
+    /// file took this one over.
+    stop: Option<usize>,
     end_frame: Option<f64>,
+}
+
+impl Voice {
+    /// Frames played by output frame `at` of the current block.
+    fn played_at(&self, at: usize) -> usize {
+        self.pos + at.saturating_sub(self.start)
+    }
 }
 
 /// How long playback continues past the last hitsound when no song is loaded.
@@ -163,6 +183,7 @@ impl Mixer {
                     gain: s.gain,
                     hit: true,
                     start: 0,
+                    stop: None,
                     end_frame: Some(end * rate),
                 });
             }
@@ -207,7 +228,9 @@ impl Mixer {
                 self.music_offset_frames = self.frame_of(ms);
                 self.stretcher.reset();
             }
-            Command::OneShot { buffer, gain } => self.voices.push(Voice { buffer, pos: 0, gain, hit: false, start: 0, end_frame: None }),
+            Command::OneShot { buffer, gain } => self.voices.push(Voice {
+                buffer, pos: 0, gain, hit: false, start: 0, stop: None, end_frame: None,
+            }),
         }
     }
 
@@ -236,9 +259,12 @@ impl Mixer {
             for i in 0..frames {
                 while self.cursor < self.schedule.len() && self.schedule[self.cursor].time_ms * per_ms <= self.pos {
                     let s = &self.schedule[self.cursor];
+                    if s.max_voices > 0 && s.end_ms.is_none() {
+                        take_over_oldest(&mut self.voices, &s.buffer, s.max_voices, i);
+                    }
                     self.voices.push(Voice {
                         buffer: s.buffer.clone(), pos: 0, gain: s.gain, hit: true, start: i,
-                        end_frame: s.end_ms.map(|t| t * per_ms),
+                        stop: None, end_frame: s.end_ms.map(|t| t * per_ms),
                     });
                     self.cursor += 1;
                 }
@@ -273,7 +299,8 @@ impl Mixer {
                 v.start = 0;
                 continue;
             }
-            let n = (frames - v.start.min(frames)).min(total - v.pos.min(total));
+            let until = v.stop.unwrap_or(frames).min(frames);
+            let n = until.saturating_sub(v.start).min(total - v.pos.min(total));
             let src = &v.buffer.samples[v.pos * 2..(v.pos + n) * 2];
             let dst = &mut self.scratch[v.start * 2..(v.start + n) * 2];
             for (d, s) in dst.iter_mut().zip(src) {
@@ -282,7 +309,9 @@ impl Mixer {
             v.pos += n;
             v.start = 0;
         }
-        self.voices.retain(|v| v.end_frame.map_or(v.pos < v.buffer.frames(), |end| self.pos < end));
+        self.voices.retain(|v| {
+            v.stop.is_none() && v.end_frame.map_or(v.pos < v.buffer.frames(), |end| self.pos < end)
+        });
 
         for (frame, lr) in out.chunks_exact_mut(channels).zip(self.scratch.as_chunks::<2>().0) {
             let (l, r) = (lr[0].clamp(-1.0, 1.0), lr[1].clamp(-1.0, 1.0));
@@ -296,6 +325,31 @@ impl Mixer {
                 [] => {}
             }
         }
+    }
+}
+
+/// Stops the longest-running playback of `buffer` at output frame `at` when `limit`
+/// of them are still ringing, so a new one can start (OQ-11). Only scheduled one-shot
+/// hits count: auditions, loops and the song don't.
+fn take_over_oldest(voices: &mut [Voice], buffer: &Arc<AudioBuffer>, limit: u8, at: usize) {
+    let mut count = 0;
+    let mut oldest: Option<&mut Voice> = None;
+    for v in voices.iter_mut().filter(|v| {
+        v.hit
+            && v.end_frame.is_none()
+            && v.stop.is_none()
+            && Arc::ptr_eq(&v.buffer, buffer)
+            && v.played_at(at) < v.buffer.frames()
+    }) {
+        count += 1;
+        if oldest.as_ref().is_none_or(|o| v.played_at(at) > o.played_at(at)) {
+            oldest = Some(v);
+        }
+    }
+    if count >= usize::from(limit)
+        && let Some(v) = oldest
+    {
+        v.stop = Some(at);
     }
 }
 
@@ -319,7 +373,7 @@ mod tests {
     fn scheduled_voice_starts_on_its_frame_across_blocks() {
         let mut m = Mixer::new(RATE);
         m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 150.0, end_ms: None, buffer: click(3, 0.5), gain: 1.0 }]));
+        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 150.0, end_ms: None, buffer: click(3, 0.5), gain: 1.0, max_voices: 0 }]));
         m.handle(Command::Play);
         let mut out = render(&mut m, 100);
         out.extend(render(&mut m, 100));
@@ -333,8 +387,8 @@ mod tests {
         let mut m = Mixer::new(RATE);
         m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
         m.handle(Command::SetSchedule(vec![
-            Scheduled { time_ms: 100.0, end_ms: None, buffer: click(1, 0.25), gain: 1.0 },
-            Scheduled { time_ms: 200.0, end_ms: None, buffer: click(1, 0.5), gain: 1.0 },
+            Scheduled { time_ms: 100.0, end_ms: None, buffer: click(1, 0.25), gain: 1.0, max_voices: 0 },
+            Scheduled { time_ms: 200.0, end_ms: None, buffer: click(1, 0.5), gain: 1.0, max_voices: 0 },
         ]));
         m.handle(Command::Seek(200.0));
         m.handle(Command::Play);
@@ -359,7 +413,7 @@ mod tests {
     fn half_rate_plays_song_at_half_speed_but_hitsounds_at_full_speed() {
         let mut m = Mixer::new(RATE);
         m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 50.0, end_ms: None, buffer: click(4, 0.5), gain: 1.0 }]));
+        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 50.0, end_ms: None, buffer: click(4, 0.5), gain: 1.0, max_voices: 0 }]));
         m.handle(Command::SetRate(0.5));
         m.handle(Command::Play);
         let out = render(&mut m, 200);
@@ -423,7 +477,7 @@ mod tests {
     fn levels_scale_sounding_voices_and_muting_hits_keeps_auditions() {
         let mut m = Mixer::new(RATE);
         m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 0.0, end_ms: None, buffer: click(10, 0.5), gain: 1.0 }]));
+        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 0.0, end_ms: None, buffer: click(10, 0.5), gain: 1.0, max_voices: 0 }]));
         m.handle(Command::Play);
         assert_eq!(render(&mut m, 2), vec![0.5, 0.5]);
         // D-77: a level change reaches a hit that is already ringing.
@@ -449,10 +503,69 @@ mod tests {
     fn looped_slider_sample_resumes_after_seek_and_stops_at_its_tail() {
         let mut mixer = Mixer::new(RATE);
         mixer.handle(Command::SetSchedule(vec![Scheduled {
-            time_ms: 10.0, end_ms: Some(20.0), buffer: click(2, 0.5), gain: 1.0,
+            time_ms: 10.0, end_ms: Some(20.0), buffer: click(2, 0.5), gain: 1.0, max_voices: 0,
         }]));
         mixer.handle(Command::Seek(17.0));
         mixer.handle(Command::Play);
         assert_eq!(render(&mut mixer, 6), vec![0.5, 0.5, 0.5, 0.0, 0.0, 0.0]);
+    }
+
+    fn every_200_ms(buffer: &Arc<AudioBuffer>, count: usize, max_voices: u8) -> Vec<Scheduled> {
+        (0..count)
+            .map(|i| Scheduled {
+                time_ms: i as f64 * 200.0, end_ms: None, buffer: buffer.clone(), gain: 1.0, max_voices,
+            })
+            .collect()
+    }
+
+    fn voices(out: &[f32], frame: usize, each: f32) -> usize {
+        (out[frame] / each).round() as usize
+    }
+
+    #[test]
+    fn a_ninth_playback_of_one_file_takes_over_the_oldest() {
+        // OQ-11: a 2 s sample every 200 ms keeps 8 playbacks; the 9th, at 1600 ms,
+        // stops the one from 0 ms.
+        let mut m = Mixer::new(RATE);
+        m.handle(Command::SetMusic { original: Some(click(4000, 0.0)), stem: None });
+        m.handle(Command::SetSchedule(every_200_ms(&click(2000, 0.01), 10, FILE_VOICES)));
+        m.handle(Command::Play);
+        let mut out = Vec::new();
+        for _ in 0..30 {
+            out.extend(render(&mut m, 100));
+        }
+        assert_eq!(voices(&out, 1500, 0.01), 8);
+        assert_eq!(voices(&out, 1650, 0.01), 8, "the oldest stopped when the 9th started");
+        assert_eq!(voices(&out, 1900, 0.01), 8);
+        // The 200 ms playback was cut at 1800 ms; the rest end on their own.
+        assert_eq!(voices(&out, 2100, 0.01), 8);
+        assert_eq!(voices(&out, 2500, 0.01), 7);
+    }
+
+    #[test]
+    fn built_in_defaults_keep_five_and_different_files_dont_limit_each_other() {
+        let mut m = Mixer::new(RATE);
+        m.handle(Command::SetMusic { original: Some(click(4000, 0.0)), stem: None });
+        let mut schedule = every_200_ms(&click(2000, 0.01), 10, SKIN_DEFAULT_VOICES);
+        schedule.extend(every_200_ms(&click(2000, 0.1), 10, FILE_VOICES));
+        schedule.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
+        m.handle(Command::SetSchedule(schedule));
+        m.handle(Command::Play);
+        let out = render(&mut m, 1700);
+        // 5 of the skin default and 8 of the file at 1650 ms, mixed together.
+        assert!((out[1650] - (5.0 * 0.01 + 8.0 * 0.1)).abs() < 1e-4, "{}", out[1650]);
+        assert!((out[900] - 5.0 * (0.01 + 0.1)).abs() < 1e-4, "{}", out[900]);
+    }
+
+    #[test]
+    fn unlimited_voices_and_auditions_are_never_taken_over() {
+        let mut m = Mixer::new(RATE);
+        m.handle(Command::SetMusic { original: Some(click(4000, 0.0)), stem: None });
+        let buffer = click(2000, 0.01);
+        m.handle(Command::SetSchedule(every_200_ms(&buffer, 10, 0)));
+        m.handle(Command::OneShot { buffer, gain: 1.0 });
+        m.handle(Command::Play);
+        let out = render(&mut m, 1900);
+        assert_eq!(voices(&out, 1850, 0.01), 11);
     }
 }
