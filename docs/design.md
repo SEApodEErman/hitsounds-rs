@@ -474,6 +474,68 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
 - **2026-11-24, planned (not built):** keysounds, a piano roll and MIDI import, for
   GitHub issue #2. The whole plan is §12 (D-96 to D-105). An implementing session
   should read §12 end to end before writing code.
+- **2026-11-24, keysounds being built: phases 1 and 2 done, phase 3 started.** Read
+  §12 and D-106 (the calls made while building) first. What exists:
+  - `hs-core`: `instrument.rs` (`Note`, `ChannelKind`, `InstrumentSource` with `Kit`
+    and `SoundFontPreset`, `note_file`, `length_bucket`, `group_notes` for Ctrl+G,
+    `Kit::with_middle_c`); `kit.rs` (note-name parsing, `is_kit`, `guess_middle_c`,
+    `build_variant`, `are_variants`); `grid.rs` (`BeatGrid` moved out of the UI, with
+    `snap_within` for the import's snap); note edits in `edit.rs` (`AddNotes`,
+    `RemoveNotes`, `MoveNotes`, `ResizeNotes`, `SetNoteVolumes`) and the instrument
+    rules for event edits and overrides; `ProjectedHit::events` so packing finds each
+    moment's notes; format 2 in `project.rs` (`Project::upgrade`).
+  - `hs-audio`: `soundfont.rs` (`Font::render`, `test_sine_sf2` for tests); the
+    per-file voice limit in `mixer.rs` (`Scheduled::max_voices`); `duration_ms`.
+  - `hs-session`: `keysounds.rs` (`kit_folders` for the Browser, `scan_kit`,
+    `Keysounds::prepare`, which copies used kit keys and renders SoundFont notes on
+    every `sync_playback`, and `file_for` for auditions); `Session::use_kit`,
+    `use_soundfont`, `set_kit_middle_c`, `audition_note`, `object_times`,
+    `instruments` (missing and unavailable keys); settings `soundfonts` and
+    `kit_middle_c`.
+  - `hs-export`: under *Same as source*, files under `samples/kits/` and
+    `samples/rendered/` are written as 16-bit PCM unless they already are (OQ-12).
+  - Ignored tests for real material, paths from environment variables only:
+    `HITSOUNDS_RS_SF2` (`hs-audio` soundfont) and `HITSOUNDS_RS_KIT_LIBRARY`
+    (`hs-session` keysounds). The user's library passed the latter; never write its
+    location anywhere.
+- **Uncommitted when the session stopped** (builds, unused so far, so it warns about
+  dead code): `worker.rs` gained the jobs `AuditionNote`, `UseKit`, `UseSoundFont`,
+  `KitMiddleC`, `AddSoundFont`, `RemoveSoundFont`, `Snapshot::soundfonts` (presets
+  per SoundFont, read when the list changes), `ProjectView::guides` and
+  `ProjectView::missing_keys`; `Outcome::Selected { id, notice }` (handled in
+  `app.rs`); `hs_session::keysounds` re-exports `Font` and `PresetInfo`. Check
+  `git status`, then commit it with the first UI that uses it.
+- **Next, phase 3, in this order:**
+  1. Browser (`editor/library.rs`): mark kit folders from `kit_folders` with
+     `icons::PIANO_KEYS` and the summary, make them draggable as a new
+     `DragItem::Kit(PathBuf)`; dropping one on *Add channel* or an instrument row
+     sends `Job::UseKit` (`editor/rail.rs`, next to `DragItem::Sample`).
+  2. Rack row (`rail.rs`): keys icon before an instrument channel's name; channel menu
+     items *Open piano roll* and *Choose kit…*.
+  3. Timeline (`canvas.rs`, `paint.rs`): on instrument rows draw note dashes by pitch
+     instead of step pads (`hit_row`, `pads`); Draw and Paint place nothing there,
+     with the hint *Double-click to open the piano roll*; a double-click opens it at
+     that time; `place_at_playhead` and the empty-lane menu skip instrument rows.
+     Copy and paste must carry notes: `AddEvents` on an instrument channel is refused
+     by the core, so paste sends `AddNotes` for instrument rows.
+  4. Piano roll (`editor/piano_roll.rs`, new): its own bottom panel added after the
+     side panels, so it spans the timeline's column and shares `Timeline::viewport`,
+     `divisor`, `tool` and `snap` exactly (D-106 (8)); keyboard column as wide as the
+     rack; the gestures, keys and velocity lane of §12.5; guides from
+     `ProjectView::guides` (base layer: *Objects from*) or `layer.objects`; hollow
+     notes on no object; audition on place and key change (`Job::AuditionNote`).
+  5. Channel settings (`inspector.rs`): source, middle C with a play button
+     (`Job::KitMiddleC`), variant rule, missing-key count, SoundFont preset picker
+     from `Snapshot::soundfonts`; App settings: the SoundFont list.
+  6. Keys (`keys.rs`, rebindable): `PanelPiano` on F10, Group selection on Ctrl+G,
+     transposing with Up/Down and Shift for octaves while the piano roll has focus.
+     F10 needs `chrome.rs`: let `WM_SYSKEYDOWN` for `VK_F10` through, and swallow the
+     `WM_SYSCOMMAND`/`SC_KEYMENU` that follows it, as Alt+Space does (D-46). Palette
+     entries and the View menu.
+  7. Issue list (`model.rs`): *no sample for this key* from `missing_keys`, and *cut
+     short: more than 8 of the same sample ringing* (§12.8; moved here from phase 1).
+  8. A kittest test for each gesture (`editor/tests.rs` harness), and the frame-budget
+     test rerun with a dense piano roll open.
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 
@@ -589,8 +651,9 @@ each at its own anchor, each as its own link.
 
 ### 12.5 Piano roll (D-97)
 
-- **Where:** a bottom-dock panel. It and the Mixer share the bottom dock as two tabs,
-  the way Channel settings and Difficulty review share the right (*Claude's call*).
+- **Where:** its own bottom panel in the timeline's column, under the timeline, so
+  their time axes line up; the full-width Mixer stays as it is (D-106 (8), which
+  replaces the first plan of two tabs in one dock).
   Key **F10**, also View › Piano roll and the palette. F10 is a system key on Windows
   (it focuses the menu bar), so check it reaches the app the way Alt+Space was made to
   (D-46); if it can't, pick another key.

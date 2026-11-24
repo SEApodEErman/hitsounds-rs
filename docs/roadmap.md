@@ -176,7 +176,10 @@ release; the phases are build order.
 - [ ] **Phase 3, piano roll.** Instrument lanes in the rack; the piano roll dock with
   tools, fold, velocity lane, object guides, Group selection, difficulty-layer limits
   (D-97); kittest
-  for every gesture; frame budget re-measured with a dense part open.
+  for every gesture; frame budget re-measured with a dense part open. *Started:* the
+  session can use kits and SoundFont presets on channels, change a kit's middle C and
+  audition notes; worker jobs for them are written but not yet committed. The UI is
+  still to build; the step list is in design.md §11 (2026-11-24).
 - [ ] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
   (D-102); grouping (D-103); the import tab with ghosts that play, mapping rows, saved
   maps and summary; one-step commit (D-101).
