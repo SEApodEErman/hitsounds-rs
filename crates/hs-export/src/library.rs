@@ -70,6 +70,12 @@ impl SampleLibrary {
         find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem))
     }
 
+    /// Drops cached failures, so a file that has appeared since (a kit key just copied,
+    /// a SoundFont note just rendered) loads on the next try.
+    pub fn forget_failures(&mut self) {
+        self.cache.retain(|_, loaded| loaded.is_ok());
+    }
+
     /// The decoded audio of one source, at its native rate and layout.
     pub fn load(&mut self, source: &Source) -> Result<Arc<AudioBuffer>, RenderError> {
         if let Some(hit) = self.cache.get(source) {

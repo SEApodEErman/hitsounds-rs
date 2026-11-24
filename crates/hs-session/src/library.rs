@@ -34,7 +34,7 @@ pub fn scan(root: &Path) -> LibraryFolder {
 
 /// One run of a name: digits compare by value, text case-insensitively.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Chunk {
+pub(crate) enum Chunk {
     // Numbers sort before text, as in Explorer ("1.wav" before "a.wav").
     /// Value (leading zeros stripped, compared by length then digits), then the
     /// zero-padded length so "01" and "1" stay distinct but adjacent.
@@ -43,7 +43,7 @@ enum Chunk {
 }
 
 /// Natural sort key, per path segment, so "kick 2" comes before "kick 10" (D-45).
-fn natural_key(path: &str) -> Vec<Vec<Chunk>> {
+pub(crate) fn natural_key(path: &str) -> Vec<Vec<Chunk>> {
     path.split('/')
         .map(|segment| {
             let mut chunks = Vec::new();

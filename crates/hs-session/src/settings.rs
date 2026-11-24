@@ -108,6 +108,14 @@ pub struct AppSettings {
     /// The app parses them, so this crate stays free of GUI types.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keybinds: BTreeMap<String, Vec<String>>,
+    /// SoundFont files for instrument channels (D-100), each checked when added. Never
+    /// bundled with the app.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soundfonts: Vec<PathBuf>,
+    /// The middle-C convention the user chose for a kit folder (D-99), when its names
+    /// didn't give it away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kit_middle_c: BTreeMap<PathBuf, hs_core::instrument::MiddleC>,
 }
 
 impl AppSettings {
@@ -271,6 +279,36 @@ impl Settings {
         let dir = plain(dir);
         self.value.library.retain(|d| *d != dir);
         self.save()
+    }
+
+    /// Adds a SoundFont after checking that it reads and has a preset (D-100).
+    pub fn add_soundfont(&mut self, file: &Path) -> Result<(), String> {
+        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let font = hs_audio::soundfont::Font::read(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        if font.presets().is_empty() {
+            return Err(format!("{} has no presets.", file.display()));
+        }
+        let file = plain(file);
+        if !self.value.soundfonts.contains(&file) {
+            self.value.soundfonts.push(file);
+        }
+        self.save()
+    }
+
+    pub fn remove_soundfont(&mut self, file: &Path) -> Result<(), String> {
+        let file = plain(file);
+        self.value.soundfonts.retain(|f| *f != file);
+        self.save()
+    }
+
+    /// Remembers which octave name is middle C for a kit folder (D-99).
+    pub fn set_kit_middle_c(&mut self, kit: &Path, middle_c: hs_core::instrument::MiddleC) -> Result<(), String> {
+        self.value.kit_middle_c.insert(plain(kit), middle_c);
+        self.save()
+    }
+
+    pub fn kit_middle_c(&self, kit: &Path) -> Option<hs_core::instrument::MiddleC> {
+        self.value.kit_middle_c.get(&plain(kit)).copied()
     }
 
     pub fn forget_recent(&mut self, file: &Path) -> Result<(), String> {

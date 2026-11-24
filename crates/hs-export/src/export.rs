@@ -975,6 +975,16 @@ struct Single {
     bytes: Vec<u8>,
     kind: SourceKind,
     full_gain: bool,
+    /// A kit key or SoundFont render (D-99, D-100), which *Same as source* writes as
+    /// 16-bit PCM WAV unless it already is one (OQ-12).
+    keysound: bool,
+}
+
+/// Whether a project-relative sample path is a kit copy or a render (D-106).
+fn is_keysound(path: &Path) -> bool {
+    let mut parts = path.components().map(|c| c.as_os_str());
+    parts.next().is_some_and(|p| p == "samples")
+        && parts.next().is_some_and(|p| p == "kits" || p == "rendered")
 }
 
 fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option<Single> {
@@ -983,6 +993,7 @@ fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option
     if audible.next().is_some() {
         return None;
     }
+    let keysound = matches!(&mix.source, Source::File { path } if is_keysound(path));
     let path = match &mix.source {
         Source::File { path } => library.resolve_path(path),
         Source::Skin { set, sound } => library.skin_file(*set, *sound).ok()?,
@@ -990,7 +1001,7 @@ fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option
     };
     let bytes = std::fs::read(&path).ok()?;
     let kind = SourceKind::of(&path, &bytes);
-    Some(Single { path, bytes, kind, full_gain: mix.gain_pct == 100 })
+    Some(Single { path, bytes, kind, full_gain: mix.gain_pct == 100, keysound })
 }
 
 /// Picks the bytes and name of one sample file (D-69): the source copied unchanged
@@ -1005,7 +1016,10 @@ fn sample_file(
     fixes: &[SampleFix],
 ) -> Result<(String, Vec<u8>, Vec<SampleIssue>, bool), String> {
     let mut format = format;
-    if let Some(Single { path, bytes, kind, full_gain }) = single {
+    if let Some(Single { path, bytes, kind, full_gain, keysound }) = single {
+        if keysound && format == SampleFormat::Source && kind != SourceKind::Wav16 {
+            format = SampleFormat::Wav16;
+        }
         if full_gain && fixes.is_empty() && kind.copies_as(format) {
             let ext = path
                 .extension()
@@ -1871,6 +1885,37 @@ mod tests {
         assert!(!encoded[0].content.contains("copied"));
         let decoded = hs_audio::decode_bytes(encoded[0].bytes.clone(), "ogg").unwrap();
         assert!(crate::checks::impact_delay_ms(&decoded) <= crate::checks::MAX_PEAK_DELAY_MS);
+    }
+
+    #[test]
+    fn same_as_source_writes_float_kit_keys_and_renders_as_16_bit() {
+        // OQ-12: what people expect a hitsound file to be.
+        let mut fixture = Fixture::new();
+        fixture.project.diffs[0].overrides.clear();
+        fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+        fixture.project.export.single_format = SampleFormat::Source;
+        let float = crate::wav::encode_float32(&tone());
+        for (path, expect) in [
+            ("samples/kits/Piano/C5.wav", (1, 16)),
+            ("samples/rendered/0123/b0-p0-k60-v127-500ms.wav", (1, 16)),
+            ("samples/float.wav", (3, 32)),
+        ] {
+            fs::create_dir_all(fixture.root.join(path).parent().unwrap()).unwrap();
+            fs::write(fixture.root.join(path), &float).unwrap();
+            fixture.project.channels[0].sample = SampleSource::File { path: path.into() };
+            fixture.library.clear();
+            let plan = fixture.plan();
+            assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+            let wav = by_ext(&plan, ".wav");
+            assert_eq!(wav.len(), 1, "{path}");
+            assert_eq!(crate::wav::wav_encoding(&wav[0].bytes), Some(expect), "{path}");
+        }
+        // A 16-bit kit key is still copied byte for byte.
+        let pcm = encode_pcm16(&tone());
+        fs::write(fixture.root.join("samples/kits/Piano/C5.wav"), &pcm).unwrap();
+        fixture.project.channels[0].sample = SampleSource::File { path: "samples/kits/Piano/C5.wav".into() };
+        fixture.library.clear();
+        assert_eq!(by_ext(&fixture.plan(), ".wav")[0].bytes, pcm);
     }
 
     #[test]

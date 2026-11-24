@@ -1,5 +1,6 @@
 //! One open project, its undo history, and the editor's cached mapset and playback.
 
+use crate::keysounds::{InstrumentStatus, Keysounds};
 use crate::mapset::{Mapset, is_filename, is_osu};
 use crate::playback::{Playback, Waveform};
 use crate::separation::{self, SeparatedStem};
@@ -37,6 +38,10 @@ pub struct Session {
     /// The song file's stamp and SHA-256, hashed only while the stem was separated in
     /// the app, to notice a changed song (D-73).
     song_hash: Option<(FileStamp, String)>,
+    /// Copies kit keys and renders SoundFont notes as notes need them (D-99, D-100).
+    keysounds: Keysounds,
+    /// What instrument notes still lack after the last edit.
+    pub instruments: InstrumentStatus,
 }
 
 /// Enough of a file's metadata to notice it was replaced.
@@ -253,6 +258,8 @@ impl Session {
             on_change,
             skin_dir,
             song_hash: None,
+            keysounds: Keysounds::default(),
+            instruments: InstrumentStatus::default(),
         };
         session.mapset.update_profiles(&mut session.project);
         session.watch();
@@ -330,6 +337,7 @@ impl Session {
         }
         self.library.clear();
         self.playback.clear_samples();
+        self.keysounds.forget();
         self.sync_playback();
     }
 
@@ -383,6 +391,7 @@ impl Session {
         let mut warnings = self.mapset.warnings.clone();
         warnings.extend(self.watch_warning.iter().cloned());
         warnings.extend(self.playback.warnings());
+        warnings.extend(self.instruments.warnings(&self.project));
         let stem_outdated = self.stem_outdated();
         if stem_outdated {
             warnings.push("The song changed since the drum stem was separated from it. Separate it again in Project settings.".into());
@@ -495,6 +504,10 @@ impl Session {
     }
 
     fn sync_playback(&mut self) {
+        // Runs on the worker thread, so a render shows as the app's busy state (§6).
+        self.instruments = self.keysounds.prepare(self.file.parent().expect("project file has a parent"), &self.project);
+        self.library.forget_failures();
+        self.playback.forget_failures();
         if self.library.skin_dir() != self.skin_dir.as_deref() {
             self.library.set_skin_dir(self.skin_dir.clone());
             self.playback.clear_samples();
@@ -893,6 +906,53 @@ mod tests {
         assert_eq!(session.project.mapset_dir, copy);
         assert!(session.project.diff(&old).is_some());
         assert_eq!(session.workspace().available_diffs.len(), 2);
+    }
+
+    #[test]
+    fn a_soundfont_channel_renders_its_notes_and_exports_a_chord_as_one_mix() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        let sf2 = root.path().join("sine.sf2");
+        std::fs::write(&sf2, hs_audio::soundfont::test_sine_sf2()).unwrap();
+        let (preset, _) = crate::keysounds::soundfont_source(&sf2, 0, 0).unwrap();
+        let channel = hs_core::Channel::instrument(
+            0,
+            "Sine",
+            Some(hs_core::InstrumentSource::SoundFont(preset.clone())),
+        );
+        let note = |key, volume| hs_core::Note { time: 1000, key, length: 300, volume };
+        session
+            .edit(&Edit::AddChannel {
+                props: hs_core::ChannelProps::from(&channel),
+                index: None,
+                events: vec![],
+                notes: vec![note(69, 1.0), note(76, 0.5)],
+            })
+            .unwrap();
+        assert_eq!(session.instruments, InstrumentStatus::default());
+        let rendered = session
+            .root()
+            .join("samples/rendered")
+            .join(&preset.sha256[..16]);
+        assert!(rendered.join("b0-p0-k69-v127-500ms.wav").is_file());
+        assert!(rendered.join("b0-p0-k76-v127-500ms.wav").is_file());
+
+        // The chord on Hard's circle is one soft-hitwhistle mix at the louder note's volume.
+        let plan = session.plan_export();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let whistles: Vec<_> = plan
+            .samples
+            .iter()
+            .filter(|s| s.name.starts_with("soft-hitwhistle"))
+            .collect();
+        assert_eq!(whistles.len(), 1, "{:?}", plan.samples.iter().map(|s| &s.name).collect::<Vec<_>>());
+        assert!(whistles[0].content.contains("50%"), "{}", whistles[0].content);
+        // Undo removes the channel; the cached renders stay for a redo.
+        session.step_history(false);
+        assert!(session.project.channels.is_empty());
+        assert!(rendered.join("b0-p0-k69-v127-500ms.wav").is_file());
     }
 
     #[test]

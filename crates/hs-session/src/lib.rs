@@ -6,6 +6,7 @@
 //! told about outside changes through callbacks. See docs/architecture.md#app-shell.
 
 pub mod import;
+pub mod keysounds;
 pub mod library;
 pub mod mapset;
 mod osudb;

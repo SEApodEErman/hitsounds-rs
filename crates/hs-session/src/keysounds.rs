@@ -1,0 +1,851 @@
+//! Keysound kits and SoundFont renders on disk (D-99, D-100): spotting kits in the
+//! library, scanning one into a [`Kit`], copying the keys notes use into the project,
+//! and rendering SoundFont notes into a cache.
+//!
+//! The library is never written to. A copy or render is made the first time a note
+//! needs it and kept: its file name is its identity (D-106), so a file that exists is
+//! never made again.
+
+use crate::library::{LibraryFolder, is_audio, natural_key};
+use hs_audio::soundfont::{Font, PresetInfo};
+use hs_core::instrument::{
+    InstrumentSource, Kit, KitVariant, MiddleC, NoteKey, SoundFontPreset, VariantRule,
+    length_bucket,
+};
+use hs_core::kit::{self, Duplicate, KeyName};
+use hs_core::{ChannelId, Project};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// A kit folder in the library, for the Browser (D-99).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KitFolder {
+    /// Relative to the library root, `/`-separated; empty for the root itself.
+    pub path: String,
+    pub keys: usize,
+    /// Length variants (subfolders); 1 for a kit without them.
+    pub variants: usize,
+    /// *88 keys · A1–C9*, in the files' own naming.
+    pub summary: String,
+}
+
+fn stem(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+fn parent(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(p, _)| p)
+}
+
+/// The name a key had in its file: `C#5` for pitch `12 × 5 + 1`.
+fn written_name(name: KeyName) -> String {
+    match name {
+        KeyName::Midi(k) => k.to_string(),
+        KeyName::Note(p) => {
+            const NAMES: [&str; 12] = [
+                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+            ];
+            format!("{}{}", NAMES[p.rem_euclid(12) as usize], p.div_euclid(12))
+        }
+    }
+}
+
+fn summary(keys: &BTreeSet<KeyName>) -> String {
+    match (keys.first(), keys.last()) {
+        (Some(&low), Some(&high)) if keys.len() > 1 => {
+            format!(
+                "{} keys · {}–{}",
+                keys.len(),
+                written_name(low),
+                written_name(high)
+            )
+        }
+        _ => format!("{} keys", keys.len()),
+    }
+}
+
+/// The kits in a library listing: folders whose files are named by note, and folders
+/// with no audio of their own whose kit subfolders are variants of one kit. Those
+/// subfolders are listed as well, so two different instruments that happen to share
+/// their keys and a parent folder can still be used one at a time (D-106).
+pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
+    let mut by_dir: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for file in &listing.files {
+        by_dir.entry(parent(file)).or_default().push(stem(file));
+    }
+    let keys_of = |stems: &[&str]| -> BTreeSet<KeyName> {
+        stems
+            .iter()
+            .filter_map(|s| kit::parse_key_name(s))
+            .collect()
+    };
+    let kits: BTreeMap<&str, BTreeSet<KeyName>> = by_dir
+        .iter()
+        .filter(|(_, stems)| kit::is_kit(stems.iter().copied()))
+        .map(|(dir, stems)| (*dir, keys_of(stems)))
+        .collect();
+    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for dir in kits.keys().filter(|d| !d.is_empty()) {
+        parents.entry(parent(dir)).or_default().push(dir);
+    }
+    // Every folder that holds audio somewhere below it, by its parent.
+    let mut subdirs: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for dir in by_dir.keys() {
+        let mut d: &str = dir;
+        while !d.is_empty() {
+            subdirs.entry(parent(d)).or_default().insert(d);
+            d = parent(d);
+        }
+    }
+    let mut out = Vec::new();
+    for (dir, children) in &parents {
+        let sets: Vec<BTreeSet<KeyName>> = children.iter().map(|c| kits[c].clone()).collect();
+        // Only kits below it: a folder with other folders too is a category, not a kit.
+        let only_kits = subdirs.get(dir).is_some_and(|s| s.len() == children.len());
+        if !by_dir.contains_key(dir) && only_kits && kit::are_variants(&sets) {
+            let all: BTreeSet<KeyName> = sets.into_iter().flatten().collect();
+            out.push(KitFolder {
+                path: (*dir).to_owned(),
+                keys: all.len(),
+                variants: children.len(),
+                summary: summary(&all),
+            });
+        }
+    }
+    for (dir, keys) in &kits {
+        out.push(KitFolder {
+            path: (*dir).to_owned(),
+            keys: keys.len(),
+            variants: 1,
+            summary: summary(keys),
+        });
+    }
+    out.sort_by_cached_key(|k| natural_key(&k.path));
+    out
+}
+
+/// A kit read from disk, ready to become a channel's source.
+#[derive(Debug, Clone)]
+pub struct KitScan {
+    pub kit: Kit,
+    /// Keys two files claimed; the first in natural order won (D-99).
+    pub duplicates: Vec<Duplicate>,
+    /// The convention came from neither the names nor the user, so C4 was assumed and
+    /// the kit's settings should ask (D-99).
+    pub needs_middle_c: bool,
+}
+
+/// Audio files directly in `dir`, as `(file name, duration ms)` in natural order.
+fn audio_files(dir: &Path) -> Result<Vec<(String, u32)>, String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_audio(&e.path()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort_by_cached_key(|n| natural_key(n));
+    Ok(names
+        .into_iter()
+        .map(|name| {
+            let ms = hs_audio::duration_ms(&dir.join(&name)).unwrap_or(0);
+            (name, ms)
+        })
+        .collect())
+}
+
+fn subfolders(dir: &Path) -> Vec<String> {
+    let mut dirs: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    dirs.sort_by_cached_key(|n| natural_key(n));
+    dirs
+}
+
+/// Reads a kit folder (D-99): its own files are one kit, or its subfolders are the
+/// length variants of one. `remembered` is the user's earlier middle-C answer for it.
+pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, String> {
+    let stems = |files: &[(String, u32)]| -> Vec<String> {
+        files.iter().map(|(f, _)| stem(f).to_owned()).collect()
+    };
+    let own = audio_files(dir)?;
+    let mut parts: Vec<(String, Vec<(String, u32)>)> = Vec::new();
+    if kit::is_kit(stems(&own).iter().map(String::as_str)) {
+        parts.push((String::new(), own));
+    } else {
+        let mut candidates = Vec::new();
+        for sub in subfolders(dir) {
+            let files = audio_files(&dir.join(&sub)).unwrap_or_default();
+            if kit::is_kit(stems(&files).iter().map(String::as_str)) {
+                candidates.push((sub, files));
+            }
+        }
+        let sets: Vec<BTreeSet<KeyName>> = candidates
+            .iter()
+            .map(|(_, files)| {
+                stems(files)
+                    .iter()
+                    .filter_map(|s| kit::parse_key_name(s))
+                    .collect()
+            })
+            .collect();
+        // As in the Browser (D-106): only kits below it, and none of its own audio.
+        if !own.is_empty() || candidates.len() != subfolders(dir).len() || !kit::are_variants(&sets)
+        {
+            return Err(format!(
+                "{} isn't a keysound kit: name at least 8 of its files by note (C#4, Piano_C4 or 60).",
+                dir.display()
+            ));
+        }
+        parts = candidates;
+    }
+    let names: Vec<KeyName> = parts
+        .iter()
+        .flat_map(|(_, files)| {
+            files
+                .iter()
+                .filter_map(|(f, _)| kit::parse_key_name(stem(f)))
+        })
+        .collect();
+    let numbered = kit::midi_numbered(&names);
+    let guessed = kit::guess_middle_c(&names);
+    let middle_c = if numbered {
+        None
+    } else {
+        Some(remembered.or(guessed).unwrap_or(MiddleC::C4))
+    };
+    let mut duplicates = Vec::new();
+    let variants: Vec<KitVariant> = parts
+        .iter()
+        .map(|(name, files)| {
+            let (variant, dups) = kit::build_variant(name, files, middle_c);
+            duplicates.extend(dups);
+            variant
+        })
+        .collect();
+    let name = dir
+        .file_name()
+        .map_or_else(|| "Kit".to_owned(), |n| n.to_string_lossy().into_owned());
+    Ok(KitScan {
+        kit: Kit {
+            library_path: dir.to_path_buf(),
+            name,
+            middle_c,
+            variants,
+            variant_rule: VariantRule::ByLength,
+        },
+        duplicates,
+        needs_middle_c: !numbered && remembered.is_none() && guessed.is_none(),
+    })
+}
+
+/// A name for a kit's copies that no other kit in the project uses (D-106).
+pub fn unique_kit_name(project: &Project, base: &str, library_path: &Path) -> String {
+    let base: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let base = base.trim().trim_end_matches('.').to_owned();
+    let base = if base.is_empty() {
+        "Kit".to_owned()
+    } else {
+        base
+    };
+    let taken = |name: &str| {
+        project.channels.iter().any(|c| match &c.instrument {
+            Some(InstrumentSource::Kit(k)) => {
+                k.name.eq_ignore_ascii_case(name) && k.library_path != library_path
+            }
+            _ => false,
+        })
+    };
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                base.clone()
+            } else {
+                format!("{base} ({n})")
+            }
+        })
+        .find(|n| !taken(n))
+        .expect("an unused name")
+}
+
+/// A SoundFont preset as a channel source: hashes the file and checks the preset.
+pub fn soundfont_source(
+    path: &Path,
+    bank: u16,
+    preset: u8,
+) -> Result<(SoundFontPreset, Vec<PresetInfo>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let font = Font::read(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let presets = font.presets();
+    if !font.has_preset(bank, preset) {
+        return Err(format!("{} has no preset {bank}:{preset}.", path.display()));
+    }
+    let sha256 = crate::separation::sha256_bytes(&bytes);
+    Ok((
+        SoundFontPreset {
+            path: path.to_path_buf(),
+            sha256,
+            bank,
+            preset,
+            render_velocity: 127,
+        },
+        presets,
+    ))
+}
+
+/// What the project's instrument channels still lack on disk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstrumentStatus {
+    /// Notes on keys their source has no sample for (D-99): they make no sound.
+    pub missing_keys: BTreeMap<ChannelId, Vec<NoteKey>>,
+    /// Notes whose kit key isn't copied yet and whose kit folder can't be read.
+    pub unavailable: BTreeMap<ChannelId, Vec<NoteKey>>,
+    /// Files that failed to copy or render, with the reason.
+    pub errors: Vec<String>,
+}
+
+impl InstrumentStatus {
+    pub fn warnings(&self, project: &Project) -> Vec<String> {
+        let name = |id: &ChannelId| {
+            project
+                .channel(*id)
+                .map_or_else(|| format!("Channel {id}"), |c| c.name.clone())
+        };
+        let mut out = Vec::new();
+        for (id, notes) in &self.unavailable {
+            out.push(format!(
+                "{}: {} note{} need keys the kit folder no longer has. Choose the kit again from the channel menu.",
+                name(id),
+                notes.len(),
+                if notes.len() == 1 { "" } else { "s" }
+            ));
+        }
+        out.extend(self.errors.iter().cloned());
+        out
+    }
+}
+
+/// Copies and renders what instrument notes need, remembering what it already saw.
+#[derive(Default)]
+pub struct Keysounds {
+    /// Project-relative files known to exist.
+    present: HashSet<PathBuf>,
+    /// Loaded SoundFonts by path, with the hash they had.
+    fonts: HashMap<PathBuf, Result<(String, Font), String>>,
+}
+
+impl Keysounds {
+    /// Forgets what it saw on disk, so the next [`Keysounds::prepare`] checks again.
+    pub fn forget(&mut self) {
+        self.present.clear();
+        self.fonts.clear();
+    }
+
+    /// Makes sure every note of every instrument channel has its file in the project:
+    /// copies kit keys from the library and renders SoundFont notes (D-99, D-100).
+    pub fn prepare(&mut self, root: &Path, project: &Project) -> InstrumentStatus {
+        let mut status = InstrumentStatus::default();
+        // What each distinct file needs, so a dense part costs one check per file.
+        let mut needed: BTreeMap<PathBuf, (ChannelId, Need)> = BTreeMap::new();
+        for channel in project.channels.iter().filter(|c| c.is_instrument()) {
+            let Some(source) = &channel.instrument else {
+                continue;
+            };
+            for note in &channel.notes {
+                if !source.has_key(note.key) {
+                    status
+                        .missing_keys
+                        .entry(channel.id)
+                        .or_default()
+                        .push(note.id());
+                    continue;
+                }
+                let Some(file) = source.note_file(note) else {
+                    status
+                        .missing_keys
+                        .entry(channel.id)
+                        .or_default()
+                        .push(note.id());
+                    continue;
+                };
+                let need = match source {
+                    InstrumentSource::Kit(kit) => {
+                        let Some(variant) = kit.variant_for(note.length) else {
+                            continue;
+                        };
+                        let Some(name) = variant.keys.get(&note.key) else {
+                            status
+                                .missing_keys
+                                .entry(channel.id)
+                                .or_default()
+                                .push(note.id());
+                            continue;
+                        };
+                        Need::Copy(kit.library_file(variant, name))
+                    }
+                    InstrumentSource::SoundFont(sf) => Need::Render {
+                        font: sf.clone(),
+                        key: note.key,
+                        length: u32::try_from(length_bucket(note.length)).unwrap_or(4000),
+                    },
+                };
+                if !self.present.contains(&file) && !root.join(&file).is_file() {
+                    needed.entry(file).or_insert((channel.id, need));
+                } else {
+                    self.present.insert(file);
+                }
+            }
+        }
+        for (file, (channel, need)) in needed {
+            let target = root.join(&file);
+            let result = match need {
+                Need::Copy(from) => {
+                    if !from.is_file() {
+                        let notes = project.channel(channel).map(|c| {
+                            c.notes
+                                .iter()
+                                .filter(|n| {
+                                    c.instrument.as_ref().and_then(|s| s.note_file(n)).as_ref()
+                                        == Some(&file)
+                                })
+                                .map(|n| n.id())
+                                .collect::<Vec<_>>()
+                        });
+                        status
+                            .unavailable
+                            .entry(channel)
+                            .or_default()
+                            .extend(notes.unwrap_or_default());
+                        continue;
+                    }
+                    copy(&from, &target)
+                }
+                Need::Render { font, key, length } => self.render(&font, key, length, &target),
+            };
+            match result {
+                Ok(()) => {
+                    self.present.insert(file);
+                }
+                Err(e) => status.errors.push(e),
+            }
+        }
+        status
+    }
+
+    fn font(&mut self, preset: &SoundFontPreset) -> Result<Font, String> {
+        let entry = self.fonts.entry(preset.path.clone()).or_insert_with(|| {
+            let bytes = std::fs::read(&preset.path)
+                .map_err(|e| format!("{}: {e}", preset.path.display()))?;
+            let font = Font::read(&bytes).map_err(|e| format!("{}: {e}", preset.path.display()))?;
+            Ok((crate::separation::sha256_bytes(&bytes), font))
+        });
+        match entry {
+            Ok((sha, font)) if *sha == preset.sha256 => Ok(font.clone()),
+            Ok(_) => Err(format!(
+                "{} changed since its preset was chosen. Choose the preset again to render new notes.",
+                preset.path.display()
+            )),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
+    fn render(
+        &mut self,
+        preset: &SoundFontPreset,
+        key: u8,
+        length: u32,
+        target: &Path,
+    ) -> Result<(), String> {
+        let font = self.font(preset)?;
+        let audio = font
+            .render(
+                preset.bank,
+                preset.preset,
+                key,
+                preset.render_velocity,
+                length,
+            )
+            .map_err(|e| e.to_string())?;
+        write_new(target, &hs_export::wav::encode_float32(&audio))
+    }
+}
+
+enum Need {
+    Copy(PathBuf),
+    Render {
+        font: SoundFontPreset,
+        key: u8,
+        length: u32,
+    },
+}
+
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    write_new(to, &bytes)
+}
+
+/// Writes through a temporary file, so a half-written key never looks present.
+fn write_new(to: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = to.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::io::Write::write_all(&mut tmp, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+    tmp.persist(to)
+        .map_err(|e| format!("{}: {}", to.display(), e.error))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hs_core::{Channel, Edit, Note};
+
+    /// A short 16-bit mono WAV of `ms` milliseconds.
+    fn wav(ms: u32) -> Vec<u8> {
+        let frames = (44_100 * ms / 1000) as usize;
+        let buf = hs_audio::AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.25; frames],
+        };
+        hs_export::wav::encode_pcm16(&buf)
+    }
+
+    fn write(dir: &Path, names: &[&str], ms: u32) {
+        std::fs::create_dir_all(dir).unwrap();
+        for name in names {
+            std::fs::write(dir.join(name), wav(ms)).unwrap();
+        }
+    }
+
+    fn octave(prefix: &str, octave: i32) -> Vec<String> {
+        [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ]
+        .iter()
+        .map(|n| format!("{prefix}{n}{octave}.wav"))
+        .collect()
+    }
+
+    #[test]
+    fn the_browser_lists_kits_and_variant_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let names = octave("Piano_", 5);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&root.join("Keys/Rhodes"), &names, 50);
+        write(&root.join("Keys/Grand/short"), &names, 50);
+        write(&root.join("Keys/Grand/long"), &names[..11], 50);
+        write(&root.join("Drums"), &["kick.wav", "snare.wav"], 50);
+        write(&root.join("Keys/Upright/Half"), &names, 50);
+        write(
+            &root.join("Meme"),
+            &(1..=20)
+                .map(|n| format!("{n}.wav"))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            10,
+        );
+        let listing = crate::library::scan(root);
+        let kits = kit_folders(&listing);
+        let kit = |path: &str, keys, variants| KitFolder {
+            path: path.into(),
+            keys,
+            variants,
+            summary: format!("{keys} keys · C5–B5"),
+        };
+        assert_eq!(
+            kits,
+            vec![
+                kit("Keys/Grand", 12, 2),
+                KitFolder {
+                    path: "Keys/Grand/long".into(),
+                    keys: 11,
+                    variants: 1,
+                    summary: "11 keys · C5–A#5".into()
+                },
+                kit("Keys/Grand/short", 12, 1),
+                kit("Keys/Rhodes", 12, 1),
+                kit("Keys/Upright", 12, 1),
+                kit("Keys/Upright/Half", 12, 1),
+            ]
+        );
+        // A folder holding two different kits side by side isn't one kit: Keys has
+        // Rhodes and Upright, plus Grand, which has no files of its own.
+        assert!(!kits.iter().any(|k| k.path == "Keys"));
+    }
+
+    #[test]
+    fn scanning_reads_variants_lengths_and_the_remembered_convention() {
+        let dir = tempfile::tempdir().unwrap();
+        let kit_dir = dir.path().join("Grand");
+        let names = octave("", 5);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&kit_dir.join("short"), &names, 300);
+        write(&kit_dir.join("long"), &names, 2000);
+        let scan = scan_kit(&kit_dir, None).unwrap();
+        assert!(
+            scan.needs_middle_c,
+            "12 keys don't give the convention away"
+        );
+        assert_eq!(scan.kit.middle_c, Some(MiddleC::C4));
+        assert_eq!(scan.kit.name, "Grand");
+        let lengths: Vec<(&str, u32)> = scan
+            .kit
+            .variants
+            .iter()
+            .map(|v| (v.name.as_str(), v.length_ms))
+            .collect();
+        assert_eq!(lengths, vec![("long", 2000), ("short", 300)]);
+        assert_eq!(
+            scan.kit.variants[0].keys[&72], "C5.wav",
+            "C5 is MIDI 72 under C4"
+        );
+
+        let remembered = scan_kit(&kit_dir, Some(MiddleC::C5)).unwrap();
+        assert!(!remembered.needs_middle_c);
+        assert_eq!(remembered.kit.variants[0].keys[&60], "C5.wav");
+        assert!(scan_kit(&dir.path().join("missing"), None).is_err());
+        write(&dir.path().join("Drums"), &["kick.wav"], 10);
+        assert!(
+            scan_kit(&dir.path().join("Drums"), None)
+                .unwrap_err()
+                .contains("isn't a keysound kit")
+        );
+    }
+
+    #[test]
+    fn a_full_piano_gives_its_middle_c_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let kit_dir = dir.path().join("FL Piano");
+        // A1–C9, the FL Studio naming.
+        let mut names = vec!["A1.wav".to_string(), "A#1.wav".into(), "B1.wav".into()];
+        for o in 2..=8 {
+            names.extend(octave("", o));
+        }
+        names.push("C9.wav".into());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&kit_dir, &names, 20);
+        let scan = scan_kit(&kit_dir, None).unwrap();
+        assert_eq!(scan.kit.middle_c, Some(MiddleC::C5));
+        assert!(!scan.needs_middle_c);
+        assert_eq!(scan.kit.variants[0].keys.len(), 88);
+        assert_eq!(scan.kit.variants[0].keys[&21], "A1.wav");
+        assert_eq!(scan.kit.variants[0].keys[&108], "C9.wav");
+    }
+
+    fn project_with(source: InstrumentSource, notes: &[Note]) -> Project {
+        let mut p = Project::new("t", ".");
+        let mut c = Channel::instrument(0, "Piano", Some(source));
+        c.add_notes(notes.iter().copied());
+        p.add_channel(c);
+        p
+    }
+
+    #[test]
+    fn only_the_keys_notes_use_are_copied_and_the_library_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib/Piano");
+        let names = octave("", 4);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&lib, &names, 50);
+        let scan = scan_kit(&lib, Some(MiddleC::C4)).unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let note = |time, key| Note {
+            time,
+            key,
+            length: 100,
+            volume: 1.0,
+        };
+        let mut project = project_with(
+            InstrumentSource::Kit(scan.kit.clone()),
+            &[note(0, 60), note(500, 64), note(900, 60), note(900, 30)],
+        );
+        let mut keys = Keysounds::default();
+        let status = keys.prepare(&root, &project);
+        assert_eq!(
+            status.missing_keys[&1],
+            vec![(900, 30)],
+            "the kit has no key 30"
+        );
+        assert!(
+            status.unavailable.is_empty() && status.errors.is_empty(),
+            "{status:?}"
+        );
+        let copied: Vec<_> = std::fs::read_dir(root.join("samples/kits/Piano"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(copied.len(), 2, "C4 and E4 only");
+        assert_eq!(
+            std::fs::read(root.join("samples/kits/Piano/C4.wav")).unwrap(),
+            wav(50)
+        );
+
+        // The library goes away: copied keys still play, a new key is flagged.
+        std::fs::remove_dir_all(&lib).unwrap();
+        project
+            .apply(&Edit::AddNotes {
+                channel: 1,
+                notes: vec![note(1200, 67)],
+            })
+            .unwrap();
+        let status = keys.prepare(&root, &project);
+        assert_eq!(status.unavailable[&1], vec![(1200, 67)]);
+        assert!(status.warnings(&project)[0].contains("Choose the kit again"));
+    }
+
+    #[test]
+    fn soundfont_notes_render_once_per_key_and_length_bucket() {
+        let dir = tempfile::tempdir().unwrap();
+        let sf2 = dir.path().join("sine.sf2");
+        std::fs::write(&sf2, hs_audio::soundfont::test_sine_sf2()).unwrap();
+        let (preset, presets) = soundfont_source(&sf2, 0, 0).unwrap();
+        assert_eq!(presets[0].name, "Sine");
+        assert!(soundfont_source(&sf2, 0, 5).is_err());
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let note = |time, key, length| Note {
+            time,
+            key,
+            length,
+            volume: 1.0,
+        };
+        let project = project_with(
+            InstrumentSource::SoundFont(preset.clone()),
+            &[
+                note(0, 69, 100),
+                note(500, 69, 120),
+                note(1000, 69, 400),
+                note(1500, 72, 100),
+            ],
+        );
+        let mut keys = Keysounds::default();
+        let status = keys.prepare(&root, &project);
+        assert_eq!(status, InstrumentStatus::default());
+        let rendered: BTreeSet<String> =
+            std::fs::read_dir(root.join("samples/rendered").join(&preset.sha256[..16]))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+        assert_eq!(
+            rendered,
+            BTreeSet::from([
+                "b0-p0-k69-v127-125ms.wav".to_string(),
+                "b0-p0-k69-v127-500ms.wav".into(),
+                "b0-p0-k72-v127-125ms.wav".into()
+            ])
+        );
+        let file = root
+            .join("samples/rendered")
+            .join(&preset.sha256[..16])
+            .join("b0-p0-k69-v127-125ms.wav");
+        let audio = hs_audio::decode_file(&file).unwrap();
+        assert_eq!((audio.sample_rate, audio.channels), (44_100, 2));
+        assert_eq!(
+            hs_export::wav::wav_encoding(&std::fs::read(&file).unwrap()),
+            Some((3, 32))
+        );
+
+        // The cache: a fresh session renders nothing again, even with the font gone.
+        std::fs::remove_file(&sf2).unwrap();
+        let mut fresh = Keysounds::default();
+        assert_eq!(fresh.prepare(&root, &project), InstrumentStatus::default());
+
+        // A changed SoundFont is noticed before a new note renders from it.
+        std::fs::write(
+            &sf2,
+            [hs_audio::soundfont::test_sine_sf2(), vec![0; 2]].concat(),
+        )
+        .unwrap();
+        let mut changed = project.clone();
+        changed
+            .apply(&Edit::AddNotes {
+                channel: 1,
+                notes: vec![note(2000, 60, 100)],
+            })
+            .unwrap();
+        let status = fresh.prepare(&root, &changed);
+        assert!(status.errors[0].contains("changed since"), "{status:?}");
+    }
+
+    /// `HITSOUNDS_RS_KIT_LIBRARY=<a sample library> cargo test -p hs-session -- --ignored
+    /// real_library --nocapture` lists the kits found and scans each. The library is
+    /// the user's; its location never goes in the repo (CLAUDE.md).
+    #[test]
+    #[ignore = "needs a real sample library in HITSOUNDS_RS_KIT_LIBRARY"]
+    fn scans_every_kit_in_a_real_library() {
+        let root = PathBuf::from(
+            std::env::var("HITSOUNDS_RS_KIT_LIBRARY").expect("set HITSOUNDS_RS_KIT_LIBRARY"),
+        );
+        let started = std::time::Instant::now();
+        let listing = crate::library::scan(&root);
+        let kits = kit_folders(&listing);
+        eprintln!(
+            "{} files listed, {} kits, in {:?}",
+            listing.files.len(),
+            kits.len(),
+            started.elapsed()
+        );
+        for folder in &kits {
+            let started = std::time::Instant::now();
+            let scan = scan_kit(&root.join(&folder.path), None)
+                .unwrap_or_else(|e| panic!("{}: {e}", folder.path));
+            let keys: usize = scan.kit.variants.iter().map(|v| v.keys.len()).sum();
+            let lengths: Vec<String> = scan
+                .kit
+                .variants
+                .iter()
+                .map(|v| format!("{:?} {} ms", v.name, v.length_ms))
+                .collect();
+            eprintln!(
+                "{} | {} | middle C {:?}{} | {keys} files | {} | {} duplicates | {:?}",
+                folder.path,
+                folder.summary,
+                scan.kit.middle_c,
+                if scan.needs_middle_c { " (ask)" } else { "" },
+                lengths.join(", "),
+                scan.duplicates.len(),
+                started.elapsed()
+            );
+            assert!(keys > 0);
+        }
+    }
+
+    #[test]
+    fn kit_names_stay_unique_per_library_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = octave("", 4);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&dir.path().join("a/Piano"), &names, 10);
+        let scan = scan_kit(&dir.path().join("a/Piano"), Some(MiddleC::C4)).unwrap();
+        let project = project_with(InstrumentSource::Kit(scan.kit.clone()), &[]);
+        assert_eq!(
+            unique_kit_name(&project, "Piano", &scan.kit.library_path),
+            "Piano",
+            "the same kit"
+        );
+        assert_eq!(
+            unique_kit_name(&project, "piano", Path::new("b/piano")),
+            "piano (2)"
+        );
+        assert_eq!(unique_kit_name(&project, "a:b?", Path::new("c")), "a_b_");
+    }
+}

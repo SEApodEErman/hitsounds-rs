@@ -236,6 +236,11 @@ impl Playback {
         self.renders.clear();
     }
 
+    /// Drops renders that failed, so they're tried again once their files exist.
+    pub fn forget_failures(&mut self) {
+        self.renders.retain(|_, render| render.is_ok());
+    }
+
     pub fn set_schedule(
         &mut self,
         preview: Result<Vec<hs_export::PreviewHit>, hs_core::packing::PackingError>,
