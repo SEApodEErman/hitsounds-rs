@@ -161,11 +161,12 @@ Separate the drum stem inside the app instead of importing one from a website.
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
 decided (§12.18); no planning questions are open. Everything ships in one
 release; the phases are build order.
-- [ ] **Phase 1, core model.** Channel kind, `Note`, note edits and the events
+- [x] **Phase 1, core model.** Channel kind, `Note`, note edits and the events
   invariant (D-96); packing expands notes with velocity volumes (D-98); project format
   2 loading format 1 (D-105); move `BeatGrid`'s time logic into `hs-core`; the
   preview's limit of 8 overlapping playbacks per file, 5 for skin defaults (OQ-11,
-  design.md §12.8).
+  design.md §12.8). Build-time calls are D-106. The *cut short* issue-list entry
+  (§12.8) moves to phase 3, with the issue list.
 - [ ] **Phase 2, sound sources.** Kit detection, note names, middle-C guess, variants,
   missing keys, copying used keys (D-99); SoundFont list, rendering with `rustysynth`
   and the render cache (D-100); decoding 32-bit float and integer WAVs. Synthetic
