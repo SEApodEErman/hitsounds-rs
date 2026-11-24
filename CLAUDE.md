@@ -3,6 +3,10 @@
 - **The app is a Windows-only egui app** (`crates/hitsounds-rs`, D-48 to D-65). Before UI
   work, read `docs/design.md` (start at §11, "Where we left off") and the roadmap. The
   bar is flagship polish (D-55).
+- **Keysounds, piano roll and MIDI import** (issue #2, D-96 to D-105) are planned in
+  `docs/design.md` §12. Read all of it before working on them. §12.18 lists what the
+  user already decided; don't ask again. Never put paths from the user's machine (such
+  as their keysound library) in docs or tests; the user supplies them.
 - A DAW-style osu!stable hitsounding tool. Read `docs/decisions.md` before changing
   behaviour, and cite decision IDs (`D-09`) in code comments where a rule comes from one.
 - osu! semantics live in `docs/findings.md`. If you change a rule, update findings and

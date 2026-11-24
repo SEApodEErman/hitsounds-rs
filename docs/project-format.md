@@ -95,6 +95,10 @@ The skin folder is not part of the project (D-40). It is an app setting. Older f
 may still contain `"skin_dir"`. It is read once on open (as the app-wide folder, when
 none is set yet) and dropped on the next save.
 
+**Planned: format_version 2** (D-105) adds instrument channels with notes and linked
+MIDI files. Draft in [design.md](design.md) §12.15; this page is updated when it's
+built.
+
 ## Compatibility rules
 - Bump `format_version` for any change that older builds would misread. `Project::load`
   refuses files that are too new.

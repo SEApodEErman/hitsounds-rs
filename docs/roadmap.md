@@ -156,6 +156,30 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [ ] Push `main` and tag `v0.1.0-beta.1`; review the drafted notes and publish.
 - [ ] Check that an installed `alpha.2` updates to the beta and restarts.
 
+## Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
+GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
+decided (§12.18) and what is still open (OQ-8 to OQ-13). Everything ships in one
+release; the phases are build order.
+- [ ] **Phase 1, core model.** Channel kind, `Note`, note edits and the events
+  invariant (D-96); packing expands notes with velocity volumes (D-98); project format
+  2 loading format 1 (D-105); move `BeatGrid`'s time logic into `hs-core`.
+- [ ] **Phase 2, sound sources.** Kit detection, note names, middle-C guess, variants,
+  missing keys, copying used keys (D-99); SoundFont list, rendering with `rustysynth`
+  and the render cache (D-100); decoding 32-bit float and integer WAVs. Synthetic
+  fixtures only.
+- [ ] **Phase 3, piano roll.** Instrument lanes in the rack; the piano roll dock with
+  tools, fold, velocity lane, object guides, difficulty-layer limits (D-97); kittest
+  for every gesture; frame budget re-measured with a dense part open.
+- [ ] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
+  (D-102); grouping (D-103); the import tab with ghosts that play, mapping rows, saved
+  maps and summary; one-step commit (D-101).
+- [ ] **Phase 5, linked reload.** `midi_links`, watcher, toast, the difference rules,
+  Edit link settings and Unlink (D-104).
+- [ ] **Phase 6, docs and QA.** Decisions, findings, architecture, project-format,
+  README, `THIRD_PARTY_NOTICES.md`; an on-screen pass with the QA hooks on synthetic
+  MIDI and a synthetic kit; the user's hands-on pass with real kits and a DAW export.
+- [ ] **In game:** overlapping repeated samples (OQ-11); 32-bit WAVs (OQ-12).
+
 ## Later (post-MVP)
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).
 - Opt-in storyboard-sample fallback (D-06).

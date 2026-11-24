@@ -321,3 +321,72 @@ the model output, at the same sample as in the encoded Ogg.
 - **One folder level of nesting**: a folder under Songs with no `.osu` files of its own
   is read one level further down, as packs unpack. **unverified** whether stable goes
   deeper.
+
+## 13. MIDI files, keysound kits and keysounds in stable (planned work, D-96 to D-105)
+
+Background for design.md §12. Nothing here is built yet.
+
+### Standard MIDI files (the SMF 1.0 spec, not osu!)
+
+- **Header** `MThd`: format 0 (one track), 1 (parallel tracks, tempo map usually in
+  the first), or 2 (independent sequences, rare; hitsounds-rs will refuse it).
+  **Division** is ticks per quarter note, or, if the top bit is set, SMPTE: frames per
+  second × ticks per frame.
+- **Tempo** is meta event `FF 51 03` in µs per quarter note. Before the first tempo
+  event the tempo is **120 BPM** (500,000 µs). In format 1 a tempo event can sit in
+  any track, so read them from all tracks.
+- **Time signature** `FF 58 04`, **track name** `FF 03`, **end of track** `FF 2F 00`.
+- **A note-on with velocity 0 is a note-off.** Running status leaves out repeated
+  status bytes; the parser has to handle it.
+- **Channel 10** (index 9) is General MIDI percussion: the key picks the drum (35/36
+  kick, 38/40 snare, 39 clap, 42/44/46 hi-hats, 49/57 crash, 51/59 ride, 52 china, 55
+  splash). Program change picks an instrument on other channels; bank select is CC 0
+  (MSB) and CC 32 (LSB).
+- **Octave names differ between programs.** MIDI 60 is called C4 (scientific pitch),
+  C5 (FL Studio, and the user's keysound library, whose 88 keys run A1–C9), or C3
+  (Yamaha, Cubase and others). A full 88-key set runs A0–C8, A1–C9 or A−1–C7
+  respectively, which is how hitsounds-rs will guess (D-99).
+
+### Mapping Tools' MIDI import [MT]
+
+Read in `Mapping_Tools/Classes/HitsoundStuff/HitsoundImporter.cs` (`ImportMidi`), at
+commit `385432b` (2026-05-15, the WPF application's layout, older than the `1fa4171`
+layout cited elsewhere in this file). It uses NAudio's `MidiFile`.
+
+- **One layer per distinct (bank, patch, key, length, velocity)**, each with its own
+  times. Layers are named `instrument,key,length,velocity` and sorted by name. Each
+  new layer starts on Normal hitnormal.
+- **Channel 10 starts with bank 128** (percussion). For percussion, the key always
+  separates layers.
+- **Tempo** comes from all tracks, sorted by tick. Before the first tempo event it
+  uses 120 BPM.
+- **A quirk not to copy:** `CalculateCumulativeTime` seeds the first tempo event's
+  time in ms with its **tick** position, so times are wrong when the first tempo event
+  isn't at tick 0.
+- **Velocities are stretched** so the loudest layer's velocity becomes 127.
+- **Rounding:** velocity rounds to a multiple of *velocity roughness*. Length rounds
+  up as `ceil(length^(1/r))^r` for *length roughness* r. A note with no note-off has
+  length −1.
+- **Offset** is added to every time.
+- **Samples** come from a SoundFont through `SampleGeneratingArgs` (bank, patch, key,
+  length, velocity).
+- **Reload** (`ImportReloading`) re-reads the file with the stored offset and
+  roughness. The instrument, key, length and velocity switches come back as their
+  defaults (all on), not as stored.
+- **Grouping:** `HitsoundConverter.ZipLayers` puts events within **15 ms** of each
+  other in one package (§5). hitsounds-rs already ports it as `zip_events`, and D-103
+  applies it at import too.
+
+### Keysounds in stable
+
+- **A keysound only plays on an object** in standard and catch (§3, §8). Notes between
+  circles are never heard, so the piano roll marks them (D-97).
+- **A sample plays to its end.** Note length can only pick which file plays (a
+  variant, or a render length), not stop it.
+- **unverified:** whether stable cuts a sample short when the same file plays again
+  while still ringing, or lets them overlap (OQ-11). Test with a synthetic map: two
+  circles 200 ms apart on one custom index whose hitnormal is a 2 s sine, then listen
+  for the first tone stopping.
+- **unverified:** whether stable plays 32-bit float or 32-bit integer PCM WAVs. The
+  user converted such keysounds to 16-bit by hand before using them (OQ-12). Export
+  writes 16-bit by default (D-69), so this only matters for *Same as source*.
