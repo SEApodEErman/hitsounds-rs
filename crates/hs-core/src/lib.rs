@@ -11,6 +11,7 @@
 pub mod channel;
 pub mod diff;
 pub mod edit;
+pub mod grid;
 pub mod import;
 pub mod instrument;
 pub mod mute;

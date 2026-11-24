@@ -879,10 +879,10 @@ round to integer ms (D-32) → merge duplicates.** Times are `f64` until roundin
     16 (the timeline's `DIVISORS`) wins, if it's within the tolerance; a tie goes to
     the coarser divisor. A group (§12.11) snaps as one unit.
   - Notes further off keep their time and are counted as *off-grid*.
-  - Before building this, move the time logic of `BeatGrid`
-    (`crates/hitsounds-rs/src/editor/grid.rs`: `snap`, `step_ms`, `bar_beat`, bar
-    numbering) into `hs-core`, so the import and the editor snap the same way. The
-    colours stay in the UI crate.
+  - The time logic of `BeatGrid` (`snap`, `step_ms`, `bar_beat`, bar numbering,
+    ticks) is now in `hs_core::grid` (**done**), so the import and the editor snap the
+    same way; `BeatGrid::snap_within` is the import's snap over every divisor. The
+    colours stay in the UI crate (`editor/grid.rs`).
 - **Outside the song:** notes before 0 ms or after the song's end are dropped and
   counted in the summary.
 - **Duplicates after rounding:** the same sample channel and time keeps one hit. The

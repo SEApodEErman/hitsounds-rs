@@ -3,7 +3,7 @@
 
 use super::{
     canvas::{Canvas, Geometry, Timeline, Tool, Viewport, VolumeBubble, bubble_place, envelope},
-    grid,
+    grid::{self, Ticks},
     model::{IssueKind, Objects},
 };
 use crate::{theme as t, worker::ProjectView};
@@ -211,7 +211,7 @@ fn ruler(
     let padded = state.pad_width(view, from).is_some();
     view.layer
         .grid
-        .ticks(from, until, state.viewport.scale, state.divisor, |tick| {
+        .colored_ticks(from, until, state.viewport.scale, state.divisor, |tick| {
             let x = state.viewport.x(g.plot, tick.time);
             let (length, ruler_alpha) = if tick.bar.is_some() {
                 (g.ruler.height() - 2.0, 0.65)

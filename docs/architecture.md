@@ -43,7 +43,7 @@
 | Crate | Responsibility | Key types |
 |---|---|---|
 | `osu-format` | Line-preserving `.osu` document; typed timing points, hit objects, hit samples; greenline merge | `OsuDocument`, `TimingPoint`, `TimingPointChange`, `HitObject`, `HitSample` |
-| `hs-core` | Project file, channels, diff profiles and overrides, projection, packing and index allocation, osu! playback resolution | `Project`, `Channel`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage` |
+| `hs-core` | Project file, channels (sample and instrument, with notes), diff profiles and overrides, projection, packing and index allocation, osu! playback resolution, the beat grid (`grid`) | `Project`, `Channel`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage` |
 | `hs-audio` | PCM buffers, offline mix, transport state; real-time engine (M1) | `AudioBuffer`, `mix`, `Transport` |
 | `hs-export` | Apply hits to a diff, WAV and Ogg Vorbis encoding, backups, ranking checks | `apply_hits`, `WrittenHit`, `blank_wav`, `encode`, `check_sample` |
 | `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, mania hitsound diff import, drum separation runs (stem write, reuse, out-of-date check), app settings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `import::HitsoundDiff`, `separation::Separation`, `songs::{SongIndex, Scan}` |
