@@ -158,11 +158,13 @@ Separate the drum stem inside the app instead of importing one from a website.
 
 ## Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
-decided (§12.18) and what is still open (OQ-11, an in-game check). Everything ships in one
+decided (§12.18); no planning questions are open. Everything ships in one
 release; the phases are build order.
 - [ ] **Phase 1, core model.** Channel kind, `Note`, note edits and the events
   invariant (D-96); packing expands notes with velocity volumes (D-98); project format
-  2 loading format 1 (D-105); move `BeatGrid`'s time logic into `hs-core`.
+  2 loading format 1 (D-105); move `BeatGrid`'s time logic into `hs-core`; the
+  preview's limit of 8 overlapping playbacks per file, 5 for skin defaults (OQ-11,
+  design.md §12.8).
 - [ ] **Phase 2, sound sources.** Kit detection, note names, middle-C guess, variants,
   missing keys, copying used keys (D-99); SoundFont list, rendering with `rustysynth`
   and the render cache (D-100); decoding 32-bit float and integer WAVs. Synthetic
@@ -179,7 +181,6 @@ release; the phases are build order.
 - [ ] **Phase 6, docs and QA.** Decisions, findings, architecture, project-format,
   README, `THIRD_PARTY_NOTICES.md`; an on-screen pass with the QA hooks on synthetic
   MIDI and a synthetic kit; the user's hands-on pass with real kits and a DAW export.
-- [ ] **In game:** overlapping repeated samples (OQ-11).
 
 ## Later (post-MVP)
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).

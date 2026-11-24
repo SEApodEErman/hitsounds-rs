@@ -249,6 +249,7 @@ on. Items marked *Claude's call* in §12 are intended defaults the user didn't d
 | OQ-8 | Should drum hits from MIDI keep their velocity (a per-hit volume on sample channels)? | **No, not for now** (user, 2026-11-24). Drum hits ignore velocity; notes on instrument channels still take it (D-98) |
 | OQ-9 | Should linked MIDI imports into a difficulty layer be possible? | **No: base layer only** (user, 2026-11-24). Difficulty-layer imports are one-off (D-101, D-104) |
 | OQ-10 | Should the piano roll have a *Group selection* command applying the import's grouping rule (D-103) to selected notes? | **Yes, in v1** (user, 2026-11-24). Ctrl+G, right-click menu, Edit menu, palette; design.md §12.5 |
+| OQ-11 | Does stable cut a sample short when the same file plays again while it's still ringing? | **Verified in stable: no.** Up to 8 playbacks of one file ring at once (5 for the game's built-in defaults); one more takes over the playback that has run longest. Preview gets the same limit (design.md §12.8, findings §13) |
 | OQ-12 | What should *Same as source* (D-69) do with 32-bit float or integer kit files, which the user had been re-encoding to 16-bit by hand? | **Write what people expect**, 16-bit PCM WAV (user, 2026-11-24). Applies to kit keys and SoundFont renders (D-100) |
 | OQ-13 | Which slot does a new instrument channel get? | **Soft hitwhistle** (user, 2026-11-24: "for piano make them soft-hitwhistle"), for every new instrument channel. Mapping Tools uses Normal hitnormal for MIDI layers |
 
@@ -257,4 +258,3 @@ on. Items marked *Claude's call* in §12 are intended defaults the user didn't d
 | ID | Question | Current default |
 |---|---|---|
 | OQ-7 | 5 % greenline volume is floored to **8 %** by stable (×0.8 for hitnormal), so "muted" ends are very quiet, not silent. Is that acceptable, or should muted ends point at an index with a 44-byte blank `hitnormal`? | 5 %, as in Hitsound Copier. A blank-index option is possible later |
-| OQ-11 | **Unverified in game:** does stable cut a sample short when the same file plays again while it's still ringing, or do they overlap? It matters for sustained keysounds (findings §13). | Preview lets them overlap |

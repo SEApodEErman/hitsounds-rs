@@ -752,8 +752,19 @@ each at its own anchor, each as its own link.
   custom index. The MIDI import summary and the Export view show the custom index
   count. There's no cap (D-11).
 - A sample plays to its end in osu!, so note length only picks the variant or render
-  length; preview plays each sample to its end too. Whether stable cuts a sample short
-  when the same file plays again is **unverified** (findings §13, OQ-11).
+  length; preview plays each sample to its end too.
+- **Overlap limit** (OQ-11, verified in stable, findings §13). Replaying a file doesn't
+  cut it short, but each file allows 8 simultaneous playbacks (5 for built-in skin
+  defaults), and one more takes over the playback that has run longest. The preview
+  mixer (`hs-audio/src/mixer.rs`) has no limit today. Add one for D-26 parity:
+  - Count voices per buffer (`Arc<AudioBuffer>` identity, which is one export file).
+  - At 8, the new voice replaces the one with the most frames played.
+  - Skin-default sources get 5. Auditions and the song don't count.
+
+  This applies to every sample, not only keysounds, so it goes in phase 1 with its
+  own mixer test. The Difficulty review issue list adds *cut short: more than 8 of
+  the same sample ringing* where a moment's file already has 8 voices running, since a
+  hitsounder can't hear that coming (*Claude's call*).
 - The base hitsound difficulty (D-95) and the base preview group moments with
   `zip_events` as today. Instrument moments are just events.
 - Ranking checks and auto-fix (D-12) run on kit copies and renders like any sample.
@@ -1023,7 +1034,9 @@ All of it ships in one release. Within it:
    expansion, format 2 with loading of format 1. Move the grid logic into `hs-core`.
    Tests: one chord makes one package with one sample per note; gains quantise; a lone
    note sets the greenline volume; format 1 round trip; refusing `MoveEvents` between
-   kinds.
+   kinds. The preview's overlap limit (§12.8), with a mixer test: a 2 s sample
+   scheduled every 200 ms keeps 8 voices and stops the oldest at the 9th; a
+   skin-default source keeps 5; two different buffers don't limit each other.
 2. **Sound sources.** Note-name parsing (sharps, flats, `s`, negative octaves, prefixes,
    MIDI numbers, duplicates), the middle-C guess (A0–C8, A1–C9, A−1–C7, partial sets),
    variant grouping and choice by length, kit-key copying, SoundFont rendering and the
@@ -1054,9 +1067,8 @@ All of it ships in one release. Within it:
 
 ### 12.17 Open questions
 
-Only **OQ-11** is still open: whether stable cuts a sample short when the same file
-plays again. It needs an in-game check (findings §13). Every other question was
-answered (§12.18).
+None. OQ-8 to OQ-13 were all answered or verified on 2026-11-24 (§12.18). If building
+raises a new question, add it to decisions.md as OQ-14 onwards and ask the user.
 
 ### 12.18 Settled in planning (don't ask again)
 
@@ -1077,3 +1089,4 @@ answered (§12.18).
 | *Same as source* for 32-bit kit files (OQ-12) | **Export what people expect**: 16-bit PCM WAV |
 | Slots for new drum channels | The full table by GM key in §12.9. In short: kick Normal hitnormal; snare, side stick, clap Soft hitclap; crashes, china, splash Soft hitfinish; hats, rides, triangles Soft hitwhistle; tambourine, cowbell, maracas, shaker Drum hitwhistle; claves, wood blocks Drum hitnormal; high toms and high hand percussion Drum hitclap; low toms, low hand percussion, cabasa Drum hitfinish; everything else Normal hitnormal |
 | Slot for new instrument channels (OQ-13) | **Soft hitwhistle** ("for piano make them soft-hitwhistle") |
+| Does stable cut a replayed sample short? (OQ-11) | **Verified in stable: no**, up to 8 playbacks per file (5 for built-in defaults); the 9th takes over the oldest. Preview gets the same limit (§12.8) |

@@ -383,10 +383,16 @@ layout cited elsewhere in this file). It uses NAudio's `MidiFile`.
   circles are never heard, so the piano roll marks them (D-97).
 - **A sample plays to its end.** Note length can only pick which file plays (a
   variant, or a render length), not stop it.
-- **unverified:** whether stable cuts a sample short when the same file plays again
-  while still ringing, or lets them overlap (OQ-11). Test with a synthetic map: two
-  circles 200 ms apart on one custom index whose hitnormal is a 2 s sine, then listen
-  for the first tone stopping.
+- **Replaying a file doesn't cut it short, up to 8 at once** **[stable]** (verified in
+  stable, OQ-11). Each hit starts a new playback of the sample, and earlier
+  playbacks of the same file keep ringing. Every loaded sample file allows **8
+  simultaneous playbacks** (beatmap and skin samples), or **5** for the game's
+  built-in default samples. A playback past that limit takes over the one that has
+  played longest, which stops. Different files never limit each other. The count is
+  per file name, so in hitsounds-rs output it is per mix file (`soft-hitwhistle12`):
+  every chord that exports to the same mix shares those 8. Fast repeated long notes
+  can reach it: a 2 s sample retriggered every 200 ms has 10 playbacks due at once,
+  so the oldest 2 are cut.
 - **unverified:** whether stable plays 32-bit float or 32-bit integer PCM WAVs. The
   user converted such keysounds to 16-bit by hand before using them. hitsounds-rs
   never writes them anyway: export writes 16-bit by default (D-69), and *Same as
