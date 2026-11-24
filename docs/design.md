@@ -615,6 +615,23 @@ each at its own anchor, each as its own link.
   D-88's rules (paste at the snapped playhead; on this channel the pasted span
   replaces what was there). Check `keys.rs` for clashes before binding the arrows;
   every new shortcut must be rebindable (D-92).
+- **Group selection** (OQ-10, answered yes; in v1). Chords drawn or dragged by hand
+  can end up a few ms apart, and in a difficulty each note must sit within 5 ms of
+  the object (D-16), so a stray note goes unheard. The command fixes that:
+  - **Where:** the piano roll's right-click menu on a selection, the Edit menu while
+    the piano roll has focus, and the palette. Shortcut **Ctrl+G** (*Claude's call*;
+    nothing in `keys.rs` uses G today), rebindable.
+  - **Rule:** the same as import grouping (§12.11). `zip_events` over the selected
+    notes, in time order (they're all on one channel), with the project's
+    `export.grouping_leniency_ms`. A group takes its first note's time, each note
+    keeps its end time, and duplicates on one key merge, keeping the larger volume and
+    the longer length. Notes that aren't selected never move. Nothing is snapped.
+  - **Result:** one undo step, with the selection kept. The hint bar says *Grouped 12
+    notes into 4 moments* or *Nothing to group*. With fewer than two notes selected,
+    the command is disabled.
+  - Tests: a 12 ms rolled chord becomes one moment at its first note; notes 20 ms
+    apart with a 15 ms leniency stay apart; unselected notes don't move; undo restores
+    every time and length.
 - **Velocity lane:** under the notes, one bar per note showing its volume as %. Drag a
   bar to set it, drag across bars to draw a line through several. A value bubble
   follows the pointer (D-93), and a double-click on a bar types a value.
@@ -673,7 +690,10 @@ each at its own anchor, each as its own link.
 - **Formats.** Kit files are often 32-bit float or 32-bit integer WAVs with extra
   chunks (`smpl`, `acid`, `PEAK`, `id3`, `LIST`). Decoding them needs tests (synthetic
   files in that layout). Export converts them as D-69 says, so the user's manual
-  ffmpeg step to 16-bit isn't needed. See OQ-12 about *Same as source*.
+  ffmpeg step to 16-bit isn't needed. Under *Same as source*, kit keys and SoundFont
+  renders that aren't 16-bit PCM are written as **16-bit PCM WAV** instead of copied,
+  because that's what people expect a hitsound file to be (the user's answer to OQ-12).
+  A kit key that already is 16-bit PCM WAV is copied byte for byte as D-69 says.
 
 **SoundFonts.**
 
@@ -713,9 +733,9 @@ each at its own anchor, each as its own link.
   - The D-44 envelope still scales the greenline.
   - Greenline volume is clamped to 5–100 % as today; stable floors 5 % to 8 % (OQ-7).
 - **There are no velocity layers.** Velocity never picks a different sample.
-- Sample channels (drums) have no per-hit volume today. Whether drum velocities from
-  MIDI should get one is **OQ-8**; until it is answered, drum hits from MIDI ignore
-  velocity.
+- **Drum hits from MIDI ignore velocity** (the user's answer to OQ-8, "for now").
+  Sample channels keep one volume per channel and get no per-hit volume in this
+  work. Don't add one unless the user asks again.
 
 ### 12.8 Export and preview
 
@@ -771,14 +791,17 @@ each at its own anchor, each as its own link.
     range. Target: an existing instrument channel, a new instrument channel (drop a
     kit on the row, or pick a SoundFont preset, defaulting to the track's program), or
     *Skip*. A row can be switched to *Drums*, which splits it into one row per key.
-  - **Suggestions for new drum channels** (*Claude's call*; saved maps override them):
-    | GM keys | Suggestion |
+  - **Slots for new drum channels** (the user's convention, 2026-11-24; saved maps
+    override them). Each row is one new channel per GM key, on this slot:
+    | GM keys | Slot |
     |---|---|
-    | 35, 36 kick | Drum hitnormal |
-    | 38, 40 snare, 39 clap | Drum hitclap |
-    | 42, 44, 46 hi-hat | Drum hitwhistle |
-    | 49, 57 crash, 52 china, 55 splash | Drum hitfinish |
-    | anything else | a new channel on Drum hitnormal |
+    | 35, 36 kick | Normal hitnormal |
+    | 38, 40 snare | Soft hitclap |
+    | 49, 57 crash, 52 china, 55 splash | Soft hitfinish |
+    | 42, 44, 46 hi-hats, 51, 53, 59 rides | Soft hitwhistle |
+    | 47 low-mid tom, 48 hi-mid tom, 50 high tom | Drum hitclap |
+    | 41 low floor tom, 43 high floor tom, 45 low tom | Drum hitfinish |
+    | anything else (37 side stick, 39 clap, the percussion keys 54 and up) | Drum hitnormal (*Claude's call*: the user's list didn't cover them) |
   - **Saved maps:** app settings keep named maps from a drum key to a library sample
     or skin slot and a channel name, and from a program to a kit or SoundFont preset.
     The last used map applies automatically when keys match, and *Save mapping as…*
@@ -863,8 +886,8 @@ round to integer ms (D-32) → merge duplicates.** Times are `f64` until roundin
   triggers and flams written as two notes.
 - The summary reports *38 chords grouped, widest 11 ms*, and grouped ghosts are
   marked, so an intended roll is easy to spot and the leniency can be lowered.
-- A **Group selection** command in the piano roll applying the same rule to selected
-  notes was offered and not yet answered (**OQ-10**).
+- **Group selection** in the piano roll applies the same rule to notes placed by hand
+  (the user's answer to OQ-10: yes, in v1). See §12.5.
 
 ### 12.12 Linked MIDI and reload (D-104)
 
@@ -915,8 +938,8 @@ round to integer ms (D-32) → merge duplicates.** Times are `f64` until roundin
 - `AddEvent` and `ReplaceChannel` overrides into or out of an instrument channel are
   refused in v1, because a moment carries no pitch on its own. `MuteChannel` works as
   today.
-- Linked imports go to the base layer only. Whether linked imports into difficulty
-  layers are wanted (for example a simpler drum part for Easy) is **OQ-9**.
+- **Linked imports go to the base layer only** (the user's answer to OQ-9). An import
+  into a difficulty layer is always one-off (§12.9).
 
 ### 12.14 Code layout
 
@@ -1019,17 +1042,14 @@ All of it ships in one release. Within it:
 
 ### 12.17 Open questions
 
-OQ-8 to OQ-13 in decisions.md:
+Still open in decisions.md (OQ-8, OQ-9, OQ-10 and OQ-12 were answered, see §12.18):
 
-- OQ-8: per-hit volume for drum hits from MIDI velocity.
-- OQ-9: linked imports into difficulty layers.
-- OQ-10: the *Group selection* command in the piano roll.
 - OQ-11: whether stable cuts a sample short when the same file plays again (in game).
-- OQ-12: *Same as source* export of 32-bit float kit files.
-- OQ-13: the default slot for a new instrument channel.
+- OQ-13: the default slot for a new **instrument** channel (the drum slots are
+  settled, §12.9).
 
-Ask the user about OQ-8, OQ-9, OQ-10, OQ-12 and OQ-13 before building the part each
-one touches. OQ-11 needs an in-game check.
+Ask the user about OQ-13 before building instrument channel creation. OQ-11 needs an
+in-game check.
 
 ### 12.18 Settled in planning (don't ask again)
 
@@ -1044,3 +1064,8 @@ one touches. OQ-11 needs an in-game check.
 | Timing modes | **Both**: absolute from the MIDI tempo map (default) and map timing |
 | After import | **Linked**, with an offer to reload when the file changes |
 | Grouping leniency at import | **Yes**, the same logic as MT's `ZipLayers` leniency and the export's |
+| Drum velocities from MIDI (OQ-8) | **Ignored for now**; no per-hit volume on sample channels |
+| Linked imports in difficulty layers (OQ-9) | **No, base layer only** |
+| *Group selection* in the piano roll (OQ-10) | **Yes, in v1** (§12.5) |
+| *Same as source* for 32-bit kit files (OQ-12) | **Export what people expect**: 16-bit PCM WAV |
+| Slots for new drum channels | Kick Normal hitnormal; snare Soft hitclap; crashes, china, splash Soft hitfinish; hats and rides Soft hitwhistle; high and mid toms Drum hitclap; low and floor toms Drum hitfinish (§12.9) |

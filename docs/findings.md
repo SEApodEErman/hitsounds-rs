@@ -388,5 +388,7 @@ layout cited elsewhere in this file). It uses NAudio's `MidiFile`.
   circles 200 ms apart on one custom index whose hitnormal is a 2 s sine, then listen
   for the first tone stopping.
 - **unverified:** whether stable plays 32-bit float or 32-bit integer PCM WAVs. The
-  user converted such keysounds to 16-bit by hand before using them (OQ-12). Export
-  writes 16-bit by default (D-69), so this only matters for *Same as source*.
+  user converted such keysounds to 16-bit by hand before using them. hitsounds-rs
+  never writes them anyway: export writes 16-bit by default (D-69), and *Same as
+  source* writes kit keys and renders as 16-bit PCM WAV (OQ-12, answered). So no
+  hitsounds-rs output depends on the answer.
