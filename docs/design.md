@@ -405,7 +405,8 @@ Current state:
   home, base layer, a difficulty layer, every menu, the slot popup, the channel menu,
   Project and App settings, the gesture sheet, the mixer, Export, and a paint stroke.
   **Not checked**: playback visuals (hit flash, mute-light flash), since the QA pass ran
-  without audio, a real mapset, Windows 10, and the visible Snap Layouts flyout.
+  without audio, a real mapset, and the visible Snap Layouts flyout. Windows 10 was
+  confirmed working by the user on 2026-11-24.
 - **Next:** a hands-on pass over the editor in a real mapset.
 - **2026-11-14, after the first hands-on pass:** empty objects keep the custom index
   before them when it changes nothing (D-81); mapsets are picked by name from the osu!
@@ -467,8 +468,8 @@ The hidden encore is Ctrl+Alt+Shift+H, which opens a variant of About.
 
 Windows 11 smoke checks covered first-run setup, project creation, format-1
 opening, Alt+Space, stem import, unsaved-change handling, live mapset refresh,
-and the title bar at default and compact sizes. Windows 10 and the visible Snap
-Layouts flyout still need hands-on verification.
+and the title bar at default and compact sizes. The user confirmed Windows 10 works
+(2026-11-24). The visible Snap Layouts flyout still needs hands-on verification.
 
 - **2026-11-24, planned (not built):** keysounds, a piano roll and MIDI import, for
   GitHub issue #2. The whole plan is §12 (D-96 to D-105). An implementing session

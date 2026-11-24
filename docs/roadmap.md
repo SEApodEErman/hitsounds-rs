@@ -154,7 +154,8 @@ Separate the drum stem inside the app instead of importing one from a website.
 ## Beta release (D-85)
 - [x] Version `0.1.0-beta.1`; alpha installs pick it up (unit test in `update.rs`).
 - [ ] Push `main` and tag `v0.1.0-beta.1`; review the drafted notes and publish.
-- [ ] Check that an installed `alpha.2` updates to the beta and restarts.
+- [x] Check that an installed `alpha.2` updates to the beta and restarts. The user
+  confirmed it works (2026-11-24), and that the app runs on Windows 10.
 
 ## Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
