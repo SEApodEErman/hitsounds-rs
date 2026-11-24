@@ -158,7 +158,7 @@ Separate the drum stem inside the app instead of importing one from a website.
 
 ## Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
-decided (§12.18) and what is still open (OQ-11, OQ-13). Everything ships in one
+decided (§12.18) and what is still open (OQ-11, an in-game check). Everything ships in one
 release; the phases are build order.
 - [ ] **Phase 1, core model.** Channel kind, `Note`, note edits and the events
   invariant (D-96); packing expands notes with velocity volumes (D-98); project format

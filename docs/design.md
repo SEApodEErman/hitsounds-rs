@@ -547,6 +547,9 @@ each at its own anchor, each as its own link.
 ### 12.3 Instrument channels (D-96)
 
 - `Channel` gets a **kind**: `sample` (today's channels, the default) or `instrument`.
+- **A new instrument channel starts on Soft hitwhistle** (the user's answer to OQ-13),
+  whether it comes from a kit drop, a SoundFont preset or a MIDI track. The slot can
+  be changed like any channel's, and a saved program map (§12.9) can give one.
 - An instrument channel keeps everything a channel has (name, colour, slot, volume,
   mute, solo, priority by row order) and adds:
   - `instrument`: the sound source (§12.6).
@@ -801,7 +804,16 @@ each at its own anchor, each as its own link.
     | 42, 44, 46 hi-hats, 51, 53, 59 rides | Soft hitwhistle |
     | 47 low-mid tom, 48 hi-mid tom, 50 high tom | Drum hitclap |
     | 41 low floor tom, 43 high floor tom, 45 low tom | Drum hitfinish |
-    | anything else (37 side stick, 39 clap, the percussion keys 54 and up) | Drum hitnormal (*Claude's call*: the user's list didn't cover them) |
+    | 37 side stick, 39 hand clap | Soft hitclap |
+    | 54 tambourine, 56 cowbell, 70 maracas, 82 shaker (GM2) | Drum hitwhistle |
+    | 75 claves, 76 hi wood block, 77 low wood block | Drum hitnormal |
+    | 80 mute triangle, 81 open triangle | Soft hitwhistle |
+    | 60 hi bongo, 62 mute hi conga, 63 open hi conga, 65 high timbale, 67 high agogo | Drum hitclap |
+    | 61 low bongo, 64 low conga, 66 low timbale, 68 low agogo, 69 cabasa | Drum hitfinish |
+    | anything else: 73/74 guiro, 78/79 cuica, 86/87 surdo (GM2), 58 vibraslap, 71/72 whistles, GM2 27–34 and 83–85, and any key not listed | Normal hitnormal (the user: "ignore … for now") |
+
+    A new channel is named after its GM key (*Hand Clap*), and saved maps (below)
+    replace any of these.
   - **Saved maps:** app settings keep named maps from a drum key to a library sample
     or skin slot and a channel name, and from a program to a kit or SoundFont preset.
     The last used map applies automatically when keys match, and *Save mapping as…*
@@ -965,7 +977,7 @@ rules). Format 1 files load with every channel as `"kind": "sample"`. Draft:
     { "id": 1, "kind": "sample", "...": "as in format 1" },
     {
       "id": 9, "kind": "instrument", "name": "Piano", "color": "#4dd6c8",
-      "sample_set": "normal", "hitsound": "normal", "volume": 1.0,
+      "sample_set": "soft", "hitsound": "whistle", "volume": 1.0,   // OQ-13 default
       "muted": false, "solo": false,
       "instrument": {
         "kind": "kit",
@@ -1042,14 +1054,9 @@ All of it ships in one release. Within it:
 
 ### 12.17 Open questions
 
-Still open in decisions.md (OQ-8, OQ-9, OQ-10 and OQ-12 were answered, see §12.18):
-
-- OQ-11: whether stable cuts a sample short when the same file plays again (in game).
-- OQ-13: the default slot for a new **instrument** channel (the drum slots are
-  settled, §12.9).
-
-Ask the user about OQ-13 before building instrument channel creation. OQ-11 needs an
-in-game check.
+Only **OQ-11** is still open: whether stable cuts a sample short when the same file
+plays again. It needs an in-game check (findings §13). Every other question was
+answered (§12.18).
 
 ### 12.18 Settled in planning (don't ask again)
 
@@ -1068,4 +1075,5 @@ in-game check.
 | Linked imports in difficulty layers (OQ-9) | **No, base layer only** |
 | *Group selection* in the piano roll (OQ-10) | **Yes, in v1** (§12.5) |
 | *Same as source* for 32-bit kit files (OQ-12) | **Export what people expect**: 16-bit PCM WAV |
-| Slots for new drum channels | Kick Normal hitnormal; snare Soft hitclap; crashes, china, splash Soft hitfinish; hats and rides Soft hitwhistle; high and mid toms Drum hitclap; low and floor toms Drum hitfinish (§12.9) |
+| Slots for new drum channels | The full table by GM key in §12.9. In short: kick Normal hitnormal; snare, side stick, clap Soft hitclap; crashes, china, splash Soft hitfinish; hats, rides, triangles Soft hitwhistle; tambourine, cowbell, maracas, shaker Drum hitwhistle; claves, wood blocks Drum hitnormal; high toms and high hand percussion Drum hitclap; low toms, low hand percussion, cabasa Drum hitfinish; everything else Normal hitnormal |
+| Slot for new instrument channels (OQ-13) | **Soft hitwhistle** ("for piano make them soft-hitwhistle") |
