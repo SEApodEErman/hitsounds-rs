@@ -8,6 +8,7 @@
 //!   runs it on the output device.
 //! * [`stretch`]: keeps the song's pitch when playback is slowed (D-90).
 //! * [`peaks`]: waveform overview for the timeline.
+//! * [`soundfont`]: SoundFont notes rendered to samples (D-100).
 
 pub mod buffer;
 pub mod decode;
@@ -16,11 +17,12 @@ pub mod mix;
 pub mod mixer;
 pub mod peaks;
 pub mod resample;
+pub mod soundfont;
 pub mod stretch;
 pub mod transport;
 
 pub use buffer::AudioBuffer;
-pub use decode::{DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim};
+pub use decode::{DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim, duration_ms};
 pub use engine::{Engine, EngineError};
 pub use mixer::{Command, FILE_VOICES, Mixer, SKIN_DEFAULT_VOICES, Scheduled};
 pub use resample::{conform, resample};

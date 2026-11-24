@@ -45,6 +45,35 @@ pub fn decode_file_with_mp3_trim(path: &Path) -> Result<(AudioBuffer, Option<Mp3
     decode(MediaSourceStream::new(Box::new(file), Default::default()), ext, shown)
 }
 
+/// The length of an audio file in whole ms, from its header when it gives the frame
+/// count (WAV, FLAC), decoding it otherwise. Scanning a kit of hundreds of files needs
+/// only this (D-99).
+pub fn duration_ms(path: &Path) -> Result<u32, DecodeError> {
+    let shown = path.display().to_string();
+    let file = File::open(path).map_err(|source| DecodeError::Open { path: shown.clone(), source })?;
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let format = symphonia::default::get_probe()
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .map_err(|e| DecodeError::Decode { path: shown.clone(), message: e.to_string() })?;
+    let from_header = format.default_track(TrackType::Audio).and_then(|track| {
+        let rate = track.codec_params.as_ref()?.audio()?.sample_rate?;
+        let frames = track.num_frames?;
+        Some(frames.saturating_mul(1000) / u64::from(rate.max(1)))
+    });
+    let ms = match from_header {
+        Some(ms) => ms,
+        None => {
+            let audio = decode_file(path)?;
+            (audio.frames() as u64).saturating_mul(1000) / u64::from(audio.sample_rate.max(1))
+        }
+    };
+    Ok(u32::try_from(ms).unwrap_or(u32::MAX))
+}
+
 /// Decodes an in-memory file, e.g. an encoded sample before it is written, so export
 /// can check what osu! will actually hear. `ext` (`"ogg"`, `"wav"`) is a format hint.
 pub fn decode_bytes(bytes: Vec<u8>, ext: &str) -> Result<AudioBuffer, DecodeError> {
@@ -189,6 +218,79 @@ mod tests {
         assert_eq!(trim, None);
         assert_eq!(padded.frames(), 3456);
         assert_eq!(audio.samples, padded.samples[1105..1105 + 1764]);
+    }
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+
+    /// A WAV laid out like the kit files keysounders use (D-99): 32-bit samples, a
+    /// `PEAK` chunk before `fmt `, and `smpl`, `acid`, `LIST` and `id3 ` around `data`.
+    fn kit_wav(format: u16, rate: u32, channels: u16, data: &[u8], extensible: bool) -> Vec<u8> {
+        let block = channels * 4;
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&(if extensible { 0xFFFE } else { format }).to_le_bytes());
+        fmt.extend_from_slice(&channels.to_le_bytes());
+        fmt.extend_from_slice(&rate.to_le_bytes());
+        fmt.extend_from_slice(&(rate * u32::from(block)).to_le_bytes());
+        fmt.extend_from_slice(&block.to_le_bytes());
+        fmt.extend_from_slice(&32u16.to_le_bytes());
+        if extensible {
+            fmt.extend_from_slice(&22u16.to_le_bytes());
+            fmt.extend_from_slice(&32u16.to_le_bytes()); // valid bits
+            fmt.extend_from_slice(&3u32.to_le_bytes()); // front left and right
+            // The sub-format GUID: the format tag, then the fixed KSDATAFORMAT suffix.
+            fmt.extend_from_slice(&u32::from(format).to_le_bytes());
+            fmt.extend_from_slice(&[0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71]);
+        } else if format == 3 {
+            fmt.extend_from_slice(&0u16.to_le_bytes());
+        }
+        let mut body = b"WAVE".to_vec();
+        body.extend(chunk(b"PEAK", &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        body.extend(chunk(b"fmt ", &fmt));
+        body.extend(chunk(b"acid", &[0; 24]));
+        body.extend(chunk(b"smpl", &[0; 36]));
+        body.extend(chunk(b"data", data));
+        body.extend(chunk(b"LIST", b"INFOISFT\x05\x00\x00\x00test\x00"));
+        body.extend(chunk(b"id3 ", b"ID3\x03\x00\x00\x00\x00\x00\x00"));
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn decodes_32_bit_float_and_integer_kit_wavs_with_extra_chunks() {
+        let floats: Vec<u8> = [0.5f32, -0.5, 0.25, 1.0].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let ints: Vec<u8> = [i32::MAX / 2, i32::MIN / 2, i32::MAX / 4, i32::MAX].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let cases = [
+            ("float.wav", kit_wav(3, 48_000, 2, &floats, false)),
+            ("float-ext.wav", kit_wav(3, 48_000, 2, &floats, true)),
+            ("int.wav", kit_wav(1, 48_000, 2, &ints, false)),
+            ("int-ext.wav", kit_wav(1, 48_000, 2, &ints, true)),
+        ];
+        for (name, bytes) in cases {
+            let path = temp_file(name, &bytes);
+            let buf = decode_file(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((buf.sample_rate, buf.channels, buf.frames()), (48_000, 2, 2), "{name}");
+            for (got, want) in buf.samples.iter().zip([0.5, -0.5, 0.25, 1.0]) {
+                assert!((got - want).abs() < 1e-4, "{name}: {got} vs {want}");
+            }
+            assert_eq!(duration_ms(&path).unwrap(), 0, "{name}: 2 frames round down");
+        }
+    }
+
+    #[test]
+    fn duration_reads_the_header() {
+        let samples = vec![0i16; 44_100 * 3 / 2]; // 1.5 s mono
+        let path = temp_file("long.wav", &wav_bytes(44_100, 1, &samples));
+        assert_eq!(duration_ms(&path).unwrap(), 1500);
     }
 
     #[test]

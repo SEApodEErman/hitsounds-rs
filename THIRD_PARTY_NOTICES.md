@@ -64,6 +64,13 @@ Apache-2.0). hitsounds-rs ships Microsoft's CPU build 1.31.1 unchanged as
 (`onnxruntime-ThirdPartyNotices.txt`), as `tools/fetch-onnxruntime.ps1` fetches them.
 The MIT notice above applies to it, with Microsoft's copyright line.
 
+## rustysynth
+
+SoundFont presets are rendered into keysound samples (D-100) with
+[rustysynth](https://github.com/sinshu/rustysynth) by Nobuaki Tanaka, MIT License. It
+is used as a library, unchanged; the MIT notice above applies to it, with its author's
+copyright line. No SoundFont is bundled: the user adds their own in App settings.
+
 ## libvorbis (aoTuV) and libogg
 
 OGG sample export (D-69) compiles the aoTuV/Lancer build of libvorbis and libogg into
