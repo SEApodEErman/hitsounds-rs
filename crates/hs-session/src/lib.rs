@@ -19,7 +19,7 @@ pub mod songs;
 
 pub use playback::{Clock, Waveform};
 pub use session::{
-    CompletedExport, ImportStatus, MovedMapset, OnMapsetChange, Session, Transport, Workspace,
-    moved_mapset,
+    CompletedExport, ImportStatus, LinkReport, MovedMapset, OnMapsetChange, Session, Transport,
+    Workspace, moved_mapset,
 };
 pub use settings::{Levels, Settings};

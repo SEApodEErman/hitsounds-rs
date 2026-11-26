@@ -6,7 +6,8 @@
 use crate::settings::{DrumSound, MidiMap, ProgramSound, program_key};
 use hs_core::SampleSource;
 use hs_core::midi::{
-    self, Dest, ImportOutcome, ImportSettings, Midi, SourceInfo, SourceKey, Target,
+    self, Dest, ImportOutcome, ImportSettings, Mapping, Midi, MidiLink, Produced, SourceInfo,
+    SourceKey, Target,
 };
 use hs_core::projection::Redline;
 use hs_core::{Channel, ChannelId, ChannelProps, Edit, InstrumentSource, Ms, Note, Project};
@@ -87,6 +88,12 @@ pub struct PendingImport {
     pub library: BTreeMap<SourceKey, PathBuf>,
     /// The saved mapping applied, if any.
     pub map: Option<String>,
+    /// The file's path as a link stores it: relative to the project folder when it is
+    /// inside it (§12.12).
+    pub stored_path: PathBuf,
+    /// The link whose settings this edits (*Edit link settings*, §12.12): committing
+    /// reloads it with these settings instead of importing from scratch.
+    pub link: Option<usize>,
 }
 
 impl PendingImport {
@@ -113,6 +120,8 @@ impl PendingImport {
             outcome: Ok(ImportOutcome::default()),
             library: BTreeMap::new(),
             map: None,
+            stored_path: path.to_path_buf(),
+            link: None,
         };
         pending.rows = pending.default_rows(project, &[]);
         Ok(pending)
@@ -441,10 +450,117 @@ impl PendingImport {
             .collect()
     }
 
+    /// The link this import leaves behind (D-104): its settings, the mapping by channel
+    /// id after the import, and what it produced.
+    pub fn to_link(&self, project: &Project) -> MidiLink {
+        let ids = self.new_ids(project);
+        let (mapping, _) = self.mapping(project);
+        let mapping = self
+            .rows
+            .iter()
+            .map(|row| Mapping {
+                source: row.info.key,
+                target: match mapping.get(&row.info.key) {
+                    Some(Target::Channel(id)) => Some(*id),
+                    Some(Target::New(n)) => ids.get(*n).copied(),
+                    _ => None,
+                },
+            })
+            .collect();
+        let produced = self
+            .placed(project)
+            .into_iter()
+            .map(|(id, time, note, _)| match note {
+                Some(note) => Produced::from_note(id, &note),
+                None => Produced::Hit(id, time),
+            })
+            .collect();
+        MidiLink {
+            path: self.stored_path.clone(),
+            sha256: self.sha256.clone(),
+            settings: self.settings.clone(),
+            mapping,
+            produced,
+        }
+    }
+
+    /// Starts from a stored link (*Edit link settings*, §12.12): its settings, and its
+    /// mapping where the channels still exist. Sources the link doesn't know keep their
+    /// defaults.
+    pub fn restore_link(&mut self, project: &Project, link: &MidiLink, index: usize) {
+        self.settings = link.settings.clone();
+        self.rows = self.default_rows(project, &[]);
+        for row in &mut self.rows {
+            if let Some(m) = link.mapping.iter().find(|m| m.source == row.info.key) {
+                row.choice = match m.target {
+                    Some(id) if project.channel(id).is_some() => Choice::Existing(id),
+                    _ => Choice::Skip,
+                };
+            }
+        }
+        self.link = Some(index);
+        self.keep_linked = true;
+        self.stored_path = link.path.clone();
+    }
+
+    fn new_channel(choice: &Choice, id: ChannelId, colour: ColourFor) -> Option<Channel> {
+        let mut channel = match choice {
+            Choice::NewSample {
+                name,
+                sample_set,
+                hitsound,
+                sample,
+            } => {
+                let mut c = Channel::new(id, name.clone(), *sample_set, *hitsound);
+                c.sample = sample.clone();
+                c
+            }
+            Choice::NewInstrument { name, source } => {
+                Channel::instrument(id, name.clone(), source.clone())
+            }
+            _ => return None,
+        };
+        channel.color = colour(id).to_owned();
+        Some(channel)
+    }
+
+    /// Edit link settings as one edit: the new channels, then only what changed since
+    /// the link's last import (§12.12), and the link with its new settings.
+    fn reload_edit(&self, project: &Project, colour: ColourFor, index: usize) -> Option<Edit> {
+        let old = project.midi_links.get(index)?;
+        let mut base = project.clone();
+        let mut edits = Vec::new();
+        for (choice, id) in self.new_rows().zip(self.new_ids(project)) {
+            let channel = Self::new_channel(choice, id, colour)?;
+            let add = Edit::AddChannel {
+                props: ChannelProps::from(&channel),
+                index: None,
+                events: Vec::new(),
+                notes: Vec::new(),
+            };
+            base.apply(&add).ok()?;
+            edits.push(add);
+        }
+        let link = self.to_link(project);
+        edits.extend(midi::reload(&base, &old.produced, &link.produced).edits);
+        edits.push(Edit::SetMidiLink {
+            index: Some(index),
+            link: Some(MidiLink {
+                path: old.path.clone(),
+                ..link
+            }),
+        });
+        Some(Edit::Batch { edits })
+    }
+
     /// The whole import as one edit (D-101): new channels with their hits or notes,
-    /// hits added to existing sample channels and notes to instrument channels. In a
-    /// difficulty, hits become that difficulty's overrides as a paste does (D-88).
+    /// hits added to existing sample channels and notes to instrument channels, and the
+    /// link when it stays linked (D-104). In a difficulty, hits become that
+    /// difficulty's overrides as a paste does (D-88).
     pub fn edit(&self, project: &Project, colour: ColourFor) -> Option<Edit> {
+        if let Some(index) = self.link {
+            return self.reload_edit(project, colour, index);
+        }
         let placed = self.placed(project);
         if placed.is_empty() {
             return None;
@@ -461,23 +577,9 @@ impl PendingImport {
             }
         }
         for (choice, &id) in self.new_rows().zip(&ids) {
-            let mut channel = match choice {
-                Choice::NewSample {
-                    name,
-                    sample_set,
-                    hitsound,
-                    sample,
-                } => {
-                    let mut c = Channel::new(id, name.clone(), *sample_set, *hitsound);
-                    c.sample = sample.clone();
-                    c
-                }
-                Choice::NewInstrument { name, source } => {
-                    Channel::instrument(id, name.clone(), source.clone())
-                }
-                _ => continue,
+            let Some(channel) = Self::new_channel(choice, id, colour) else {
+                continue;
             };
-            channel.color = colour(id).to_owned();
             let (events, new_notes) = match (&diff, channel.is_instrument()) {
                 (_, true) => (Vec::new(), notes.remove(&id).unwrap_or_default()),
                 // A new channel in a difficulty starts empty on the base layer; its
@@ -503,6 +605,12 @@ impl PendingImport {
         }
         for (channel, notes) in notes {
             edits.push(Edit::AddNotes { channel, notes });
+        }
+        if self.keep_linked && self.layer.is_none() {
+            edits.push(Edit::SetMidiLink {
+                index: None,
+                link: Some(self.to_link(project)),
+            });
         }
         Some(Edit::Batch { edits })
     }
@@ -563,15 +671,21 @@ mod tests {
         }
     }
 
-    /// Kicks at 1000 and 1500 ms on channel 10, and a piano chord on channel 1 rolled
-    /// over 1000 and 1006 ms, 200 ms long. One tick is one ms (500 per quarter at 120 BPM).
-    fn song_mid(root: &Path) -> PathBuf {
-        let events = |list: Vec<(u32, TrackEventKind<'static>)>| -> Vec<TrackEvent<'static>> {
+    /// Writes a MIDI file with drum hits (time, key) on channel 10 and piano notes
+    /// (time, key, length) on channel 1. One tick is one ms (500 per quarter at 120 BPM).
+    fn write_mid(path: &Path, drums: &[(u32, u8)], piano: &[(u32, u8, u32)]) {
+        let track = |mut list: Vec<(u32, TrackEventKind<'static>)>| -> Vec<TrackEvent<'static>> {
+            list.sort_by_key(|e| e.0);
+            let mut now = 0;
             let mut track: Vec<_> = list
                 .into_iter()
-                .map(|(delta, kind)| TrackEvent {
-                    delta: u28::new(delta),
-                    kind,
+                .map(|(at, kind)| {
+                    let delta = at - now;
+                    now = at;
+                    TrackEvent {
+                        delta: u28::new(delta),
+                        kind,
+                    }
                 })
                 .collect();
             track.push(TrackEvent {
@@ -580,26 +694,36 @@ mod tests {
             });
             track
         };
-        let drums = events(vec![
-            (1000, note(10, 36, true)),
-            (10, note(10, 36, false)),
-            (490, note(10, 36, true)),
-            (10, note(10, 36, false)),
-        ]);
-        let piano = events(vec![
-            (1000, note(1, 60, true)),
-            (6, note(1, 64, true)),
-            (194, note(1, 60, false)),
-            (6, note(1, 64, false)),
-        ]);
+        let drums = track(
+            drums
+                .iter()
+                .flat_map(|&(t, k)| [(t, note(10, k, true)), (t + 10, note(10, k, false))])
+                .collect(),
+        );
+        let piano = track(
+            piano
+                .iter()
+                .flat_map(|&(t, k, len)| [(t, note(1, k, true)), (t + len, note(1, k, false))])
+                .collect(),
+        );
         let smf = Smf {
             header: Header::new(Format::Parallel, midly::Timing::Metrical(u15::new(500))),
             tracks: vec![drums, piano],
         };
-        let path = root.join("song.mid");
         let mut bytes = Vec::new();
         smf.write_std(&mut bytes).unwrap();
-        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Kicks at 1000 and 1500 ms on channel 10, and a piano chord on channel 1 rolled
+    /// over 1000 and 1006 ms, 200 ms long.
+    fn song_mid(root: &Path) -> PathBuf {
+        let path = root.join("song.mid");
+        write_mid(
+            &path,
+            &[(1000, 36), (1500, 36)],
+            &[(1000, 60, 200), (1006, 64, 200)],
+        );
         path
     }
 
@@ -798,5 +922,121 @@ mod tests {
         // Clearing the map puts the defaults back; they too find the channel by name.
         s.clear_midi_map().unwrap();
         assert!(s.import.as_ref().unwrap().map.is_none());
+    }
+
+    #[test]
+    fn a_linked_file_reloads_only_what_changed_and_leaves_user_edits_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let mut s = session(root.path());
+        let mid = song_mid(root.path());
+        s.begin_import(&mid, colour).unwrap();
+        s.commit_import().unwrap();
+        assert_eq!(
+            s.project.midi_links.len(),
+            1,
+            "imports stay linked by default"
+        );
+        let link = &s.project.midi_links[0];
+        assert_eq!(
+            link.path, mid,
+            "outside the project folder the path is absolute"
+        );
+        assert_eq!(link.produced.len(), 4);
+        assert!(s.check_links().is_empty(), "an unchanged file is ignored");
+
+        // In the app the user deletes the kick at 1500 and turns the 64 down.
+        s.edit(&Edit::RemoveEvents {
+            diff: None,
+            events: vec![(1, 1500)],
+        })
+        .unwrap();
+        s.edit(&Edit::SetNoteVolumes {
+            channel: 2,
+            notes: vec![((1000, 64), 0.2)],
+        })
+        .unwrap();
+        // In the DAW: a kick at 2000, a clap (a new sound), the 64 longer, 60 gone.
+        write_mid(
+            &mid,
+            &[(1000, 36), (1500, 36), (2000, 36), (2000, 39)],
+            &[(1006, 64, 400)],
+        );
+        let reports = s.check_links();
+        assert_eq!(reports.len(), 1);
+        let r = &reports[0];
+        assert_eq!(
+            (r.added, r.removed, r.changed, r.kept, r.new_sources),
+            (1, 1, 0, 1, 1)
+        );
+        let before = s.project.clone();
+        s.reload_link(0).unwrap();
+        assert_eq!(
+            s.project.channels[0].events,
+            [1000, 2000],
+            "the deleted kick stays deleted"
+        );
+        let notes: Vec<_> = s.project.channels[1]
+            .notes
+            .iter()
+            .map(|n| (n.time, n.key, n.length))
+            .collect();
+        assert_eq!(
+            notes,
+            [(1000, 64, 206)],
+            "the turned-down note keeps the user's values"
+        );
+        assert!(s.check_links().is_empty(), "the link has the new hash");
+        s.step_history(false);
+        assert_eq!(s.project, before, "one undo takes the reload back");
+
+        // A deleted target channel is skipped; a missing file is a warning, not an error.
+        s.edit(&Edit::RemoveChannel { id: 1 }).unwrap();
+        assert_eq!(s.check_links()[0].missing, 2, "both kicks it had imported");
+        std::fs::remove_file(&mid).unwrap();
+        assert!(s.check_links().is_empty());
+        assert!(
+            s.workspace()
+                .warnings
+                .iter()
+                .any(|w| w.contains("song.mid is missing"))
+        );
+        s.unlink(0).unwrap();
+        assert!(s.project.midi_links.is_empty());
+        assert_eq!(
+            s.project.channels.len(),
+            1,
+            "unlinking keeps what was imported"
+        );
+    }
+
+    #[test]
+    fn edit_link_settings_reloads_with_the_new_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let mut s = session(root.path());
+        // Inside the project folder the link stores a relative path.
+        let mid = s.file().parent().unwrap().join("song.mid");
+        write_mid(&mid, &[(1000, 36), (1500, 36)], &[]);
+        s.begin_import(&mid, colour).unwrap();
+        s.commit_import().unwrap();
+        assert_eq!(s.project.midi_links[0].path, Path::new("song.mid"));
+        s.edit_link(0, colour).unwrap();
+        let pending = s.import.as_ref().unwrap();
+        assert_eq!(pending.link, Some(0));
+        assert_eq!(pending.rows[0].choice, Choice::Existing(1));
+        s.change_import(ImportChange::Timing(midi::Timing {
+            offset_ms: 50.0,
+            ..midi::Timing::default()
+        }))
+        .unwrap();
+        assert_eq!(
+            s.shown().channels[0].events,
+            [1050, 1550],
+            "the shown project has the reload"
+        );
+        s.commit_import().unwrap();
+        assert_eq!(s.project.channels.len(), 1, "no new channel");
+        assert_eq!(s.project.channels[0].events, [1050, 1550]);
+        assert_eq!(s.project.midi_links[0].settings.timing.offset_ms, 50.0);
+        assert_eq!(s.project.midi_links.len(), 1, "the same link, updated");
     }
 }
