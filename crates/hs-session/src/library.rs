@@ -16,6 +16,8 @@ pub struct LibraryFolder {
     pub files: Vec<String>,
     pub truncated: bool,
     pub error: Option<String>,
+    /// The keysound kits among its folders, for the Browser (D-99).
+    pub kits: Vec<crate::keysounds::KitFolder>,
 }
 
 pub fn is_audio(path: &Path) -> bool {
@@ -29,7 +31,9 @@ pub fn scan(root: &Path) -> LibraryFolder {
     let mut truncated = false;
     let error = walk(root, root, &mut files, &mut truncated).err().map(|e| format!("{}: {e}", root.display()));
     files.sort_by_cached_key(|f| natural_key(f));
-    LibraryFolder { root: root.to_path_buf(), files, truncated, error }
+    let mut folder = LibraryFolder { root: root.to_path_buf(), files, truncated, error, kits: Vec::new() };
+    folder.kits = crate::keysounds::kit_folders(&folder);
+    folder
 }
 
 /// One run of a name: digits compare by value, text case-insensitively.

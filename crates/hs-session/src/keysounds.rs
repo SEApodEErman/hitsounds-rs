@@ -7,7 +7,7 @@
 //! never made again.
 
 use crate::library::{LibraryFolder, is_audio, natural_key};
-use hs_audio::soundfont::{Font, PresetInfo};
+pub use hs_audio::soundfont::{Font, PresetInfo};
 use hs_core::instrument::{
     InstrumentSource, Kit, KitVariant, MiddleC, NoteKey, SoundFontPreset, VariantRule,
     length_bucket,
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A kit folder in the library, for the Browser (D-99).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct KitFolder {
     /// Relative to the library root, `/`-separated; empty for the root itself.
     pub path: String,
