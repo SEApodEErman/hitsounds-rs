@@ -38,7 +38,13 @@ pub enum Action {
     PanelReview,
     PanelBrowser,
     PanelMixer,
+    PanelPiano,
     ToggleWaveform,
+    GroupNotes,
+    NoteUp,
+    NoteDown,
+    OctaveUp,
+    OctaveDown,
     NewProject,
     OpenProject,
     Save,
@@ -54,7 +60,7 @@ pub enum Action {
 
 impl Action {
     /// In the order App settings lists them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 36] = [
         Self::PlayPause,
         Self::GoToStart,
         Self::ToggleMonitor,
@@ -69,10 +75,16 @@ impl Action {
         Self::Redo,
         Self::NextIssue,
         Self::PreviousIssue,
+        Self::GroupNotes,
+        Self::NoteUp,
+        Self::NoteDown,
+        Self::OctaveUp,
+        Self::OctaveDown,
         Self::PanelChannel,
         Self::PanelReview,
         Self::PanelBrowser,
         Self::PanelMixer,
+        Self::PanelPiano,
         Self::ToggleWaveform,
         Self::ScaleUp,
         Self::ScaleDown,
@@ -107,6 +119,12 @@ impl Action {
             Self::PanelReview => "panel_review",
             Self::PanelBrowser => "panel_browser",
             Self::PanelMixer => "panel_mixer",
+            Self::PanelPiano => "panel_piano",
+            Self::GroupNotes => "group_notes",
+            Self::NoteUp => "note_up",
+            Self::NoteDown => "note_down",
+            Self::OctaveUp => "octave_up",
+            Self::OctaveDown => "octave_down",
             Self::ToggleWaveform => "toggle_waveform",
             Self::NewProject => "new_project",
             Self::OpenProject => "open_project",
@@ -142,6 +160,12 @@ impl Action {
             Self::PanelReview => "Difficulty review",
             Self::PanelBrowser => "Browser",
             Self::PanelMixer => "Mixer",
+            Self::PanelPiano => "Piano roll",
+            Self::GroupNotes => "Group the selected notes into moments",
+            Self::NoteUp => "Move the selected notes up a semitone",
+            Self::NoteDown => "Move the selected notes down a semitone",
+            Self::OctaveUp => "Move the selected notes up an octave",
+            Self::OctaveDown => "Move the selected notes down an octave",
             Self::ToggleWaveform => "Show or hide the waveform",
             Self::NewProject => "New project",
             Self::OpenProject => "Open project",
@@ -168,10 +192,16 @@ impl Action {
             | Self::Redo
             | Self::NextIssue
             | Self::PreviousIssue => "Editing",
+            Self::GroupNotes
+            | Self::NoteUp
+            | Self::NoteDown
+            | Self::OctaveUp
+            | Self::OctaveDown => "Piano roll",
             Self::PanelChannel
             | Self::PanelReview
             | Self::PanelBrowser
             | Self::PanelMixer
+            | Self::PanelPiano
             | Self::ToggleWaveform
             | Self::ScaleUp
             | Self::ScaleDown
@@ -211,6 +241,17 @@ impl Action {
             Self::PanelReview => vec![plain(Key::F7)],
             Self::PanelBrowser => vec![plain(Key::F8)],
             Self::PanelMixer => vec![plain(Key::F9)],
+            // design.md §12.5: F10 is a system key on Windows, but winit keeps it from
+            // opening the window menu, so it arrives as a plain key (checked with real
+            // key presses, D-108).
+            Self::PanelPiano => vec![plain(Key::F10)],
+            // §12.5: Ctrl+G groups, and the arrows transpose while the piano roll has
+            // focus. Nothing else in the app uses G or the arrows.
+            Self::GroupNotes => vec![ctrl(Key::G)],
+            Self::NoteUp => vec![plain(Key::ArrowUp)],
+            Self::NoteDown => vec![plain(Key::ArrowDown)],
+            Self::OctaveUp => vec![plain(Key::ArrowUp).with_shift()],
+            Self::OctaveDown => vec![plain(Key::ArrowDown).with_shift()],
             Self::ToggleWaveform => Vec::new(),
             Self::NewProject => vec![ctrl(Key::N)],
             Self::OpenProject => vec![ctrl(Key::O)],
@@ -231,7 +272,14 @@ impl Action {
     fn repeats(self) -> bool {
         matches!(
             self,
-            Self::Undo | Self::Redo | Self::NextIssue | Self::PreviousIssue
+            Self::Undo
+                | Self::Redo
+                | Self::NextIssue
+                | Self::PreviousIssue
+                | Self::NoteUp
+                | Self::NoteDown
+                | Self::OctaveUp
+                | Self::OctaveDown
         )
     }
 

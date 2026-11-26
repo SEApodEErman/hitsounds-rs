@@ -1170,6 +1170,14 @@ fn channel_menu(
     }
     ui.separator();
     if channel.is_instrument() {
+        if ui
+            .add(Button::new("Open piano roll").shortcut_text(Panel::Piano.shortcut()))
+            .clicked()
+        {
+            let at = range.map_or(0, |range| range.start);
+            emit(Intent::Editor(Act::OpenPiano(channel.id, at)));
+            ui.close();
+        }
         if ui.button("Choose kit…").clicked() {
             emit(Intent::Job(Job::UseKit {
                 channel: Some(channel.id),

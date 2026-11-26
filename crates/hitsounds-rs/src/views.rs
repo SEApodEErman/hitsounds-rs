@@ -381,6 +381,18 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) {
             emit(Intent::Editor(Act::PlaceAtPlayhead));
         }
+        // §12.5: Group selection sits in the Edit menu while the piano roll is open.
+        if editor.is_some_and(|status| status.piano) {
+            let notes = editor.map_or(0, |status| status.notes);
+            if item(
+                ui,
+                "Group selected notes into moments",
+                keys::label(Action::GroupNotes),
+                notes >= 2,
+            ) {
+                emit(Intent::Editor(Act::GroupNotes));
+            }
+        }
         ui.separator();
         if item(ui, "Add channel", "", editing) {
             emit(Intent::Job(Job::AddChannel));

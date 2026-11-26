@@ -64,6 +64,8 @@ pub enum Intent {
     },
     /// A view or selection action of the workspace (tools, zoom, panels).
     Editor(Act),
+    /// A short message in a toast, such as what Group selection did (§12.5).
+    Notice(String),
     OpenExport,
     CloseExport,
     HideExportDiff,
@@ -356,7 +358,9 @@ impl Studio {
     fn depart(&mut self, departure: Departure, ctx: &Context, now: f64) {
         match departure {
             // D-82: a new project starts in the mapset picker.
-            Departure::Job(job) if matches!(*job, Job::Create) => self.open_picker(Purpose::Create, ctx),
+            Departure::Job(job) if matches!(*job, Job::Create) => {
+                self.open_picker(Purpose::Create, ctx)
+            }
             Departure::Job(job) => self.start(*job, now),
             Departure::Exit => {
                 self.exit_approved = true;
@@ -447,7 +451,7 @@ impl Studio {
                 .and_then(|state| state.active.as_ref())
                 .is_some_and(|old| Arc::ptr_eq(old, view));
             if !unchanged {
-                self.editor.timeline.adopt(view);
+                self.editor.adopt(view);
             }
         }
         self.state = Some(reply.snapshot);
@@ -584,6 +588,7 @@ impl Studio {
                 }
             }
             Intent::DismissToast => self.toast = None,
+            Intent::Notice(message) => self.announce(message, false, now),
             Intent::CancelSeparation => {
                 if let Some(running) = self.separation.as_ref() {
                     running.job.cancel();
@@ -1024,7 +1029,7 @@ impl eframe::App for Studio {
             && !text_has_focus(ctx)
             && let Some(view) = &active
         {
-            self.editor.timeline.keys(ctx, view, &self.clock, emit);
+            self.editor.keys(ctx, view, &self.clock, emit);
         }
         let status = editing.then(|| self.editor.status());
         // With nothing under the pointer, the hint bar says what the current tool does.

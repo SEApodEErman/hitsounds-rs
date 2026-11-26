@@ -1,5 +1,5 @@
 //! The workspace: toolbar, layer strip, timeline with its channel rack, and the docked
-//! browser, channel settings, difficulty review and mixer (D-61).
+//! browser, channel settings, difficulty review, mixer (D-61) and piano roll (D-97).
 
 mod canvas;
 pub(crate) mod grid;
@@ -8,6 +8,7 @@ mod library;
 mod mixer;
 pub(crate) mod model;
 mod paint;
+pub(crate) mod piano_roll;
 mod rail;
 
 #[cfg(test)]
@@ -39,10 +40,17 @@ pub enum Panel {
     Channel,
     Review,
     Mixer,
+    Piano,
 }
 
 impl Panel {
-    pub const ALL: [Self; 4] = [Self::Browser, Self::Channel, Self::Review, Self::Mixer];
+    pub const ALL: [Self; 5] = [
+        Self::Browser,
+        Self::Channel,
+        Self::Review,
+        Self::Mixer,
+        Self::Piano,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -50,6 +58,7 @@ impl Panel {
             Self::Channel => "Channel settings",
             Self::Review => "Difficulty review",
             Self::Mixer => "Mixer",
+            Self::Piano => "Piano roll",
         }
     }
 
@@ -59,6 +68,7 @@ impl Panel {
             Self::Channel => "Channel",
             Self::Review => "Review",
             Self::Mixer => "Mixer",
+            Self::Piano => "Piano",
         }
     }
 
@@ -69,6 +79,7 @@ impl Panel {
             Self::Review => Action::PanelReview,
             Self::Browser => Action::PanelBrowser,
             Self::Mixer => Action::PanelMixer,
+            Self::Piano => Action::PanelPiano,
         }
     }
 
@@ -82,6 +93,7 @@ impl Panel {
             Self::Channel => icons::SLIDERS_HORIZONTAL,
             Self::Review => icons::LIST_CHECKS,
             Self::Mixer => icons::FADERS,
+            Self::Piano => icons::PIANO_KEYS,
         }
     }
 
@@ -91,6 +103,7 @@ impl Panel {
             Self::Channel => "Channel settings: sample, osu! hitsound, volume and colour",
             Self::Review => "Difficulty review: issues, rules and changes for one difficulty",
             Self::Mixer => "Mixer: a volume fader for every channel",
+            Self::Piano => "Piano roll: draw and edit an instrument channel's notes",
         }
     }
 }
@@ -117,6 +130,10 @@ pub enum Act {
     Rename(ChannelId),
     Toggle(Panel),
     Show(Panel),
+    /// Open the piano roll on an instrument channel at a time (design.md §12.4).
+    OpenPiano(ChannelId, hs_core::Ms),
+    /// Group the selected notes into moments (§12.5).
+    GroupNotes,
 }
 
 /// A read-only summary of the workspace for the menus and the status bar.
@@ -129,7 +146,10 @@ pub struct Status {
     pub browser: bool,
     pub inspector: Option<Tab>,
     pub mixer: bool,
+    pub piano: bool,
     pub selected: usize,
+    /// Notes selected in the piano roll.
+    pub notes: usize,
     /// Hits waiting to be pasted (D-88).
     pub copied: usize,
     pub channel: Option<ChannelId>,
@@ -142,17 +162,20 @@ impl Status {
             Panel::Channel => self.inspector == Some(Tab::Channel),
             Panel::Review => self.inspector == Some(Tab::Review),
             Panel::Mixer => self.mixer,
+            Panel::Piano => self.piano,
         }
     }
 }
 
 pub struct Editor {
     pub timeline: Timeline,
+    pub piano: piano_roll::PianoRoll,
     inspector: inspector::Inspector,
     library: library::Library,
     pub browser_open: bool,
     pub inspector_open: bool,
     pub mixer_open: bool,
+    pub piano_open: bool,
     difficulty: bool,
 }
 
@@ -175,6 +198,8 @@ impl Editor {
             browser_open: flag("library-open", true),
             inspector_open: flag("inspector-open", true),
             mixer_open: flag("mixer-open", false),
+            piano_open: flag("piano-open", false),
+            piano: piano_roll::PianoRoll::default(),
             difficulty: false,
         }
     }
@@ -183,6 +208,7 @@ impl Editor {
         storage.set_string("library-open", self.browser_open.to_string());
         storage.set_string("inspector-open", self.inspector_open.to_string());
         storage.set_string("mixer-open", self.mixer_open.to_string());
+        storage.set_string("piano-open", self.piano_open.to_string());
         storage.set_string("waveform-shown", self.timeline.show_wave.to_string());
     }
 
@@ -192,11 +218,28 @@ impl Editor {
         self.timeline.tool = tool;
         self.timeline.show_wave = show_wave;
         self.inspector = inspector::Inspector::default();
+        self.piano = piano_roll::PianoRoll::default();
         self.difficulty = false;
+    }
+
+    /// A new view arrived: drop selections of things that are gone.
+    pub fn adopt(&mut self, view: &ProjectView) {
+        self.timeline.adopt(view);
+        self.piano.adopt(view);
+    }
+
+    /// The editing shortcuts. The piano roll's go first, so with it focused Delete,
+    /// Ctrl+A and the clipboard act on notes (§12.5).
+    pub fn keys(&mut self, ctx: &Context, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
+        if self.piano_open {
+            self.piano.keys(ctx, view, clock, &self.timeline, emit);
+        }
+        self.timeline.keys(ctx, view, clock, emit);
     }
 
     pub fn layer_changed(&mut self, difficulty: bool) {
         self.timeline.reset_layer();
+        self.piano.reset();
         self.difficulty = difficulty;
         self.inspector.tab = if difficulty {
             Tab::Review
@@ -226,7 +269,9 @@ impl Editor {
             browser: self.browser_open,
             inspector: self.inspector_open.then_some(self.inspector.tab),
             mixer: self.mixer_open,
+            piano: self.piano_open,
             selected: self.timeline.selection.len(),
+            notes: self.piano.selection.len(),
             copied: self.timeline.clipboard_len(),
             channel: self.timeline.channel,
         }
@@ -267,6 +312,22 @@ impl Editor {
                 self.set_panel(panel, !open);
             }
             Act::Show(panel) => self.set_panel(panel, true),
+            Act::OpenPiano(channel, time) => {
+                self.timeline.channel = Some(channel);
+                emit(Intent::SelectChannel(channel));
+                self.piano.reveal(channel, time);
+                self.piano_open = true;
+            }
+            Act::GroupNotes => {
+                if let Some(channel) = self
+                    .timeline
+                    .channel
+                    .and_then(|id| view.project.channel(id))
+                    && channel.is_instrument()
+                {
+                    self.piano.group(view, channel, emit);
+                }
+            }
         }
     }
 
@@ -274,6 +335,7 @@ impl Editor {
         match panel {
             Panel::Browser => self.browser_open = open,
             Panel::Mixer => self.mixer_open = open,
+            Panel::Piano => self.piano_open = open,
             Panel::Channel | Panel::Review => {
                 self.inspector_open = open;
                 if open {
@@ -300,6 +362,8 @@ impl Editor {
     ) {
         let width = ctx.content_rect().width();
         self.timeline.all_muted = state.settings.levels.hits_muted;
+        // The piano roll draws before the timeline, with the same view.
+        self.timeline.advance(ctx, view, clock, reduced);
         self.toolbar(ctx, view, clock, ready, emit);
         layer_strip(ctx, view, ready, emit);
 
@@ -402,6 +466,30 @@ impl Editor {
 
         if !std::sync::Arc::ptr_eq(&self.timeline.rail.soundfonts, &state.soundfonts) {
             self.timeline.rail.soundfonts = state.soundfonts.clone();
+        }
+        // D-106 (8): the piano roll's own panel goes after the side panels, so it spans
+        // the timeline's column and its time axis lines up with the timeline's.
+        let mut close_piano = false;
+        let height = ctx.content_rect().height();
+        let piano = egui::TopBottomPanel::bottom("piano-roll")
+            .resizable(true)
+            .default_height(piano_roll::DEFAULT_HEIGHT)
+            .height_range(160.0..=(height * 0.6).max(200.0))
+            .frame(Frame::new().fill(t::BASE));
+        let mut draw_piano = |ui: &mut Ui| {
+            close_piano =
+                self.piano
+                    .show(ui, &mut self.timeline, view, clock, ready, reduced, emit);
+        };
+        if reduced {
+            if self.piano_open {
+                piano.show(ctx, &mut draw_piano);
+            }
+        } else {
+            piano.show_animated(ctx, self.piano_open, &mut draw_piano);
+        }
+        if close_piano {
+            self.piano_open = false;
         }
         egui::CentralPanel::default()
             .frame(Frame::new().fill(t::BASE))

@@ -304,12 +304,7 @@ pub(crate) struct Geometry {
 
 impl Geometry {
     pub fn new(body: Rect, difficulty: bool, wave: bool) -> Self {
-        let rail_width = if body.width() < 500.0 {
-            t::COMPACT_RAIL_WIDTH
-        } else {
-            t::RAIL_WIDTH
-        };
-        let rail_width = rail_width.min(body.width() * 0.56);
+        let rail_width = rail_width(body.width());
         let rail = Rect::from_min_max(body.min, pos2(body.left() + rail_width, body.bottom()));
         let plot = Rect::from_min_max(
             pos2(rail.right(), body.top()),
@@ -389,6 +384,30 @@ impl Geometry {
         let percent = (1.0 - (y - plot.top()) / plot.height().max(1.0)) * 100.0;
         ((percent.clamp(5.0, 100.0) / 5.0).round() * 5.0) as u32
     }
+}
+
+/// How wide the channel rack is in a timeline `width` wide. The piano roll's keyboard
+/// column takes the same width, so both time axes line up (D-106 (8)).
+pub(crate) fn rail_width(width: f32) -> f32 {
+    let rail = if width < 500.0 {
+        t::COMPACT_RAIL_WIDTH
+    } else {
+        t::RAIL_WIDTH
+    };
+    rail.min(width * 0.56)
+}
+
+/// Where a wheel turn lands, for [`Timeline::wheel_over`].
+pub(crate) struct WheelArea<'a> {
+    pub view: &'a ProjectView,
+    pub clock: &'a Clock,
+    pub reduced: bool,
+    /// The time axis's plot, whose left edge anchors Alt+Wheel zoom.
+    pub plot: Rect,
+    /// How far one page of wheel scrolls, in points.
+    pub page: f32,
+    /// A column whose plain wheel scrolls rows instead of seeking.
+    pub rail: Option<Rect>,
 }
 
 pub(super) struct Canvas<'a> {
@@ -768,32 +787,7 @@ impl Timeline {
         let max_scroll = geometry.max_scroll(view.project.channels.len());
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let now = ui.input(|input| input.time);
-        if let Some(tween) = &self.tween {
-            let progress = if reduced {
-                1.0
-            } else {
-                t::ease_out(((now - tween.at) / t::ZOOM_SECONDS) as f32)
-            };
-            let interpolate = |from: f64, to: f64| from + (to - from) * f64::from(progress);
-            self.viewport = Viewport {
-                scale: interpolate(tween.start.scale, tween.end.scale),
-                left: interpolate(tween.start.left, tween.end.left),
-            };
-            if progress >= 1.0 {
-                self.tween = None;
-            } else {
-                ui.ctx().request_repaint();
-            }
-        }
-        let moved = clock.playing || (clock.position_ms - self.last_position).abs() > 0.5;
-        self.last_position = clock.position_ms;
-        if self.follow && moved && self.tween.is_none() && self.gesture.is_none() {
-            let x = self.viewport.x(geometry.plot, clock.position_ms);
-            if x < geometry.plot.left() || x > geometry.plot.left() + self.width * 0.88 {
-                self.jump(view, clock.position_ms as Ms);
-            }
-        }
-        self.viewport = self.viewport.bounded(view.length_ms, self.width);
+        self.advance(ui.ctx(), view, clock, reduced);
         let previous_hover = std::mem::take(&mut self.hover);
         let hover = self.input(ui, &response, &canvas, now, emit);
         if self.hover != previous_hover {
@@ -814,6 +808,47 @@ impl Timeline {
             self.scrollbar(ui, geometry, max_scroll);
         }
         self.overview(ui, &canvas);
+    }
+
+    /// Moves the view for this frame: the zoom animation, following the playhead, and
+    /// keeping it inside the song. The piano roll draws with the same view, so the
+    /// editor runs this before either is drawn (D-106 (8)); running it twice in a frame
+    /// changes nothing.
+    pub(crate) fn advance(
+        &mut self,
+        ctx: &egui::Context,
+        view: &ProjectView,
+        clock: &Clock,
+        reduced: bool,
+    ) {
+        let now = ctx.input(|input| input.time);
+        if let Some(tween) = &self.tween {
+            let progress = if reduced {
+                1.0
+            } else {
+                t::ease_out(((now - tween.at) / t::ZOOM_SECONDS) as f32)
+            };
+            let interpolate = |from: f64, to: f64| from + (to - from) * f64::from(progress);
+            self.viewport = Viewport {
+                scale: interpolate(tween.start.scale, tween.end.scale),
+                left: interpolate(tween.start.left, tween.end.left),
+            };
+            if progress >= 1.0 {
+                self.tween = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        let moved = clock.playing || (clock.position_ms - self.last_position).abs() > 0.5;
+        self.last_position = clock.position_ms;
+        if self.follow && moved && self.tween.is_none() && self.gesture.is_none() {
+            // Measured from the plot's left edge, which `Viewport::x` adds back.
+            let x = self.viewport.x(Rect::ZERO, clock.position_ms);
+            if x < 0.0 || x > self.width * 0.88 {
+                self.jump(view, clock.position_ms as Ms);
+            }
+        }
+        self.viewport = self.viewport.bounded(view.length_ms, self.width);
     }
 
     fn overview_span(&self, canvas: &Canvas<'_>) -> (f32, f64) {
@@ -947,6 +982,19 @@ impl Timeline {
         if pointer.1 {
             self.finish(canvas, now, emit);
         }
+        // design.md §12.4: a double-click on an instrument lane opens the piano roll there.
+        if response.double_clicked()
+            && let Some(point) = pointer.3
+            && g.lanes.contains(point)
+            && let Some(row) = g.row_at(point.y, self.scroll)
+            && let Some(channel) = view.project.channels.get(row).filter(|c| c.is_instrument())
+        {
+            let time = self.hit_at(canvas, point).map_or_else(
+                || self.snap(view, self.viewport.time(g.plot, point.x)),
+                |hit| hit.1,
+            );
+            emit(Intent::Editor(super::Act::OpenPiano(channel.id, time)));
+        }
         if response.secondary_clicked()
             && let Some(point) = pointer.3
         {
@@ -988,6 +1036,44 @@ impl Timeline {
 
     fn wheel(&mut self, ui: &Ui, canvas: &Canvas<'_>, now: f64, emit: Emit<'_>) {
         let g = canvas.geometry;
+        let rail = self.wheel_over(
+            ui,
+            WheelArea {
+                view: canvas.view,
+                clock: canvas.clock,
+                reduced: canvas.reduced,
+                plot: g.plot,
+                page: g.lanes.height(),
+                rail: Some(g.rail),
+            },
+            now,
+            emit,
+        );
+        if rail != 0.0 {
+            self.scroll =
+                (self.scroll - rail).clamp(0.0, g.max_scroll(canvas.view.project.channels.len()));
+        }
+    }
+
+    /// The wheel over a time axis (D-42): seek by snap, Alt zooms, Ctrl changes the snap
+    /// divisor. The timeline and the piano roll share it (D-106 (8)). Turns over
+    /// `area.rail` without Ctrl are returned in points for the caller to scroll with.
+    pub(crate) fn wheel_over(
+        &mut self,
+        ui: &Ui,
+        area: WheelArea<'_>,
+        now: f64,
+        emit: Emit<'_>,
+    ) -> f32 {
+        let WheelArea {
+            view,
+            clock,
+            reduced,
+            plot,
+            page,
+            rail,
+        } = area;
+        let mut rail_points = 0.0;
         let (hover, wheels) = ui.input(|input| {
             let events: Vec<_> = input
                 .events
@@ -1004,7 +1090,7 @@ impl Timeline {
             (input.pointer.hover_pos(), events)
         });
         let Some(hover) = hover else {
-            return;
+            return 0.0;
         };
         let mut seek_to = None;
         for (unit, delta, mods) in wheels {
@@ -1017,22 +1103,21 @@ impl Timeline {
             let points = y * match unit {
                 MouseWheelUnit::Point => 1.0,
                 MouseWheelUnit::Line => 40.0,
-                MouseWheelUnit::Page => g.lanes.height(),
+                MouseWheelUnit::Page => page,
             };
             if points == 0.0 {
                 continue;
             }
             if mods.alt {
                 self.zoom(
-                    canvas.view,
+                    view,
                     f64::from(points.clamp(-200.0, 200.0) * 0.0015).exp(),
-                    hover.x - g.plot.left(),
+                    hover.x - plot.left(),
                     now,
-                    canvas.reduced,
+                    reduced,
                 );
-            } else if g.rail.contains(hover) && !mods.ctrl && !mods.command {
-                self.scroll = (self.scroll - points)
-                    .clamp(0.0, g.max_scroll(canvas.view.project.channels.len()));
+            } else if rail.is_some_and(|rail| rail.contains(hover)) && !mods.ctrl && !mods.command {
+                rail_points += points;
             } else {
                 // Turning the other way drops what was gathered the old way, so a
                 // touchpad reverses at once instead of first undoing the carry.
@@ -1049,19 +1134,13 @@ impl Timeline {
                     self.divisor = grid::step_divisor(self.divisor, direction > 0.0);
                 } else {
                     let steps = -(direction as i32) * if mods.shift { 4 } else { 1 };
-                    let divisor = if canvas.clock.playing {
-                        1
-                    } else {
-                        self.divisor
-                    };
-                    let from =
-                        seek_to.unwrap_or_else(|| self.wheel_from(canvas.clock, now, steps > 0));
-                    let time = canvas
-                        .view
+                    let divisor = if clock.playing { 1 } else { self.divisor };
+                    let from = seek_to.unwrap_or_else(|| self.wheel_from(clock, now, steps > 0));
+                    let time = view
                         .layer
                         .grid
                         .step(from, divisor, steps)
-                        .min(canvas.view.length_ms);
+                        .min(view.length_ms);
                     self.wheel_seek = Some((time, now));
                     seek_to = Some(time);
                 }
@@ -1070,9 +1149,10 @@ impl Timeline {
         if let Some(time) = seek_to {
             seek(emit, time);
             if self.follow {
-                self.jump(canvas.view, time as Ms);
+                self.jump(view, time as Ms);
             }
         }
+        rail_points
     }
 
     /// Where the next wheel step starts (D-92). A seek reaches the clock only once it is
@@ -1769,14 +1849,14 @@ impl Timeline {
                 (Tool::Delete, _) => line.key("Click or drag", "Delete moments"),
                 (_, true) => line
                     .key("Drag", "Move")
-                    .key("Right-click", "Delete")
-                    .key("Ctrl+Click", "Add to selection"),
+                    .key("Double-click", "Open piano roll")
+                    .key("Right-click", "Delete"),
                 (_, false) => Hint::new(format!(
                     "{}  ·  Notes are drawn in the piano roll",
                     self.hover
                 ))
-                .key("Drag", "Select moments")
-                .key("Wheel", "Seek"),
+                .key("Double-click", "Open piano roll")
+                .key("Drag", "Select moments"),
             }
         } else {
             match (self.tool, on_hit) {

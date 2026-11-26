@@ -1,7 +1,9 @@
 use super::{
+    Act,
     canvas::{Geometry, Timeline, Tool},
     grid::BeatGrid,
     model::{Layer, Wave},
+    piano_roll::{self, PianoRoll, RollLayout},
     rail::DragItem,
 };
 use crate::{
@@ -35,6 +37,13 @@ struct Fixture {
     /// While playing, a seek shows in the clock this many ms early, as the engine's
     /// clock does until the seek is heard (D-92).
     lag: f64,
+    /// A piano roll drawn under the timeline, as the editor does (D-106 (8)).
+    piano: Option<PianoRoll>,
+    piano_rect: Rect,
+    /// Keys played: (channel, key, length).
+    auditions: Vec<(u32, u8, hs_core::Ms)>,
+    notices: Vec<String>,
+    acts: Vec<Act>,
 }
 
 impl Fixture {
@@ -88,6 +97,11 @@ impl Fixture {
             edits: Vec::new(),
             body: Rect::NOTHING,
             lag: 0.0,
+            piano: None,
+            piano_rect: Rect::NOTHING,
+            auditions: Vec::new(),
+            notices: Vec::new(),
+            acts: Vec::new(),
         }
     }
 
@@ -137,10 +151,36 @@ impl Fixture {
         let emit = &mut |intent| intents.push(intent);
         let focus = ui.memory(|memory| memory.focused());
         if !focus.is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some()) {
+            if let Some(piano) = &mut self.piano {
+                piano.keys(ui.ctx(), &self.view, &self.clock, &self.timeline, emit);
+            }
             self.timeline.keys(ui.ctx(), &self.view, &self.clock, emit);
         }
-        self.timeline
-            .show(ui, &self.view, &self.clock, true, true, emit);
+        if let Some(piano) = &mut self.piano {
+            // The editor's order: move the view, draw the piano roll, then the timeline.
+            let full = self.body;
+            let split = full.top() + 230.0;
+            self.body = Rect::from_min_max(full.min, pos2(full.right(), split));
+            self.piano_rect = Rect::from_min_max(pos2(full.left(), split), full.max);
+            self.timeline
+                .advance(ui.ctx(), &self.view, &self.clock, true);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.piano_rect));
+            piano.show(
+                &mut child,
+                &mut self.timeline,
+                &self.view,
+                &self.clock,
+                true,
+                true,
+                emit,
+            );
+            let mut top = ui.new_child(egui::UiBuilder::new().max_rect(self.body));
+            self.timeline
+                .show(&mut top, &self.view, &self.clock, true, true, emit);
+        } else {
+            self.timeline
+                .show(ui, &self.view, &self.clock, true, true, emit);
+        }
         for intent in intents {
             match intent {
                 Intent::Job(Job::Edit(edit)) => {
@@ -155,6 +195,13 @@ impl Fixture {
                     channel,
                     path: Some(path),
                 }) => self.kits.push((channel, path)),
+                Intent::Job(Job::AuditionNote {
+                    channel,
+                    key,
+                    length,
+                }) => self.auditions.push((channel, key, length)),
+                Intent::Notice(text) => self.notices.push(text),
+                Intent::Editor(act) => self.acts.push(act),
                 Intent::Transport(action) => {
                     match action {
                         Transport::Seek { ms } => {
@@ -190,6 +237,9 @@ impl Fixture {
             objects.zip(projection.as_ref()),
         );
         self.timeline.adopt(&self.view);
+        if let Some(piano) = &mut self.piano {
+            piano.adopt(&self.view);
+        }
     }
 
     fn geometry(&self) -> Geometry {
@@ -1355,7 +1405,9 @@ fn fit_to_song_frame_budget() {
 }
 
 fn frame_budget(fixture: &mut Fixture, fit: bool) {
+    let channel = fixture.timeline.channel;
     fixture.timeline = Timeline::default();
+    fixture.timeline.channel = channel;
     let ctx = Context::default();
     theme::install(&ctx);
     let mut samples = Vec::new();
@@ -1406,4 +1458,537 @@ fn hiding_the_waveform_gives_its_room_to_the_lanes() {
     assert_eq!(hidden.volume.height(), shown.volume.height());
     let gained = theme::WAVE_HEIGHT - theme::WAVE_HIDDEN_HEIGHT;
     assert_eq!(hidden.lanes.top(), shown.lanes.top() - gained);
+}
+
+// Piano roll (design.md §12.5): one test per gesture, the keys, and the difficulty limits.
+
+/// `with_piano()` with the piano roll open under the timeline on the piano channel
+/// (id 2), all 128 keys shown.
+fn piano_harness(fixture: Fixture) -> Harness<'static, Fixture> {
+    let mut fixture = fixture;
+    fixture.timeline.channel = Some(2);
+    let mut roll = PianoRoll::default();
+    roll.fold.insert(2, false);
+    fixture.piano = Some(roll);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    h
+}
+
+impl Fixture {
+    fn roll(&self) -> &PianoRoll {
+        self.piano.as_ref().unwrap()
+    }
+
+    fn roll_mut(&mut self) -> &mut PianoRoll {
+        self.piano.as_mut().unwrap()
+    }
+
+    fn roll_layout(&self) -> RollLayout {
+        self.roll()
+            .layout
+            .expect("the piano roll shows an instrument")
+    }
+
+    /// The middle of `key`'s row at `time`, with every key shown.
+    fn key_at(&self, time: f64, key: u8) -> Pos2 {
+        let layout = self.roll_layout();
+        let row = 127 - usize::from(key);
+        let y = layout.notes.top() + row as f32 * piano_roll::KEY_HEIGHT - self.roll().scroll
+            + piano_roll::KEY_HEIGHT / 2.0;
+        pos2(self.timeline.viewport.x(layout.notes, time), y)
+    }
+
+    fn velocity_bar(&self, time: f64, volume: f32) -> Pos2 {
+        let layout = self.roll_layout();
+        pos2(
+            self.timeline.viewport.x(layout.velocity, time),
+            layout.velocity_y(volume),
+        )
+    }
+
+    fn notes(&self) -> Vec<(hs_core::Ms, u8, hs_core::Ms, f32)> {
+        self.view
+            .project
+            .channel(2)
+            .unwrap()
+            .notes
+            .iter()
+            .map(|n| (n.time, n.key, n.length, n.volume))
+            .collect()
+    }
+}
+
+fn drag_with(h: &mut Harness<'_, Fixture>, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    pointer(h, from, PointerButton::Primary, true, Modifiers::NONE);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    pointer(h, to, PointerButton::Primary, false, Modifiers::NONE);
+    h.step();
+}
+
+#[test]
+fn the_piano_roll_shares_the_timelines_time_axis() {
+    let mut h = piano_harness(with_piano());
+    let layout = h.state().roll_layout();
+    let plot = h.state().geometry().plot;
+    assert_eq!(
+        layout.notes.left(),
+        plot.left(),
+        "the keyboard is as wide as the rack"
+    );
+    assert_eq!(layout.notes.right(), plot.right());
+    assert_eq!(layout.velocity.x_range(), plot.x_range());
+    // A note starts where its moment is on the lane above.
+    let note = h.state().key_at(500.0, 60);
+    assert_eq!(note.x, h.state().lane(1, 500.0).x);
+    // Alt+Wheel over the notes zooms both; the wheel over the keys scrolls pitch only.
+    let scale = h.state().timeline.viewport.scale;
+    wheel(&mut h, note, 3.0, Modifiers::ALT);
+    h.run_steps(3);
+    assert!(h.state().timeline.viewport.scale > scale);
+    let scroll = h.state().roll().scroll;
+    let keys = pos2(layout.keys.center().x, layout.keys.center().y);
+    wheel(&mut h, keys, -2.0, Modifiers::NONE);
+    assert!(h.state().roll().scroll > scroll, "the keys scrolled down");
+    assert!(h.state().transport.is_empty(), "scrolling keys never seeks");
+    // Clicking a key plays it.
+    let key = h.state().key_at(500.0, 62);
+    click(
+        &mut h,
+        pos2(layout.keys.center().x, key.y),
+        PointerButton::Primary,
+        Modifiers::NONE,
+    );
+    assert_eq!(h.state().auditions.last().map(|a| a.1), Some(62));
+    // With a sample channel selected the panel offers the instrument channels.
+    h.state_mut().timeline.channel = Some(1);
+    h.run_steps(2);
+    assert!(h.state().roll().layout.is_none());
+    let panel = h.state().piano_rect;
+    h.query_all(
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::Button)
+            .label_contains("Piano"),
+    )
+    .find(|node| panel.contains(node.rect().center()))
+    .expect("the panel offers the piano channel")
+    .click();
+    h.run_steps(2);
+    assert_eq!(h.state().timeline.channel, Some(2));
+}
+
+#[test]
+fn draw_places_a_note_plays_it_and_the_next_note_takes_the_last_length() {
+    let mut h = piano_harness(with_piano());
+    let at = h.state().key_at(2000.0, 62);
+    click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.state().edits.len(), 1);
+    assert!(
+        h.state().notes().contains(&(2000, 62, 500, 1.0)),
+        "one beat at 100 %: {:?}",
+        h.state().notes()
+    );
+    assert_eq!(h.state().auditions.last(), Some(&(2, 62, 500)));
+    assert_eq!(h.state().roll().selection, [(2000, 62)].into());
+    // Draw resizes from the right edge, and the next note takes that length.
+    let edge = h.state().key_at(1250.0, 67) - vec2(2.0, 0.0);
+    let longer = h.state().key_at(1500.0, 67);
+    drag_with(&mut h, edge, longer);
+    assert!(
+        h.state().notes().contains(&(1000, 67, 500, 1.0)),
+        "{:?}",
+        h.state().notes()
+    );
+    let at = h.state().key_at(2750.0, 65);
+    click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
+    assert!(
+        h.state().notes().contains(&(2750, 65, 500, 1.0)),
+        "{:?}",
+        h.state().notes()
+    );
+}
+
+#[test]
+fn select_moves_notes_in_time_and_pitch_and_a_box_selects() {
+    let mut h = piano_harness(with_piano());
+    h.state_mut().timeline.tool = Tool::Select;
+    let grab = h.state().key_at(600.0, 60);
+    let to = h.state().key_at(850.0, 62);
+    drag_with(&mut h, grab, to);
+    let notes = h.state().notes();
+    assert!(notes.contains(&(750, 62, 250, 1.0)), "{notes:?}");
+    assert!(
+        notes.contains(&(500, 64, 250, 0.5)),
+        "the other chord note stays"
+    );
+    assert_eq!(
+        h.state().auditions.last().map(|a| a.1),
+        Some(62),
+        "moving a note plays it"
+    );
+    assert_eq!(h.state().roll().selection, [(750, 62)].into());
+    // Select never places; a box selects what it touches.
+    let from = h.state().key_at(300.0, 70);
+    let until = h.state().key_at(1300.0, 58);
+    drag_with(&mut h, from, until);
+    assert_eq!(h.state().roll().selection.len(), 3);
+    let empty = h.state().key_at(2500.0, 60);
+    click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
+    assert!(h.state().roll().selection.is_empty());
+    assert_eq!(h.state().edits.len(), 1, "only the move was an edit");
+}
+
+#[test]
+fn paint_fills_every_snap_step_on_the_key_it_began_on() {
+    let mut h = piano_harness(with_piano());
+    h.state_mut().timeline.tool = Tool::Paint;
+    let from = h.state().key_at(2000.0, 65);
+    let to = h.state().key_at(2500.0, 67);
+    drag_with(&mut h, from, to);
+    assert_eq!(h.state().edits.len(), 1, "one stroke is one undo step");
+    let painted: Vec<_> = h
+        .state()
+        .notes()
+        .into_iter()
+        .filter(|n| n.0 >= 2000)
+        .collect();
+    assert_eq!(
+        painted,
+        [2000, 2125, 2250, 2375, 2500].map(|t| (t, 65, 125, 1.0)),
+        "each note fills its 1/4 step, on the key the stroke began on"
+    );
+}
+
+#[test]
+fn delete_erases_what_it_crosses_and_right_click_deletes_with_any_tool() {
+    let mut h = piano_harness(with_piano());
+    h.state_mut().timeline.tool = Tool::Delete;
+    let top = h.state().key_at(600.0, 64);
+    let bottom = h.state().key_at(600.0, 60);
+    drag_with(&mut h, top, bottom);
+    assert_eq!(h.state().notes(), [(1000, 67, 250, 1.0)]);
+    h.state_mut().timeline.tool = Tool::Draw;
+    let last = h.state().key_at(1100.0, 67);
+    click(&mut h, last, PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.state().notes().is_empty());
+    assert!(
+        h.state().view.project.channel(2).unwrap().events.is_empty(),
+        "moments went with them"
+    );
+}
+
+#[test]
+fn the_velocity_lane_sets_draws_a_line_and_types_a_value() {
+    let mut h = piano_harness(with_piano());
+    // A click alone changes nothing.
+    let bar = h.state().velocity_bar(1000.0, 1.0);
+    click(&mut h, bar, PointerButton::Primary, Modifiers::NONE);
+    h.run_steps(40);
+    assert!(h.state().edits.is_empty());
+    let low = h.state().velocity_bar(1000.0, 0.4);
+    drag_with(&mut h, bar, low);
+    let volume = |h: &Harness<'_, Fixture>, time, key| {
+        h.state()
+            .notes()
+            .into_iter()
+            .find(|n| (n.0, n.1) == (time, key))
+            .unwrap()
+            .3
+    };
+    assert!(
+        (volume(&h, 1000, 67) - 0.4).abs() < 0.02,
+        "{:?}",
+        h.state().notes()
+    );
+    // Dragging across bars draws a line through them: the chord gets the low end.
+    let from = h.state().velocity_bar(450.0, 0.2);
+    let to = h.state().velocity_bar(1050.0, 0.8);
+    drag_with(&mut h, from, to);
+    let chord = volume(&h, 500, 60);
+    assert_eq!(chord, volume(&h, 500, 64), "a chord's bars move together");
+    assert!(chord < volume(&h, 1000, 67), "{:?}", h.state().notes());
+    assert_eq!(h.state().edits.len(), 2);
+    // D-93: a double-click types a value.
+    let bar = h.state().velocity_bar(1000.0, volume(&h, 1000, 67));
+    double_click(&mut h, bar);
+    assert!(h.state().roll().typing());
+    type_value(&mut h, "55", Key::Enter);
+    assert!(!h.state().roll().typing());
+    assert!((volume(&h, 1000, 67) - 0.55).abs() < 0.001);
+}
+
+#[test]
+fn piano_keys_select_transpose_delete_and_clear_while_it_has_focus() {
+    let mut h = piano_harness(with_piano());
+    h.state_mut().timeline.tool = Tool::Select;
+    let empty = h.state().key_at(2500.0, 60);
+    click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
+    h.key_press_modifiers(Modifiers::CTRL, Key::A);
+    h.step();
+    assert_eq!(h.state().roll().selection.len(), 3);
+    h.key_press(Key::ArrowUp);
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+    h.step();
+    h.key_press(Key::ArrowDown);
+    h.step();
+    let keys: Vec<u8> = h.state().notes().iter().map(|n| n.1).collect();
+    assert_eq!(
+        keys,
+        [72, 76, 79],
+        "up a semitone, up an octave, down a semitone"
+    );
+    assert_eq!(
+        h.state().roll().selection.len(),
+        3,
+        "the selection follows the notes"
+    );
+    assert_eq!(
+        h.state().timeline.selection.len(),
+        0,
+        "Ctrl+A in the piano roll leaves the timeline alone"
+    );
+    h.key_press(Key::Escape);
+    h.step();
+    assert!(h.state().roll().selection.is_empty());
+    // Esc also drops keyboard focus, as everywhere in egui: click to take it back.
+    click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
+    h.key_press_modifiers(Modifiers::CTRL, Key::A);
+    h.step();
+    h.key_press(Key::Delete);
+    h.step();
+    assert!(h.state().notes().is_empty());
+    assert_eq!(h.state().edits.len(), 4);
+}
+
+#[test]
+fn group_selection_pulls_a_rolled_chord_onto_one_moment_as_one_step() {
+    let mut fixture = with_piano();
+    let n = |time, key| hs_core::Note {
+        time,
+        key,
+        length: 100,
+        volume: 0.8,
+    };
+    fixture.apply(&Edit::AddNotes {
+        channel: 2,
+        notes: vec![
+            n(3000, 60),
+            n(3006, 64),
+            n(3012, 67),
+            n(3010, 70),
+            n(4000, 60),
+            n(4020, 62),
+        ],
+    });
+    let mut h = piano_harness(fixture);
+    let before = h.state().view.project.clone();
+    h.state_mut().roll_mut().selection =
+        [(3000, 60), (3006, 64), (3012, 67), (4000, 60), (4020, 62)].into();
+    let empty = h.state().key_at(2500.0, 40);
+    h.state_mut().timeline.tool = Tool::Select;
+    h.hover_at(empty);
+    h.key_press_modifiers(Modifiers::CTRL, Key::G);
+    h.step();
+    let notes = h.state().notes();
+    for key in [60, 64, 67] {
+        let note = notes
+            .iter()
+            .find(|n| n.1 == key && (3000..3100).contains(&n.0))
+            .unwrap();
+        assert_eq!(note.0, 3000, "the 12 ms roll lands on its first note");
+    }
+    assert!(
+        notes.contains(&(3012 - 12, 67, 112, 0.8)),
+        "each note keeps its end: {notes:?}"
+    );
+    assert!(
+        notes.contains(&(3010, 70, 100, 0.8)),
+        "an unselected note never moves"
+    );
+    assert!(
+        notes.contains(&(4020, 62, 100, 0.8)),
+        "20 ms apart stays apart at 15 ms"
+    );
+    assert_eq!(h.state().edits.len(), 1, "grouping is one undo step");
+    assert_eq!(
+        h.state().notices.last().map(String::as_str),
+        Some("Grouped 5 notes into 3 moments")
+    );
+    assert_eq!(h.state().roll().selection.len(), 5);
+    // Grouping again finds nothing to do.
+    h.key_press_modifiers(Modifiers::CTRL, Key::G);
+    h.step();
+    assert_eq!(
+        h.state().notices.last().map(String::as_str),
+        Some("Nothing to group")
+    );
+    // One undo puts every time and length back.
+    let mut history = History::default();
+    let mut project = h.state().view.project.clone();
+    history.record(before.clone());
+    assert!(history.undo(&mut project));
+    assert_eq!(project, before);
+}
+
+#[test]
+fn copied_notes_paste_at_the_playhead_and_replace_the_span() {
+    let mut fixture = with_piano();
+    let n = |time, key| hs_core::Note {
+        time,
+        key,
+        length: 100,
+        volume: 1.0,
+    };
+    fixture.apply(&Edit::AddNotes {
+        channel: 2,
+        notes: vec![n(4100, 50), n(4600, 50)],
+    });
+    let mut h = piano_harness(fixture);
+    h.state_mut().timeline.tool = Tool::Select;
+    let empty = h.state().key_at(2500.0, 62);
+    click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
+    h.state_mut().roll_mut().selection = [(500, 60), (500, 64), (1000, 67)].into();
+    h.event(Event::Copy);
+    h.step();
+    let edits = h.state().edits.len();
+    h.state_mut().clock.position_ms = 4003.0;
+    h.event(Event::Paste("anything".into()));
+    h.step();
+    assert_eq!(h.state().edits.len(), edits + 1, "a paste is one undo step");
+    let pasted: Vec<_> = h
+        .state()
+        .notes()
+        .into_iter()
+        .filter(|n| n.0 >= 4000)
+        .map(|n| (n.0, n.1))
+        .collect();
+    assert_eq!(
+        pasted,
+        [(4000, 60), (4000, 64), (4500, 67), (4600, 50)],
+        "4100 was inside the span"
+    );
+    assert_eq!(
+        h.state().roll().selection,
+        [(4000, 60), (4000, 64), (4500, 67)].into()
+    );
+    assert_eq!(
+        h.state().timeline.clipboard_len(),
+        0,
+        "the timeline clipboard is untouched"
+    );
+}
+
+#[test]
+fn in_a_difficulty_the_piano_roll_only_removes_moments() {
+    let mut h = piano_harness(with_piano().diff());
+    let empty = h.state().key_at(2000.0, 62);
+    click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
+    let note = h.state().key_at(1100.0, 67);
+    let later = h.state().key_at(1400.0, 69);
+    drag_with(&mut h, note, later);
+    let bar = h.state().velocity_bar(1000.0, 1.0);
+    let low = h.state().velocity_bar(1000.0, 0.3);
+    drag_with(&mut h, bar, low);
+    assert!(h.state().edits.is_empty(), "{:?}", h.state().edits);
+    h.state_mut().timeline.tool = Tool::Delete;
+    let chord = h.state().key_at(600.0, 64);
+    click(&mut h, chord, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(
+        h.state().edits,
+        [Edit::RemoveEvents {
+            diff: Some("hard.osu".into()),
+            events: vec![(2, 500)]
+        }],
+        "the whole moment goes, for Hard only"
+    );
+    assert_eq!(
+        h.state().view.project.channel(2).unwrap().notes.len(),
+        3,
+        "base notes stay"
+    );
+    assert_eq!(h.state().view.layer.lanes[1].removed, [500]);
+}
+
+#[test]
+fn double_clicking_an_instrument_lane_opens_the_piano_roll_there() {
+    let mut h = harness(with_piano());
+    let along = h.state().lane(1, 600.0);
+    double_click(&mut h, along);
+    assert!(
+        h.state().acts.contains(&Act::OpenPiano(2, 500)),
+        "{:?}",
+        h.state().acts
+    );
+    let sample = h.state().lane(0, 600.0);
+    double_click(&mut h, sample);
+    assert_eq!(
+        h.state()
+            .acts
+            .iter()
+            .filter(|a| matches!(a, Act::OpenPiano(..)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[ignore = "run in release mode to measure the 144 Hz frame budget"]
+fn piano_roll_frame_budget() {
+    let mut fixture = Fixture::new(30);
+    for (row, channel) in fixture.view.project.channels.iter_mut().enumerate() {
+        channel.events = (0..1440).map(|i| i * 125 + row as i32 * 3).collect();
+    }
+    // A dense part: 5,000 notes over 60 keys, in the stretch the playhead crosses.
+    let mut piano = Channel::instrument(0, "Piano", None);
+    piano.add_notes((0..5000).map(|i| hs_core::Note {
+        time: 60_000 + i * 6,
+        key: 36 + (i % 60) as u8,
+        length: 120,
+        volume: 0.5 + (i % 5) as f32 / 10.0,
+    }));
+    let id = fixture.view.project.add_channel(piano);
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    fixture.clock.playing = true;
+    for fit in [true, false] {
+        let mut roll = PianoRoll::default();
+        roll.fold.insert(id, false);
+        fixture.piano = Some(roll);
+        fixture.timeline.channel = Some(id);
+        frame_budget(&mut fixture, fit);
+    }
+}
+
+#[test]
+fn right_click_on_empty_space_offers_group_selection() {
+    let mut fixture = with_piano();
+    let n = |time, key| hs_core::Note {
+        time,
+        key,
+        length: 100,
+        volume: 1.0,
+    };
+    fixture.apply(&Edit::AddNotes {
+        channel: 2,
+        notes: vec![n(3000, 60), n(3008, 64)],
+    });
+    let mut h = piano_harness(fixture);
+    h.state_mut().roll_mut().selection = [(3000, 60), (3008, 64)].into();
+    let empty = h.state().key_at(2500.0, 62);
+    click(&mut h, empty, PointerButton::Secondary, Modifiers::NONE);
+    h.run_steps(2);
+    h.get_by_label_contains("Group selected notes").click();
+    h.run_steps(2);
+    let keys: Vec<_> = h
+        .state()
+        .notes()
+        .into_iter()
+        .filter(|n| n.0 >= 3000)
+        .map(|n| (n.0, n.1))
+        .collect();
+    assert_eq!(keys, [(3000, 60), (3000, 64)]);
+    assert!(h.state().edits.len() == 1, "{:?}", h.state().edits);
 }

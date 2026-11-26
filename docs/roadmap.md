@@ -176,10 +176,11 @@ release; the phases are build order.
 - [ ] **Phase 3, piano roll.** Instrument lanes in the rack; the piano roll dock with
   tools, fold, velocity lane, object guides, Group selection, difficulty-layer limits
   (D-97); kittest
-  for every gesture; frame budget re-measured with a dense part open. *Started:* kits
-  in the Browser and on the rack, instrument lanes on the timeline, and Channel and
-  App settings for kits and SoundFonts are built. The piano roll itself, its keys and
-  the issue-list entries are next; the step list is in design.md §11 (2026-11-26).
+  for every gesture; frame budget re-measured with a dense part open. Kits in the
+  Browser and on the rack, instrument lanes on the timeline, Channel and App settings
+  for kits and SoundFonts, and the piano roll with its keys (F10, Ctrl+G, the arrows)
+  are built (D-108); kittest covers every gesture, and with 5,000 notes open the frame
+  budget's p95 is 2.3 ms. The issue-list entries are next (design.md §11, 2026-11-26).
 - [ ] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
   (D-102); grouping (D-103); the import tab with ghosts that play, mapping rows, saved
   maps and summary; one-step commit (D-101).

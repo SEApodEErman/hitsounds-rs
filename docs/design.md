@@ -519,25 +519,22 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     a format 2 project; run the app with `HITSOUNDS_RS_CONFIG_DIR` pointing at its
     `config`. Pass Windows paths (`pwd -W`) to the QA hooks: a POSIX path panics the
     capture.
-- **Next, phase 3, in this order:**
-  1. Piano roll (`editor/piano_roll.rs`, new): its own bottom panel added after the
-     side panels, so it spans the timeline's column and shares `Timeline::viewport`,
-     `divisor`, `tool` and `snap` exactly (D-106 (8)); keyboard column as wide as the
-     rack; the gestures, keys and velocity lane of §12.5; guides from
-     `ProjectView::guides` (base layer: *Objects from*) or `layer.objects`; hollow
-     notes on no object; audition on place and key change (`Job::AuditionNote`).
-     Then wire the rest of the lane: a double-click on an instrument lane opens it at
-     that time, the lane hint gains *Double-click: Open piano roll*, and the channel
-     menu gains *Open piano roll*.
-  2. Keys (`keys.rs`, rebindable): `PanelPiano` on F10, Group selection on Ctrl+G,
-     transposing with Up/Down and Shift for octaves while the piano roll has focus.
-     F10 needs `chrome.rs`: let `WM_SYSKEYDOWN` for `VK_F10` through, and swallow the
-     `WM_SYSCOMMAND`/`SC_KEYMENU` that follows it, as Alt+Space does (D-46). Palette
-     entries and the View menu.
-  3. Issue list (`model.rs`): *no sample for this key* from `missing_keys`, and *cut
-     short: more than 8 of the same sample ringing* (§12.8; moved here from phase 1).
-  4. A kittest test for each gesture (`editor/tests.rs` harness), and the frame-budget
-     test rerun with a dense piano roll open.
+- **2026-11-26, the piano roll is built** (D-108): `editor/piano_roll.rs`, a bottom
+  panel (`Panel::Piano`, F10) drawn after the side panels and before the timeline.
+  `Timeline::advance` moves the shared view first and `Timeline::wheel_over` is the
+  shared wheel; `canvas::rail_width` keeps the keyboard column as wide as the rack.
+  Gestures, the velocity lane, Fold, *Objects from*, the difficulty limits, Ctrl+G
+  (also the Edit menu, the palette and a right-click menu on empty space), the arrows
+  and the note clipboard are in; the lane opens it with a double-click and the channel
+  menu has *Open piano roll*. `Editor::keys` runs the piano roll's keys before the
+  timeline's. kittest covers every gesture (`editor/tests.rs`, the `piano_harness`
+  fixture draws it under the timeline). Frame budget with 5,000 notes over 60 keys
+  open: p95 1.4 ms fitted, 2.3 ms at the step-pad zoom. **Checked on screen** with the
+  QA hooks on `sandbox/keysound-qa`: the picker, placing and moving, Fold, the Hard
+  layer, and a real F10 key press (SendKeys) followed by another key.
+- **Next, phase 3:** the issue list (`model.rs`): *no sample for this key* from
+  `missing_keys`, and *cut short: more than 8 of the same sample ringing* (§12.8;
+  moved here from phase 1).
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 
@@ -656,9 +653,9 @@ each at its own anchor, each as its own link.
 - **Where:** its own bottom panel in the timeline's column, under the timeline, so
   their time axes line up; the full-width Mixer stays as it is (D-106 (8), which
   replaces the first plan of two tabs in one dock).
-  Key **F10**, also View › Piano roll and the palette. F10 is a system key on Windows
-  (it focuses the menu bar), so check it reaches the app the way Alt+Space was made to
-  (D-46); if it can't, pick another key.
+  Key **F10**, also View › Piano roll and the palette. F10 is a system key on Windows,
+  but winit keeps it from opening the window menu, so it arrives as a plain key
+  (checked with real key presses, D-108).
 - **Which channel:** the selected instrument channel. If the selected channel is a
   sample channel, the panel says so and lists the instrument channels to pick from.
   The header shows the channel name and its source.

@@ -316,6 +316,12 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         ));
     }
     list.push(Command::new(
+        "Group selected notes into moments",
+        keys::label(Action::GroupNotes),
+        icons::PIANO_KEYS,
+        Intent::Editor(Act::GroupNotes),
+    ));
+    list.push(Command::new(
         "Show or hide the waveform",
         keys::label(Action::ToggleWaveform),
         icons::WAVEFORM,
