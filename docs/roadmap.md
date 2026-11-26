@@ -182,7 +182,7 @@ release; the phases are build order.
   are built (D-108); kittest covers every gesture, and with 5,000 notes open the frame
   budget's p95 is 2.3 ms. The Difficulty review lists *No sample for this key* and
   *Cut short*, and export warns about notes that make no sound.
-- [ ] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
+- [x] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
   (D-102); grouping (D-103); the import tab with ghosts that play, mapping rows, saved
   maps and summary; one-step commit (D-101).
 - [ ] **Phase 5, linked reload.** `midi_links`, watcher, toast, the difference rules,

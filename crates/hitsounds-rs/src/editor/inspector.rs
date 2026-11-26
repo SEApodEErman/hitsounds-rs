@@ -43,6 +43,8 @@ pub enum Tab {
 #[derive(Default)]
 pub struct Inspector {
     pub tab: Tab,
+    /// The names of the saved MIDI mappings in App settings (§12.9).
+    pub midi_maps: Vec<String>,
     filter: Option<IssueKind>,
 }
 
@@ -140,7 +142,16 @@ impl Inspector {
                 }
                 Tab::Midi => {
                     if let Some(import) = &view.import {
-                        super::midi::show(ui, view, import, soundfonts, clock, ready, emit);
+                        super::midi::show(
+                            ui,
+                            view,
+                            import,
+                            soundfonts,
+                            &self.midi_maps,
+                            clock,
+                            ready,
+                            emit,
+                        );
                     }
                 }
             });

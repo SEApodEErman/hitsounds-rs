@@ -2107,6 +2107,7 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
         status: Default::default(),
         keep_linked: true,
         layer: None,
+        map: Some("Band".into()),
         new_ids: [1].into(),
         ghosts: [(1, 500), (2, 500)].into(),
         grouped: [(2, 500)].into(),
@@ -2125,6 +2126,7 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
     }
     let mut inspector = super::inspector::Inspector::default();
     inspector.tab = super::inspector::Tab::Midi;
+    inspector.midi_maps = vec!["Band".into()];
     let dock = Dock {
         inspector,
         fixture,
@@ -2187,6 +2189,29 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
             choice: Choice::Skip
         })
     );
+    // §12.9: the rows save as a named mapping, and a saved one can be dropped again.
+    h.get_by_label_contains("Save mapping as").click();
+    h.run_steps(2);
+    h.get(
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::ComboBox)
+            .value("Band"),
+    )
+    .click();
+    h.run_steps(2);
+    h.get_by_label("None").click();
+    h.run_steps(2);
+    let maps: Vec<_> = h
+        .state()
+        .intents
+        .iter()
+        .filter_map(|i| match i {
+            Intent::Job(Job::SaveMidiMap(name)) => Some(format!("save {name}")),
+            Intent::Job(Job::UseMidiMap(name)) => Some(format!("use {name:?}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(maps, ["save Band", "use None"]);
     let import_button = h
         .get_all_by_role(egui::accesskit::Role::Button)
         .find(|node| {

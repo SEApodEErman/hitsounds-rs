@@ -30,6 +30,7 @@ pub fn show(
     view: &ProjectView,
     import: &ImportView,
     soundfonts: &SoundFonts,
+    maps: &[String],
     clock: &Clock,
     ready: bool,
     emit: Emit<'_>,
@@ -79,7 +80,7 @@ pub fn show(
                 "A note's velocity sets its hit volume. Drum hits keep their channel's volume.",
             );
         });
-        mapping(ui, view, import, soundfonts, emit);
+        mapping(ui, view, import, soundfonts, maps, emit);
         summary(ui, import);
         footer(ui, import, emit);
     });
@@ -272,9 +273,11 @@ fn mapping(
     view: &ProjectView,
     import: &ImportView,
     soundfonts: &SoundFonts,
+    maps: &[String],
     emit: Emit<'_>,
 ) {
     widgets::section(ui, "Mapping", |ui| {
+        saved_maps(ui, import, maps, emit);
         widgets::help(
             ui,
             "One row per drum sound and per instrument. Drop a Browser sample on a drum row, or a kit on an instrument row, to make its new channel play it.",
@@ -283,6 +286,53 @@ fn mapping(
             mapping_row(ui, view, import, row, soundfonts, emit);
         }
     });
+}
+
+/// Saved mappings (§12.9): start the rows from one, or save these rows as one, so a
+/// DAW kit layout carries over to the next song.
+fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>) {
+    widgets::field(ui, "Saved mapping", |ui| {
+        let mut picked = None;
+        ComboBox::from_id_salt("midi-saved-map")
+            .selected_text(import.map.as_deref().unwrap_or("None"))
+            .width(ui.available_width() - 8.0)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(import.map.is_none(), "None").clicked() {
+                    picked = Some(None);
+                }
+                for name in maps {
+                    let on = import.map.as_deref() == Some(name.as_str());
+                    if ui.selectable_label(on, name).clicked() {
+                        picked = Some(Some(name.clone()));
+                    }
+                }
+            });
+        if let Some(name) = picked
+            && name != import.map
+        {
+            emit(Intent::Job(Job::UseMidiMap(name)));
+        }
+    });
+    let id = Id::new("midi-map-name");
+    let mut draft = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| import.map.clone().unwrap_or_default());
+    ui.horizontal(|ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut draft)
+                .hint_text("Mapping name")
+                .desired_width(ui.available_width() - 150.0),
+        );
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let save = ui.add_enabled(
+            !draft.trim().is_empty(),
+            Button::new((t::icon(icons::FLOPPY_DISK), "Save mapping as")),
+        );
+        if (save.clicked() || enter) && !draft.trim().is_empty() {
+            emit(Intent::Job(Job::SaveMidiMap(draft.trim().to_owned())));
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, draft));
 }
 
 fn choice_label(view: &ProjectView, choice: &Choice, drum: bool) -> String {

@@ -2,7 +2,9 @@
 
 use crate::keysounds::{InstrumentStatus, Keysounds};
 use crate::mapset::{Mapset, is_filename, is_osu};
-use crate::midi_import::{ColourFor, ImportChange, PendingImport};
+use crate::midi_import::{ColourFor, Choice, ImportChange, PendingImport};
+use crate::settings::{MidiMap, program_key};
+use hs_core::midi::SourceKey;
 use crate::playback::{Playback, Waveform};
 use crate::separation::{self, SeparatedStem};
 use hs_audio::{Command, decode_file};
@@ -826,6 +828,127 @@ impl Session {
         let lines = self.base_redlines();
         let pending = self.import.as_mut().ok_or("There's no MIDI import open.")?;
         pending.change(change, &self.project, &lines);
+        self.sync_playback();
+        Ok(())
+    }
+
+    /// Plays a library sample on a drum row's new channel (§12.9). Like any channel
+    /// sample it is copied into the project once used (D-45).
+    pub fn import_sample(&mut self, source: SourceKey, library: &Path) -> Result<(), String> {
+        let path = self.import_audio(library, false)?;
+        let pending = self.import.as_mut().ok_or("There's no MIDI import open.")?;
+        let choice = pending
+            .with_sample(source, SampleSource::File { path })
+            .ok_or("Drop a sample on a drum row.")?;
+        pending.library.insert(source, library.to_path_buf());
+        self.change_import(ImportChange::Row { source, choice })
+    }
+
+    /// Applies a saved mapping to the rows whose drum key or program it names
+    /// (§12.9). A channel of the right kind with the mapping's name is used as it is;
+    /// otherwise a new one gets the mapping's slot and sound. Returns what couldn't be
+    /// used, such as a library file that's gone; those rows keep a sound-less channel.
+    pub fn apply_midi_map(
+        &mut self,
+        map: &MidiMap,
+        middle_c: &dyn Fn(&Path) -> Option<hs_core::instrument::MiddleC>,
+    ) -> Result<Vec<String>, String> {
+        let rows: Vec<SourceKey> = self
+            .import
+            .as_ref()
+            .ok_or("There's no MIDI import open.")?
+            .rows
+            .iter()
+            .map(|r| r.info.key)
+            .collect();
+        let in_difficulty = self.import.as_ref().is_some_and(|p| p.layer.is_some());
+        let mut problems = Vec::new();
+        let mut chosen = Vec::new();
+        let mut library = Vec::new();
+        for source in rows {
+            let named = |instrument: bool, name: &str| {
+                self.project
+                    .channels
+                    .iter()
+                    .find(|c| c.is_instrument() == instrument && c.name.eq_ignore_ascii_case(name))
+                    .map(|c| Choice::Existing(c.id))
+            };
+            match source {
+                SourceKey::Drum { key, .. } => {
+                    let Some(drum) = map.drums.get(&key) else { continue };
+                    let choice = match named(false, &drum.channel) {
+                        Some(existing) => existing,
+                        None => {
+                            let sample = match &drum.sample {
+                                None => SampleSource::SkinDefault,
+                                Some(file) => match self.import_audio(file, false) {
+                                    Ok(path) => {
+                                        library.push((source, file.clone()));
+                                        SampleSource::File { path }
+                                    }
+                                    Err(e) => {
+                                        problems.push(e);
+                                        SampleSource::SkinDefault
+                                    }
+                                },
+                            };
+                            Choice::NewSample {
+                                name: drum.channel.clone(),
+                                sample_set: drum.sample_set,
+                                hitsound: drum.hitsound,
+                                sample,
+                            }
+                        }
+                    };
+                    chosen.push((source, choice));
+                }
+                SourceKey::Instrument { bank, program, .. } => {
+                    if in_difficulty {
+                        continue;
+                    }
+                    let Some(sound) = map.programs.get(&program_key(bank, program)) else { continue };
+                    let choice = match named(true, &sound.channel) {
+                        Some(existing) => existing,
+                        None => {
+                            let mut source = None;
+                            if let Some(dir) = &sound.kit {
+                                match crate::keysounds::scan_kit(dir, middle_c(dir)) {
+                                    Ok(mut scan) => {
+                                        scan.kit.name = crate::keysounds::unique_kit_name(&self.project, &scan.kit.name, dir);
+                                        source = Some(hs_core::InstrumentSource::Kit(scan.kit));
+                                    }
+                                    Err(e) => problems.push(e),
+                                }
+                            } else if let Some((path, bank, preset)) = &sound.soundfont {
+                                match crate::keysounds::soundfont_source(path, *bank, *preset) {
+                                    Ok((preset, _)) => source = Some(hs_core::InstrumentSource::SoundFont(preset)),
+                                    Err(e) => problems.push(e),
+                                }
+                            }
+                            Choice::NewInstrument { name: sound.channel.clone(), source }
+                        }
+                    };
+                    chosen.push((source, choice));
+                }
+            }
+        }
+        let pending = self.import.as_mut().ok_or("There's no MIDI import open.")?;
+        pending.reset_rows(&self.project);
+        for (source, choice) in chosen {
+            if let Some(row) = pending.rows.iter_mut().find(|r| r.info.key == source) {
+                row.choice = choice;
+            }
+        }
+        pending.library.extend(library);
+        pending.map = Some(map.name.clone());
+        self.sync_playback();
+        Ok(problems)
+    }
+
+    /// Puts every row back to its default, with no saved mapping.
+    pub fn clear_midi_map(&mut self) -> Result<(), String> {
+        let pending = self.import.as_mut().ok_or("There's no MIDI import open.")?;
+        pending.reset_rows(&self.project);
         self.sync_playback();
         Ok(())
     }

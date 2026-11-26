@@ -536,7 +536,17 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   and *Cut short* (`Layer::add_sound_issues`, `hs_audio::cut_short` over the preview
   schedule, `Session::cut_short`), and export warns about notes that make no sound
   (`hs_export::silent_notes`). D-108 (9).
-- **Next: phase 4, MIDI import** (§12.9 to §12.11).
+- **2026-11-27, phase 4 done** (D-109): `hs_core::midi` (parse with `midly`, timing,
+  snap, grouping, GM names and slots), `hs_session::midi_import` (`PendingImport`,
+  `Session::begin_import`, `change_import`, `commit_import`, saved mappings in
+  `settings::MidiMap`), and the import tab (`editor/midi.rs`, `ImportView` in
+  `worker.rs`). The session shows the project as if imported (`Session::shown`), so
+  ghosts play; paint.rs hatches them and the rack marks new rows. **Checked on screen**
+  with a synthetic `.mid` in `sandbox/keysound-qa` (made by a script, not committed):
+  drop, ghosts, a kit dropped on a row, Import.
+- **Next: phase 5, linked reload** (§12.12): `midi_links` in the project, the file
+  watcher and toast, the difference rules, Edit link settings and Unlink. The import
+  tab's *Keep linked* is stored on the pending import but not yet acted on.
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 

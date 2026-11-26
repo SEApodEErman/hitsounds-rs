@@ -465,6 +465,10 @@ impl Editor {
         if close_browser {
             self.browser_open = false;
         }
+        let names = state.settings.midi_maps.iter().map(|m| &m.name);
+        if !names.clone().eq(self.inspector.midi_maps.iter()) {
+            self.inspector.midi_maps = names.cloned().collect();
+        }
         let mut close_inspector = false;
         show_panel(
             egui::SidePanel::right("inspector-pane")

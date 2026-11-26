@@ -150,6 +150,10 @@ pub enum Job {
         bank: u16,
         preset: u8,
     },
+    /// Save the import's mapping under a name, for the next imports (§12.9).
+    SaveMidiMap(String),
+    /// Start the import's rows from a saved mapping, or from the defaults with `None`.
+    UseMidiMap(Option<String>),
     /// Import as one undo step.
     CommitMidi,
     CancelMidi,
@@ -205,7 +209,9 @@ impl Job {
             | Self::MidiSample { .. }
             | Self::MidiKit { .. }
             | Self::MidiSoundFont { .. }
+            | Self::UseMidiMap(_)
             | Self::CancelMidi => "Updating MIDI import",
+            Self::SaveMidiMap(_) => "Saving MIDI mapping",
             Self::CommitMidi => "Importing MIDI",
             Self::ScanLibrary => "Scanning sample folders",
             Self::BuildExport(_) => "Building export preview",
@@ -242,6 +248,16 @@ impl Job {
                 | Self::Separate
         )
     }
+}
+
+/// What a saved mapping couldn't use, if anything, as a notice.
+fn map_notice(name: &str, problems: &[String]) -> Option<Outcome> {
+    (!problems.is_empty()).then(|| {
+        Outcome::Notice(format!(
+            "The mapping “{name}” couldn't use everything: {}",
+            problems.join("; ")
+        ))
+    })
 }
 
 /// The SoundFonts in the settings list with their presets, or why one can't be read
@@ -311,6 +327,8 @@ pub struct ImportView {
     pub keep_linked: bool,
     /// The difficulty it lands in, or `None` for the base layer.
     pub layer: Option<String>,
+    /// The saved mapping its rows started from, if any (§12.9).
+    pub map: Option<String>,
     /// Channels that exist only once the import is done.
     pub new_ids: BTreeSet<ChannelId>,
     /// The hits and note moments it adds, drawn as ghosts.
@@ -347,6 +365,7 @@ impl ImportView {
             status: session.import_status.clone(),
             keep_linked: pending.keep_linked,
             layer: pending.layer.clone(),
+            map: pending.map.clone(),
             new_ids: pending.new_ids(&session.project).into_iter().collect(),
             ghosts: placed.iter().map(|&(id, time, ..)| (id, time)).collect(),
             grouped: placed
@@ -1254,23 +1273,54 @@ impl State {
                 }) else {
                     return Ok(None);
                 };
-                active(slot)?.begin_import(&path, theme::channel_default)?;
+                let session = active(slot)?;
+                session.begin_import(&path, theme::channel_default)?;
+                // §12.9: the last mapping used applies where its keys match.
+                if let Some(map) = self.settings.last_midi_map().cloned() {
+                    let settings = &self.settings;
+                    let problems =
+                        session.apply_midi_map(&map, &|dir| settings.kit_middle_c(dir))?;
+                    return Ok(map_notice(&map.name, &problems));
+                }
                 return Ok(None);
+            }
+            Job::SaveMidiMap(name) => {
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    return Err("Give the mapping a name.".into());
+                }
+                let session = active(slot)?;
+                let pending = session
+                    .import
+                    .as_mut()
+                    .ok_or("There's no MIDI import open.")?;
+                let map = pending.to_map(&name, &session.project);
+                pending.map = Some(name.clone());
+                self.settings.save_midi_map(map)?;
+                return Ok(Some(Outcome::Notice(format!("Saved the mapping “{name}”"))));
+            }
+            Job::UseMidiMap(name) => {
+                let session = active(slot)?;
+                self.settings.use_midi_map(name.as_deref())?;
+                let Some(map) = name
+                    .as_deref()
+                    .and_then(|n| self.settings.value.midi_maps.iter().find(|m| m.name == n))
+                    .cloned()
+                else {
+                    session.clear_midi_map()?;
+                    return Ok(None);
+                };
+                let settings = &self.settings;
+                let problems = session.apply_midi_map(&map, &|dir| settings.kit_middle_c(dir))?;
+                return Ok(map_notice(&map.name, &problems));
             }
             Job::MidiImport(change) => {
                 active(slot)?.change_import(change)?;
                 return Ok(None);
             }
             Job::MidiSample { source, path } => {
-                let session = active(slot)?;
                 // D-45: a library file is copied once it is used.
-                let path = session.import_audio(&path, false)?;
-                let choice = session
-                    .import
-                    .as_ref()
-                    .and_then(|p| p.with_sample(source, SampleSource::File { path }))
-                    .ok_or("Drop a sample on a drum row.")?;
-                session.change_import(ImportChange::Row { source, choice })?;
+                active(slot)?.import_sample(source, &path)?;
                 return Ok(None);
             }
             Job::MidiKit { source, path } => {

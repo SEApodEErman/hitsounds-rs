@@ -3,6 +3,7 @@
 //! as if it were imported, so its notes play and show as ghosts, and the import is one
 //! `Batch` edit when committed.
 
+use crate::settings::{DrumSound, MidiMap, ProgramSound, program_key};
 use hs_core::SampleSource;
 use hs_core::midi::{
     self, Dest, ImportOutcome, ImportSettings, Midi, SourceInfo, SourceKey, Target,
@@ -81,6 +82,11 @@ pub struct PendingImport {
     /// The difficulty the import lands in, or `None` for the base layer.
     pub layer: Option<String>,
     pub outcome: Result<ImportOutcome, String>,
+    /// The library file each drum row's sample was copied from, so a saved mapping
+    /// can use it in the next project (§12.9).
+    pub library: BTreeMap<SourceKey, PathBuf>,
+    /// The saved mapping applied, if any.
+    pub map: Option<String>,
 }
 
 impl PendingImport {
@@ -105,6 +111,8 @@ impl PendingImport {
             keep_linked: layer.is_none(),
             layer,
             outcome: Ok(ImportOutcome::default()),
+            library: BTreeMap::new(),
+            map: None,
         };
         pending.rows = pending.default_rows(project, &[]);
         Ok(pending)
@@ -216,6 +224,94 @@ impl PendingImport {
                 }
             }
         }
+    }
+
+    /// Every row back to its default choice, as before a saved mapping was applied.
+    pub fn reset_rows(&mut self, project: &Project) {
+        self.rows = self.default_rows(project, &[]);
+        self.library.clear();
+        self.map = None;
+    }
+
+    /// The rows as a saved mapping named `name` (§12.9): each drum key's channel name,
+    /// slot and library sample, and each program's channel name and kit or SoundFont
+    /// preset. Skipped rows are left out.
+    pub fn to_map(&self, name: &str, project: &Project) -> MidiMap {
+        let mut map = MidiMap {
+            name: name.to_owned(),
+            ..MidiMap::default()
+        };
+        for row in &self.rows {
+            match (row.info.key, &row.choice) {
+                (_, Choice::Skip) => {}
+                (SourceKey::Drum { key, .. }, Choice::Existing(id)) => {
+                    if let Some(c) = project.channel(*id) {
+                        map.drums.insert(
+                            key,
+                            DrumSound {
+                                channel: c.name.clone(),
+                                sample_set: c.sample_set,
+                                hitsound: c.hitsound,
+                                sample: None,
+                            },
+                        );
+                    }
+                }
+                (
+                    SourceKey::Drum { key, .. },
+                    Choice::NewSample {
+                        name,
+                        sample_set,
+                        hitsound,
+                        ..
+                    },
+                ) => {
+                    map.drums.insert(
+                        key,
+                        DrumSound {
+                            channel: name.clone(),
+                            sample_set: *sample_set,
+                            hitsound: *hitsound,
+                            sample: self.library.get(&row.info.key).cloned(),
+                        },
+                    );
+                }
+                (SourceKey::Instrument { bank, program, .. }, Choice::Existing(id)) => {
+                    if let Some(c) = project.channel(*id) {
+                        map.programs.insert(
+                            program_key(bank, program),
+                            ProgramSound {
+                                channel: c.name.clone(),
+                                kit: None,
+                                soundfont: None,
+                            },
+                        );
+                    }
+                }
+                (
+                    SourceKey::Instrument { bank, program, .. },
+                    Choice::NewInstrument { name, source },
+                ) => {
+                    let (kit, soundfont) = match source {
+                        Some(InstrumentSource::Kit(kit)) => (Some(kit.library_path.clone()), None),
+                        Some(InstrumentSource::SoundFont(sf)) => {
+                            (None, Some((sf.path.clone(), sf.bank, sf.preset)))
+                        }
+                        None => (None, None),
+                    };
+                    map.programs.insert(
+                        program_key(bank, program),
+                        ProgramSound {
+                            channel: name.clone(),
+                            kit,
+                            soundfont,
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+        map
     }
 
     /// A new sample channel for a drum row playing `sample`, keeping the name and slot
@@ -629,5 +725,78 @@ mod tests {
         let hard = s.project.diff(HARD).unwrap();
         let events = hard.apply_overrides(s.project.base_events());
         assert_eq!(events, [(1, 1000), (1, 1500)]);
+    }
+
+    #[test]
+    fn a_saved_mapping_carries_samples_and_names_to_the_next_import() {
+        let root = tempfile::tempdir().unwrap();
+        let mut s = session(root.path());
+        let mid = song_mid(root.path());
+        let library = root.path().join("lib");
+        std::fs::create_dir_all(&library).unwrap();
+        let kick_wav = library.join("kick.wav");
+        let audio = hs_audio::AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.5; 2205],
+        };
+        std::fs::write(&kick_wav, hs_export::wav::encode_pcm16(&audio)).unwrap();
+        s.begin_import(&mid, colour).unwrap();
+        let rows: Vec<SourceKey> = s
+            .import
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .map(|r| r.info.key)
+            .collect();
+        let (kick, piano) = (rows[0], rows[1]);
+        s.import_sample(kick, &kick_wav).unwrap();
+        s.change_import(ImportChange::Row {
+            source: piano,
+            choice: Choice::NewInstrument {
+                name: "Keys".into(),
+                source: None,
+            },
+        })
+        .unwrap();
+        let map = s.import.as_ref().unwrap().to_map("Band", &s.project);
+        assert_eq!(map.drums[&36].channel, "Bass Drum");
+        assert_eq!(map.drums[&36].sample.as_deref(), Some(kick_wav.as_path()));
+        assert_eq!(map.programs["0:0"].channel, "Keys");
+        s.cancel_import();
+
+        // The next import starts from the map: the kick plays the library sample again.
+        s.begin_import(&mid, colour).unwrap();
+        let problems = s.apply_midi_map(&map, &|_| None).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        let pending = s.import.as_ref().unwrap();
+        assert_eq!(pending.map.as_deref(), Some("Band"));
+        assert!(matches!(
+            &pending.rows[0].choice,
+            Choice::NewSample {
+                sample: SampleSource::File { .. },
+                ..
+            }
+        ));
+        assert_eq!(
+            pending.rows[1].choice,
+            Choice::NewInstrument {
+                name: "Keys".into(),
+                source: None
+            }
+        );
+        assert_eq!(pending.library.get(&kick), Some(&kick_wav));
+        s.commit_import().unwrap();
+
+        // Now a channel of that name exists, so the map uses it.
+        s.begin_import(&mid, colour).unwrap();
+        s.apply_midi_map(&map, &|_| None).unwrap();
+        let rows = &s.import.as_ref().unwrap().rows;
+        assert_eq!(rows[0].choice, Choice::Existing(1));
+        assert_eq!(rows[1].choice, Choice::Existing(2));
+        // Clearing the map puts the defaults back; they too find the channel by name.
+        s.clear_midi_map().unwrap();
+        assert!(s.import.as_ref().unwrap().map.is_none());
     }
 }
