@@ -71,6 +71,13 @@ SoundFont presets are rendered into keysound samples (D-100) with
 is used as a library, unchanged; the MIT notice above applies to it, with its author's
 copyright line. No SoundFont is bundled: the user adds their own in App settings.
 
+## midly
+
+MIDI files are read for keysound import (D-101) with
+[midly](https://github.com/negamartin/midly) by negamartin, released into the public
+domain under the Unlicense. It is used as a library, unchanged, without its optional
+`rayon` feature.
+
 ## libvorbis (aoTuV) and libogg
 
 OGG sample export (D-69) compiles the aoTuV/Lancer build of libvorbis and libogg into

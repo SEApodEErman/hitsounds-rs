@@ -15,6 +15,7 @@ pub mod grid;
 pub mod import;
 pub mod instrument;
 pub mod kit;
+pub mod midi;
 pub mod mute;
 pub mod packing;
 pub mod project;
