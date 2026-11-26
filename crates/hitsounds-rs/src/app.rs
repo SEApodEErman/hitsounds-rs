@@ -445,13 +445,17 @@ impl Studio {
             self.editor.layer_changed(new.layer.file.is_some());
         }
         if let Some(view) = &reply.snapshot.active {
-            let unchanged = self
-                .state
-                .as_ref()
-                .and_then(|state| state.active.as_ref())
-                .is_some_and(|old| Arc::ptr_eq(old, view));
+            let old = self.state.as_ref().and_then(|state| state.active.as_ref());
+            let unchanged = old.is_some_and(|old| Arc::ptr_eq(old, view));
             if !unchanged {
                 self.editor.adopt(view);
+            }
+            // The MIDI import tab exists only while an import is pending (§12.9).
+            let was = old.is_some_and(|old| old.import.is_some());
+            match (was, view.import.is_some()) {
+                (false, true) => self.editor.show_import(),
+                (true, false) => self.editor.import_closed(),
+                _ => {}
             }
         }
         self.state = Some(reply.snapshot);
@@ -462,6 +466,7 @@ impl Studio {
                 match outcome {
                     Some(Outcome::Notice(message)) => self.announce(message, false, now),
                     Some(Outcome::SelectChannel(id)) => self.editor.select_channel(id),
+                    Some(Outcome::SelectHits(hits)) => self.editor.select_hits(hits),
                     Some(Outcome::Selected { id, notice }) => {
                         self.editor.select_channel(id);
                         if let Some(message) = notice {
@@ -904,6 +909,14 @@ impl eframe::App for Studio {
                         }
                     }
                 }
+                // A file dropped on the window, such as a .mid for the import (§12.9).
+                ["drop", ..] => {
+                    let path = line.trim_start().trim_start_matches("drop").trim();
+                    input.dropped_files.push(egui::DroppedFile {
+                        path: Some(path.into()),
+                        ..Default::default()
+                    });
+                }
                 ["wheel", x, y, lines, ..] => {
                     let modifiers = match words.get(4).copied() {
                         Some("ctrl") => Modifiers::CTRL,
@@ -952,6 +965,29 @@ impl eframe::App for Studio {
             self.request_exit(ctx, now);
         }
         self.apply_scale(ctx);
+        // §12.9: a .mid dropped on the window opens the import tab.
+        let dropped = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .find(|path| {
+                    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi")
+                    })
+                })
+        });
+        if let Some(path) = dropped {
+            if self.active().is_some() && self.ready() && self.export.is_none() {
+                self.start(Job::ImportMidi(Some(path)), now);
+            } else if self.active().is_none() {
+                self.announce(
+                    "Open a project first, then drop the MIDI file on it.",
+                    true,
+                    now,
+                );
+            }
+        }
         let alt_space = chrome::take_alt_space();
         if let Some(intent) = self.shortcut(ctx, alt_space) {
             self.dispatch(intent, ctx, now);

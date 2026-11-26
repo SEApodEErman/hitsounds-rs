@@ -36,6 +36,8 @@ pub enum Tab {
     #[default]
     Channel,
     Review,
+    /// The MIDI import, only while one is pending (§12.9).
+    Midi,
 }
 
 #[derive(Default)]
@@ -51,40 +53,51 @@ const SWATCHES: [&str; 10] = [
 
 impl Inspector {
     /// Draws the dock. Returns true when its close button was pressed.
+    #[allow(clippy::too_many_arguments)] // Frame inputs are passed flat, as in the other views.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         view: &ProjectView,
         soundfonts: &SoundFonts,
         timeline: &mut Timeline,
+        clock: &hs_session::Clock,
         ready: bool,
         emit: Emit<'_>,
     ) -> bool {
         let mut close = false;
+        if self.tab == Tab::Midi && view.import.is_none() {
+            self.tab = Tab::Channel;
+        }
         ui.horizontal(|ui| {
-            let picked = widgets::segmented(
-                ui,
-                self.tab,
-                &[
-                    Segment {
-                        value: Tab::Channel,
-                        icon: icons::SLIDERS_HORIZONTAL,
-                        label: "Channel",
-                        hint: "Channel settings: sample, osu! hitsound, volume and colour",
-                        shortcut: Panel::Channel.shortcut(),
-                        enabled: true,
-                    },
-                    Segment {
-                        value: Tab::Review,
-                        icon: icons::LIST_CHECKS,
-                        label: "Difficulty",
-                        hint: "Difficulty review: issues, rules and changes for one difficulty",
-                        shortcut: Panel::Review.shortcut(),
-                        enabled: true,
-                    },
-                ],
-                true,
-            );
+            let mut tabs = vec![
+                Segment {
+                    value: Tab::Channel,
+                    icon: icons::SLIDERS_HORIZONTAL,
+                    label: "Channel",
+                    hint: "Channel settings: sample, osu! hitsound, volume and colour",
+                    shortcut: Panel::Channel.shortcut(),
+                    enabled: true,
+                },
+                Segment {
+                    value: Tab::Review,
+                    icon: icons::LIST_CHECKS,
+                    label: "Difficulty",
+                    hint: "Difficulty review: issues, rules and changes for one difficulty",
+                    shortcut: Panel::Review.shortcut(),
+                    enabled: true,
+                },
+            ];
+            if view.import.is_some() {
+                tabs.push(Segment {
+                    value: Tab::Midi,
+                    icon: icons::FILE_AUDIO,
+                    label: "MIDI import",
+                    hint: "MIDI import: line the file up with the song, map its sounds, then import",
+                    shortcut: "",
+                    enabled: true,
+                });
+            }
+            let picked = widgets::segmented(ui, self.tab, &tabs, true);
             if let Some(tab) = picked {
                 self.tab = tab;
             }
@@ -123,6 +136,11 @@ impl Inspector {
                         self.review(ui, view, diff, timeline, ready, emit);
                     } else {
                         pick_difficulty(ui, view, ready, emit);
+                    }
+                }
+                Tab::Midi => {
+                    if let Some(import) = &view.import {
+                        super::midi::show(ui, view, import, soundfonts, clock, ready, emit);
                     }
                 }
             });

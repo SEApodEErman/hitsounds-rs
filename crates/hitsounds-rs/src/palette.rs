@@ -382,6 +382,12 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         ));
     }
     list.push(Command::new(
+        "Import MIDI",
+        "",
+        icons::FILE_AUDIO,
+        Intent::Job(Job::ImportMidi(None)),
+    ));
+    list.push(Command::new(
         "Import drum stem",
         "",
         icons::WAVEFORM,

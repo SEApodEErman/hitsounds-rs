@@ -682,10 +682,39 @@ fn hit_row(
         if view.layer.orphans.contains(&key) {
             painter.circle_filled(pos2(x, y - 12.0), 1.8, t::ORPHAN_HIT);
         }
+        if let Some(import) = &view.import
+            && import.ghosts.contains(&key)
+        {
+            let rect = Rect::from_center_size(
+                pos2(x, y),
+                vec2(width(time).max(3.0), t::ROW_HEIGHT - t::PAD_INSET * 2.0),
+            );
+            ghost(painter, rect, color, import.grouped.contains(&key));
+        }
         last_x = x;
     }
     if let Some(batch) = batch {
         painter.set(batch, Shape::mesh(mesh));
+    }
+}
+
+/// A hit or moment a pending MIDI import adds (§12.9): a diagonal hatch over it in the
+/// channel colour, and a dot when grouping moved it (§12.11).
+fn ghost(painter: &Painter, rect: Rect, color: Color32, grouped: bool) {
+    let p = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    p.rect_filled(rect, 2, t::BASE.gamma_multiply(0.55));
+    let stroke = Stroke::new(1.0_f32, color);
+    let mut x = rect.left() - rect.height();
+    while x < rect.right() {
+        p.line_segment(
+            [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
+            stroke,
+        );
+        x += 4.0;
+    }
+    p.rect_stroke(rect, 2, t::stroke(color), StrokeKind::Inside);
+    if grouped {
+        painter.circle_filled(rect.left_top() + vec2(0.0, -2.0), 2.0, t::TICK_HIT);
     }
 }
 
@@ -798,6 +827,11 @@ fn note_row(
         }
         if view.layer.orphans.contains(&key) {
             painter.circle_filled(pos2(bounds.left(), area.top() + 4.0), 1.8, t::ORPHAN_HIT);
+        }
+        if let Some(import) = &view.import
+            && import.ghosts.contains(&key)
+        {
+            ghost(painter, frame, color, import.grouped.contains(&key));
         }
     }
     if !mesh.is_empty() {

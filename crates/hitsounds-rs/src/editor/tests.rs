@@ -82,6 +82,7 @@ impl Fixture {
             mapset_changed: Arc::default(),
             guides: Default::default(),
             missing_keys: Default::default(),
+            import: None,
         };
         Self {
             timeline: Timeline::default(),
@@ -950,6 +951,7 @@ fn channel_settings_show_an_instruments_kit_and_soundfont_preset() {
                     &d.fixture.view,
                     &d.soundfonts,
                     &mut d.fixture.timeline,
+                    &d.fixture.clock,
                     true,
                     &mut |i| intents.push(i),
                 );
@@ -1090,7 +1092,8 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
     h.run_steps(3);
     h.get_by_label("Use on Piano").click();
     h.run_steps(3);
-    h.get_by_label("New instrument channel").click();
+    h.get(egui_kittest::kittest::By::new().value("New instrument channel"))
+        .click();
     h.run_steps(3);
     let kit = root.join("Keys").join("Grand");
     assert_eq!(h.state().kits, [(Some(4), kit.clone()), (None, kit)]);
@@ -2036,4 +2039,174 @@ fn the_issue_list_shows_missing_keys_and_samples_cut_short() {
     let mut base = with_piano();
     base.view.layer.add_sound_issues(&missing, &[1500]);
     assert!(base.view.layer.issues.is_empty());
+}
+
+/// §12.9: the import tab sends each change to the session, and pending hits draw as
+/// ghosts on their lanes.
+#[test]
+fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
+    use hs_core::SampleSource;
+    use hs_core::midi::{Division, ImportSettings, SourceInfo, SourceKey, Summary, Timing};
+    use hs_session::midi_import::{Choice, ImportChange, Row};
+    let kick = SourceKey::Drum {
+        track: 1,
+        channel: 10,
+        key: 36,
+    };
+    let piano = SourceKey::Instrument {
+        track: 2,
+        channel: 1,
+        bank: 0,
+        program: 0,
+    };
+    let import = crate::worker::ImportView {
+        file_name: "song.mid".into(),
+        format: 1,
+        division: Division::Ticks(480),
+        tracks: vec![(1, "Drums".into(), 4), (2, "Piano".into(), 2)],
+        notes: 6,
+        tempo_changes: 0,
+        signatures: 1,
+        length_ms: 4000.0,
+        settings: ImportSettings::new(15.0),
+        rows: vec![
+            Row {
+                info: SourceInfo {
+                    key: kick,
+                    name: "Bass Drum".into(),
+                    notes: 4,
+                    velocity: (100, 100),
+                    keys: (36, 36),
+                },
+                choice: Choice::NewSample {
+                    name: "Bass Drum".into(),
+                    sample_set: SampleSet::Normal,
+                    hitsound: Hitsound::Normal,
+                    sample: SampleSource::SkinDefault,
+                },
+            },
+            Row {
+                info: SourceInfo {
+                    key: piano,
+                    name: "Piano · Acoustic Grand Piano".into(),
+                    notes: 2,
+                    velocity: (80, 100),
+                    keys: (60, 64),
+                },
+                choice: Choice::NewInstrument {
+                    name: "Piano".into(),
+                    source: None,
+                },
+            },
+        ],
+        summary: Ok(Summary {
+            hits: 4,
+            notes: 2,
+            mapped: 6,
+            ..Summary::default()
+        }),
+        status: Default::default(),
+        keep_linked: true,
+        layer: None,
+        new_ids: [1].into(),
+        ghosts: [(1, 500), (2, 500)].into(),
+        grouped: [(2, 500)].into(),
+    };
+    let mut fixture = with_piano();
+    fixture.view.import = Some(Arc::new(import));
+    // The timeline draws the ghosts and the dimmed new row without trouble.
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let fixture = std::mem::replace(h.state_mut(), with_piano());
+
+    struct Dock {
+        inspector: super::inspector::Inspector,
+        fixture: Fixture,
+        intents: Vec<Intent>,
+    }
+    let mut inspector = super::inspector::Inspector::default();
+    inspector.tab = super::inspector::Tab::Midi;
+    let dock = Dock {
+        inspector,
+        fixture,
+        intents: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(360.0, 1400.0))
+        .build_ui_state(
+            move |ui, d: &mut Dock| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                d.inspector.show(
+                    ui,
+                    &d.fixture.view,
+                    &Arc::new(Vec::new()),
+                    &mut d.fixture.timeline,
+                    &d.fixture.clock,
+                    true,
+                    &mut |i| intents.push(i),
+                );
+                d.intents.extend(intents);
+            },
+            dock,
+        );
+    h.run_steps(3);
+    let changes = |h: &Harness<'_, Dock>| -> Vec<ImportChange> {
+        h.state()
+            .intents
+            .iter()
+            .filter_map(|i| match i {
+                Intent::Job(Job::MidiImport(change)) => Some(change.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    h.get_by_label("+1").click();
+    h.run_steps(2);
+    assert_eq!(
+        changes(&h),
+        [ImportChange::Timing(Timing {
+            offset_ms: 1.0,
+            ..Timing::default()
+        })]
+    );
+    // The piano row's target: skip it.
+    h.get(egui_kittest::kittest::By::new().value("New instrument channel"))
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Skip").click();
+    h.run_steps(2);
+    assert_eq!(
+        changes(&h).last(),
+        Some(&ImportChange::Row {
+            source: piano,
+            choice: Choice::Skip
+        })
+    );
+    let import_button = h
+        .get_all_by_role(egui::accesskit::Role::Button)
+        .find(|node| {
+            use egui_kittest::kittest::NodeT;
+            node.accesskit_node()
+                .label()
+                .is_some_and(|l| l.ends_with("Import"))
+        })
+        .expect("the Import button");
+    import_button.click();
+    h.run_steps(2);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    let jobs: Vec<_> = h
+        .state()
+        .intents
+        .iter()
+        .filter(|i| matches!(i, Intent::Job(Job::CommitMidi | Job::CancelMidi)))
+        .map(|i| matches!(i, Intent::Job(Job::CommitMidi)))
+        .collect();
+    assert_eq!(jobs, [true, false]);
 }

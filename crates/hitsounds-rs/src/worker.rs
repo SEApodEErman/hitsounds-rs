@@ -8,10 +8,11 @@ use crate::{
 };
 use eframe::egui::Context;
 use hs_core::{
-    ChannelId, ChannelKind, ChannelProps, DiffProps, Edit, NoteKey, Project, SampleSource,
-    instrument::MiddleC, project::Monitor,
+    ChannelId, ChannelKind, ChannelProps, DiffProps, Edit, InstrumentSource, NoteKey, Project,
+    SampleSource, instrument::MiddleC, midi::SourceKey, project::Monitor,
 };
 use hs_session::keysounds::{Font, PresetInfo};
+use hs_session::midi_import::{ImportChange, PendingImport};
 use hs_session::{
     Clock, Levels, OnMapsetChange, Session, Settings, Transport, import,
     library::{self, LibraryFolder},
@@ -21,7 +22,7 @@ use hs_session::{
 };
 use osu_format::{Hitsound, SampleSet};
 use rfd::FileDialog;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -128,6 +129,30 @@ pub enum Job {
     },
     /// Add a SoundFont to the app-wide list (D-100); asks for the file.
     AddSoundFont,
+    /// Read a MIDI file into the import tab (D-101); `None` asks for it.
+    ImportMidi(Option<PathBuf>),
+    /// A change made in the MIDI import tab.
+    MidiImport(ImportChange),
+    /// Use a library sample for a drum source of the pending import (§12.9).
+    MidiSample {
+        source: SourceKey,
+        path: PathBuf,
+    },
+    /// Use a kit folder for an instrument source of the pending import.
+    MidiKit {
+        source: SourceKey,
+        path: PathBuf,
+    },
+    /// Use a SoundFont preset for an instrument source of the pending import.
+    MidiSoundFont {
+        source: SourceKey,
+        path: PathBuf,
+        bank: u16,
+        preset: u8,
+    },
+    /// Import as one undo step.
+    CommitMidi,
+    CancelMidi,
     RemoveSoundFont(PathBuf),
     ScanLibrary,
     BuildExport(ExportRequest),
@@ -175,6 +200,13 @@ impl Job {
             Self::UseSoundFont { .. } => "Rendering SoundFont notes",
             Self::KitMiddleC { .. } => "Updating kit",
             Self::AddSoundFont | Self::RemoveSoundFont(_) => "Updating SoundFonts",
+            Self::ImportMidi(_) => "Reading MIDI file",
+            Self::MidiImport(_)
+            | Self::MidiSample { .. }
+            | Self::MidiKit { .. }
+            | Self::MidiSoundFont { .. }
+            | Self::CancelMidi => "Updating MIDI import",
+            Self::CommitMidi => "Importing MIDI",
             Self::ScanLibrary => "Scanning sample folders",
             Self::BuildExport(_) => "Building export preview",
             Self::ReadDiff(_) => "Comparing .osu lines",
@@ -257,6 +289,73 @@ pub struct ProjectView {
     pub guides: BTreeMap<String, Vec<hs_core::Ms>>,
     /// Notes whose key their source has no sample for (D-99).
     pub missing_keys: BTreeMap<ChannelId, Vec<NoteKey>>,
+    /// A MIDI import waiting in the import tab (D-101). `project` already shows it.
+    pub import: Option<Arc<ImportView>>,
+}
+
+/// What the MIDI import tab shows (design.md §12.9).
+pub struct ImportView {
+    pub file_name: String,
+    pub format: u8,
+    pub division: hs_core::midi::Division,
+    /// (track number, name, notes).
+    pub tracks: Vec<(u16, String, usize)>,
+    pub notes: usize,
+    pub tempo_changes: usize,
+    pub signatures: usize,
+    pub length_ms: f64,
+    pub settings: hs_core::midi::ImportSettings,
+    pub rows: Vec<hs_session::midi_import::Row>,
+    pub summary: Result<hs_core::midi::Summary, String>,
+    pub status: hs_session::ImportStatus,
+    pub keep_linked: bool,
+    /// The difficulty it lands in, or `None` for the base layer.
+    pub layer: Option<String>,
+    /// Channels that exist only once the import is done.
+    pub new_ids: BTreeSet<ChannelId>,
+    /// The hits and note moments it adds, drawn as ghosts.
+    pub ghosts: BTreeSet<(ChannelId, hs_core::Ms)>,
+    /// Those of them grouping moved (§12.11).
+    pub grouped: BTreeSet<(ChannelId, hs_core::Ms)>,
+}
+
+impl ImportView {
+    fn new(pending: &PendingImport, session: &Session) -> Self {
+        let midi = &pending.midi;
+        let placed = pending.placed(&session.project);
+        Self {
+            file_name: pending.file_name(),
+            format: midi.format,
+            division: midi.division,
+            tracks: midi
+                .tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (i as u16 + 1, t.name.clone(), t.notes))
+                .collect(),
+            notes: midi.notes.len(),
+            tempo_changes: midi.tempo.len().saturating_sub(1),
+            signatures: midi.signatures.len(),
+            length_ms: midi.length_ms(),
+            settings: pending.settings.clone(),
+            rows: pending.rows.clone(),
+            summary: pending
+                .outcome
+                .as_ref()
+                .map(|o| o.summary.clone())
+                .map_err(Clone::clone),
+            status: session.import_status.clone(),
+            keep_linked: pending.keep_linked,
+            layer: pending.layer.clone(),
+            new_ids: pending.new_ids(&session.project).into_iter().collect(),
+            ghosts: placed.iter().map(|&(id, time, ..)| (id, time)).collect(),
+            grouped: placed
+                .iter()
+                .filter(|p| p.3)
+                .map(|&(id, time, ..)| (id, time))
+                .collect(),
+        }
+    }
 }
 
 impl ProjectView {
@@ -265,7 +364,7 @@ impl ProjectView {
         let layer = Layer::from_session(session, &view);
         Self {
             file: session.file().to_path_buf(),
-            project: session.project.clone(),
+            project: session.shown().clone(),
             available_diffs: view
                 .available_diffs
                 .into_iter()
@@ -283,6 +382,10 @@ impl ProjectView {
             mapset_changed,
             guides: session.object_times(),
             missing_keys: session.instruments.missing_keys.clone(),
+            import: session
+                .import
+                .as_ref()
+                .map(|pending| Arc::new(ImportView::new(pending, session))),
         }
     }
 }
@@ -307,6 +410,8 @@ pub enum Outcome {
     Separate(Box<Request>),
     /// A project was just created; the shell may offer to separate its drums.
     Created(String),
+    /// Select what an import added (D-101).
+    SelectHits(Vec<(ChannelId, hs_core::Ms)>),
     /// This project's mapset folder is gone and the cached Songs list has no match;
     /// the shell asks where it is now (D-82).
     MapsetMoved {
@@ -1140,6 +1245,71 @@ impl State {
                     id,
                     notice: Some(text),
                 }));
+            }
+            Job::ImportMidi(path) => {
+                let Some(path) = path.or_else(|| {
+                    self.dialog("Import a MIDI file")
+                        .add_filter("MIDI", &["mid", "midi"])
+                        .pick_file()
+                }) else {
+                    return Ok(None);
+                };
+                active(slot)?.begin_import(&path, theme::channel_default)?;
+                return Ok(None);
+            }
+            Job::MidiImport(change) => {
+                active(slot)?.change_import(change)?;
+                return Ok(None);
+            }
+            Job::MidiSample { source, path } => {
+                let session = active(slot)?;
+                // D-45: a library file is copied once it is used.
+                let path = session.import_audio(&path, false)?;
+                let choice = session
+                    .import
+                    .as_ref()
+                    .and_then(|p| p.with_sample(source, SampleSource::File { path }))
+                    .ok_or("Drop a sample on a drum row.")?;
+                session.change_import(ImportChange::Row { source, choice })?;
+                return Ok(None);
+            }
+            Job::MidiKit { source, path } => {
+                let middle_c = self.settings.kit_middle_c(&path);
+                let session = active(slot)?;
+                let mut scan = hs_session::keysounds::scan_kit(&path, middle_c)?;
+                scan.kit.name =
+                    hs_session::keysounds::unique_kit_name(&session.project, &scan.kit.name, &path);
+                let choice = session
+                    .import
+                    .as_ref()
+                    .and_then(|p| p.with_instrument(source, InstrumentSource::Kit(scan.kit)))
+                    .ok_or("Drop a kit on an instrument row.")?;
+                session.change_import(ImportChange::Row { source, choice })?;
+                return Ok(None);
+            }
+            Job::MidiSoundFont {
+                source,
+                path,
+                bank,
+                preset,
+            } => {
+                let session = active(slot)?;
+                let (preset, _) = hs_session::keysounds::soundfont_source(&path, bank, preset)?;
+                let choice = session
+                    .import
+                    .as_ref()
+                    .and_then(|p| p.with_instrument(source, InstrumentSource::SoundFont(preset)))
+                    .ok_or("Pick a SoundFont preset for an instrument row.")?;
+                session.change_import(ImportChange::Row { source, choice })?;
+                return Ok(None);
+            }
+            Job::CommitMidi => {
+                let added = active(slot)?.commit_import()?;
+                return Ok(Some(Outcome::SelectHits(added)));
+            }
+            Job::CancelMidi => {
+                active(slot)?.cancel_import();
+                return Ok(None);
             }
             Job::UseSoundFont {
                 channel,

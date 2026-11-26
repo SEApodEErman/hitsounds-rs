@@ -306,6 +306,10 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         } else if item(ui, "Export…", keys::label(Action::Export), editing) {
             emit(Intent::OpenExport);
         }
+        // §12.9: a MIDI file imports into the open project, on the open layer.
+        if item(ui, "Import MIDI…", "", editing) {
+            emit(Intent::Job(Job::ImportMidi(None)));
+        }
         ui.separator();
         if item(ui, "Project settings…", "", project.is_some()) {
             emit(Intent::Show(Dialog::Project));

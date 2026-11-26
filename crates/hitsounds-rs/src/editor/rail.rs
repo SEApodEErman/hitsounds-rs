@@ -232,6 +232,31 @@ impl Rail {
                 );
             }
         }
+        // §12.9: channels a pending MIDI import would create are dimmed and marked new.
+        if let Some(import) = &view.import {
+            let p = ui.painter().with_clip_rect(bounds);
+            for row in g.rows(view.project.channels.len(), state.scroll) {
+                if !import.new_ids.contains(&view.project.channels[row].id) {
+                    continue;
+                }
+                let rect = g.row(row, state.scroll);
+                let rect = Rect::from_min_max(
+                    pos2(g.rail.left(), rect.top()),
+                    pos2(g.rail.right() - t::HAIRLINE, rect.bottom() - t::HAIRLINE),
+                );
+                p.rect_filled(rect, 0, t::CHROME.gamma_multiply(0.55));
+                let tag =
+                    p.layout_no_wrap("new".into(), FontId::monospace(t::META_SIZE), t::ACCENT);
+                // Over the drag handle and mute light, which a pending row can't use.
+                let at = pos2(rect.left() + 6.0, rect.center().y - tag.size().y / 2.0);
+                p.rect_filled(
+                    Rect::from_min_size(at, tag.size()).expand2(vec2(4.0, 1.0)),
+                    t::SMALL,
+                    t::ACCENT_SURFACE,
+                );
+                p.galley(at, tag, t::ACCENT);
+            }
+        }
         ui.painter().vline(
             g.rail.right() - t::HAIRLINE,
             g.rail.y_range(),

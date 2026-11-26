@@ -218,6 +218,54 @@ impl PendingImport {
         }
     }
 
+    /// A new sample channel for a drum row playing `sample`, keeping the name and slot
+    /// the row already has for a new channel (§12.9: drop a Browser sample on a row).
+    pub fn with_sample(&self, source: SourceKey, sample: SampleSource) -> Option<Choice> {
+        let row = self.rows.iter().find(|r| r.info.key == source)?;
+        let SourceKey::Drum { key, .. } = source else {
+            return None;
+        };
+        Some(match &row.choice {
+            Choice::NewSample {
+                name,
+                sample_set,
+                hitsound,
+                ..
+            } => Choice::NewSample {
+                name: name.clone(),
+                sample_set: *sample_set,
+                hitsound: *hitsound,
+                sample,
+            },
+            _ => {
+                let (sample_set, hitsound) = midi::gm::drum_slot(key);
+                Choice::NewSample {
+                    name: row.info.name.clone(),
+                    sample_set,
+                    hitsound,
+                    sample,
+                }
+            }
+        })
+    }
+
+    /// A new instrument channel for an instrument row sounding with `source` (a kit
+    /// dropped on the row, or a SoundFont preset), keeping the row's name.
+    pub fn with_instrument(&self, source: SourceKey, sound: InstrumentSource) -> Option<Choice> {
+        let row = self.rows.iter().find(|r| r.info.key == source)?;
+        if source.is_drum() || self.layer.is_some() {
+            return None;
+        }
+        let name = match &row.choice {
+            Choice::NewInstrument { name, .. } => name.clone(),
+            _ => row.info.name.clone(),
+        };
+        Some(Choice::NewInstrument {
+            name,
+            source: Some(sound),
+        })
+    }
+
     /// The mapping for [`midi::import`], and the destinations in rack order after the
     /// import: existing channels, then the new ones in row order.
     pub fn mapping(&self, project: &Project) -> (BTreeMap<SourceKey, Target>, Vec<Dest>) {

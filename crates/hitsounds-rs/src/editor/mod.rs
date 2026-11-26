@@ -5,6 +5,7 @@ mod canvas;
 pub(crate) mod grid;
 mod inspector;
 mod library;
+mod midi;
 mod mixer;
 pub(crate) mod model;
 mod paint;
@@ -260,6 +261,28 @@ impl Editor {
         self.inspector.tab = Tab::Review;
     }
 
+    /// Selects what an import added (D-101).
+    pub fn select_hits(&mut self, hits: Vec<model::Hit>) {
+        self.timeline.selection = hits.into_iter().collect();
+    }
+
+    /// A MIDI import started: its tab opens in the right dock (§12.9).
+    pub fn show_import(&mut self) {
+        self.inspector_open = true;
+        self.inspector.tab = Tab::Midi;
+    }
+
+    /// The import was done or cancelled, so its tab is gone.
+    pub fn import_closed(&mut self) {
+        if self.inspector.tab == Tab::Midi {
+            self.inspector.tab = if self.difficulty {
+                Tab::Review
+            } else {
+                Tab::Channel
+            };
+        }
+    }
+
     pub fn status(&self) -> Status {
         Status {
             tool: self.timeline.tool,
@@ -455,6 +478,7 @@ impl Editor {
                     view,
                     &state.soundfonts,
                     &mut self.timeline,
+                    clock,
                     ready,
                     emit,
                 );

@@ -113,15 +113,16 @@ impl Objects {
 
 impl Layer {
     pub fn from_session(session: &Session, view: &hs_session::Workspace<'_>) -> Self {
+        // The project as shown, with a pending MIDI import in it (§12.9).
         let mut layer = Self::new(
-            &session.project,
+            session.shown(),
             view.active_diff,
             BeatGrid::new(view.redlines.to_vec()),
             view.events.as_deref(),
             view.timeline.zip(view.projection.as_ref()),
         );
         layer.add_sound_issues(&session.instruments.missing_keys, session.cut_short());
-        for diff in &session.project.diffs {
+        for diff in &session.shown().diffs {
             if Some(diff.file.as_str()) == view.active_diff {
                 layer.badges.insert(diff.file.clone(), layer.issues.len());
             } else if let Some(projection) = session.projection_for(&diff.file) {
