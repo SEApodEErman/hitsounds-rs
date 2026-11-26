@@ -386,15 +386,23 @@ impl Editor {
                 .frame(frame()),
             self.inspector_open,
             &mut |ui| {
-                close_inspector = self
-                    .inspector
-                    .show(ui, view, &mut self.timeline, ready, emit);
+                close_inspector = self.inspector.show(
+                    ui,
+                    view,
+                    &state.soundfonts,
+                    &mut self.timeline,
+                    ready,
+                    emit,
+                );
             },
         );
         if close_inspector {
             self.inspector_open = false;
         }
 
+        if !std::sync::Arc::ptr_eq(&self.timeline.rail.soundfonts, &state.soundfonts) {
+            self.timeline.rail.soundfonts = state.soundfonts.clone();
+        }
         egui::CentralPanel::default()
             .frame(Frame::new().fill(t::BASE))
             .show(ctx, |ui| {

@@ -9,7 +9,7 @@ use super::{
     grid::timecode,
     model::{Issue, IssueKind},
     paint::issue_color,
-    rail::{SETS, sample_name, set_name, slot_file, slot_matrix},
+    rail::{SETS, sample_name, set_name, slot_file, slot_matrix, soundfont_menu},
 };
 use crate::{
     app::Intent,
@@ -17,7 +17,7 @@ use crate::{
     theme as t,
     views::Emit,
     widgets::{self, Segment},
-    worker::{Job, ProjectView},
+    worker::{Job, ProjectView, SoundFonts},
 };
 use eframe::egui::{
     self, Align, Button, Color32, ComboBox, DragValue, Key, Label, Layout, Response, RichText,
@@ -25,8 +25,9 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icons;
 use hs_core::{
-    Channel, ChannelId, ChannelProps, DiffProfile, DiffProps, Edit, HitKind, Ms, Override,
-    SampleSource, TickPolicy, TimeRange,
+    Channel, ChannelId, ChannelProps, DiffProfile, DiffProps, Edit, HitKind, InstrumentSource, Ms,
+    Override, SampleSource, TickPolicy, TimeRange,
+    instrument::{Kit, MiddleC, SoundFontPreset, VariantRule},
 };
 use osu_format::SampleSet;
 
@@ -54,6 +55,7 @@ impl Inspector {
         &mut self,
         ui: &mut Ui,
         view: &ProjectView,
+        soundfonts: &SoundFonts,
         timeline: &mut Timeline,
         ready: bool,
         emit: Emit<'_>,
@@ -98,7 +100,9 @@ impl Inspector {
                 Tab::Channel => {
                     if let Some(channel) = timeline.channel.and_then(|id| view.project.channel(id))
                     {
-                        ui.add_enabled_ui(ready, |ui| channel_settings(ui, channel, emit));
+                        ui.add_enabled_ui(ready, |ui| {
+                            channel_settings(ui, view, soundfonts, channel, emit)
+                        });
                     } else {
                         empty(
                             ui,
@@ -456,7 +460,13 @@ fn issue_mark(issue: Issue) -> &'static str {
     }
 }
 
-fn channel_settings(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
+fn channel_settings(
+    ui: &mut Ui,
+    view: &ProjectView,
+    soundfonts: &SoundFonts,
+    channel: &Channel,
+    emit: Emit<'_>,
+) {
     ui.push_id(channel.id, |ui| {
         let original = ChannelProps::from(channel);
         let mut props = original.clone();
@@ -467,46 +477,11 @@ fn channel_settings(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
             ui.add(Label::new(t::display(&channel.name, 16.0)).truncate());
         });
 
-        widgets::section(ui, "Sample", |ui| {
-            widgets::field(ui, "Plays", |ui| {
-                ui.add(Label::new(sample_name(&channel.sample)).truncate())
-                    .on_hover_text(match &channel.sample {
-                        SampleSource::SkinDefault => "The sample from your skin folder".to_owned(),
-                        SampleSource::File { path } => path.display().to_string(),
-                    });
-            });
-            ui.horizontal_wrapped(|ui| {
-                let preview = ui.button((t::icon(icons::PLAY).size(13.0), "Preview"));
-                if widgets::describe(preview, "Play this channel's sample once", "").clicked() {
-                    emit(Intent::Job(Job::AuditionChannel(channel.id)));
-                }
-                let browse = ui.button("Choose file…");
-                if widgets::describe(
-                    browse,
-                    "Pick an audio file. You can also drag one from the browser onto the channel",
-                    "",
-                )
-                .clicked()
-                {
-                    emit(Intent::Job(Job::UseSample {
-                        channel: Some(channel.id),
-                        path: None,
-                    }));
-                }
-                if props.sample != SampleSource::SkinDefault {
-                    let skin = ui.button("Use skin sample");
-                    if widgets::describe(
-                        skin,
-                        "Drop the custom file and play the skin's sample for the slot below",
-                        "",
-                    )
-                    .clicked()
-                    {
-                        props.sample = SampleSource::SkinDefault;
-                    }
-                }
-            });
-        });
+        if channel.is_instrument() {
+            instrument_sound(ui, view, soundfonts, channel, &mut props, emit);
+        } else {
+            sample_section(ui, channel, &mut props, emit);
+        }
 
         widgets::section(ui, "Hitsound in osu!", |ui| {
             slot_matrix(ui, channel, emit);
@@ -619,6 +594,291 @@ fn channel_settings(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
             edit(emit, Edit::RemoveChannel { id: channel.id });
         }
     });
+}
+
+fn sample_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps, emit: Emit<'_>) {
+    widgets::section(ui, "Sample", |ui| {
+        widgets::field(ui, "Plays", |ui| {
+            ui.add(Label::new(sample_name(&channel.sample)).truncate())
+                .on_hover_text(match &channel.sample {
+                    SampleSource::SkinDefault => "The sample from your skin folder".to_owned(),
+                    SampleSource::File { path } => path.display().to_string(),
+                });
+        });
+        ui.horizontal_wrapped(|ui| {
+            let preview = ui.button((t::icon(icons::PLAY).size(13.0), "Preview"));
+            if widgets::describe(preview, "Play this channel's sample once", "").clicked() {
+                emit(Intent::Job(Job::AuditionChannel(channel.id)));
+            }
+            let browse = ui.button("Choose file…");
+            if widgets::describe(
+                browse,
+                "Pick an audio file. You can also drag one from the browser onto the channel",
+                "",
+            )
+            .clicked()
+            {
+                emit(Intent::Job(Job::UseSample {
+                    channel: Some(channel.id),
+                    path: None,
+                }));
+            }
+            if props.sample != SampleSource::SkinDefault {
+                let skin = ui.button("Use skin sample");
+                if widgets::describe(
+                    skin,
+                    "Drop the custom file and play the skin's sample for the slot below",
+                    "",
+                )
+                .clicked()
+                {
+                    props.sample = SampleSource::SkinDefault;
+                }
+            }
+        });
+    });
+}
+
+/// The Sound section of an instrument channel: its kit or SoundFont preset (D-99,
+/// D-100), and the notes it has no sample for.
+fn instrument_sound(
+    ui: &mut Ui,
+    view: &ProjectView,
+    soundfonts: &SoundFonts,
+    channel: &Channel,
+    props: &mut ChannelProps,
+    emit: Emit<'_>,
+) {
+    widgets::section(ui, "Sound", |ui| {
+        match &channel.instrument {
+            None => widgets::help(
+                ui,
+                "No sound yet. Choose a keysound kit, drag one from the Browser onto this channel, or pick a SoundFont preset.",
+            ),
+            Some(InstrumentSource::Kit(kit)) => kit_fields(ui, channel, kit, props, emit),
+            Some(InstrumentSource::SoundFont(sf)) => {
+                soundfont_fields(ui, sf, soundfonts, channel.id, props, emit)
+            }
+        }
+        let missing = view.missing_keys.get(&channel.id).map_or(0, Vec::len);
+        if missing > 0 {
+            ui.add(
+                Label::new(t::meta(
+                    format!(
+                        "{missing} {} on keys this sound has no sample for. They make no sound.",
+                        if missing == 1 { "note is" } else { "notes are" }
+                    ),
+                    t::WARNING,
+                ))
+                .wrap(),
+            );
+        }
+        ui.horizontal_wrapped(|ui| {
+            let label = if matches!(channel.instrument, Some(InstrumentSource::Kit(_))) {
+                "Change kit…"
+            } else {
+                "Choose kit…"
+            };
+            let kit = ui.button((t::icon(icons::FOLDER_OPEN).size(13.0), label));
+            if widgets::describe(
+                kit,
+                "Pick a folder of per-note samples. You can also drag a kit from the Browser onto the channel. Notes are kept",
+                "",
+            )
+            .clicked()
+            {
+                emit(Intent::Job(Job::UseKit {
+                    channel: Some(channel.id),
+                    path: None,
+                }));
+            }
+            soundfont_menu(ui, soundfonts, Some(channel.id), "SoundFont preset", emit);
+        });
+    });
+}
+
+fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProps, emit: Emit<'_>) {
+    let folder = kit.library_path.file_name().map_or_else(
+        || kit.name.clone(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    widgets::field(ui, "Kit", |ui| {
+        ui.add(Label::new(folder).truncate())
+            .on_hover_text(kit.library_path.display().to_string());
+    });
+    let keys: std::collections::BTreeSet<u8> = kit
+        .variants
+        .iter()
+        .flat_map(|v| v.keys.keys().copied())
+        .collect();
+    widgets::field(ui, "Keys", |ui| {
+        let mut text = format!("{} keys", keys.len());
+        if kit.variants.len() > 1 {
+            text.push_str(&format!(" · {} lengths", kit.variants.len()));
+        }
+        ui.label(text);
+    });
+    if let Some(current) = kit.middle_c {
+        widgets::field(ui, "Middle C", |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for middle_c in MiddleC::ALL {
+                let label = format!("C{}", middle_c.octave());
+                let button = ui.add(Button::selectable(current == middle_c, label));
+                if button.clicked() && current != middle_c {
+                    emit(Intent::Job(Job::KitMiddleC {
+                        channel: channel.id,
+                        middle_c,
+                    }));
+                }
+            }
+            ui.add_space(t::SMALL);
+            let play = t::icon_button(ui, icons::PLAY, "Play middle C (MIDI 60) with this kit");
+            if play.clicked() {
+                emit(Intent::Job(Job::AuditionNote {
+                    channel: channel.id,
+                    key: 60,
+                    length: 1000,
+                }));
+            }
+        });
+        widgets::help(
+            ui,
+            "The name this kit's files give middle C. 88 keys from A1 to C9 is C5 (FL Studio), A0 to C8 is C4. Changing it moves the kit's files by octaves; your notes stay on their keys.",
+        );
+    } else {
+        widgets::help(
+            ui,
+            "Files are named by MIDI number, so there's no middle C to set.",
+        );
+    }
+    if kit.variants.len() > 1 {
+        let text = |rule: &VariantRule| match rule {
+            VariantRule::ByLength => "By note length".to_owned(),
+            VariantRule::Fixed { variant } => {
+                let length = kit
+                    .variants
+                    .iter()
+                    .find(|v| &v.name == variant)
+                    .map_or(0, |v| v.length_ms);
+                format!("{variant} ({length} ms)")
+            }
+        };
+        let mut rule = kit.variant_rule.clone();
+        widgets::field(ui, "Length", |ui| {
+            ComboBox::from_id_salt("variant-rule")
+                .selected_text(text(&rule))
+                .width(ui.available_width() - 8.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut rule,
+                        VariantRule::ByLength,
+                        text(&VariantRule::ByLength),
+                    );
+                    for variant in &kit.variants {
+                        let fixed = VariantRule::Fixed {
+                            variant: variant.name.clone(),
+                        };
+                        let label = text(&fixed);
+                        ui.selectable_value(&mut rule, fixed, label);
+                    }
+                });
+        });
+        widgets::help(
+            ui,
+            "By note length plays the shortest variant at least as long as each note, or the longest.",
+        );
+        if rule != kit.variant_rule {
+            props.instrument = Some(InstrumentSource::Kit(Kit {
+                variant_rule: rule,
+                ..kit.clone()
+            }));
+        }
+    } else {
+        widgets::help(
+            ui,
+            "This kit has one length, so a note's length changes nothing you hear.",
+        );
+    }
+}
+
+fn soundfont_fields(
+    ui: &mut Ui,
+    sf: &SoundFontPreset,
+    soundfonts: &SoundFonts,
+    channel: ChannelId,
+    props: &mut ChannelProps,
+    emit: Emit<'_>,
+) {
+    widgets::field(ui, "SoundFont", |ui| {
+        let name = sf
+            .path
+            .file_stem()
+            .map_or_else(|| "SoundFont".into(), |stem| stem.to_string_lossy());
+        ui.add(Label::new(name).truncate())
+            .on_hover_text(sf.path.display().to_string());
+    });
+    let listed = soundfonts.iter().find(|(path, _)| *path == sf.path);
+    let presets = listed.and_then(|(_, presets)| presets.as_ref().ok());
+    let label = |bank: u16, preset: u8, name: &str| format!("{bank:03}:{preset:03}  {name}");
+    widgets::field(ui, "Preset", |ui| match presets {
+        Some(presets) => {
+            let current = presets
+                .iter()
+                .find(|p| p.bank == sf.bank && p.preset == sf.preset)
+                .map_or_else(
+                    || label(sf.bank, sf.preset, ""),
+                    |p| label(p.bank, p.preset, &p.name),
+                );
+            ComboBox::from_id_salt("soundfont-preset")
+                .selected_text(current)
+                .width(ui.available_width() - 8.0)
+                .height(360.0)
+                .show_ui(ui, |ui| {
+                    for p in presets {
+                        let on = p.bank == sf.bank && p.preset == sf.preset;
+                        if ui
+                            .selectable_label(on, label(p.bank, p.preset, &p.name))
+                            .clicked()
+                            && !on
+                        {
+                            emit(Intent::Job(Job::UseSoundFont {
+                                channel: Some(channel),
+                                path: sf.path.clone(),
+                                bank: p.bank,
+                                preset: p.preset,
+                            }));
+                        }
+                    }
+                });
+        }
+        None => {
+            ui.label(label(sf.bank, sf.preset, ""));
+        }
+    });
+    match listed {
+        None => widgets::help(
+            ui,
+            "Add this SoundFont in App settings to choose another of its presets.",
+        ),
+        Some((_, Err(error))) => {
+            ui.add(Label::new(t::meta(error, t::WARNING)).wrap());
+        }
+        Some(_) => {}
+    }
+    widgets::field(ui, "Render velocity", |ui| {
+        if let Some(velocity) = committed(ui, "render-velocity", sf.render_velocity, |ui, value| {
+            ui.add(DragValue::new(value).range(1..=127))
+        }) {
+            props.instrument = Some(InstrumentSource::SoundFont(SoundFontPreset {
+                render_velocity: velocity,
+                ..sf.clone()
+            }));
+        }
+    });
+    widgets::help(
+        ui,
+        "Every note is rendered at this velocity. A note's own velocity sets its hit volume instead, so it never counts twice.",
+    );
 }
 
 fn custom_colour(ui: &mut Ui, props: &mut ChannelProps) {

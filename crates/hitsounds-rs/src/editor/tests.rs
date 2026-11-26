@@ -819,6 +819,132 @@ fn kits_drop_on_instrument_rows_and_add_channel_and_samples_skip_them() {
 }
 
 #[test]
+fn channel_settings_show_an_instruments_kit_and_soundfont_preset() {
+    use hs_core::{
+        InstrumentSource,
+        instrument::{Kit, KitVariant, MiddleC, SoundFontPreset, VariantRule},
+    };
+    use hs_session::keysounds::PresetInfo;
+    struct Dock {
+        inspector: super::inspector::Inspector,
+        fixture: Fixture,
+        soundfonts: crate::worker::SoundFonts,
+        intents: Vec<Intent>,
+    }
+    let variant = |name: &str, length_ms| KitVariant {
+        name: name.into(),
+        length_ms,
+        keys: (60..72).map(|k| (k, format!("Piano_{k}.wav"))).collect(),
+    };
+    let kit = Kit {
+        library_path: PathBuf::from("Library").join("Grand"),
+        name: "Grand".into(),
+        middle_c: Some(MiddleC::C5),
+        variants: vec![variant("short", 300), variant("long", 2400)],
+        variant_rule: VariantRule::ByLength,
+    };
+    let font = PathBuf::from("Synthetic.sf2");
+    let mut fixture = Fixture::new(0);
+    let mut piano = Channel::instrument(0, "Piano", Some(InstrumentSource::Kit(kit)));
+    piano.id = 0;
+    fixture.view.project.add_channel(piano);
+    let sf = SoundFontPreset {
+        path: font.clone(),
+        sha256: "00".into(),
+        bank: 0,
+        preset: 0,
+        render_velocity: 127,
+    };
+    fixture.view.project.add_channel(Channel::instrument(
+        0,
+        "Strings",
+        Some(InstrumentSource::SoundFont(sf)),
+    ));
+    fixture
+        .view
+        .missing_keys
+        .insert(1, vec![(500, 30), (750, 31)]);
+    fixture.timeline.channel = Some(1);
+    let presets = vec![
+        PresetInfo {
+            bank: 0,
+            preset: 0,
+            name: "Sine".into(),
+        },
+        PresetInfo {
+            bank: 0,
+            preset: 48,
+            name: "Strings".into(),
+        },
+    ];
+    let dock = Dock {
+        inspector: Default::default(),
+        fixture,
+        soundfonts: Arc::new(vec![(font.clone(), Ok(presets))]),
+        intents: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(360.0, 900.0))
+        .build_ui_state(
+            move |ui, d: &mut Dock| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                d.inspector.show(
+                    ui,
+                    &d.fixture.view,
+                    &d.soundfonts,
+                    &mut d.fixture.timeline,
+                    true,
+                    &mut |i| intents.push(i),
+                );
+                d.intents.extend(intents);
+            },
+            dock,
+        );
+    h.run_steps(3);
+    let _ = h.get_by_label_contains("2 notes are on keys this sound has no sample for");
+    let _ = h.get_by_label("12 keys · 2 lengths");
+    h.get_by_label("C4").click();
+    h.run_steps(3);
+    h.get_by_label("Play middle C (MIDI 60) with this kit")
+        .click();
+    h.run_steps(3);
+    let jobs: Vec<String> = h
+        .state()
+        .intents
+        .iter()
+        .filter_map(|i| match i {
+            Intent::Job(Job::KitMiddleC { channel, middle_c }) => {
+                Some(format!("middle C {channel} {middle_c:?}"))
+            }
+            Intent::Job(Job::AuditionNote { channel, key, .. }) => {
+                Some(format!("play {channel} {key}"))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(jobs, ["middle C 1 C4", "play 1 60"]);
+
+    // The SoundFont channel lists the presets of its SoundFont from App settings.
+    h.state_mut().fixture.timeline.channel = Some(2);
+    h.state_mut().intents.clear();
+    h.run_steps(3);
+    h.get_by_value("000:000  Sine").click();
+    h.run_steps(3);
+    h.get_by_label("000:048  Strings").click();
+    h.run_steps(3);
+    assert!(h.state().intents.iter().any(|i| matches!(
+        i,
+        Intent::Job(Job::UseSoundFont { channel: Some(2), path, bank: 0, preset: 48 }) if *path == font
+    )));
+}
+
+#[test]
 fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
     use hs_session::{keysounds::KitFolder, library::LibraryFolder};
     struct Browser {

@@ -12,7 +12,7 @@ use crate::{
     theme as t,
     views::Emit,
     widgets::{self, Hint, Segment},
-    worker::{Job, ProjectView},
+    worker::{Job, ProjectView, SoundFonts},
 };
 use eframe::egui::{
     self, Align, Align2, Button, Color32, CursorIcon, FontId, Id, Key, Layout, Popup, Rect,
@@ -53,6 +53,8 @@ impl DragItem {
 #[derive(Default)]
 pub struct Rail {
     rename: Option<Rename>,
+    /// The SoundFonts in App settings, for the *Add channel* menu (D-100).
+    pub soundfonts: SoundFonts,
 }
 
 struct Rename {
@@ -183,6 +185,29 @@ impl Rail {
                         if response.clicked() {
                             emit(Intent::Job(Job::AddChannel));
                         }
+                        if canvas.ready {
+                            response.context_menu(|ui| {
+                                ui.set_min_width(t::MENU_WIDTH - 40.0);
+                                if ui.button("Sample channel").clicked() {
+                                    emit(Intent::Job(Job::AddChannel));
+                                    ui.close();
+                                }
+                                if ui.button("Instrument from a kit…").clicked() {
+                                    emit(Intent::Job(Job::UseKit {
+                                        channel: None,
+                                        path: None,
+                                    }));
+                                    ui.close();
+                                }
+                                soundfont_menu(
+                                    ui,
+                                    &self.soundfonts,
+                                    None,
+                                    "Instrument from a SoundFont",
+                                    emit,
+                                );
+                            });
+                        }
                         if canvas.ready
                             && let Some(item) = response.dnd_release_payload::<DragItem>()
                         {
@@ -200,7 +225,7 @@ impl Rail {
                         }
                         widgets::describe(
                             response,
-                            "Add a channel. Drop a sample or a keysound kit here to create one from it",
+                            "Add a channel. Drop a sample or a keysound kit here to create one from it. Right-click for an instrument",
                             "",
                         );
                     },
@@ -1034,6 +1059,63 @@ pub fn slot_popup(response: &Response, channel: &Channel, emit: Emit<'_>) {
             ui,
             "Rows are sample sets, columns are sounds. The channel exports to this slot.",
         );
+    });
+}
+
+/// A menu of every SoundFont's presets: picking one puts it on `channel`, or on a new
+/// instrument channel (D-100). Ends with *Add SoundFont…*.
+pub(super) fn soundfont_menu(
+    ui: &mut Ui,
+    soundfonts: &SoundFonts,
+    channel: Option<ChannelId>,
+    label: &str,
+    emit: Emit<'_>,
+) {
+    ui.menu_button(label, |ui| {
+        ui.set_min_width(t::MENU_WIDTH - 40.0);
+        if soundfonts.is_empty() {
+            ui.label(t::muted("No SoundFonts yet"));
+        }
+        for (path, presets) in soundfonts.iter() {
+            let name = path.file_stem().map_or_else(
+                || path.display().to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            );
+            match presets {
+                Ok(presets) => {
+                    ui.menu_button(name, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(360.0)
+                            .show(ui, |ui| {
+                                for preset in presets {
+                                    let label = format!(
+                                        "{:03}:{:03}  {}",
+                                        preset.bank, preset.preset, preset.name
+                                    );
+                                    if ui.button(label).clicked() {
+                                        emit(Intent::Job(Job::UseSoundFont {
+                                            channel,
+                                            path: path.clone(),
+                                            bank: preset.bank,
+                                            preset: preset.preset,
+                                        }));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                }
+                Err(error) => {
+                    ui.add_enabled(false, Button::new(name))
+                        .on_disabled_hover_text(error);
+                }
+            }
+        }
+        ui.separator();
+        if ui.button("Add SoundFont…").clicked() {
+            emit(Intent::Job(Job::AddSoundFont));
+            ui.close();
+        }
     });
 }
 

@@ -1433,6 +1433,38 @@ fn settings(
             emit(Intent::Job(Job::AddLibrary));
         }
     });
+    // D-100: SoundFonts are a list in app settings, never bundled.
+    widgets::section(ui, "SoundFonts", |ui| {
+        widgets::help(
+            ui,
+            "SoundFont (.sf2) files whose presets instrument channels can play. Notes are rendered into the project once per key and length.",
+        );
+        for (path, presets) in state.soundfonts.iter() {
+            ui.push_id(path, |ui| {
+                ui.horizontal(|ui| {
+                    if t::icon_button(ui, icons::X, "Remove this SoundFont from the list").clicked()
+                    {
+                        emit(Intent::Job(Job::RemoveSoundFont(path.clone())));
+                    }
+                    path_label(ui, path);
+                });
+                match presets {
+                    Ok(presets) => {
+                        ui.label(t::meta(format!("{} presets", presets.len()), t::MUTED));
+                    }
+                    Err(error) => {
+                        ui.label(t::meta(error, t::WARNING));
+                    }
+                }
+            });
+        }
+        if ui
+            .button((t::icon(icons::FILE_PLUS), "Add SoundFont…"))
+            .clicked()
+        {
+            emit(Intent::Job(Job::AddSoundFont));
+        }
+    });
     widgets::section(ui, "Drum separation model", |ui| {
         widgets::help(
             ui,
