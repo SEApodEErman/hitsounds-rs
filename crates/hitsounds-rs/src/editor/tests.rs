@@ -842,6 +842,7 @@ fn channel_settings_show_an_instruments_kit_and_soundfont_preset() {
         middle_c: Some(MiddleC::C5),
         variants: vec![variant("short", 300), variant("long", 2400)],
         variant_rule: VariantRule::ByLength,
+        cut_at_note_end: true,
     };
     let font = PathBuf::from("Synthetic.sf2");
     let mut fixture = Fixture::new(0);
@@ -929,6 +930,14 @@ fn channel_settings_show_an_instruments_kit_and_soundfont_preset() {
         })
         .collect();
     assert_eq!(jobs, ["middle C 1 C4", "play 1 60"]);
+    // Cutting at the note's end can be turned off for a kit (D-107).
+    h.get_by_label("Cut at note end").click();
+    h.run_steps(3);
+    assert!(h.state().intents.iter().any(|i| matches!(
+        i,
+        Intent::Job(Job::Edit(Edit::SetChannel { id: 1, props }))
+            if matches!(&props.instrument, Some(InstrumentSource::Kit(k)) if !k.cut_at_note_end)
+    )));
 
     // The SoundFont channel lists the presets of its SoundFont from App settings.
     h.state_mut().fixture.timeline.channel = Some(2);

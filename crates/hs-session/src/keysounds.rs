@@ -237,6 +237,7 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
             middle_c,
             variants,
             variant_rule: VariantRule::ByLength,
+            cut_at_note_end: true,
         },
         duplicates,
         needs_middle_c: !numbered && remembered.is_none() && guessed.is_none(),
@@ -394,7 +395,7 @@ impl Keysounds {
                                 .push(note.id());
                             continue;
                         };
-                        Need::Copy(kit.library_file(variant, name))
+                        kit_need(kit, variant, name, note.length)
                     }
                     InstrumentSource::SoundFont(sf) => Need::Render {
                         font: sf.clone(),
@@ -412,8 +413,8 @@ impl Keysounds {
         for (file, (channel, need)) in needed {
             let target = root.join(&file);
             let result = match need {
-                Need::Copy(from) => {
-                    if !from.is_file() {
+                Need::Copy(_) | Need::Cut { .. } => {
+                    let Some(from) = need.kit_file(root) else {
                         let notes = project.channel(channel).map(|c| {
                             c.notes
                                 .iter()
@@ -430,8 +431,8 @@ impl Keysounds {
                             .or_default()
                             .extend(notes.unwrap_or_default());
                         continue;
-                    }
-                    copy(&from, &target)
+                    };
+                    make_kit_file(&need, &from, &target)
                 }
                 Need::Render { font, key, length } => self.render(&font, key, length, &target),
             };
@@ -456,11 +457,11 @@ impl Keysounds {
                 InstrumentSource::Kit(kit) => {
                     let variant = kit.variant_for(length).ok_or("The kit has no variants.")?;
                     let name = variant.keys.get(&key).ok_or("This key has no sample in the kit.")?;
-                    let from = kit.library_file(variant, name);
-                    if !from.is_file() {
-                        return Err("The kit folder no longer has this key. Choose the kit again.".into());
-                    }
-                    copy(&from, &target)?;
+                    let need = kit_need(kit, variant, name, length);
+                    let from = need.kit_file(root).ok_or(
+                        "The kit folder no longer has this key. Choose the kit again.",
+                    )?;
+                    make_kit_file(&need, &from, &target)?;
                 }
                 InstrumentSource::SoundFont(sf) => {
                     let bucket = u32::try_from(length_bucket(length)).unwrap_or(4000);
@@ -511,12 +512,58 @@ impl Keysounds {
 }
 
 enum Need {
+    /// A kit key copied as it is, from the library.
     Copy(PathBuf),
+    /// A kit key cut at a note's end (D-107): from the library, or from the project's
+    /// uncut copy (`copy`, project-relative) when the library is gone.
+    Cut {
+        from: PathBuf,
+        copy: PathBuf,
+        length: u32,
+    },
     Render {
         font: SoundFontPreset,
         key: u8,
         length: u32,
     },
+}
+
+impl Need {
+    /// Where a kit key can be read from now, if anywhere.
+    fn kit_file(&self, root: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Copy(from) => from.is_file().then(|| from.clone()),
+            Self::Cut { from, copy, .. } => [from.clone(), root.join(copy)]
+                .into_iter()
+                .find(|p| p.is_file()),
+            Self::Render { .. } => None,
+        }
+    }
+}
+
+/// What a kit note needs on disk: its key copied, or cut at the note's end (D-107).
+fn kit_need(kit: &Kit, variant: &KitVariant, name: &str, length: hs_core::Ms) -> Need {
+    let from = kit.library_file(variant, name);
+    match kit.cut_for(variant, length) {
+        Some(cut) => Need::Cut {
+            from,
+            copy: kit.copy_path(variant, name),
+            length: u32::try_from(cut).unwrap_or(4000),
+        },
+        None => Need::Copy(from),
+    }
+}
+
+/// Copies a kit key, or writes its cut, from `from` to `to`.
+fn make_kit_file(need: &Need, from: &Path, to: &Path) -> Result<(), String> {
+    match need {
+        Need::Cut { length, .. } => {
+            let audio = hs_audio::decode_file(from).map_err(|e| e.to_string())?;
+            let fade = u32::try_from(hs_core::instrument::CUT_FADE_MS).unwrap_or(60);
+            write_new(to, &hs_export::wav::encode_float32(&audio.cut(*length, fade)))
+        }
+        _ => copy(from, to),
+    }
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
@@ -737,6 +784,53 @@ mod tests {
         let status = keys.prepare(&root, &project);
         assert_eq!(status.unavailable[&1], vec![(1200, 67)]);
         assert!(status.warnings(&project)[0].contains("Choose the kit again"));
+    }
+
+    #[test]
+    fn kit_notes_are_cut_at_their_end_from_the_library_or_the_projects_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib/Piano");
+        let names = octave("", 4);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&lib, &names, 1000);
+        let scan = scan_kit(&lib, Some(MiddleC::C4)).unwrap();
+        assert!(scan.kit.cut_at_note_end, "on for a new kit (D-107)");
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let note = |time, length| Note {
+            time,
+            key: 60,
+            length,
+            volume: 1.0,
+        };
+        // A short note is cut; one held past the sample's length plays it whole.
+        let mut project = project_with(
+            InstrumentSource::Kit(scan.kit.clone()),
+            &[note(0, 200), note(500, 3000)],
+        );
+        let mut keys = Keysounds::default();
+        let status = keys.prepare(&root, &project);
+        assert!(status.errors.is_empty() && status.unavailable.is_empty(), "{status:?}");
+        let length = |file: &str| {
+            hs_audio::decode_file(&root.join(file))
+                .unwrap()
+                .duration_ms()
+                .round()
+        };
+        assert_eq!(length("samples/rendered/kits/Piano/C4-250ms.wav"), 310.0, "250 ms and the fade");
+        assert_eq!(length("samples/kits/Piano/C4.wav"), 1000.0);
+
+        // Without the library, a new length is cut from the project's own copy.
+        std::fs::remove_dir_all(&lib).unwrap();
+        project
+            .apply(&Edit::AddNotes {
+                channel: 1,
+                notes: vec![note(1500, 400)],
+            })
+            .unwrap();
+        let status = keys.prepare(&root, &project);
+        assert!(status.errors.is_empty() && status.unavailable.is_empty(), "{status:?}");
+        assert_eq!(length("samples/rendered/kits/Piano/C4-500ms.wav"), 560.0);
     }
 
     #[test]

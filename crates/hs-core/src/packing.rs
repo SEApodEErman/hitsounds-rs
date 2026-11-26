@@ -546,6 +546,7 @@ mod tests {
                     keys: keys.iter().map(|&(k, f)| (k, f.to_string())).collect(),
                 }],
                 variant_rule: VariantRule::ByLength,
+                cut_at_note_end: false,
             })
         }
 

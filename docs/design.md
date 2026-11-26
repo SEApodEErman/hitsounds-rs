@@ -739,8 +739,16 @@ each at its own anchor, each as its own link.
     note, or the longest if none is. This is the default when a kit has variants.
   - *Fixed*: one chosen variant.
 
-  With a single-variant kit, note length changes nothing audible, and the piano roll's
-  header says so.
+- **Cut at note end** (D-107, the user's call on 2026-11-26: keysounds follow the
+  piano roll or MIDI, so a kit acts as a makeshift SoundFont). On by default, per kit
+  channel. A note's length is rounded up to the SoundFont length steps (125, 250, 500,
+  1000, 2000, 4000 ms); when that step is shorter than the chosen variant's files, the
+  note plays a cut copy: the sample up to the step, then a 60 ms fade, cached as
+  `samples/rendered/kits/<kit>/<variant>/<stem>-<step>ms.wav` and made from the library
+  file, or from the project's uncut copy when the library is gone. Notes longer than
+  4 s, and samples already shorter than the step, play whole. The steps bound the
+  files per key at 6, the same as a SoundFont preset. With cutting off, a kit note
+  plays its sample to the end and length only picks the variant.
 - **Missing keys.** Greyed out in the keyboard. A note on a missing key gets a warning
   mark and makes no sound. It appears in the Difficulty review issue list as *no
   sample for this key* and as an export warning (not blocking). Nothing is repitched.
@@ -817,8 +825,9 @@ each at its own anchor, each as its own link.
 - Every distinct chord (keys, variants, gains) is a distinct mix and can need its own
   custom index. The MIDI import summary and the Export view show the custom index
   count. There's no cap (D-11).
-- A sample plays to its end in osu!, so note length only picks the variant or render
-  length; preview plays each sample to its end too.
+- A sample plays to its end in osu!, so note length picks the variant, the render
+  length, or the cut length of a kit key (D-107); preview plays each file to its end
+  too.
 - **Overlap limit** (OQ-11, verified in stable, findings §13). Replaying a file doesn't
   cut it short, but each file allows 8 simultaneous playbacks (5 for built-in skin
   defaults), and one more takes over the playback that has run longest. The preview
@@ -1065,7 +1074,8 @@ rules). Format 1 files load with every channel as `"kind": "sample"`. Draft:
         "name": "<kit name>",
         "middle_c": "c5",                      // "c3" | "c4" | "c5"; null for MIDI-number names
         "variants": [ { "name": "<subfolder>", "length_ms": 670 } ],
-        "variant_rule": { "kind": "by_length" } // or { "kind": "fixed", "variant": "<subfolder>" }
+        "variant_rule": { "kind": "by_length" }, // or { "kind": "fixed", "variant": "<subfolder>" }
+        "cut_at_note_end": true                  // D-107; true when missing
       },
       // or "instrument": { "kind": "soundfont", "path": "<sf2>", "sha256": "…",
       //                    "bank": 0, "preset": 0, "render_velocity": 127 }

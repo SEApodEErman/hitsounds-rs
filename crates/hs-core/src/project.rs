@@ -414,6 +414,7 @@ mod tests {
             middle_c: Some(crate::instrument::MiddleC::C5),
             variants: vec![KitVariant { name: String::new(), length_ms: 900, keys: [(60, "C5.wav".to_string())].into() }],
             variant_rule: VariantRule::ByLength,
+            cut_at_note_end: false,
         });
         let mut c = Channel::instrument(0, "Piano", Some(kit));
         c.add_notes([

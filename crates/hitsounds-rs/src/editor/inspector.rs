@@ -793,12 +793,23 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
                 ..kit.clone()
             }));
         }
-    } else {
-        widgets::help(
-            ui,
-            "This kit has one length, so a note's length changes nothing you hear.",
-        );
     }
+    // D-107: a kit note ends where the piano roll or MIDI says, like a SoundFont note.
+    let mut cut = kit.cut_at_note_end;
+    if ui.checkbox(&mut cut, "Cut at note end").changed() {
+        props.instrument = Some(InstrumentSource::Kit(Kit {
+            cut_at_note_end: cut,
+            ..kit.clone()
+        }));
+    }
+    widgets::help(
+        ui,
+        if cut {
+            "Each note stops at its length, rounded up to 125, 250, 500, 1000, 2000 or 4000 ms, with a short fade. Notes held longer, or longer than the sample, play it whole."
+        } else {
+            "Each note plays its sample to the end, however long it's held, as osu! plays any hitsound."
+        },
+    );
 }
 
 fn soundfont_fields(

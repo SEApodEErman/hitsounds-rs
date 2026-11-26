@@ -171,7 +171,18 @@ pub struct Kit {
     pub variants: Vec<KitVariant>,
     #[serde(default)]
     pub variant_rule: VariantRule,
+    /// Cut each note's sample at the note's end, with a short fade, as a SoundFont
+    /// note is released (D-107). On unless turned off.
+    #[serde(default = "on")]
+    pub cut_at_note_end: bool,
 }
+
+fn on() -> bool {
+    true
+}
+
+/// The fade after a cut kit note's end (D-107), so the cut doesn't click.
+pub const CUT_FADE_MS: Ms = 60;
 
 impl Kit {
     /// The variant a note of `length` ms plays (D-99).
@@ -203,6 +214,28 @@ impl Kit {
             path.push(&variant.name);
         }
         path.join(file)
+    }
+
+    /// The length a note of `length` ms cuts its sample of `variant` to, or `None` when
+    /// it plays the whole file (D-107): cutting is off, the note is longer than the last
+    /// step, or the step isn't shorter than the variant's files.
+    pub fn cut_for(&self, variant: &KitVariant, length: Ms) -> Option<Ms> {
+        let last = LENGTH_BUCKETS_MS[LENGTH_BUCKETS_MS.len() - 1];
+        let bucket = length_bucket(length);
+        (self.cut_at_note_end && length <= last && i64::from(bucket) < i64::from(variant.length_ms))
+            .then_some(bucket)
+    }
+
+    /// Where a cut copy of a variant's file is cached, relative to the project folder:
+    /// `samples/rendered/kits/<kit>/<variant>/<stem>-<length>ms.wav`. Like a SoundFont
+    /// render, the name is the cache key (D-106 (3)).
+    pub fn cut_path(&self, variant: &KitVariant, file: &str, length: Ms) -> PathBuf {
+        let mut path = Path::new("samples").join("rendered").join("kits").join(&self.name);
+        if !variant.name.is_empty() {
+            path.push(&variant.name);
+        }
+        let stem = Path::new(file).file_stem().map_or_else(|| file.into(), |s| s.to_string_lossy());
+        path.join(format!("{stem}-{length}ms.wav"))
     }
 
     /// Where the library holds a variant's file.
@@ -309,7 +342,10 @@ impl InstrumentSource {
             Self::Kit(kit) => {
                 let variant = kit.variant_for(note.length)?;
                 let file = variant.keys.get(&note.key)?;
-                Some(kit.copy_path(variant, file))
+                Some(match kit.cut_for(variant, note.length) {
+                    Some(length) => kit.cut_path(variant, file, length),
+                    None => kit.copy_path(variant, file),
+                })
             }
             Self::SoundFont(sf) => Some(sf.render_path(note.key, note.length)),
         }
@@ -347,6 +383,7 @@ mod tests {
             middle_c: Some(MiddleC::C5),
             variants,
             variant_rule: rule,
+            cut_at_note_end: false,
         }
     }
 
@@ -526,5 +563,31 @@ mod tests {
         assert_eq!(json["middle_c"], "c5");
         assert_eq!(json["variant_rule"]["kind"], "by_length");
         assert_eq!(serde_json::from_value::<InstrumentSource>(json).unwrap(), k);
+    }
+
+    #[test]
+    fn a_kit_note_is_cut_at_its_rounded_length_unless_its_sample_is_shorter() {
+        let mut long = kit(
+            vec![variant("Long", 1500, &[(60, "C5.wav")])],
+            VariantRule::ByLength,
+        );
+        long.cut_at_note_end = true;
+        let source = InstrumentSource::Kit(long.clone());
+        let cut = |length| source.note_file(&note(0, 60, length));
+        let rendered = Path::new("samples").join("rendered").join("kits").join("Piano").join("Long");
+        assert_eq!(cut(200), Some(rendered.join("C5-250ms.wav")));
+        assert_eq!(cut(1000), Some(rendered.join("C5-1000ms.wav")));
+        let whole = Some(long.copy_path(&long.variants[0], "C5.wav"));
+        assert_eq!(cut(1200), whole, "a 2000 ms step isn't shorter than the 1500 ms files");
+        assert_eq!(cut(5000), whole, "past the last step the sample plays whole");
+        long.cut_at_note_end = false;
+        assert_eq!(InstrumentSource::Kit(long.clone()).note_file(&note(0, 60, 200)), whole);
+        // Kits saved before the switch existed cut their notes.
+        let mut json = serde_json::to_value(InstrumentSource::Kit(long)).unwrap();
+        json.as_object_mut().unwrap().remove("cut_at_note_end");
+        let InstrumentSource::Kit(read) = serde_json::from_value(json).unwrap() else {
+            panic!("a kit");
+        };
+        assert!(read.cut_at_note_end);
     }
 }
