@@ -322,9 +322,9 @@ the model output, at the same sample as in the encoded Ogg.
   is read one level further down, as packs unpack. **unverified** whether stable goes
   deeper.
 
-## 13. MIDI files, keysound kits and keysounds in stable (planned work, D-96 to D-105)
+## 13. MIDI files, keysound kits and keysounds in stable (D-96 to D-110)
 
-Background for design.md §12. Nothing here is built yet.
+Background for design.md §12, which is built (2026-11-27).
 
 ### Standard MIDI files (the SMF 1.0 spec, not osu!)
 
@@ -392,7 +392,8 @@ layout cited elsewhere in this file). It uses NAudio's `MidiFile`.
   per file name, so in hitsounds-rs output it is per mix file (`soft-hitwhistle12`):
   every chord that exports to the same mix shares those 8. Fast repeated long notes
   can reach it: a 2 s sample retriggered every 200 ms has 10 playbacks due at once,
-  so the oldest 2 are cut.
+  so the oldest 2 are cut. The preview applies the same limit, and the Difficulty
+  review lists the moments it cuts (*Cut short*, D-108 (9)).
 - **unverified:** whether stable plays 32-bit float or 32-bit integer PCM WAVs. The
   user converted such keysounds to 16-bit by hand before using them. hitsounds-rs
   never writes them anyway: export writes 16-bit by default (D-69), and *Same as

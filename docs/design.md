@@ -550,11 +550,14 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   `Session::watch_links`; the toast (`ToastAction::MidiChanged`), File › Reload MIDI and
   Linked MIDI, and palette entries. **Checked on screen** with the QA sandbox: import,
   change the file on disk, the toast, Reload.
-- **Next: phase 6, docs and QA** (§12.16 (6)).
+- **2026-11-27, phase 6 done:** docs updated (architecture, findings §13,
+  project-format, README, CLAUDE.md); the keysound work is built. **Next:** the user's
+  hands-on pass with real kits, a SoundFont and a DAW export.
 
-## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
+## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 
-Status: **planned 2026-11-24; being built** (the roadmap tracks the phases). It answers GitHub issue #2,
+Status: **planned 2026-11-24; built 2026-11-27** (the roadmap tracks the phases; the
+calls made while building are D-106 to D-110). It answers GitHub issue #2,
 *Midi Import (can be used as keysounds/drums)*. This section is the spec. §12.18 lists
 what the user already decided, so an implementing session doesn't ask again. §12.17
 lists what is still open. Where this section says *Claude's call*, the user didn't

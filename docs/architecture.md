@@ -43,10 +43,10 @@
 | Crate | Responsibility | Key types |
 |---|---|---|
 | `osu-format` | Line-preserving `.osu` document; typed timing points, hit objects, hit samples; greenline merge | `OsuDocument`, `TimingPoint`, `TimingPointChange`, `HitObject`, `HitSample` |
-| `hs-core` | Project file, channels (sample and instrument, with notes), diff profiles and overrides, projection, packing and index allocation, osu! playback resolution, the beat grid (`grid`) | `Project`, `Channel`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage` |
-| `hs-audio` | PCM buffers, offline mix, transport state; real-time engine (M1) | `AudioBuffer`, `mix`, `Transport` |
+| `hs-core` | Project file, channels (sample and instrument, with notes), diff profiles and overrides, projection, packing and index allocation, osu! playback resolution, the beat grid (`grid`), keysound kits (`kit`, `instrument`), and MIDI import: parsing, timing, grouping and the linked-reload difference (`midi`) | `Project`, `Channel`, `Note`, `InstrumentSource`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage`, `midi::{Midi, ImportSettings, MidiLink}` |
+| `hs-audio` | PCM buffers, offline mix, transport state; real-time engine (M1) with stable's 8-playback limit per file and the *cut short* check (`mixer::cut_short`); SoundFont rendering (`soundfont`, rustysynth) | `AudioBuffer`, `mix`, `Transport`, `Scheduled`, `soundfont::Font` |
 | `hs-export` | Apply hits to a diff, WAV and Ogg Vorbis encoding, backups, ranking checks | `apply_hits`, `WrittenHit`, `blank_wav`, `encode`, `check_sample` |
-| `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, mania hitsound diff import, drum separation runs (stem write, reuse, out-of-date check), app settings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `import::HitsoundDiff`, `separation::Separation`, `songs::{SongIndex, Scan}` |
+| `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, mania hitsound diff import, drum separation runs (stem write, reuse, out-of-date check), keysound kits and SoundFont renders (`keysounds`), the pending MIDI import and linked-file reload (`midi_import`, `Session::check_links`), app settings with saved MIDI mappings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `import::HitsoundDiff`, `separation::Separation`, `keysounds::Keysounds`, `midi_import::PendingImport`, `songs::{SongIndex, Scan}` |
 | `hs-separate` | Drum stem separation (D-70 to D-73): HT-Demucs FT drums through ONNX Runtime on the CPU, torch-compatible STFT and chunked overlap-add. Pure: audio in, drum audio out; loads only ONNX Runtime and the model from given paths | `separate`, `DrumsModel`, `SegmentModel`, `Progress` |
 | `hitsounds-rs` | The Windows app: egui views, worker thread, and Win32 chrome | `Studio`, `Worker` |
 
@@ -146,6 +146,13 @@ check, menu label and tooltip reads it.
   `osu!.db` (`hs-session/src/osudb.rs`) before falling back to `.osu` headers.
 - `hs-session/src/library.rs` lists library folders. `hitsounds-rs/src/chrome.rs` draws the
   custom title bar (D-57) and turns Alt+Space into play/pause (D-46).
+- The piano roll (`editor/piano_roll.rs`, D-97) is a bottom panel added after the side
+  panels, so it spans the timeline's column; `Timeline::advance` moves the shared view
+  before either draws (D-106 (8), D-108).
+- A pending MIDI import (D-101) lives in the session, which shows and plays the project
+  as if it were imported (`Session::shown`); the import tab is `editor/midi.rs`. Linked
+  files (D-104) are watched through the same change callback as the mapset; the app
+  tells them apart by extension and checks them 500 ms after the last change (D-110).
 - The session lock is always taken before the settings lock.
 
 ## Storage
@@ -154,6 +161,8 @@ check, menu label and tooltip reads it.
 <anywhere>/MyMapset.hsproj/
 ├── project.json          # hs_core::Project (see project-format.md)
 ├── samples/              # imported custom samples (copied in for portability)
+│   ├── kits/<kit>/<variant>/   # the kit keys notes use (D-99, D-106)
+│   └── rendered/               # SoundFont renders and cut kit notes, named by cache key (D-100, D-107)
 ├── stems/                # optional stem: an imported copy, or drums.ogg separated in-app (D-73)
 ├── backups/<timestamp>/ # replaced and removed files before direct export
 └── exports/

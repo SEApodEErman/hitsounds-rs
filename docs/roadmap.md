@@ -157,7 +157,7 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [x] Check that an installed `alpha.2` updates to the beta and restarts. The user
   confirmed it works (2026-11-24), and that the app runs on Windows 10.
 
-## Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
+## Keysounds, piano roll and MIDI import ✅ (D-96 to D-110)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
 decided (§12.18); no planning questions are open. Everything ships in one
 release; the phases are build order.
@@ -187,9 +187,12 @@ release; the phases are build order.
   maps and summary; one-step commit (D-101).
 - [x] **Phase 5, linked reload.** `midi_links`, watcher, toast, the difference rules,
   Edit link settings and Unlink (D-104).
-- [ ] **Phase 6, docs and QA.** Decisions, findings, architecture, project-format,
-  README, `THIRD_PARTY_NOTICES.md`; an on-screen pass with the QA hooks on synthetic
-  MIDI and a synthetic kit; the user's hands-on pass with real kits and a DAW export.
+- [x] **Phase 6, docs and QA.** Decisions (D-108 to D-110), findings, architecture,
+  project-format, README, `THIRD_PARTY_NOTICES.md` (`midly`, `rustysynth`). On-screen
+  passes with the QA hooks on a synthetic kit and synthetic MIDI: the piano roll and its
+  keys (with real F10 presses), the import tab with ghosts, a kit dropped on a row,
+  Import, and a linked file changed on disk, its toast and Reload.
+- [ ] The user's hands-on pass with real kits, a SoundFont and a real DAW export.
 
 ## Later (post-MVP)
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).

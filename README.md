@@ -42,6 +42,7 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 |---|---|
 | **One score, every difficulty** | Hits live on a base layer. Each difficulty gets the hits that land on its objects, plus its own overrides and a fallback sound for the objects with none. |
 | **Unlimited channels** | Each channel is a sample in an osu! slot (for example `drum-hitclap`), with its own volume, mute and solo. Channel order sets priority. |
+| **Keysounds and MIDI** | Instrument channels play a keysound kit from your sample library or a SoundFont preset, and their notes are drawn in a piano roll (**F10**). Import a MIDI file from your DAW: drums become channels, instruments become notes, and the file stays linked so a re-export reloads only what changed. |
 | **Song or drum stem** | Switch the waveform and playback between the song and its drum stem. hitsounds-rs can separate the stem itself ([optional](../../wiki/Drum-Separation)) or use one you import. |
 | **Preview that matches the game** | Playback resolves every hit the way osu!stable will: sample sets, additions, custom indices and greenline volume. |
 | **Mapping Tools-style export** | Merged samples, custom indices and greenlines are generated for you. The result is read back and checked before anything is written. |
