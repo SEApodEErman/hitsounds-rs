@@ -17,9 +17,11 @@ use eframe::egui::{
     self, CursorIcon, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
     Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
-use hs_core::{ChannelId, Curve, Edit, Ms, Target, TimeRange, VolumeEnvelope, VolumePoint};
+use hs_core::{
+    Channel, ChannelId, Curve, Edit, Ms, Note, Target, TimeRange, VolumeEnvelope, VolumePoint,
+};
 use hs_session::{Clock, Transport};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const DEFAULT_SCALE: f64 = 0.17;
 const MAX_SCALE: f64 = 1.8;
@@ -122,6 +124,9 @@ pub struct Timeline {
     /// Copied hits as (channel, ms after the earliest copied hit), D-88. It outlives
     /// layer switches, so hits copy between the base layer and difficulties.
     clipboard: Vec<Hit>,
+    /// The notes of copied instrument moments, timed like `clipboard`, so a paste
+    /// brings their pitches back (D-96).
+    clip_notes: Vec<(ChannelId, Note)>,
     /// Text for the system clipboard, written on the next frame. Without text there,
     /// egui-winit sends no paste event for Ctrl+V at all.
     clipboard_text: Option<String>,
@@ -186,6 +191,7 @@ impl Default for Timeline {
             context: None,
             last_position: 0.0,
             clipboard: Vec::new(),
+            clip_notes: Vec::new(),
             clipboard_text: None,
             pending_toggle: None,
             volume_entry: None,
@@ -546,7 +552,7 @@ impl Timeline {
             found
         });
         match clip {
-            Some(Clip::Copy) => self.copy_selection(),
+            Some(Clip::Copy) => self.copy_selection(view),
             Some(Clip::Cut) => self.cut_selection(view, emit),
             Some(Clip::Paste) => self.paste(view, clock, emit),
             None => {}
@@ -599,7 +605,7 @@ impl Timeline {
 
     /// Copies the selection, keeping each hit's channel and its distance from the
     /// earliest one (D-88).
-    pub fn copy_selection(&mut self) {
+    pub fn copy_selection(&mut self, view: &ProjectView) {
         let Some(range) = self.range() else {
             return;
         };
@@ -607,6 +613,22 @@ impl Timeline {
             .selection
             .iter()
             .map(|&(id, time)| (id, time - range.start))
+            .collect();
+        self.clip_notes = self
+            .selection
+            .iter()
+            .filter_map(|&(id, time)| Some((id, view.project.channel(id)?.notes_at(time))))
+            .flat_map(|(id, notes)| {
+                notes.iter().map(move |note| {
+                    (
+                        id,
+                        Note {
+                            time: note.time - range.start,
+                            ..*note
+                        },
+                    )
+                })
+            })
             .collect();
         let count = self.clipboard.len();
         self.clipboard_text = Some(format!(
@@ -616,7 +638,7 @@ impl Timeline {
     }
 
     pub fn cut_selection(&mut self, view: &ProjectView, emit: Emit<'_>) {
-        self.copy_selection();
+        self.copy_selection(view);
         self.delete_selection(view, emit);
     }
 
@@ -632,11 +654,16 @@ impl Timeline {
     /// selection, ready to be dragged into place.
     pub fn paste(&mut self, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
         let at = self.snap(view, clock.position_ms);
+        let diff = view.layer.file.clone();
+        let instrument =
+            |id: ChannelId| view.project.channel(id).is_some_and(Channel::is_instrument);
         let pasted: BTreeSet<Hit> = self
             .clipboard
             .iter()
             // A channel deleted since the copy is skipped; ids are never reused.
             .filter(|(id, _)| view.layer.rows.contains_key(id))
+            // Notes are written on the base layer only (§12.13).
+            .filter(|(id, _)| diff.is_none() || !instrument(*id))
             .filter_map(|&(id, offset)| Some((id, at.checked_add(offset)?)))
             .collect();
         let Some(end) = pasted.iter().map(|&(_, time)| time).max() else {
@@ -651,14 +678,22 @@ impl Timeline {
                     .iter()
                     .map(move |&time| (id, time))
             })
-            .filter(|hit| !pasted.contains(hit))
+            // A pasted moment replaces the notes already at its time.
+            .filter(|hit| instrument(hit.0) || !pasted.contains(hit))
             .collect();
         let added: Vec<Hit> = pasted
             .iter()
             .copied()
-            .filter(|hit| !view.layer.contains(hit))
+            .filter(|hit| !instrument(hit.0) && !view.layer.contains(hit))
             .collect();
-        let diff = view.layer.file.clone();
+        let mut notes: BTreeMap<ChannelId, Vec<Note>> = BTreeMap::new();
+        for &(id, note) in &self.clip_notes {
+            if let Some(time) = at.checked_add(note.time)
+                && pasted.contains(&(id, time))
+            {
+                notes.entry(id).or_default().push(Note { time, ..note });
+            }
+        }
         let mut edits = Vec::new();
         if !replaced.is_empty() {
             edits.push(Edit::RemoveEvents {
@@ -672,6 +707,11 @@ impl Timeline {
                 events: added,
             });
         }
+        edits.extend(
+            notes
+                .into_iter()
+                .map(|(channel, notes)| Edit::AddNotes { channel, notes }),
+        );
         if !edits.is_empty() {
             edit(emit, Edit::Batch { edits });
         }
@@ -1093,7 +1133,19 @@ impl Timeline {
         let channel = canvas.view.project.channels.get(row)?;
         let hits = &canvas.view.layer.lanes[row].hits;
         let time = self.viewport.time(g.plot, point.x);
-        let index = grid::nearest(hits, time, |t| *t, self.reach(canvas.view, time))?;
+        let index =
+            grid::nearest(hits, time, |t| *t, self.reach(canvas.view, time)).or_else(|| {
+                // On an instrument lane a moment also reaches along its notes' dashes,
+                // to the end of its longest note (design.md §12.4).
+                if !channel.is_instrument() {
+                    return None;
+                }
+                let before = hits.partition_point(|&t| f64::from(t) <= time);
+                (0..before).rev().take(64).find(|&i| {
+                    let longest = channel.notes_at(hits[i]).iter().map(|n| n.length).max();
+                    f64::from(hits[i].saturating_add(longest.unwrap_or(0))) >= time
+                })
+            })?;
         Some((channel.id, hits[index]))
     }
 
@@ -1161,8 +1213,10 @@ impl Timeline {
             self.channel = Some(channel);
             emit(Intent::SelectChannel(channel));
             let hit = self.hit_at(canvas, point);
+            // Draw and Paint place nothing on an instrument lane; they select there.
+            let instrument = view.project.channels[row].is_instrument();
             match self.tool {
-                Tool::Paint if !ctrl && !mods.shift => {
+                Tool::Paint if !ctrl && !mods.shift && !instrument => {
                     self.selection.clear();
                     let first = hit.map_or_else(|| self.snap(view, time), |hit| hit.1);
                     self.gesture = Some(Gesture::Paint {
@@ -1208,7 +1262,7 @@ impl Timeline {
                     channel,
                     time: self.snap(view, time),
                     additive: mods.shift || ctrl,
-                    place: self.tool == Tool::Draw,
+                    place: self.tool == Tool::Draw && !instrument,
                 });
             }
         } else {
@@ -1374,6 +1428,17 @@ impl Timeline {
                     }
                 }
                 *rows = moved.clamp(-row_min, view.project.channels.len() as i32 - 1 - row_max);
+                // Moments and hits stay on their kind of channel (D-96): the core
+                // refuses the move, so the drag doesn't offer it.
+                let crosses = |&(id, _): &Hit| {
+                    let from = view.layer.rows.get(&id).copied().unwrap_or(0);
+                    let to = (from as i32 + *rows) as usize;
+                    view.project.channels.get(to).map(Channel::is_instrument)
+                        != view.project.channels.get(from).map(Channel::is_instrument)
+                };
+                if *rows != 0 && self.selection.iter().any(crosses) {
+                    *rows = 0;
+                }
                 *delta = if by.x.abs() >= t::DRAG_THRESHOLD {
                     let time = f64::from(anchor.1) + f64::from(by.x) / self.viewport.scale;
                     self.snap(view, time)
@@ -1633,6 +1698,9 @@ impl Timeline {
         }
         let row = g.row_at(point.y, self.scroll)?;
         let channel = view.project.channels.get(row)?;
+        if channel.is_instrument() {
+            return None;
+        }
         Some(ContextTarget::Empty((
             channel.id,
             self.snap(view, self.viewport.time(g.plot, point.x)),
@@ -1640,6 +1708,14 @@ impl Timeline {
     }
 
     fn place(&mut self, view: &ProjectView, hit: Hit, emit: Emit<'_>) {
+        // A moment has no pitch: notes are placed in the piano roll (design.md §12.4).
+        if view
+            .project
+            .channel(hit.0)
+            .is_some_and(Channel::is_instrument)
+        {
+            return;
+        }
         edit(
             emit,
             Edit::AddEvents {
@@ -1683,6 +1759,25 @@ impl Timeline {
             Hint::new("Below the last channel")
                 .key("Wheel", "Seek")
                 .key("Alt+Wheel", "Zoom")
+        } else if g
+            .row_at(point.y, self.scroll)
+            .and_then(|row| canvas.view.project.channels.get(row))
+            .is_some_and(Channel::is_instrument)
+        {
+            // An instrument lane's tools act on moments (design.md §12.4).
+            match (self.tool, on_hit) {
+                (Tool::Delete, _) => line.key("Click or drag", "Delete moments"),
+                (_, true) => line
+                    .key("Drag", "Move")
+                    .key("Right-click", "Delete")
+                    .key("Ctrl+Click", "Add to selection"),
+                (_, false) => Hint::new(format!(
+                    "{}  ·  Notes are drawn in the piano roll",
+                    self.hover
+                ))
+                .key("Drag", "Select moments")
+                .key("Wheel", "Seek"),
+            }
         } else {
             match (self.tool, on_hit) {
                 (Tool::Paint, _) => line
@@ -1931,7 +2026,9 @@ impl Timeline {
         }
         let row = geo.row_at(point.y, self.scroll)?;
         let lane = view.layer.lanes.get(row)?;
-        if matches!(self.tool, Tool::Delete | Tool::Select) {
+        if matches!(self.tool, Tool::Delete | Tool::Select)
+            || view.project.channels.get(row)?.is_instrument()
+        {
             return None;
         }
         let time = self.viewport.time(geo.plot, point.x);

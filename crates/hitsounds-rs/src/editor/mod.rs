@@ -252,7 +252,7 @@ impl Editor {
             Act::SelectAll => self.timeline.select_all(view),
             Act::Deselect => self.timeline.reset_layer(),
             Act::DeleteSelection => self.timeline.delete_selection(view, emit),
-            Act::Copy => self.timeline.copy_selection(),
+            Act::Copy => self.timeline.copy_selection(view),
             Act::Cut => self.timeline.cut_selection(view, emit),
             Act::Paste => self.timeline.paste(view, clock, emit),
             Act::PlaceAtPlayhead => self.timeline.place_at_playhead(view, clock, emit),

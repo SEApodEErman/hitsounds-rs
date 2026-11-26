@@ -89,7 +89,11 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     }
     let hovered = hover.and_then(|point| state.hovered_hit(canvas, point));
     for row in rows {
-        hit_row(&lanes, g, state, canvas, row, (from, until), hovered);
+        if view.project.channels[row].is_instrument() {
+            note_row(&lanes, g, state, canvas, row, (from, until), hovered);
+        } else {
+            hit_row(&lanes, g, state, canvas, row, (from, until), hovered);
+        }
     }
     let width = |time: Ms| state.pad_width(view, f64::from(time)).unwrap_or(MARK_WIDTH);
     if let Some(point) = hover
@@ -282,7 +286,11 @@ fn pads(
             continue;
         };
         let color = if step.alternate { t::PAD_ALT } else { t::PAD };
-        for row in rows.clone() {
+        // An instrument lane has no steps to light: its notes are drawn by pitch.
+        for row in rows
+            .clone()
+            .filter(|&row| !view.project.channels[row].is_instrument())
+        {
             let area = g.row(row, state.scroll);
             mesh.add_colored_rect(
                 Rect::from_center_size(
@@ -679,6 +687,135 @@ fn hit_row(
     }
 }
 
+/// How far before the view a note may start and still reach into it.
+const LONGEST_NOTE_MS: f64 = 4000.0;
+
+/// An instrument lane: a mini piano roll with one dash per note, by pitch over the
+/// channel's key range, in the channel colour (design.md §12.4). The tools act on
+/// moments, so selection, deletion and the playhead flash show on a moment as a whole.
+fn note_row(
+    painter: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    canvas: &Canvas<'_>,
+    row: usize,
+    (from, until): (f64, f64),
+    hovered: Option<(hs_core::ChannelId, Ms)>,
+) {
+    let view = canvas.view;
+    let channel = &view.project.channels[row];
+    let lane = &view.layer.lanes[row];
+    let area = g.row(row, state.scroll);
+    let pad = area.shrink2(vec2(0.0, t::PAD_INSET + 2.0));
+    let (low, high) = lane.keys.unwrap_or((60, 60));
+    let span = f32::from(high - low);
+    let dash = (pad.height() / (span + 1.0)).clamp(2.0, 4.0);
+    let y = |key: u8| {
+        if span == 0.0 {
+            pad.center().y
+        } else {
+            pad.bottom() - dash / 2.0 - f32::from(key - low) / span * (pad.height() - dash)
+        }
+    };
+    let color = t::channel_color(&channel.color);
+    let monitor_color = if channel.muted {
+        color.gamma_multiply(0.35)
+    } else {
+        color
+    };
+    let x = |ms: Ms| state.viewport.x(g.plot, f64::from(ms));
+    let erasing = state.erasing();
+    let moving = state.move_delta().is_some();
+    let mut mesh = Mesh::default();
+    let dashes = |mesh: &mut Mesh, time: Ms, color: Color32, hollow: bool| {
+        let start = x(time);
+        let mut bounds = Rect::NOTHING;
+        for note in channel.notes_at(time) {
+            let end = x(time.saturating_add(note.length)).max(start + 3.0);
+            let rect = Rect::from_min_max(
+                pos2(start, y(note.key) - dash / 2.0),
+                pos2(end, y(note.key) + dash / 2.0),
+            );
+            if hollow {
+                compact_outline(mesh, rect, color);
+            } else {
+                // Quieter notes are paler, so the velocity lane's shape shows here too.
+                let level = 0.45 + 0.55 * note.volume.clamp(0.0, 1.0);
+                mesh.add_colored_rect(rect, color.gamma_multiply(level));
+            }
+            bounds = bounds.union(rect);
+        }
+        if bounds.is_positive() {
+            // The moment's start: one thin stem joins a chord's notes.
+            mesh.add_colored_rect(
+                Rect::from_min_max(
+                    pos2(start, bounds.top()),
+                    pos2(start + t::HAIRLINE, bounds.bottom()),
+                ),
+                color,
+            );
+        }
+        bounds
+    };
+    for &time in &lane.removed[grid::visible(&lane.removed, from - LONGEST_NOTE_MS, until, |t| *t)]
+    {
+        dashes(&mut mesh, time, color.gamma_multiply(0.3), true);
+    }
+    for &time in &lane.hits[grid::visible(&lane.hits, from - LONGEST_NOTE_MS, until, |t| *t)] {
+        let key = (channel.id, time);
+        let selected = state.selection.contains(&key);
+        let doomed = erasing.is_some_and(|hits| hits.contains(&key))
+            || state.tool == Tool::Delete && hovered == Some(key);
+        let age = canvas.clock.position_ms - f64::from(time);
+        let pulse = if !canvas.reduced && canvas.clock.playing && age >= 0.0 {
+            (1.0 - age / (t::HIT_PULSE_MS * canvas.clock.rate.max(0.25))).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let fill = if selected && moving || doomed {
+            monitor_color.gamma_multiply(0.3)
+        } else {
+            monitor_color
+        };
+        let bounds = dashes(&mut mesh, time, fill, false);
+        if !bounds.is_positive() {
+            continue;
+        }
+        let frame = bounds.expand(2.0);
+        if pulse > 0.0 {
+            painter.rect_filled(
+                frame.expand(pulse * 3.0),
+                t::SMALL,
+                color.gamma_multiply(pulse * 0.3),
+            );
+        }
+        if doomed {
+            painter.rect_stroke(frame, 2, t::stroke(t::ERROR), StrokeKind::Outside);
+        } else if selected {
+            painter.rect_stroke(frame, 2, Stroke::new(1.5_f32, t::TEXT), StrokeKind::Outside);
+        }
+        if view.layer.orphans.contains(&key) {
+            painter.circle_filled(pos2(bounds.left(), area.top() + 4.0), 1.8, t::ORPHAN_HIT);
+        }
+    }
+    if !mesh.is_empty() {
+        painter.add(Shape::mesh(mesh));
+    }
+}
+
+/// A one-pixel outline added to a mesh: a note removed in this difficulty.
+fn compact_outline(mesh: &mut Mesh, rect: Rect, color: Color32) {
+    let border = t::HAIRLINE;
+    for part in [
+        Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + border)),
+        Rect::from_min_max(pos2(rect.left(), rect.bottom() - border), rect.max),
+        Rect::from_min_max(rect.min, pos2(rect.left() + border, rect.bottom())),
+        Rect::from_min_max(pos2(rect.right() - border, rect.top()), rect.max),
+    ] {
+        mesh.add_colored_rect(part, color);
+    }
+}
+
 /// The width of a hit marker when the view is too far out for step pads.
 const MARK_WIDTH: f32 = 5.0;
 
@@ -686,15 +823,7 @@ fn compact_hit(mesh: &mut Mesh, at: Pos2, color: Color32, outline: bool) {
     let width = if outline { 3.0 } else { 1.4 };
     let rect = Rect::from_center_size(at, vec2(width, 16.0));
     if outline {
-        let border = t::HAIRLINE;
-        for part in [
-            Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + border)),
-            Rect::from_min_max(pos2(rect.left(), rect.bottom() - border), rect.max),
-            Rect::from_min_max(rect.min, pos2(rect.left() + border, rect.bottom())),
-            Rect::from_min_max(pos2(rect.right() - border, rect.top()), rect.max),
-        ] {
-            mesh.add_colored_rect(part, color);
-        }
+        compact_outline(mesh, rect, color);
     } else {
         mesh.add_colored_rect(rect, color);
     }

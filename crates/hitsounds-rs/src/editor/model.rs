@@ -76,6 +76,9 @@ pub struct Layer {
 pub struct Lane {
     pub hits: Vec<Ms>,
     pub removed: Vec<Ms>,
+    /// The lowest and highest key of an instrument channel's notes, which its mini
+    /// piano roll spreads over (design.md §12.4).
+    pub keys: Option<(u8, u8)>,
 }
 
 pub struct Objects {
@@ -127,7 +130,20 @@ impl Layer {
             .enumerate()
             .map(|(row, c)| (c.id, row))
             .collect();
-        let mut lanes: Vec<Lane> = project.channels.iter().map(|_| Lane::default()).collect();
+        let mut lanes: Vec<Lane> = project
+            .channels
+            .iter()
+            .map(|channel| Lane {
+                keys: channel.notes.iter().map(|note| note.key).fold(
+                    None,
+                    |range, key| match range {
+                        None => Some((key, key)),
+                        Some((low, high)) => Some((key.min(low), key.max(high))),
+                    },
+                ),
+                ..Lane::default()
+            })
+            .collect();
         if let Some(events) = events {
             for &(channel, time) in events {
                 if let Some(&row) = rows.get(&channel) {

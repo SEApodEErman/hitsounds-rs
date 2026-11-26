@@ -1095,6 +1095,97 @@ fn paint_tool_fills_every_snap_step_of_one_channel() {
     assert_eq!(h.state().view.layer.lanes[1].hits.len(), 7);
 }
 
+/// One sample channel above an instrument channel with a chord at 500 and a note at
+/// 1000, on the base layer.
+fn with_piano() -> Fixture {
+    let mut fixture = Fixture::new(1);
+    let mut piano = Channel::instrument(0, "Piano", None);
+    let note = |time, key, volume| hs_core::Note {
+        time,
+        key,
+        length: 250,
+        volume,
+    };
+    piano.add_notes([note(500, 60, 1.0), note(500, 64, 0.5), note(1000, 67, 1.0)]);
+    fixture.view.project.add_channel(piano);
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    fixture
+}
+
+#[test]
+fn instrument_lanes_show_moments_and_draw_and_paint_place_nothing() {
+    let mut h = harness(with_piano());
+    assert_eq!(h.state().view.layer.lanes[1].hits, [500, 1000]);
+    assert_eq!(h.state().view.layer.lanes[1].keys, Some((60, 67)));
+    // A moment is grabbed anywhere along its notes, not only at its start.
+    let along = h.state().lane(1, 700.0);
+    click(&mut h, along, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.state().timeline.selection, [(2, 500)].into());
+    for tool in [Tool::Draw, Tool::Paint] {
+        h.state_mut().timeline.tool = tool;
+        let empty = h.state().lane(1, 2000.0);
+        click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
+        let from = h.state().lane(1, 2000.0);
+        let to = h.state().lane(1, 2500.0);
+        drag(&mut h, from, to);
+    }
+    assert!(h.state().edits.is_empty(), "{:?}", h.state().edits);
+    // Draw still selects a moment and drags it in time, notes and all.
+    h.state_mut().timeline.tool = Tool::Draw;
+    let chord = h.state().lane(1, 500.0);
+    let later = h.state().lane(1, 750.0);
+    drag(&mut h, chord, later);
+    let piano = &h.state().view.project.channels[1];
+    assert_eq!(piano.events, [750, 1000]);
+    assert_eq!(
+        piano
+            .notes_at(750)
+            .iter()
+            .map(|n| n.key)
+            .collect::<Vec<_>>(),
+        [60, 64]
+    );
+    // A moment dragged up onto the sample channel stays on its own row.
+    let chord = h.state().lane(1, 750.0);
+    let above = h.state().lane(0, 750.0);
+    drag(&mut h, chord, above);
+    assert_eq!(h.state().view.project.channels[1].events, [750, 1000]);
+    assert_eq!(h.state().view.project.channels[0].events, [500, 1000]);
+}
+
+#[test]
+fn copying_an_instrument_moment_pastes_its_notes() {
+    let mut h = harness(with_piano());
+    h.state_mut().timeline.selection = [(2, 500), (1, 500)].into();
+    {
+        let state = h.state_mut();
+        state.timeline.copy_selection(&state.view);
+        state.clock.position_ms = 2000.0;
+        let mut intents = Vec::new();
+        state
+            .timeline
+            .paste(&state.view, &state.clock, &mut |intent| {
+                intents.push(intent)
+            });
+        for intent in intents {
+            if let Intent::Job(Job::Edit(edit)) = intent {
+                state.apply(&edit);
+                state.edits.push(edit);
+            }
+        }
+    }
+    assert_eq!(h.state().edits.len(), 1, "one paste is one undo step");
+    let project = &h.state().view.project;
+    assert_eq!(project.channels[0].events, [500, 1000, 2000]);
+    let pasted: Vec<_> = project.channels[1]
+        .notes_at(2000)
+        .iter()
+        .map(|n| (n.key, n.length, n.volume))
+        .collect();
+    assert_eq!(pasted, [(60, 250, 1.0), (64, 250, 0.5)]);
+    assert_eq!(h.state().timeline.selection, [(1, 2000), (2, 2000)].into());
+}
+
 #[test]
 fn delete_tool_deletes_the_hits_it_is_dragged_across() {
     let mut h = harness(Fixture::new(2));
