@@ -13,6 +13,46 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_RECENT: usize = 12;
 
+/// A saved MIDI mapping (design.md §12.9): what each drum key and program became, so
+/// a DAW kit layout carries over to the next song.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MidiMap {
+    pub name: String,
+    /// GM drum key → its channel.
+    #[serde(default)]
+    pub drums: BTreeMap<u8, DrumSound>,
+    /// `bank:program` → its instrument channel.
+    #[serde(default)]
+    pub programs: BTreeMap<String, ProgramSound>,
+}
+
+/// A drum key's channel: matched by name to an existing sample channel, else made new
+/// on this slot, playing a library sample or the skin's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrumSound {
+    pub channel: String,
+    pub sample_set: osu_format::SampleSet,
+    pub hitsound: osu_format::Hitsound,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<PathBuf>,
+}
+
+/// A program's channel: matched by name to an existing instrument channel, else made
+/// new with this kit folder or SoundFont preset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramSound {
+    pub channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soundfont: Option<(PathBuf, u16, u8)>,
+}
+
+/// How a program is keyed in a [`MidiMap`].
+pub fn program_key(bank: u16, program: u8) -> String {
+    format!("{bank}:{program}")
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecentProject {
     /// The `project.json` path.
@@ -116,6 +156,12 @@ pub struct AppSettings {
     /// didn't give it away.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kit_middle_c: BTreeMap<PathBuf, hs_core::instrument::MiddleC>,
+    /// Saved MIDI mappings (design.md §12.9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_maps: Vec<MidiMap>,
+    /// The mapping last used, applied to the next import where its keys match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_midi_map: Option<String>,
 }
 
 impl AppSettings {
@@ -298,6 +344,28 @@ impl Settings {
     pub fn remove_soundfont(&mut self, file: &Path) -> Result<(), String> {
         let file = plain(file);
         self.value.soundfonts.retain(|f| *f != file);
+        self.save()
+    }
+
+    /// Saves a MIDI mapping under its name, replacing one of the same name, and makes
+    /// it the one the next import uses (§12.9).
+    pub fn save_midi_map(&mut self, map: MidiMap) -> Result<(), String> {
+        self.value.last_midi_map = Some(map.name.clone());
+        match self.value.midi_maps.iter_mut().find(|m| m.name == map.name) {
+            Some(old) => *old = map,
+            None => self.value.midi_maps.push(map),
+        }
+        self.save()
+    }
+
+    /// The saved mapping an import should start from.
+    pub fn last_midi_map(&self) -> Option<&MidiMap> {
+        let name = self.value.last_midi_map.as_deref()?;
+        self.value.midi_maps.iter().find(|m| m.name == name)
+    }
+
+    pub fn use_midi_map(&mut self, name: Option<&str>) -> Result<(), String> {
+        self.value.last_midi_map = name.map(str::to_owned);
         self.save()
     }
 
