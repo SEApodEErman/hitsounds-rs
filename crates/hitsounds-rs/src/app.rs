@@ -458,6 +458,12 @@ impl Studio {
                 match outcome {
                     Some(Outcome::Notice(message)) => self.announce(message, false, now),
                     Some(Outcome::SelectChannel(id)) => self.editor.select_channel(id),
+                    Some(Outcome::Selected { id, notice }) => {
+                        self.editor.select_channel(id);
+                        if let Some(message) = notice {
+                            self.announce(message, false, now);
+                        }
+                    }
                     Some(Outcome::ExportPreview(review)) => {
                         if let Some(export) = self.export.as_mut() {
                             export.review(review);

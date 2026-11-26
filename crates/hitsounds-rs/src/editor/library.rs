@@ -1,4 +1,5 @@
 //! D-45: a virtualized tree/search view. The worker scans folders and auditions files.
+//! Keysound kits (D-99) show as folders with a keys icon and drag onto the rack.
 
 use super::rail::DragItem;
 use crate::{
@@ -15,7 +16,7 @@ use egui_phosphor::regular as icons;
 use hs_core::Channel;
 use hs_session::library::LibraryFolder;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -27,6 +28,8 @@ const ROW: f32 = 22.0;
 pub struct Library {
     listing: Option<Arc<Vec<LibraryFolder>>>,
     expanded: HashSet<PathBuf>,
+    /// Kit folders by absolute path, with their summary (*88 keys · A1–C9*).
+    kits: HashMap<PathBuf, String>,
     rows: Vec<Row>,
     query: String,
     selected: Option<PathBuf>,
@@ -39,6 +42,8 @@ enum Row {
         path: PathBuf,
         depth: usize,
         count: Option<usize>,
+        /// The summary when the folder is a keysound kit.
+        kit: Option<String>,
     },
     Sample {
         path: PathBuf,
@@ -104,10 +109,14 @@ impl Library {
                 let Some(path) = self.selected.clone() else {
                     widgets::help(
                         ui,
-                        "Click a sample to hear it. Double-click it, or drag it onto a channel, to use it.",
+                        "Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument.",
                     );
                     return;
                 };
+                if let Some(summary) = self.kits.get(&path) {
+                    kit_actions(ui, &path, summary, channel, ready, emit);
+                    return;
+                }
                 let name = path
                     .file_name()
                     .map_or_else(|| "Sample".into(), |name| name.to_string_lossy());
@@ -192,29 +201,66 @@ impl Library {
         scroll.show_rows(ui, ROW, self.rows.len(), |ui, range| {
             for row in &self.rows[range] {
                 match row {
-                    Row::Folder { path, depth, count } => {
+                    Row::Folder {
+                        path,
+                        depth,
+                        count,
+                        kit,
+                    } => {
                         let name = path.file_name().map_or_else(
                             || path.display().to_string(),
                             |name| name.to_string_lossy().into_owned(),
                         );
-                        let label =
-                            count.map_or_else(|| name.clone(), |count| format!("{name}  {count}"));
                         let glyph = if self.expanded.contains(path) {
                             icons::CARET_DOWN
                         } else {
                             icons::CARET_RIGHT
                         };
-                        if row_button(
-                            ui,
-                            *depth,
-                            (t::icon(glyph).size(t::META_SIZE), label),
-                            false,
-                            None,
-                            Sense::click(),
-                        )
-                        .clicked()
-                        {
-                            toggle = Some(path.clone());
+                        let caret = t::icon(glyph).size(t::META_SIZE);
+                        if let Some(summary) = kit {
+                            let selected = self.selected.as_ref() == Some(path);
+                            let response = row_button(
+                                ui,
+                                *depth,
+                                (
+                                    caret,
+                                    t::icon(icons::PIANO_KEYS)
+                                        .size(t::META_SIZE)
+                                        .color(t::ACCENT),
+                                    name,
+                                    t::meta(summary, t::MUTED),
+                                ),
+                                selected,
+                                None,
+                                Sense::click_and_drag(),
+                            )
+                            .on_hover_text(path.display().to_string());
+                            if response.contains_pointer() {
+                                widgets::hint(
+                                    ui.ctx(),
+                                    widgets::Hint::new(format!("Keysound kit  ·  {summary}"))
+                                        .key("Click", "Select and open")
+                                        .key(
+                                            "Drag",
+                                            "Drop on Add channel or an instrument channel",
+                                        ),
+                                );
+                            }
+                            if ready {
+                                response.dnd_set_drag_payload(DragItem::Kit(path.clone()));
+                            }
+                            if response.clicked() {
+                                self.selected = Some(path.clone());
+                                toggle = Some(path.clone());
+                            }
+                        } else {
+                            let label = count
+                                .map_or_else(|| name.clone(), |count| format!("{name}  {count}"));
+                            if row_button(ui, *depth, (caret, label), false, None, Sense::click())
+                                .clicked()
+                            {
+                                toggle = Some(path.clone());
+                            }
                         }
                     }
                     Row::Sample { path, depth } => {
@@ -300,14 +346,42 @@ impl Library {
     fn rebuild(&mut self) {
         self.rows.clear();
         let Some(listing) = &self.listing else {
+            self.kits.clear();
             return;
         };
+        self.kits = listing
+            .iter()
+            .flat_map(|folder| {
+                folder
+                    .kits
+                    .iter()
+                    .map(|kit| (kit_path(&folder.root, &kit.path), kit.summary.clone()))
+            })
+            .collect();
         let terms: Vec<_> = self
             .query
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
         if !terms.is_empty() {
+            for folder in &**listing {
+                for kit in &folder.kits {
+                    let path = kit_path(&folder.root, &kit.path);
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    let lower = format!("{} {name}", kit.path.to_lowercase());
+                    if terms.iter().all(|term| lower.contains(term)) {
+                        self.rows.push(Row::Folder {
+                            path,
+                            depth: 0,
+                            count: None,
+                            kit: Some(kit.summary.clone()),
+                        });
+                    }
+                }
+            }
             for folder in &**listing {
                 for file in &folder.files {
                     let lower = file.to_lowercase();
@@ -332,6 +406,7 @@ impl Library {
                     path: folder.root.clone(),
                     depth: 0,
                     count: Some(folder.files.len()),
+                    kit: self.kits.get(&folder.root).cloned(),
                 });
                 if !self.expanded.contains(&folder.root) {
                     continue;
@@ -360,6 +435,7 @@ impl Library {
                         let open = visible && self.expanded.contains(&path);
                         if visible {
                             self.rows.push(Row::Folder {
+                                kit: self.kits.get(&path).cloned(),
                                 path: path.clone(),
                                 depth: index + 1,
                                 count: None,
@@ -434,6 +510,71 @@ fn row_button<'a>(
 
 fn use_sample(emit: Emit<'_>, path: &Path, channel: Option<&Channel>) {
     emit(Intent::Job(Job::UseSample {
+        channel: channel.map(|c| c.id),
+        path: Some(path.to_owned()),
+    }));
+}
+
+/// The absolute folder of a kit listed relative to its library root.
+fn kit_path(root: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(root.to_path_buf(), |path, part| path.join(part))
+}
+
+/// The action bar for a selected kit: use it on the selected instrument channel, or
+/// on a new one (D-99).
+fn kit_actions(
+    ui: &mut Ui,
+    path: &Path,
+    summary: &str,
+    channel: Option<&Channel>,
+    ready: bool,
+    emit: Emit<'_>,
+) {
+    let name = path
+        .file_name()
+        .map_or_else(|| "Kit".into(), |name| name.to_string_lossy());
+    ui.horizontal(|ui| {
+        ui.label(
+            t::icon(icons::PIANO_KEYS)
+                .size(t::META_SIZE)
+                .color(t::ACCENT),
+        );
+        ui.add(egui::Label::new(t::meta(name, t::TEXT)).truncate());
+        ui.label(t::meta(summary, t::MUTED));
+    });
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(ready, |ui| {
+            if let Some(channel) = channel.filter(|c| c.is_instrument()) {
+                let load = t::primary(ui, format!("Use on {}", channel.name));
+                if widgets::describe(
+                    load,
+                    "Play the selected instrument channel's notes with this kit",
+                    "",
+                )
+                .clicked()
+                {
+                    use_kit(emit, path, Some(channel));
+                }
+            }
+            let create = ui.button("New instrument channel");
+            if widgets::describe(
+                create,
+                "Create an instrument channel that plays this kit",
+                "",
+            )
+            .clicked()
+            {
+                use_kit(emit, path, None);
+            }
+        });
+    });
+}
+
+fn use_kit(emit: Emit<'_>, path: &Path, channel: Option<&Channel>) {
+    emit(Intent::Job(Job::UseKit {
         channel: channel.map(|c| c.id),
         path: Some(path.to_owned()),
     }));

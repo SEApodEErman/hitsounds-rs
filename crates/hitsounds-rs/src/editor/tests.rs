@@ -26,6 +26,8 @@ struct Fixture {
     view: ProjectView,
     clock: Clock,
     imported: Vec<(Option<u32>, PathBuf)>,
+    /// Kit folders dropped on the rack, with the channel they went to.
+    kits: Vec<(Option<u32>, PathBuf)>,
     transport: Vec<Transport>,
     /// Every edit the timeline sent, in order: one entry is one undo step.
     edits: Vec<Edit>,
@@ -69,6 +71,8 @@ impl Fixture {
             })),
             layer,
             mapset_changed: Arc::default(),
+            guides: Default::default(),
+            missing_keys: Default::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -79,6 +83,7 @@ impl Fixture {
                 ..Default::default()
             },
             imported: Vec::new(),
+            kits: Vec::new(),
             transport: Vec::new(),
             edits: Vec::new(),
             body: Rect::NOTHING,
@@ -146,6 +151,10 @@ impl Fixture {
                     channel,
                     path: Some(path),
                 }) => self.imported.push((channel, path)),
+                Intent::Job(Job::UseKit {
+                    channel,
+                    path: Some(path),
+                }) => self.kits.push((channel, path)),
                 Intent::Transport(action) => {
                     match action {
                         Transport::Seek { ms } => {
@@ -246,6 +255,7 @@ fn workspace_survives_tiny_frames_during_refresh_and_restore() {
             warning: None,
             active: Some(Arc::new(fixture.view)),
             library: None,
+            soundfonts: Arc::default(),
         };
         let view = state.active.as_ref().unwrap();
         let project_before = view.project.clone();
@@ -778,6 +788,129 @@ fn follow_fit_priority_and_sample_drop() {
     pointer(&h, second, PointerButton::Primary, false, Modifiers::NONE);
     h.step();
     assert_eq!(h.state().imported, [(Some(1), path)]);
+}
+
+#[test]
+fn kits_drop_on_instrument_rows_and_add_channel_and_samples_skip_them() {
+    let mut fixture = Fixture::new(1);
+    let piano = Channel::instrument(0, "Piano", None);
+    fixture.view.project.add_channel(piano);
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    let mut h = harness(fixture);
+    // The instrument row is there with its name; a kit or sample only drops where it fits.
+    let _ = h.get_by_label("Piano");
+    let g = h.state().geometry();
+    let at = |row: usize| pos2(g.rail.center().x, g.row(row, 0.0).center().y);
+    let kit = PathBuf::from("Synthetic Piano");
+    let sample = PathBuf::from("synthetic.wav");
+    for (item, row) in [
+        (DragItem::Kit(kit.clone()), 1),
+        (DragItem::Kit(kit.clone()), 0),
+        (DragItem::Sample(sample.clone()), 1),
+        (DragItem::Kit(kit.clone()), 2),
+    ] {
+        egui::DragAndDrop::set_payload(&h.ctx, item);
+        h.hover_at(at(row));
+        pointer(&h, at(row), PointerButton::Primary, false, Modifiers::NONE);
+        h.step();
+    }
+    assert_eq!(h.state().kits, [(Some(2), kit.clone()), (None, kit)]);
+    assert!(h.state().imported.is_empty());
+}
+
+#[test]
+fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
+    use hs_session::{keysounds::KitFolder, library::LibraryFolder};
+    struct Browser {
+        library: super::library::Library,
+        state: Snapshot,
+        channel: Channel,
+        kits: Vec<(Option<u32>, PathBuf)>,
+    }
+    let root = PathBuf::from("Library");
+    let files = (0..12).map(|k| {
+        format!(
+            "Keys/Grand/Piano_{}5.wav",
+            [
+                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+            ][k]
+        )
+    });
+    let listing = LibraryFolder {
+        root: root.clone(),
+        files: files.collect(),
+        truncated: false,
+        error: None,
+        kits: vec![KitFolder {
+            path: "Keys/Grand".into(),
+            keys: 12,
+            variants: 1,
+            summary: "12 keys · C5–B5".into(),
+        }],
+    };
+    let mut settings = hs_session::settings::AppSettings::default();
+    settings.library.push(root.clone());
+    let mut channel = Channel::instrument(0, "Piano", None);
+    channel.id = 4;
+    let browser = Browser {
+        library: Default::default(),
+        state: Snapshot {
+            settings,
+            skin_ready: false,
+            model_ready: false,
+            runtime_ready: false,
+            recent_exists: Vec::new(),
+            songs_dir: None,
+            songs_detected: false,
+            projects_ready: false,
+            warning: None,
+            active: None,
+            library: Some(Arc::new(vec![listing])),
+            soundfonts: Arc::default(),
+        },
+        channel,
+        kits: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(320.0, 480.0))
+        .build_ui_state(
+            move |ui, b: &mut Browser| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                b.library
+                    .show(ui, &b.state, Some(&b.channel), true, &mut |i| {
+                        intents.push(i)
+                    });
+                for intent in intents {
+                    if let Intent::Job(Job::UseKit {
+                        channel,
+                        path: Some(path),
+                    }) = intent
+                    {
+                        b.kits.push((channel, path));
+                    }
+                }
+            },
+            browser,
+        );
+    h.run_steps(3);
+    h.get_by_label_contains(" Keys").click();
+    h.run_steps(3);
+    h.get_by_label_contains("12 keys · C5–B5").click();
+    h.run_steps(3);
+    h.get_by_label("Use on Piano").click();
+    h.run_steps(3);
+    h.get_by_label("New instrument channel").click();
+    h.run_steps(3);
+    let kit = root.join("Keys").join("Grand");
+    assert_eq!(h.state().kits, [(Some(4), kit.clone()), (None, kit)]);
+    // Opening the kit lists its files like any folder.
+    let _ = h.get_by_label_contains("Piano_C5.wav");
 }
 
 #[test]

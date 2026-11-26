@@ -7,7 +7,11 @@ use crate::{
     theme,
 };
 use eframe::egui::Context;
-use hs_core::{ChannelId, ChannelKind, ChannelProps, DiffProps, Edit, Project, SampleSource, project::Monitor};
+use hs_core::{
+    ChannelId, ChannelKind, ChannelProps, DiffProps, Edit, NoteKey, Project, SampleSource,
+    instrument::MiddleC, project::Monitor,
+};
+use hs_session::keysounds::{Font, PresetInfo};
 use hs_session::{
     Clock, Levels, OnMapsetChange, Session, Settings, Transport, import,
     library::{self, LibraryFolder},
@@ -17,6 +21,7 @@ use hs_session::{
 };
 use osu_format::{Hitsound, SampleSet};
 use rfd::FileDialog;
+use std::collections::BTreeMap;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -96,6 +101,34 @@ pub enum Job {
     },
     AuditionFile(PathBuf),
     AuditionChannel(ChannelId),
+    /// Play one key of an instrument channel once (D-97).
+    AuditionNote {
+        channel: ChannelId,
+        key: u8,
+        length: hs_core::Ms,
+    },
+    /// Use a kit folder on an instrument channel, or on a new one (D-99). `None` asks
+    /// for the folder.
+    UseKit {
+        channel: Option<ChannelId>,
+        path: Option<PathBuf>,
+    },
+    /// Use a SoundFont preset on an instrument channel, or on a new one (D-100).
+    UseSoundFont {
+        channel: Option<ChannelId>,
+        path: PathBuf,
+        bank: u16,
+        preset: u8,
+    },
+    /// Read a kit channel's files under another middle-C convention, and remember it
+    /// for the kit (D-99).
+    KitMiddleC {
+        channel: ChannelId,
+        middle_c: MiddleC,
+    },
+    /// Add a SoundFont to the app-wide list (D-100); asks for the file.
+    AddSoundFont,
+    RemoveSoundFont(PathBuf),
     ScanLibrary,
     BuildExport(ExportRequest),
     ReadDiff(String),
@@ -135,7 +168,13 @@ impl Job {
             Self::Edit(_) => "Updating timeline",
             Self::AddChannel => "Adding channel",
             Self::UseSample { .. } => "Loading sample",
-            Self::AuditionFile(_) | Self::AuditionChannel(_) => "Auditioning sample",
+            Self::AuditionFile(_) | Self::AuditionChannel(_) | Self::AuditionNote { .. } => {
+                "Auditioning sample"
+            }
+            Self::UseKit { .. } => "Loading kit",
+            Self::UseSoundFont { .. } => "Rendering SoundFont notes",
+            Self::KitMiddleC { .. } => "Updating kit",
+            Self::AddSoundFont | Self::RemoveSoundFont(_) => "Updating SoundFonts",
             Self::ScanLibrary => "Scanning sample folders",
             Self::BuildExport(_) => "Building export preview",
             Self::ReadDiff(_) => "Comparing .osu lines",
@@ -161,6 +200,9 @@ impl Job {
                 | Self::ClearProjectsDir
                 | Self::AuditionFile(_)
                 | Self::AuditionChannel(_)
+                | Self::AuditionNote { .. }
+                | Self::AddSoundFont
+                | Self::RemoveSoundFont(_)
                 | Self::ScanLibrary
                 | Self::ReadDiff(_)
                 | Self::ChooseModel
@@ -169,6 +211,10 @@ impl Job {
         )
     }
 }
+
+/// The SoundFonts in the settings list with their presets, or why one can't be read
+/// (D-100).
+pub type SoundFonts = Arc<Vec<(PathBuf, Result<Vec<PresetInfo>, String>)>>;
 
 pub struct Snapshot {
     pub settings: AppSettings,
@@ -188,6 +234,8 @@ pub struct Snapshot {
     pub warning: Option<String>,
     pub active: Option<Arc<ProjectView>>,
     pub library: Option<Arc<Vec<LibraryFolder>>>,
+    /// The presets of each SoundFont in the settings list (D-100), or why it can't be read.
+    pub soundfonts: SoundFonts,
 }
 
 pub struct ProjectView {
@@ -205,6 +253,10 @@ pub struct ProjectView {
     pub waveform: Arc<Wave>,
     pub layer: Layer,
     pub mapset_changed: Arc<AtomicBool>,
+    /// Every difficulty's object times, for the piano roll's guides (D-97).
+    pub guides: BTreeMap<String, Vec<hs_core::Ms>>,
+    /// Notes whose key their source has no sample for (D-99).
+    pub missing_keys: BTreeMap<ChannelId, Vec<NoteKey>>,
 }
 
 impl ProjectView {
@@ -229,6 +281,8 @@ impl ProjectView {
             waveform,
             layer,
             mapset_changed,
+            guides: session.object_times(),
+            missing_keys: session.instruments.missing_keys.clone(),
         }
     }
 }
@@ -241,6 +295,11 @@ pub struct Reply {
 pub enum Outcome {
     Notice(String),
     SelectChannel(ChannelId),
+    /// Select a channel and say something about it.
+    Selected {
+        id: ChannelId,
+        notice: Option<String>,
+    },
     ExportPreview(Box<ExportReview>),
     ExportDiff(LineDiff),
     Exported(hs_session::CompletedExport),
@@ -327,6 +386,7 @@ struct State {
     library: Option<Arc<Vec<LibraryFolder>>>,
     /// The Songs folder of the standard osu! install, looked up once (D-82).
     detected_songs: Option<PathBuf>,
+    soundfonts: SoundFonts,
 }
 
 /// The Songs folder of the osu!stable install (D-82): the standard place, else
@@ -419,6 +479,7 @@ impl State {
             project_view: None,
             library: None,
             detected_songs: detect_songs_dir(),
+            soundfonts: Arc::default(),
         }
     }
 
@@ -461,6 +522,21 @@ impl State {
             )));
         }
         let settings = self.settings.value.clone();
+        if !self
+            .soundfonts
+            .iter()
+            .map(|(p, _)| p)
+            .eq(settings.soundfonts.iter())
+        {
+            // Read only when the list changes: a SoundFont can be hundreds of MB.
+            self.soundfonts = Arc::new(
+                settings
+                    .soundfonts
+                    .iter()
+                    .map(|path| (path.clone(), read_presets(path)))
+                    .collect(),
+            );
+        }
         let (songs_dir, songs_detected) = self.songs_dir();
         let snapshot = Snapshot {
             songs_dir,
@@ -477,6 +553,7 @@ impl State {
             warning: self.settings.warning.clone(),
             active: self.project_view.clone(),
             library: self.library.clone(),
+            soundfonts: self.soundfonts.clone(),
         };
         let sent = replies.send(Reply { snapshot, result }).is_ok();
         self.ctx.request_repaint();
@@ -1027,6 +1104,74 @@ impl State {
                 active(slot)?.audition(id)?;
                 return Ok(None);
             }
+            Job::AuditionNote {
+                channel,
+                key,
+                length,
+            } => {
+                active(slot)?.audition_note(channel, key, length)?;
+                return Ok(None);
+            }
+            Job::UseKit { channel, path } => {
+                let Some(path) =
+                    path.or_else(|| self.dialog("Choose a keysound kit folder").pick_folder())
+                else {
+                    return Ok(None);
+                };
+                let middle_c = self.settings.kit_middle_c(&path);
+                let session = active(slot)?;
+                let color = theme::channel_default(session.project.next_channel_id);
+                let (id, scan) = session.use_kit(channel, &path, middle_c, color)?;
+                let keys: usize = scan.kit.variants.iter().map(|v| v.keys.len()).sum();
+                let mut text = format!("{keys} keys from {}", scan.kit.name);
+                if scan.kit.variants.len() > 1 {
+                    text.push_str(&format!(" in {} length variants", scan.kit.variants.len()));
+                }
+                if scan.needs_middle_c {
+                    text.push_str(". Check its middle C in Channel settings");
+                }
+                if !scan.duplicates.is_empty() {
+                    text.push_str(&format!(
+                        ". {} files named a key another file had",
+                        scan.duplicates.len()
+                    ));
+                }
+                return Ok(Some(Outcome::Selected {
+                    id,
+                    notice: Some(text),
+                }));
+            }
+            Job::UseSoundFont {
+                channel,
+                path,
+                bank,
+                preset,
+            } => {
+                let session = active(slot)?;
+                let color = theme::channel_default(session.project.next_channel_id);
+                let id = session.use_soundfont(channel, &path, bank, preset, color)?;
+                return Ok(Some(Outcome::SelectChannel(id)));
+            }
+            Job::KitMiddleC { channel, middle_c } => {
+                let library = active(slot)?.set_kit_middle_c(channel, middle_c)?;
+                self.settings.set_kit_middle_c(&library, middle_c)?;
+                return Ok(None);
+            }
+            Job::AddSoundFont => {
+                let Some(path) = self
+                    .dialog("Add a SoundFont")
+                    .add_filter("SoundFont", &["sf2"])
+                    .pick_file()
+                else {
+                    return Ok(None);
+                };
+                self.settings.add_soundfont(&path)?;
+                "SoundFont added"
+            }
+            Job::RemoveSoundFont(path) => {
+                self.settings.remove_soundfont(&path)?;
+                "SoundFont removed"
+            }
             Job::ScanLibrary => {
                 self.library = Some(Arc::new(
                     self.settings
@@ -1075,6 +1220,12 @@ impl State {
         };
         Ok(Some(Outcome::Notice(message.into())))
     }
+}
+
+/// The presets of a SoundFont, for Channel settings (D-100).
+fn read_presets(path: &Path) -> Result<Vec<PresetInfo>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(Font::read(&bytes).map_err(|e| e.to_string())?.presets())
 }
 
 fn import_notice(

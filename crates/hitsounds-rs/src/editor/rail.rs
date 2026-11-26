@@ -22,8 +22,8 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icons;
 use hs_core::{
-    Channel, ChannelId, ChannelProps, EdgeKind, Edit, Override, SampleSource, Target, TimeRange,
-    project::Monitor,
+    Channel, ChannelId, ChannelProps, EdgeKind, Edit, InstrumentSource, Override, SampleSource,
+    Target, TimeRange, project::Monitor,
 };
 use osu_format::{Hitsound, SampleSet};
 use std::path::PathBuf;
@@ -34,6 +34,20 @@ pub const SETS: [SampleSet; 3] = [SampleSet::Normal, SampleSet::Soft, SampleSet:
 pub enum DragItem {
     Channel(ChannelId),
     Sample(PathBuf),
+    /// A keysound kit folder from the Browser (D-99).
+    Kit(PathBuf),
+}
+
+impl DragItem {
+    /// Whether dropping this on `channel`'s row does something: a sample goes on a
+    /// sample channel, a kit on an instrument channel (D-96), a row moves anywhere.
+    fn fits(&self, channel: &Channel) -> bool {
+        match self {
+            Self::Channel(id) => *id != channel.id,
+            Self::Sample(_) => !channel.is_instrument(),
+            Self::Kit(_) => channel.is_instrument(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -90,7 +104,10 @@ impl Rail {
                     Id::new(("rail-row", channel.id)),
                     Sense::click(),
                 );
-                let fill = if response.dnd_hover_payload::<DragItem>().is_some() {
+                let fill = if response
+                    .dnd_hover_payload::<DragItem>()
+                    .is_some_and(|item| item.fits(channel))
+                {
                     t::ACCENT_SURFACE
                 } else if state.selected == Some(channel.id) {
                     t::RAISED
@@ -111,15 +128,32 @@ impl Rail {
                     response.context_menu(|ui| channel_menu(ui, view, row, state.range, emit));
                     if let Some(item) = response.dnd_release_payload::<DragItem>() {
                         match &*item {
-                            DragItem::Channel(id) if *id != channel.id => {
+                            _ if !item.fits(channel) => {}
+                            DragItem::Channel(id) => {
                                 edit(emit, Edit::MoveChannel { id: *id, to: row })
                             }
                             DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
                                 channel: Some(channel.id),
                                 path: Some(path.clone()),
                             })),
-                            _ => {}
+                            DragItem::Kit(path) => emit(Intent::Job(Job::UseKit {
+                                channel: Some(channel.id),
+                                path: Some(path.clone()),
+                            })),
                         }
+                    }
+                    if let Some(item) = response.dnd_hover_payload::<DragItem>()
+                        && !item.fits(channel)
+                        && !matches!(*item, DragItem::Channel(_))
+                    {
+                        widgets::hint(
+                            ui.ctx(),
+                            Hint::new(if channel.is_instrument() {
+                                "An instrument channel plays a kit or SoundFont preset. Drop a sample on a sample channel or Add channel"
+                            } else {
+                                "Drop a kit on Add channel to make an instrument channel"
+                            }),
+                        );
                     }
                 }
                 ui.push_id(channel.id, |ui| {
@@ -151,16 +185,22 @@ impl Rail {
                         }
                         if canvas.ready
                             && let Some(item) = response.dnd_release_payload::<DragItem>()
-                            && let DragItem::Sample(path) = &*item
                         {
-                            emit(Intent::Job(Job::UseSample {
-                                channel: None,
-                                path: Some(path.clone()),
-                            }));
+                            match &*item {
+                                DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
+                                    channel: None,
+                                    path: Some(path.clone()),
+                                })),
+                                DragItem::Kit(path) => emit(Intent::Job(Job::UseKit {
+                                    channel: None,
+                                    path: Some(path.clone()),
+                                })),
+                                DragItem::Channel(_) => {}
+                            }
                         }
                         widgets::describe(
                             response,
-                            "Add a channel. Drop a sample here to create one from it",
+                            "Add a channel. Drop a sample or a keysound kit here to create one from it",
                             "",
                         );
                     },
@@ -773,15 +813,27 @@ impl Rail {
                 color
             },
         );
+        let mut left = rect.left() + 10.0;
+        if channel.is_instrument() {
+            // The keys icon marks an instrument channel (design.md §12.4).
+            p.text(
+                pos2(left, rect.center().y),
+                Align2::LEFT_CENTER,
+                icons::PIANO_KEYS,
+                FontId::new(t::META_SIZE + 1.0, t::icon_family()),
+                if channel.muted { t::DIM } else { t::MUTED },
+            );
+            left += t::META_SIZE + 5.0;
+        }
         let mut job = LayoutJob::simple_singleline(
             channel.name.clone(),
             FontId::proportional(t::BODY_SIZE),
             if channel.muted { t::MUTED } else { t::TEXT },
         );
-        job.wrap = TextWrapping::truncate_at_width(rect.width() - 16.0);
+        job.wrap = TextWrapping::truncate_at_width(rect.right() - left - 6.0);
         let galley = p.layout_job(job);
         p.galley(
-            pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
+            pos2(left, rect.center().y - galley.size().y / 2.0),
             galley,
             t::TEXT,
         );
@@ -800,7 +852,7 @@ impl Rail {
                     "{}  ·  {}  ·  {}",
                     channel.name,
                     slot_label(channel),
-                    sample_name(&channel.sample)
+                    sound_label(channel)
                 ))
                 .key("Click", "Select")
                 .key("Double-click", "Rename")
@@ -843,6 +895,23 @@ fn mini(
         },
     );
     widgets::describe(response, label, shortcut)
+}
+
+/// What a channel sounds with: its sample file, or an instrument's kit or SoundFont.
+pub fn sound_label(channel: &Channel) -> String {
+    match &channel.instrument {
+        _ if !channel.is_instrument() => sample_name(&channel.sample).to_owned(),
+        None => "No kit or SoundFont yet".to_owned(),
+        Some(InstrumentSource::Kit(kit)) => format!("Kit {}", kit.name),
+        Some(InstrumentSource::SoundFont(sf)) => format!(
+            "{} {}:{}",
+            sf.path
+                .file_stem()
+                .map_or_else(|| "SoundFont".into(), |stem| stem.to_string_lossy()),
+            sf.bank,
+            sf.preset
+        ),
+    }
 }
 
 pub fn sample_name(sample: &SampleSource) -> &str {
@@ -968,6 +1037,33 @@ pub fn slot_popup(response: &Response, channel: &Channel, emit: Emit<'_>) {
     });
 }
 
+/// The channel menu's items for a sample channel's file.
+fn sample_items(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
+    if ui.button("Preview sample").clicked() {
+        emit(Intent::Job(Job::AuditionChannel(channel.id)));
+        ui.close();
+    }
+    if ui.button("Choose sample file…").clicked() {
+        emit(Intent::Job(Job::UseSample {
+            channel: Some(channel.id),
+            path: None,
+        }));
+        ui.close();
+    }
+    if channel.sample != SampleSource::SkinDefault && ui.button("Use the skin's sample").clicked() {
+        let mut props = ChannelProps::from(channel);
+        props.sample = SampleSource::SkinDefault;
+        edit(
+            emit,
+            Edit::SetChannel {
+                id: channel.id,
+                props,
+            },
+        );
+        ui.close();
+    }
+}
+
 fn channel_menu(
     ui: &mut Ui,
     view: &ProjectView,
@@ -991,28 +1087,16 @@ fn channel_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Preview sample").clicked() {
-        emit(Intent::Job(Job::AuditionChannel(channel.id)));
-        ui.close();
-    }
-    if ui.button("Choose sample file…").clicked() {
-        emit(Intent::Job(Job::UseSample {
-            channel: Some(channel.id),
-            path: None,
-        }));
-        ui.close();
-    }
-    if channel.sample != SampleSource::SkinDefault && ui.button("Use the skin's sample").clicked() {
-        let mut props = ChannelProps::from(channel);
-        props.sample = SampleSource::SkinDefault;
-        edit(
-            emit,
-            Edit::SetChannel {
-                id: channel.id,
-                props,
-            },
-        );
-        ui.close();
+    if channel.is_instrument() {
+        if ui.button("Choose kit…").clicked() {
+            emit(Intent::Job(Job::UseKit {
+                channel: Some(channel.id),
+                path: None,
+            }));
+            ui.close();
+        }
+    } else {
+        sample_items(ui, channel, emit);
     }
     ui.separator();
     for (target, label) in [
