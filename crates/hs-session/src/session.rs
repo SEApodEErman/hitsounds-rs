@@ -2,6 +2,7 @@
 
 use crate::keysounds::{InstrumentStatus, Keysounds};
 use crate::mapset::{Mapset, is_filename, is_osu};
+use crate::midi_import::{ColourFor, ImportChange, PendingImport};
 use crate::playback::{Playback, Waveform};
 use crate::separation::{self, SeparatedStem};
 use hs_audio::{Command, decode_file};
@@ -42,6 +43,26 @@ pub struct Session {
     keysounds: Keysounds,
     /// What instrument notes still lack after the last edit.
     pub instruments: InstrumentStatus,
+    /// A MIDI import waiting in the import tab (D-101).
+    pub import: Option<PendingImport>,
+    /// The project as if the pending import were done: what the editor shows and the
+    /// preview plays, so its notes can be heard while the offset is nudged (§12.9).
+    shown: Option<Project>,
+    /// What the import summary reports beyond the import's own counts.
+    pub import_status: ImportStatus,
+    import_colour: ColourFor,
+}
+
+/// The parts of the import summary (§12.9) that need the project and mapset.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImportStatus {
+    /// Notes on keys their channel's kit has no sample for.
+    pub out_of_range: usize,
+    /// Imported moments no object plays in the difficulty that misses the most, and its
+    /// name.
+    pub on_no_object: Option<(String, usize)>,
+    /// Custom indices the enabled difficulties need now, and with the import.
+    pub indices: (usize, usize),
 }
 
 /// Enough of a file's metadata to notice it was replaced.
@@ -260,6 +281,10 @@ impl Session {
             song_hash: None,
             keysounds: Keysounds::default(),
             instruments: InstrumentStatus::default(),
+            import: None,
+            shown: None,
+            import_status: ImportStatus::default(),
+            import_colour: |_| "#4dd6c8",
         };
         session.mapset.update_profiles(&mut session.project);
         session.watch();
@@ -363,24 +388,29 @@ impl Session {
         Ok(())
     }
 
+    /// The project as shown: with a pending MIDI import applied (§12.9).
+    pub fn shown(&self) -> &Project {
+        self.shown.as_ref().unwrap_or(&self.project)
+    }
+
     pub fn workspace(&self) -> Workspace<'_> {
+        let shown = self.shown();
         let profile = self
             .active
             .as_deref()
-            .and_then(|file| self.project.diff(file));
+            .and_then(|file| shown.diff(file));
         let difficulty = self
             .active
             .as_deref()
             .and_then(|file| self.mapset.diffs.get(file));
         let reference = self.mapset.reference();
         let timing = difficulty.or(reference);
-        let last_event = self
-            .project
+        let last_event = shown
             .base_events()
             .chain(
                 profile
                     .into_iter()
-                    .flat_map(|d| d.apply_overrides(self.project.base_events())),
+                    .flat_map(|d| d.apply_overrides(shown.base_events())),
             )
             .map(|(_, t)| t)
             .max()
@@ -402,7 +432,7 @@ impl Session {
             }
         }
         Workspace {
-            project: &self.project,
+            project: shown,
             file: &self.file,
             active_diff: self.active.as_deref(),
             available_diffs: self.mapset.diffs.keys().map(String::as_str).collect(),
@@ -410,8 +440,8 @@ impl Session {
             timeline: difficulty.map(|d| &d.timeline),
             projection: profile
                 .zip(difficulty)
-                .map(|(p, d)| project(&self.project, p, &d.timeline)),
-            events: profile.map(|p| p.apply_overrides(self.project.base_events())),
+                .map(|(p, d)| project(shown, p, &d.timeline)),
+            events: profile.map(|p| p.apply_overrides(shown.base_events())),
             length_ms: self
                 .playback
                 .length_ms()
@@ -432,9 +462,10 @@ impl Session {
 
     /// Used for layer badges and review outside the active difficulty (D-49, D-50).
     pub fn projection_for(&self, file: &str) -> Option<Projection> {
-        let profile = self.project.diff(file)?;
+        let shown = self.shown();
+        let profile = shown.diff(file)?;
         let difficulty = self.mapset.diffs.get(file)?;
-        Some(project(&self.project, profile, &difficulty.timeline))
+        Some(project(shown, profile, &difficulty.timeline))
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -457,7 +488,16 @@ impl Session {
 
     pub fn edit(&mut self, edit: &Edit) -> Result<(), String> {
         let before = self.project.clone();
-        self.project.apply(edit).map_err(err)?;
+        if let Err(e) = self.project.apply(edit) {
+            // The import's new channels exist only in the shown project until Import.
+            if let hs_core::EditError::NoChannel(id) = e
+                && self.import.is_some()
+                && id >= self.project.next_channel_id
+            {
+                return Err("That channel comes with the MIDI import. Import it first, or cancel the import.".into());
+            }
+            return Err(err(e));
+        }
         if self.project != before {
             if edit.undoable() {
                 self.history.record(before);
@@ -504,8 +544,10 @@ impl Session {
     }
 
     fn sync_playback(&mut self) {
+        self.sync_import();
         // Runs on the worker thread, so a render shows as the app's busy state (§6).
-        self.instruments = self.keysounds.prepare(self.file.parent().expect("project file has a parent"), &self.project);
+        let shown = self.shown.as_ref().unwrap_or(&self.project);
+        self.instruments = self.keysounds.prepare(self.file.parent().expect("project file has a parent"), shown);
         self.library.forget_failures();
         self.playback.forget_failures();
         if self.library.skin_dir() != self.skin_dir.as_deref() {
@@ -636,8 +678,9 @@ impl Session {
             .chain(&self.project.diffs)
             .find_map(|d| self.mapset.diffs.get(&d.file))
             .map(|d| &d.timeline);
+        let shown = self.shown.as_ref().unwrap_or(&self.project);
         let mut preview =
-            hs_export::preview_in_project(&self.project, diff.as_ref(), base_sets, self.root());
+            hs_export::preview_in_project(shown, diff.as_ref(), base_sets, self.root());
         if self.active.is_some() && diff.is_none() {
             preview = Ok(Vec::new());
         }
@@ -766,6 +809,128 @@ impl Session {
     }
 
     /// The object times of every difficulty, for the piano roll's guide lines (D-97).
+    /// Reads a MIDI file into the import tab (D-101). It lands on the open layer; in a
+    /// difficulty only drums import, as that difficulty's hits (§12.13).
+    pub fn begin_import(&mut self, path: &Path, colour: ColourFor) -> Result<(), String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let sha256 = separation::sha256_bytes(&bytes);
+        let pending = PendingImport::new(path, &bytes, sha256, &self.project, self.active.clone())?;
+        self.import = Some(pending);
+        self.import_colour = colour;
+        self.sync_playback();
+        Ok(())
+    }
+
+    /// Applies a change made in the import tab and runs the import again.
+    pub fn change_import(&mut self, change: ImportChange) -> Result<(), String> {
+        let lines = self.base_redlines();
+        let pending = self.import.as_mut().ok_or("There's no MIDI import open.")?;
+        pending.change(change, &self.project, &lines);
+        self.sync_playback();
+        Ok(())
+    }
+
+    /// Imports as one undo step (D-101) and returns the moments it added, to select.
+    pub fn commit_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
+        let pending = self.import.as_ref().ok_or("There's no MIDI import open.")?;
+        if let Err(e) = &pending.outcome {
+            return Err(e.clone());
+        }
+        let moments = pending.moments(&self.project);
+        let Some(edit) = pending.edit(&self.project, self.import_colour) else {
+            return Err("Nothing to import: every sound is skipped, or no note lands in the song.".into());
+        };
+        self.import = None;
+        self.shown = None;
+        if let Err(e) = self.edit(&edit) {
+            self.sync_playback();
+            return Err(e);
+        }
+        Ok(moments.into_iter().collect())
+    }
+
+    pub fn cancel_import(&mut self) {
+        if self.import.take().is_some() {
+            self.shown = None;
+            self.sync_playback();
+        }
+    }
+
+    /// The base layer's red lines: the first difficulty's by file name (D-95).
+    fn base_redlines(&self) -> Vec<hs_core::projection::Redline> {
+        self.mapset
+            .reference()
+            .map(|d| d.timeline.redlines.clone())
+            .unwrap_or_default()
+    }
+
+    /// Runs the pending import against the project as it is now, and builds the
+    /// project as shown with it and the summary's extra counts.
+    fn sync_import(&mut self) {
+        let lines = self.base_redlines();
+        let length = self.playback.length_ms();
+        let song = if length > 0.0 { length } else { f64::MAX };
+        let Some(pending) = self.import.as_mut() else {
+            self.shown = None;
+            self.import_status = ImportStatus::default();
+            return;
+        };
+        pending.run(&self.project, &lines, song);
+        let mut shown = self.project.clone();
+        if let Some(edit) = pending.edit(&self.project, self.import_colour)
+            && shown.apply(&edit).is_err()
+        {
+            shown = self.project.clone();
+        }
+        let placed = pending.placed(&self.project);
+        let moments = pending.moments(&self.project);
+        let out_of_range = placed
+            .iter()
+            .filter(|(id, _, note, _)| {
+                note.is_some_and(|n| {
+                    shown
+                        .channel(*id)
+                        .and_then(|c| c.instrument.as_ref())
+                        .is_some_and(|s| s.note_file(&n).is_none())
+                })
+            })
+            .count();
+        let on_no_object = shown
+            .diffs
+            .iter()
+            .filter(|d| d.enabled)
+            .filter_map(|d| {
+                let timeline = &self.mapset.diffs.get(&d.file)?.timeline;
+                let projection = project(&shown, d, timeline);
+                let missed = projection
+                    .warnings
+                    .iter()
+                    .filter_map(|w| match w {
+                        hs_core::Warning::Orphaned { time, channels } => Some((time, channels)),
+                        _ => None,
+                    })
+                    .flat_map(|(time, channels)| channels.iter().map(move |c| (*c, *time)))
+                    .filter(|moment| moments.contains(moment))
+                    .count();
+                Some((d.label.clone(), missed))
+            })
+            .max_by_key(|(_, missed)| *missed);
+        let timelines = |p: &Project| -> usize {
+            hs_export::custom_index_count(
+                p,
+                p.diffs
+                    .iter()
+                    .filter_map(|d| Some((d, &self.mapset.diffs.get(&d.file)?.timeline))),
+            )
+        };
+        self.import_status = ImportStatus {
+            out_of_range,
+            on_no_object,
+            indices: (timelines(&self.project), timelines(&shown)),
+        };
+        self.shown = Some(shown);
+    }
+
     /// Where the preview of the active layer cuts a sample short because 8 playbacks of
     /// its file already ring (OQ-11, design.md §12.8).
     pub fn cut_short(&self) -> &[Ms] {

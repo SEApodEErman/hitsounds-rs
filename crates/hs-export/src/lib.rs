@@ -26,4 +26,7 @@ pub use apply::{WrittenHit, apply_hits};
 pub use checks::{SampleFix, SampleIssue, auto_fix, check_sample};
 pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
 pub use library::{RenderError, SampleLibrary};
-pub use plan::{DiffPlan, PreviewDiff, PreviewHit, PreviewSound, preview, preview_in_project};
+pub use plan::{
+    DiffPlan, PreviewDiff, PreviewHit, PreviewSound, custom_index_count, preview,
+    preview_in_project,
+};

@@ -117,6 +117,21 @@ impl DiffPlan {
     }
 }
 
+/// How many custom indices the enabled difficulties of `project` would need, packed as
+/// a first export would pack them. The MIDI import summary shows it (design.md §12.8);
+/// it reads nothing from disk and renders nothing.
+pub fn custom_index_count<'a>(
+    project: &Project,
+    diffs: impl IntoIterator<Item = (&'a DiffProfile, &'a DiffTimeline)>,
+) -> usize {
+    let plans: Vec<DiffPlan> = diffs
+        .into_iter()
+        .filter(|(profile, _)| profile.enabled)
+        .map(|(profile, timeline)| DiffPlan::for_diff(project, profile, timeline.clone()))
+        .collect();
+    build_schema(&plans, &[], &project.export, &BTreeSet::new()).len()
+}
+
 /// Use one mapset-wide pool for edges and a separate range for generated ticks.
 pub(crate) fn build_schema<'a>(
     plans: impl IntoIterator<Item = &'a DiffPlan>,

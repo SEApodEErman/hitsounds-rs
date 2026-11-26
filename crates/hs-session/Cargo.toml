@@ -17,3 +17,6 @@ hs-export.workspace = true
 hs-separate.workspace = true
 sha2 = "0.10.9"
 notify = "8"
+
+[dev-dependencies]
+midly.workspace = true

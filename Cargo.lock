@@ -1582,6 +1582,7 @@ dependencies = [
  "hs-core",
  "hs-export",
  "hs-separate",
+ "midly",
  "notify",
  "osu-format",
  "serde",

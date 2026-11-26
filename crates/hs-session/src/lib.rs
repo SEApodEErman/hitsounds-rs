@@ -9,6 +9,7 @@ pub mod import;
 pub mod keysounds;
 pub mod library;
 pub mod mapset;
+pub mod midi_import;
 mod osudb;
 pub mod playback;
 pub mod separation;
@@ -18,6 +19,7 @@ pub mod songs;
 
 pub use playback::{Clock, Waveform};
 pub use session::{
-    CompletedExport, MovedMapset, OnMapsetChange, Session, Transport, Workspace, moved_mapset,
+    CompletedExport, ImportStatus, MovedMapset, OnMapsetChange, Session, Transport, Workspace,
+    moved_mapset,
 };
 pub use settings::{Levels, Settings};
