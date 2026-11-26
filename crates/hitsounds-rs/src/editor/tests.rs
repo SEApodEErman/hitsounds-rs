@@ -1092,8 +1092,7 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
     h.run_steps(3);
     h.get_by_label("Use on Piano").click();
     h.run_steps(3);
-    h.get(egui_kittest::kittest::By::new().value("New instrument channel"))
-        .click();
+    h.get_by_label("New instrument channel").click();
     h.run_steps(3);
     let kit = root.join("Keys").join("Grand");
     assert_eq!(h.state().kits, [(Some(4), kit.clone()), (None, kit)]);
