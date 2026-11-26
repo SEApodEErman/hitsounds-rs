@@ -498,43 +498,45 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     `HITSOUNDS_RS_SF2` (`hs-audio` soundfont) and `HITSOUNDS_RS_KIT_LIBRARY`
     (`hs-session` keysounds). The user's library passed the latter; never write its
     location anywhere.
-- **Uncommitted when the session stopped** (builds, unused so far, so it warns about
-  dead code): `worker.rs` gained the jobs `AuditionNote`, `UseKit`, `UseSoundFont`,
-  `KitMiddleC`, `AddSoundFont`, `RemoveSoundFont`, `Snapshot::soundfonts` (presets
-  per SoundFont, read when the list changes), `ProjectView::guides` and
-  `ProjectView::missing_keys`; `Outcome::Selected { id, notice }` (handled in
-  `app.rs`); `hs_session::keysounds` re-exports `Font` and `PresetInfo`. Check
-  `git status`, then commit it with the first UI that uses it.
+- **2026-11-26, phase 3 steps 1, 2, 3 and 5 done** (committed):
+  - Browser: library listings carry their kits (`LibraryFolder::kits`, found in
+    `library::scan`); kit folders show the keys icon and summary, search finds them,
+    and a selected kit offers *Use on <channel>* and *New instrument channel*.
+    `DragItem::Kit` drops on *Add channel* or an instrument row; rows light up only for
+    drops that fit (`DragItem::fits`).
+  - Rack: keys icon before an instrument's name; the channel menu has *Choose kit…*
+    instead of the sample items; *Add channel* has a right-click menu (*Sample
+    channel*, *Instrument from a kit…*, *Instrument from a SoundFont* ›).
+  - Timeline: `paint::note_row` draws an instrument lane as dashes by pitch over
+    `Lane::keys`; no pads there. Draw and Paint select instead of placing; a moment is
+    grabbed anywhere along its notes (`hit_at`); a drag never moves moments onto a
+    sample row or back; paste sends `AddNotes` (`Timeline::clip_notes`) and skips
+    instrument channels in a difficulty.
+  - Channel settings: a *Sound* section for instruments (kit, keys, middle C with a
+    play button, variant rule, missing-key count; SoundFont preset picker and render
+    velocity), `rail::soundfont_menu`; App settings lists SoundFonts.
+  - QA: `sandbox/keysound-qa` (ignored) holds a synthetic mapset, a 24-key sine kit and
+    a format 2 project; run the app with `HITSOUNDS_RS_CONFIG_DIR` pointing at its
+    `config`. Pass Windows paths (`pwd -W`) to the QA hooks: a POSIX path panics the
+    capture.
 - **Next, phase 3, in this order:**
-  1. Browser (`editor/library.rs`): mark kit folders from `kit_folders` with
-     `icons::PIANO_KEYS` and the summary, make them draggable as a new
-     `DragItem::Kit(PathBuf)`; dropping one on *Add channel* or an instrument row
-     sends `Job::UseKit` (`editor/rail.rs`, next to `DragItem::Sample`).
-  2. Rack row (`rail.rs`): keys icon before an instrument channel's name; channel menu
-     items *Open piano roll* and *Choose kit…*.
-  3. Timeline (`canvas.rs`, `paint.rs`): on instrument rows draw note dashes by pitch
-     instead of step pads (`hit_row`, `pads`); Draw and Paint place nothing there,
-     with the hint *Double-click to open the piano roll*; a double-click opens it at
-     that time; `place_at_playhead` and the empty-lane menu skip instrument rows.
-     Copy and paste must carry notes: `AddEvents` on an instrument channel is refused
-     by the core, so paste sends `AddNotes` for instrument rows.
-  4. Piano roll (`editor/piano_roll.rs`, new): its own bottom panel added after the
+  1. Piano roll (`editor/piano_roll.rs`, new): its own bottom panel added after the
      side panels, so it spans the timeline's column and shares `Timeline::viewport`,
      `divisor`, `tool` and `snap` exactly (D-106 (8)); keyboard column as wide as the
      rack; the gestures, keys and velocity lane of §12.5; guides from
      `ProjectView::guides` (base layer: *Objects from*) or `layer.objects`; hollow
      notes on no object; audition on place and key change (`Job::AuditionNote`).
-  5. Channel settings (`inspector.rs`): source, middle C with a play button
-     (`Job::KitMiddleC`), variant rule, missing-key count, SoundFont preset picker
-     from `Snapshot::soundfonts`; App settings: the SoundFont list.
-  6. Keys (`keys.rs`, rebindable): `PanelPiano` on F10, Group selection on Ctrl+G,
+     Then wire the rest of the lane: a double-click on an instrument lane opens it at
+     that time, the lane hint gains *Double-click: Open piano roll*, and the channel
+     menu gains *Open piano roll*.
+  2. Keys (`keys.rs`, rebindable): `PanelPiano` on F10, Group selection on Ctrl+G,
      transposing with Up/Down and Shift for octaves while the piano roll has focus.
      F10 needs `chrome.rs`: let `WM_SYSKEYDOWN` for `VK_F10` through, and swallow the
      `WM_SYSCOMMAND`/`SC_KEYMENU` that follows it, as Alt+Space does (D-46). Palette
      entries and the View menu.
-  7. Issue list (`model.rs`): *no sample for this key* from `missing_keys`, and *cut
+  3. Issue list (`model.rs`): *no sample for this key* from `missing_keys`, and *cut
      short: more than 8 of the same sample ringing* (§12.8; moved here from phase 1).
-  8. A kittest test for each gesture (`editor/tests.rs` harness), and the frame-budget
+  4. A kittest test for each gesture (`editor/tests.rs` harness), and the frame-budget
      test rerun with a dense piano roll open.
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)

@@ -64,7 +64,9 @@
   then run `python <path>`. Use PowerShell for byte-level checks such as counting CRLF.
 - **Don't run `cargo fmt` on a whole crate.** The tree is not rustfmt-clean, so it
   reformats files you never touched. Format only the files you changed:
-  `rustfmt --edition 2024 <files>`.
+  `rustfmt --edition 2024 <files>`. rustfmt also formats the out-of-line modules a
+  `mod.rs` declares, so after formatting `editor/mod.rs` check `git status` and restore
+  any submodule you didn't change.
 - **QA hook files take no trailing newline.** Write `HITSOUNDS_RS_QA_CAPTURE` and
   `HITSOUNDS_RS_QA_INPUT` with `printf '%s'`, not `echo`; a newline in the capture path
   panics the app.
