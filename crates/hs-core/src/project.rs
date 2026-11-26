@@ -247,6 +247,9 @@ pub struct Project {
     /// sample files don't churn (findings 5, `SampleSchema`).
     #[serde(default)]
     pub schema: Vec<crate::packing::CustomIndex>,
+    /// MIDI files that stay linked for reload (D-104), in import order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_links: Vec<crate::midi::MidiLink>,
 }
 
 impl Project {
@@ -264,6 +267,7 @@ impl Project {
             export: ExportSettings::default(),
             next_channel_id: 1,
             schema: Vec::new(),
+            midi_links: Vec::new(),
         }
     }
 

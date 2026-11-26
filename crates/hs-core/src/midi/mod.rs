@@ -5,11 +5,13 @@
 
 pub mod gm;
 mod import;
+mod link;
 mod timing;
 
 pub use import::{
     Dest, ImportItem, ImportOutcome, ImportSettings, Mapping, Snap, Summary, Target, import,
 };
+pub use link::{MidiLink, Produced, ReloadPlan, reload};
 pub use timing::{Anchor, Timing, TimingMode};
 
 use midly::{MetaMessage, MidiMessage, Smf, TrackEventKind};

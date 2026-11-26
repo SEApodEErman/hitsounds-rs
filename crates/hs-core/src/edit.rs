@@ -43,6 +43,8 @@ pub enum EditError {
     NoNote { channel: ChannelId, time: Ms, key: u8 },
     #[error("the move puts notes outside MIDI keys 0–127")]
     KeyOutOfRange,
+    #[error("MIDI link {0} does not exist")]
+    NoLink(usize),
 }
 
 /// The editable properties of a channel (everything except its id, events and notes).
@@ -214,6 +216,12 @@ pub enum Edit {
     SetNoteVolumes {
         channel: ChannelId,
         notes: Vec<(NoteKey, f32)>,
+    },
+    /// Adds a MIDI link (`index` `None`), replaces one, or removes it (`link` `None`),
+    /// so an import, a reload and Unlink are each one undo step (D-104).
+    SetMidiLink {
+        index: Option<usize>,
+        link: Option<crate::midi::MidiLink>,
     },
     /// Several edits as one undo step (paste, import).
     Batch {
@@ -510,6 +518,19 @@ impl Project {
                     channel.notes[i] = crate::Note { volume, ..channel.notes[i] }.normalized();
                 }
             }
+            Edit::SetMidiLink { index, link } => match (index, link) {
+                (None, Some(link)) => self.midi_links.push(link.clone()),
+                (Some(i), Some(link)) => {
+                    *self.midi_links.get_mut(*i).ok_or(EditError::NoLink(*i))? = link.clone();
+                }
+                (Some(i), None) => {
+                    if *i >= self.midi_links.len() {
+                        return Err(EditError::NoLink(*i));
+                    }
+                    self.midi_links.remove(*i);
+                }
+                (None, None) => {}
+            },
             Edit::Batch { edits } => {
                 for e in edits {
                     self.apply_in_place(e)?;
