@@ -2,7 +2,8 @@
 
 use super::grid::BeatGrid;
 use hs_core::{
-    ChannelId, DiffTimeline, HitKind, Ms, Project, ProjectedHit, Projection, Target, Warning,
+    ChannelId, DiffTimeline, HitKind, Ms, NoteKey, Project, ProjectedHit, Projection, Target,
+    Warning,
 };
 use hs_session::{Session, Waveform};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,10 +16,22 @@ pub enum IssueKind {
     Fallback,
     Orphaned,
     Tick,
+    /// A note on a key its kit has no sample for: it makes no sound (D-99).
+    MissingKey,
+    /// More than 8 playbacks of one file ring at once here, so stable stops the oldest
+    /// (OQ-11, design.md §12.8).
+    CutShort,
 }
 
 impl IssueKind {
-    pub const ALL: [Self; 4] = [Self::Empty, Self::Fallback, Self::Orphaned, Self::Tick];
+    pub const ALL: [Self; 6] = [
+        Self::Empty,
+        Self::Fallback,
+        Self::Orphaned,
+        Self::Tick,
+        Self::MissingKey,
+        Self::CutShort,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -26,6 +39,8 @@ impl IssueKind {
             Self::Fallback => "Fallback",
             Self::Orphaned => "Orphaned",
             Self::Tick => "Custom tick",
+            Self::MissingKey => "No sample for this key",
+            Self::CutShort => "Cut short",
         }
     }
 }
@@ -67,7 +82,7 @@ pub struct Layer {
     pub rows: HashMap<ChannelId, usize>,
     pub objects: Option<Objects>,
     pub issues: Vec<Issue>,
-    pub issue_groups: [Vec<usize>; 4],
+    pub issue_groups: [Vec<usize>; 6],
     pub badges: BTreeMap<String, usize>,
     pub orphans: BTreeSet<Hit>,
 }
@@ -105,6 +120,7 @@ impl Layer {
             view.events.as_deref(),
             view.timeline.zip(view.projection.as_ref()),
         );
+        layer.add_sound_issues(&session.instruments.missing_keys, session.cut_short());
         for diff in &session.project.diffs {
             if Some(diff.file.as_str()) == view.active_diff {
                 layer.badges.insert(diff.file.clone(), layer.issues.len());
@@ -212,17 +228,44 @@ impl Layer {
             lanes,
             rows,
             objects,
-            issue_groups: IssueKind::ALL.map(|kind| {
-                issues
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, issue)| (issue.kind == kind).then_some(i))
-                    .collect()
-            }),
+            issue_groups: group_issues(&issues),
             issues,
             badges: BTreeMap::new(),
             orphans,
         }
+    }
+
+    /// Adds what a difficulty's review lists about how notes and samples sound
+    /// (design.md §12.6, §12.8): notes on keys their kit lacks, at moments heard here,
+    /// and the moments where the preview cuts a sample short. The base layer has no
+    /// issue list, so it gets neither.
+    pub fn add_sound_issues(&mut self, missing: &BTreeMap<ChannelId, Vec<NoteKey>>, cut: &[Ms]) {
+        if self.objects.is_none() {
+            return;
+        }
+        let mut found = BTreeSet::new();
+        for (&channel, notes) in missing {
+            for &(time, _) in notes {
+                if self.contains(&(channel, time)) && found.insert((channel, time)) {
+                    self.issues.push(Issue {
+                        kind: IssueKind::MissingKey,
+                        time,
+                        target: None,
+                        channel: Some(channel),
+                    });
+                }
+            }
+        }
+        for &time in cut {
+            self.issues.push(Issue {
+                kind: IssueKind::CutShort,
+                time,
+                target: None,
+                channel: None,
+            });
+        }
+        self.issues.sort_by_key(|issue| (issue.time, issue.kind));
+        self.issue_groups = group_issues(&self.issues);
     }
 
     pub fn contains(&self, &(id, time): &Hit) -> bool {
@@ -230,6 +273,16 @@ impl Layer {
             .get(&id)
             .is_some_and(|&row| self.lanes[row].hits.binary_search(&time).is_ok())
     }
+}
+
+fn group_issues(issues: &[Issue]) -> [Vec<usize>; 6] {
+    IssueKind::ALL.map(|kind| {
+        issues
+            .iter()
+            .enumerate()
+            .filter_map(|(i, issue)| (issue.kind == kind).then_some(i))
+            .collect()
+    })
 }
 
 /// Min/max pairs at successive powers of two, so fit-to-song never scans the full

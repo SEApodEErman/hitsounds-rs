@@ -173,14 +173,15 @@ release; the phases are build order.
   fixtures only. Kit detection was also run (ignored test, `HITSOUNDS_RS_KIT_LIBRARY`)
   against the user's own library: four length variants of one piano grouped, C5
   guessed from A1–C9, numbered samples not taken for a kit (D-106).
-- [ ] **Phase 3, piano roll.** Instrument lanes in the rack; the piano roll dock with
+- [x] **Phase 3, piano roll.** Instrument lanes in the rack; the piano roll dock with
   tools, fold, velocity lane, object guides, Group selection, difficulty-layer limits
   (D-97); kittest
   for every gesture; frame budget re-measured with a dense part open. Kits in the
   Browser and on the rack, instrument lanes on the timeline, Channel and App settings
   for kits and SoundFonts, and the piano roll with its keys (F10, Ctrl+G, the arrows)
   are built (D-108); kittest covers every gesture, and with 5,000 notes open the frame
-  budget's p95 is 2.3 ms. The issue-list entries are next (design.md §11, 2026-11-26).
+  budget's p95 is 2.3 ms. The Difficulty review lists *No sample for this key* and
+  *Cut short*, and export warns about notes that make no sound.
 - [ ] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
   (D-102); grouping (D-103); the import tab with ghosts that play, mapping rows, saved
   maps and summary; one-step commit (D-101).

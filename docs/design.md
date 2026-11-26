@@ -532,9 +532,11 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   open: p95 1.4 ms fitted, 2.3 ms at the step-pad zoom. **Checked on screen** with the
   QA hooks on `sandbox/keysound-qa`: the picker, placing and moving, Fold, the Hard
   layer, and a real F10 key press (SendKeys) followed by another key.
-- **Next, phase 3:** the issue list (`model.rs`): *no sample for this key* from
-  `missing_keys`, and *cut short: more than 8 of the same sample ringing* (§12.8;
-  moved here from phase 1).
+- **2026-11-26, phase 3 done:** the Difficulty review lists *No sample for this key*
+  and *Cut short* (`Layer::add_sound_issues`, `hs_audio::cut_short` over the preview
+  schedule, `Session::cut_short`), and export warns about notes that make no sound
+  (`hs_export::silent_notes`). D-108 (9).
+- **Next: phase 4, MIDI import** (§12.9 to §12.11).
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 

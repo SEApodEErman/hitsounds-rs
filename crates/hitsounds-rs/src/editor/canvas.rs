@@ -2,7 +2,7 @@
 
 use super::{
     grid,
-    model::{Hit, Issue},
+    model::{Hit, Issue, IssueKind},
     rail,
 };
 use crate::{
@@ -498,7 +498,9 @@ impl Timeline {
                 self.scroll = row as f32 * t::ROW_HEIGHT;
             }
         }
-        if issue.target.is_none() {
+        if issue.kind == IssueKind::MissingKey {
+            self.selection = issue.channel.map(|c| (c, issue.time)).into_iter().collect();
+        } else if issue.target.is_none() {
             self.selection = view
                 .project
                 .channels

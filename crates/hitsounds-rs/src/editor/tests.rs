@@ -1992,3 +1992,48 @@ fn right_click_on_empty_space_offers_group_selection() {
     assert_eq!(keys, [(3000, 60), (3000, 64)]);
     assert!(h.state().edits.len() == 1, "{:?}", h.state().edits);
 }
+
+/// design.md §12.6, §12.8: a difficulty's review lists notes on keys the kit lacks, at
+/// moments heard there, and the moments where a sample gets cut short.
+#[test]
+fn the_issue_list_shows_missing_keys_and_samples_cut_short() {
+    use super::model::IssueKind;
+    let mut fixture = with_piano().diff();
+    let missing = std::collections::BTreeMap::from([(2, vec![(500, 60), (500, 64), (9000, 61)])]);
+    fixture.view.layer.add_sound_issues(&missing, &[1500]);
+    let kinds: Vec<_> = fixture
+        .view
+        .layer
+        .issues
+        .iter()
+        .filter(|i| matches!(i.kind, IssueKind::MissingKey | IssueKind::CutShort))
+        .map(|i| (i.kind, i.time, i.channel))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (IssueKind::MissingKey, 500, Some(2)),
+            (IssueKind::CutShort, 1500, None),
+        ],
+        "one entry per moment, and none for notes the difficulty doesn't hear"
+    );
+    assert_eq!(fixture.view.layer.issue_groups[4].len(), 1);
+    // Jumping to it selects the moment.
+    let issue = fixture
+        .view
+        .layer
+        .issues
+        .iter()
+        .copied()
+        .find(|i| i.kind == IssueKind::MissingKey)
+        .unwrap();
+    let mut intents = Vec::new();
+    fixture
+        .timeline
+        .select_issue(&fixture.view, issue, &mut |i| intents.push(i));
+    assert_eq!(fixture.timeline.selection, [(2, 500)].into());
+    // The base layer has no issue list.
+    let mut base = with_piano();
+    base.view.layer.add_sound_issues(&missing, &[1500]);
+    assert!(base.view.layer.issues.is_empty());
+}

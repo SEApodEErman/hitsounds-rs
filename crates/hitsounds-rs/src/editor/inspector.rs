@@ -457,6 +457,8 @@ fn issue_mark(issue: Issue) -> &'static str {
         IssueKind::Fallback => icons::CARET_RIGHT,
         IssueKind::Orphaned => icons::DIAMOND,
         IssueKind::Tick => icons::DOT,
+        IssueKind::MissingKey => icons::PIANO_KEYS,
+        IssueKind::CutShort => icons::SCISSORS,
     }
 }
 

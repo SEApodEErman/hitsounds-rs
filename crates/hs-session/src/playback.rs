@@ -129,6 +129,9 @@ pub struct Playback {
     stem: Track,
     renders: Renders,
     preview_warnings: BTreeSet<String>,
+    /// Song times where a playback of the preview takes over a ringing one of the same
+    /// file, as stable does past 8 at once (OQ-11, design.md §12.8).
+    cut_short: Vec<hs_core::Ms>,
     pub waveform_version: u32,
 }
 
@@ -144,8 +147,14 @@ impl Playback {
             stem: Track::default(),
             renders: HashMap::new(),
             preview_warnings: BTreeSet::new(),
+            cut_short: Vec::new(),
             waveform_version: 0,
         }
+    }
+
+    /// Where the preview cuts a sample short (OQ-11), in song ms.
+    pub fn cut_short(&self) -> &[hs_core::Ms] {
+        &self.cut_short
     }
 
     pub fn sync_tracks(&mut self, original: Option<&Path>, stem: Option<&Path>, monitor: Monitor) {
@@ -248,6 +257,7 @@ impl Playback {
         fix: bool,
     ) {
         self.preview_warnings.clear();
+        self.cut_short.clear();
         let Ok(engine) = &self.engine else { return };
         let mut schedule = Vec::new();
         match preview {
@@ -286,6 +296,11 @@ impl Playback {
             }
         }
         schedule.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
+        self.cut_short = hs_audio::cut_short(&schedule)
+            .into_iter()
+            .map(|time| time.round() as hs_core::Ms)
+            .collect();
+        self.cut_short.dedup();
         engine.send(Command::SetSchedule(schedule));
     }
 
@@ -392,6 +407,7 @@ mod tests {
             stem: Track::default(),
             renders: HashMap::new(),
             preview_warnings: BTreeSet::new(),
+            cut_short: Vec::new(),
             waveform_version: 0,
         };
         let original = Some(song_path.as_path());

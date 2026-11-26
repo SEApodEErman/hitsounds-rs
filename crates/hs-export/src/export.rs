@@ -946,7 +946,45 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             late.join(", ")
         ));
     }
+    out.warnings.extend(silent_notes(project));
     out
+}
+
+/// One warning per instrument channel with notes its sound can't play: keys its kit
+/// has no sample for, or no kit or SoundFont at all (design.md §12.6). They are left
+/// out of the export, which goes ahead without them.
+pub fn silent_notes(project: &Project) -> Vec<String> {
+    project
+        .channels
+        .iter()
+        .filter(|c| c.is_instrument() && !c.notes.is_empty())
+        .filter_map(|channel| {
+            let silent = match &channel.instrument {
+                None => channel.notes.len(),
+                Some(source) => channel
+                    .notes
+                    .iter()
+                    .filter(|n| source.note_file(n).is_none())
+                    .count(),
+            };
+            let (notes, make) = if silent == 1 {
+                ("note", "makes")
+            } else {
+                ("notes", "make")
+            };
+            match (&channel.instrument, silent) {
+                (_, 0) => None,
+                (None, _) => Some(format!(
+                    "{}: {silent} {notes} with no kit or SoundFont chosen {make} no sound",
+                    channel.name
+                )),
+                (Some(_), _) => Some(format!(
+                    "{}: {silent} {notes} on keys its kit has no sample for {make} no sound",
+                    channel.name
+                )),
+            }
+        })
+        .collect()
 }
 
 /// Lower-cased file name without its extension.
@@ -1393,6 +1431,45 @@ mod tests {
     use hs_core::{Channel, Override, SampleSource, TickPolicy};
     use osu_format::SampleSet;
     use std::fs;
+
+    #[test]
+    fn notes_without_a_sample_are_an_export_warning() {
+        use hs_core::instrument::{Kit, KitVariant, VariantRule};
+        let mut project = Project::new("Synthetic", "mapset");
+        let note = |key| hs_core::Note {
+            time: 1000,
+            key,
+            length: 100,
+            volume: 1.0,
+        };
+        let kit = Kit {
+            library_path: "lib/Piano".into(),
+            name: "Piano".into(),
+            middle_c: None,
+            variants: vec![KitVariant {
+                name: String::new(),
+                length_ms: 500,
+                keys: [(60, "60.wav".to_owned())].into(),
+            }],
+            variant_rule: VariantRule::ByLength,
+            cut_at_note_end: true,
+        };
+        let source = hs_core::InstrumentSource::Kit(kit);
+        let mut piano = Channel::instrument(0, "Piano", Some(source));
+        piano.add_notes([note(60), note(61), note(62)]);
+        project.add_channel(piano);
+        let mut bare = Channel::instrument(0, "Strings", None);
+        bare.add_notes([note(60)]);
+        project.add_channel(bare);
+        project.add_channel(Channel::instrument(0, "Empty", None));
+        assert_eq!(
+            silent_notes(&project),
+            [
+                "Piano: 2 notes on keys its kit has no sample for make no sound",
+                "Strings: 1 note with no kit or SoundFont chosen makes no sound",
+            ]
+        );
+    }
 
     const MAP: &str = "osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.wav\r\nMode: 0\r\nSampleSet: Soft\r\n\r\n[Metadata]\r\nVersion: Hard\r\n\r\n[Difficulty]\r\nSliderMultiplier:1\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,0,75,1,0\r\n// keep this comment\r\n2000,-100,4,2,0,75,0,1\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:\r\n256,192,4500,1,0,0:0:0:0:\r\n";
 

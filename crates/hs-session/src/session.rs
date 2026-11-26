@@ -766,6 +766,12 @@ impl Session {
     }
 
     /// The object times of every difficulty, for the piano roll's guide lines (D-97).
+    /// Where the preview of the active layer cuts a sample short because 8 playbacks of
+    /// its file already ring (OQ-11, design.md §12.8).
+    pub fn cut_short(&self) -> &[Ms] {
+        self.playback.cut_short()
+    }
+
     pub fn object_times(&self) -> std::collections::BTreeMap<String, Vec<Ms>> {
         self.mapset
             .diffs

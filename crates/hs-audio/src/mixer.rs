@@ -331,6 +331,39 @@ impl Mixer {
 /// Stops the longest-running playback of `buffer` at output frame `at` when `limit`
 /// of them are still ringing, so a new one can start (OQ-11). Only scheduled one-shot
 /// hits count: auditions, loops and the song don't.
+/// The song times at which a scheduled playback takes over a ringing one of the same
+/// buffer, because `max_voices` of it already ring (OQ-11): the moments a listener
+/// hears something cut short. The schedule must be sorted by time. It follows the
+/// mixer's rule: looped slider bodies and unlimited sounds never count, and the voice
+/// that has played longest is the one stopped. The Difficulty review lists these as
+/// *cut short* (design.md §12.8).
+pub fn cut_short(schedule: &[Scheduled]) -> Vec<f64> {
+    let mut ringing: std::collections::HashMap<*const AudioBuffer, Vec<f64>> =
+        std::collections::HashMap::new();
+    let mut cut = Vec::new();
+    for s in schedule {
+        if s.max_voices == 0 || s.end_ms.is_some() {
+            continue;
+        }
+        let ends = ringing.entry(Arc::as_ptr(&s.buffer)).or_default();
+        ends.retain(|&end| end > s.time_ms);
+        if ends.len() >= usize::from(s.max_voices) {
+            cut.push(s.time_ms);
+            // Every playback of one buffer lasts as long, so the oldest ends first.
+            if let Some(oldest) = ends
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(i, _)| i)
+            {
+                ends.swap_remove(oldest);
+            }
+        }
+        ends.push(s.time_ms + s.buffer.duration_ms());
+    }
+    cut
+}
+
 fn take_over_oldest(voices: &mut [Voice], buffer: &Arc<AudioBuffer>, limit: u8, at: usize) {
     let mut count = 0;
     let mut oldest: Option<&mut Voice> = None;
@@ -520,6 +553,26 @@ mod tests {
 
     fn voices(out: &[f32], frame: usize, each: f32) -> usize {
         (out[frame] / each).round() as usize
+    }
+
+    #[test]
+    fn cut_short_finds_the_playbacks_that_take_over_a_ringing_one() {
+        let long = click(2000, 0.01);
+        // A 2 s sample every 200 ms: the 9th (1600 ms) and 10th (1800 ms) take over.
+        assert_eq!(cut_short(&every_200_ms(&long, 10, FILE_VOICES)), [1600.0, 1800.0]);
+        // A skin default allows 5: the 6th onwards.
+        assert_eq!(
+            cut_short(&every_200_ms(&long, 7, SKIN_DEFAULT_VOICES)),
+            [1000.0, 1200.0]
+        );
+        // Short samples end before the next starts, so nothing is cut.
+        assert!(cut_short(&every_200_ms(&click(150, 0.01), 20, FILE_VOICES)).is_empty());
+        // Two different files don't limit each other, and unlimited sounds never count.
+        let mut both = every_200_ms(&long, 6, FILE_VOICES);
+        both.extend(every_200_ms(&click(2000, 0.01), 6, FILE_VOICES));
+        both.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
+        assert!(cut_short(&both).is_empty());
+        assert!(cut_short(&every_200_ms(&long, 12, 0)).is_empty());
     }
 
     #[test]

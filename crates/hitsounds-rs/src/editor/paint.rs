@@ -507,6 +507,8 @@ pub fn issue_color(kind: IssueKind) -> Color32 {
         IssueKind::Fallback => t::FALLBACK,
         IssueKind::Orphaned => t::ORPHAN_HIT,
         IssueKind::Tick => t::TICK_HIT,
+        IssueKind::MissingKey => t::WARNING,
+        IssueKind::CutShort => t::ERROR,
     }
 }
 
