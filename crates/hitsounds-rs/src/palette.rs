@@ -387,6 +387,28 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         icons::FILE_AUDIO,
         Intent::Job(Job::ImportMidi(None)),
     ));
+    if !project.links.is_empty() {
+        list.push(Command::new(
+            "Reload MIDI",
+            "",
+            icons::ARROW_CLOCKWISE,
+            Intent::Job(Job::ReloadMidi(None)),
+        ));
+    }
+    for (index, name) in project.links.iter().enumerate() {
+        list.push(Command::new(
+            format!("Edit MIDI link settings: {name}"),
+            "",
+            icons::FILE_AUDIO,
+            Intent::Job(Job::EditMidiLink(index)),
+        ));
+        list.push(Command::new(
+            format!("Unlink MIDI: {name}"),
+            "",
+            icons::LINK_BREAK,
+            Intent::Job(Job::UnlinkMidi(index)),
+        ));
+    }
     list.push(Command::new(
         "Import drum stem",
         "",

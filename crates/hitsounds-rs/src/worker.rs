@@ -154,6 +154,14 @@ pub enum Job {
     SaveMidiMap(String),
     /// Start the import's rows from a saved mapping, or from the defaults with `None`.
     UseMidiMap(Option<String>),
+    /// See which linked MIDI files changed since they were imported (D-104).
+    CheckMidiLinks,
+    /// Reload one linked MIDI file, or every changed one with `None` (§12.12).
+    ReloadMidi(Option<usize>),
+    /// Open the import tab on a link's stored settings (§12.12).
+    EditMidiLink(usize),
+    /// Drop a link and keep what it imported.
+    UnlinkMidi(usize),
     /// Import as one undo step.
     CommitMidi,
     CancelMidi,
@@ -212,6 +220,10 @@ impl Job {
             | Self::UseMidiMap(_)
             | Self::CancelMidi => "Updating MIDI import",
             Self::SaveMidiMap(_) => "Saving MIDI mapping",
+            Self::CheckMidiLinks => "Checking linked MIDI files",
+            Self::ReloadMidi(_) => "Reloading MIDI",
+            Self::EditMidiLink(_) => "Reading MIDI file",
+            Self::UnlinkMidi(_) => "Unlinking MIDI",
             Self::CommitMidi => "Importing MIDI",
             Self::ScanLibrary => "Scanning sample folders",
             Self::BuildExport(_) => "Building export preview",
@@ -248,6 +260,33 @@ impl Job {
                 | Self::Separate
         )
     }
+}
+
+/// A reload in words: what changed, and what was left alone (§12.12).
+pub fn reload_summary(r: &hs_session::LinkReport) -> String {
+    let mut text = format!("{}: +{} −{}", r.name, r.added, r.removed);
+    if r.changed > 0 {
+        text.push_str(&format!(" · {} changed", r.changed));
+    }
+    if r.kept > 0 {
+        text.push_str(&format!(
+            " · kept {} note{} you edited",
+            r.kept,
+            if r.kept == 1 { "" } else { "s" }
+        ));
+    }
+    if r.missing > 0 {
+        text.push_str(&format!(" · {} on deleted channels skipped", r.missing));
+    }
+    if r.new_sources > 0 {
+        text.push_str(&format!(
+            " · {} new sound{} need{} a channel",
+            r.new_sources,
+            if r.new_sources == 1 { "" } else { "s" },
+            if r.new_sources == 1 { "s" } else { "" }
+        ));
+    }
+    text
 }
 
 /// What a saved mapping couldn't use, if anything, as a notice.
@@ -307,6 +346,10 @@ pub struct ProjectView {
     pub missing_keys: BTreeMap<ChannelId, Vec<NoteKey>>,
     /// A MIDI import waiting in the import tab (D-101). `project` already shows it.
     pub import: Option<Arc<ImportView>>,
+    /// Set when a linked MIDI file changes on disk (D-104).
+    pub midi_changed: Arc<AtomicBool>,
+    /// The linked MIDI files' names, by link index, for the menus (§12.12).
+    pub links: Vec<String>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -329,6 +372,8 @@ pub struct ImportView {
     pub layer: Option<String>,
     /// The saved mapping its rows started from, if any (§12.9).
     pub map: Option<String>,
+    /// The link whose settings are being edited; applying reloads it (§12.12).
+    pub link: Option<usize>,
     /// Channels that exist only once the import is done.
     pub new_ids: BTreeSet<ChannelId>,
     /// The hits and note moments it adds, drawn as ghosts.
@@ -366,8 +411,18 @@ impl ImportView {
             keep_linked: pending.keep_linked,
             layer: pending.layer.clone(),
             map: pending.map.clone(),
+            link: pending.link,
             new_ids: pending.new_ids(&session.project).into_iter().collect(),
-            ghosts: placed.iter().map(|&(id, time, ..)| (id, time)).collect(),
+            ghosts: placed
+                .iter()
+                .filter(|&&(id, time, ..)| {
+                    session
+                        .project
+                        .channel(id)
+                        .is_none_or(|c| c.events.binary_search(&time).is_err())
+                })
+                .map(|&(id, time, ..)| (id, time))
+                .collect(),
             grouped: placed
                 .iter()
                 .filter(|p| p.3)
@@ -378,7 +433,12 @@ impl ImportView {
 }
 
 impl ProjectView {
-    fn new(session: &Session, mapset_changed: Arc<AtomicBool>, waveform: Arc<Wave>) -> Self {
+    fn new(
+        session: &Session,
+        mapset_changed: Arc<AtomicBool>,
+        midi_changed: Arc<AtomicBool>,
+        waveform: Arc<Wave>,
+    ) -> Self {
         let view = session.workspace();
         let layer = Layer::from_session(session, &view);
         Self {
@@ -405,6 +465,18 @@ impl ProjectView {
                 .import
                 .as_ref()
                 .map(|pending| Arc::new(ImportView::new(pending, session))),
+            midi_changed,
+            links: session
+                .project
+                .midi_links
+                .iter()
+                .map(|l| {
+                    l.path.file_name().map_or_else(
+                        || l.path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect(),
         }
     }
 }
@@ -431,6 +503,8 @@ pub enum Outcome {
     Created(String),
     /// Select what an import added (D-101).
     SelectHits(Vec<(ChannelId, hs_core::Ms)>),
+    /// Linked MIDI files changed on disk (D-104): offer to reload them.
+    LinksChanged(Vec<hs_session::LinkReport>),
     /// This project's mapset folder is gone and the cached Songs list has no match;
     /// the shell asks where it is now (D-82).
     MapsetMoved {
@@ -505,6 +579,8 @@ struct State {
     owner: Owner,
     settings: Settings,
     mapset_changed: Arc<AtomicBool>,
+    /// Set by the session when a linked MIDI file changes (D-104).
+    midi_changed: Arc<AtomicBool>,
     waveform: Option<(u32, Monitor, Arc<Wave>)>,
     project_view: Option<Arc<ProjectView>>,
     library: Option<Arc<Vec<LibraryFolder>>>,
@@ -599,6 +675,7 @@ impl State {
             owner,
             settings,
             mapset_changed: Arc::default(),
+            midi_changed: Arc::default(),
             waveform: None,
             project_view: None,
             library: None,
@@ -642,6 +719,7 @@ impl State {
             self.project_view = Some(Arc::new(ProjectView::new(
                 session,
                 self.mapset_changed.clone(),
+                self.midi_changed.clone(),
                 wave,
             )));
         }
@@ -690,8 +768,18 @@ impl State {
 
     fn watcher(&self, changed: Arc<AtomicBool>) -> OnMapsetChange {
         let ctx = self.ctx.clone();
-        Arc::new(move |_| {
-            changed.store(true, Ordering::Relaxed);
+        let midi = self.midi_changed.clone();
+        Arc::new(move |path| {
+            // The session reports a linked MIDI file by its own path (D-104).
+            let is_midi = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+            if is_midi {
+                midi.store(true, Ordering::Relaxed);
+            } else {
+                changed.store(true, Ordering::Relaxed);
+            }
             ctx.request_repaint();
         })
     }
@@ -1352,6 +1440,50 @@ impl State {
                     .ok_or("Pick a SoundFont preset for an instrument row.")?;
                 session.change_import(ImportChange::Row { source, choice })?;
                 return Ok(None);
+            }
+            Job::CheckMidiLinks => {
+                let changed = active(slot)?.check_links();
+                return Ok((!changed.is_empty()).then_some(Outcome::LinksChanged(changed)));
+            }
+            Job::ReloadMidi(index) => {
+                let session = active(slot)?;
+                let reports = match index {
+                    Some(index) => vec![session.reload_link(index)?],
+                    None => {
+                        let changed: Vec<usize> =
+                            session.check_links().iter().map(|r| r.index).collect();
+                        if changed.is_empty() {
+                            return Ok(Some(Outcome::Notice(
+                                "No linked MIDI file changed.".into(),
+                            )));
+                        }
+                        let mut done = Vec::new();
+                        for index in changed {
+                            done.push(session.reload_link(index)?);
+                        }
+                        done
+                    }
+                };
+                let text: Vec<String> = reports.iter().map(reload_summary).collect();
+                return Ok(Some(Outcome::Notice(text.join("\n"))));
+            }
+            Job::EditMidiLink(index) => {
+                active(slot)?.edit_link(index, theme::channel_default)?;
+                return Ok(None);
+            }
+            Job::UnlinkMidi(index) => {
+                let session = active(slot)?;
+                let name = session
+                    .project
+                    .midi_links
+                    .get(index)
+                    .and_then(|l| l.path.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                session.unlink(index)?;
+                return Ok(Some(Outcome::Notice(format!(
+                    "Unlinked {name}; its hits stay."
+                ))));
             }
             Job::CommitMidi => {
                 let added = active(slot)?.commit_import()?;

@@ -83,6 +83,8 @@ impl Fixture {
             guides: Default::default(),
             missing_keys: Default::default(),
             import: None,
+            midi_changed: Arc::default(),
+            links: Vec::new(),
         };
         Self {
             timeline: Timeline::default(),
@@ -2108,6 +2110,7 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
         keep_linked: true,
         layer: None,
         map: Some("Band".into()),
+        link: None,
         new_ids: [1].into(),
         ghosts: [(1, 500), (2, 500)].into(),
         grouped: [(2, 500)].into(),

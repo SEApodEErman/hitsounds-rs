@@ -185,7 +185,7 @@ release; the phases are build order.
 - [x] **Phase 4, MIDI import.** Parsing with `midly`; absolute and map timing, snap
   (D-102); grouping (D-103); the import tab with ghosts that play, mapping rows, saved
   maps and summary; one-step commit (D-101).
-- [ ] **Phase 5, linked reload.** `midi_links`, watcher, toast, the difference rules,
+- [x] **Phase 5, linked reload.** `midi_links`, watcher, toast, the difference rules,
   Edit link settings and Unlink (D-104).
 - [ ] **Phase 6, docs and QA.** Decisions, findings, architecture, project-format,
   README, `THIRD_PARTY_NOTICES.md`; an on-screen pass with the QA hooks on synthetic

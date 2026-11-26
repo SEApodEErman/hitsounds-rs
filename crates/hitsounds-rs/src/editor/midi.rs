@@ -89,6 +89,12 @@ pub fn show(
 fn file(ui: &mut Ui, import: &ImportView) {
     widgets::section(ui, "File", |ui| {
         ui.add(egui::Label::new(RichText::new(&import.file_name).color(t::TEXT)).truncate());
+        if import.link.is_some() {
+            widgets::help(
+                ui,
+                "Editing this linked file's settings. Apply reloads it with them: only what changes is applied, and anything you edited in the app stays.",
+            );
+        }
         let division = match import.division {
             Division::Ticks(ppq) => format!("{ppq} ticks per beat"),
             Division::Smpte { fps, per_frame } => format!("SMPTE {fps} fps × {per_frame}"),
@@ -769,9 +775,10 @@ fn summary(ui: &mut Ui, import: &ImportView) {
 
 fn footer(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
     ui.add_space(t::SMALL);
+    let editing_link = import.link.is_some();
     let mut linked = import.keep_linked;
     let checkbox = ui.add_enabled(
-        import.layer.is_none(),
+        import.layer.is_none() && !editing_link,
         egui::Checkbox::new(&mut linked, "Keep linked"),
     );
     if checkbox.changed() {
@@ -787,10 +794,11 @@ fn footer(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
     );
     ui.add_space(t::SMALL);
     ui.horizontal(|ui| {
-        let ok = import.summary.as_ref().is_ok_and(|s| s.hits + s.notes > 0);
+        let ok = editing_link || import.summary.as_ref().is_ok_and(|s| s.hits + s.notes > 0);
+        let label = if editing_link { "Apply" } else { "Import" };
         let import_button = ui
             .add_enabled_ui(ok, |ui| {
-                t::primary(ui, (t::icon(icons::DOWNLOAD_SIMPLE), "Import"))
+                t::primary(ui, (t::icon(icons::DOWNLOAD_SIMPLE), label))
             })
             .inner;
         if import_button.clicked() {

@@ -87,6 +87,8 @@ pub enum ToastAction {
     Separate,
     /// A downloaded update is ready to install (D-84).
     Update,
+    /// Linked MIDI files changed (D-104): Reload them all, or Review this link.
+    MidiChanged(usize),
 }
 
 pub struct Toast {
@@ -136,6 +138,8 @@ pub struct Studio {
     export: Option<ExportPage>,
     settle_until: f64,
     refresh_at: Option<f64>,
+    /// When to look at the linked MIDI files after one changed (D-104).
+    midi_check_at: Option<f64>,
     entered_at: f64,
     reduced: bool,
     /// Pixels per point the minimum window size was last set for (D-68).
@@ -210,6 +214,7 @@ impl Studio {
             export: None,
             settle_until: 0.0,
             refresh_at: None,
+            midi_check_at: None,
             entered_at: 0.0,
             reduced: false,
             min_size_ppp: 0.0,
@@ -467,6 +472,21 @@ impl Studio {
                     Some(Outcome::Notice(message)) => self.announce(message, false, now),
                     Some(Outcome::SelectChannel(id)) => self.editor.select_channel(id),
                     Some(Outcome::SelectHits(hits)) => self.editor.select_hits(hits),
+                    // §12.12: never automatic; the toast offers Reload and Review.
+                    Some(Outcome::LinksChanged(reports)) => {
+                        let text: Vec<String> = reports
+                            .iter()
+                            .map(|r| {
+                                crate::worker::reload_summary(r).replacen(": ", " changed: ", 1)
+                            })
+                            .collect();
+                        self.toast = Some(Toast {
+                            message: text.join("\n"),
+                            error: false,
+                            since: now,
+                            action: Some(ToastAction::MidiChanged(reports[0].index)),
+                        });
+                    }
                     Some(Outcome::Selected { id, notice }) => {
                         self.editor.select_channel(id);
                         if let Some(message) = notice {
@@ -537,6 +557,24 @@ impl Studio {
             self.refresh_at = Some(now + DEBOUNCE);
             if let Some(export) = self.export.as_mut() {
                 export.invalidate();
+            }
+        }
+        // D-104: a DAW writes a file in several steps, so wait 500 ms for it to settle.
+        if self
+            .active()
+            .is_some_and(|project| project.midi_changed.swap(false, Ordering::Relaxed))
+        {
+            self.midi_check_at = Some(now + 0.5);
+        }
+        if let Some(due) = self.midi_check_at
+            && self.ready()
+            && self.export.is_none()
+        {
+            if now >= due {
+                self.midi_check_at = None;
+                self.start(Job::CheckMidiLinks, now);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(due - now));
             }
         }
         if let Some(due) = self.refresh_at

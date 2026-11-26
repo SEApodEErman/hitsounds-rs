@@ -544,9 +544,13 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   ghosts play; paint.rs hatches them and the rack marks new rows. **Checked on screen**
   with a synthetic `.mid` in `sandbox/keysound-qa` (made by a script, not committed):
   drop, ghosts, a kit dropped on a row, Import.
-- **Next: phase 5, linked reload** (§12.12): `midi_links` in the project, the file
-  watcher and toast, the difference rules, Edit link settings and Unlink. The import
-  tab's *Keep linked* is stored on the pending import but not yet acted on.
+- **2026-11-27, phase 5 done** (D-110): `midi_links` with `midi::MidiLink`,
+  `Produced`, `Edit::SetMidiLink` and the difference rule `midi::reload`;
+  `Session::check_links`, `reload_link`, `edit_link` and `unlink`; the link watcher in
+  `Session::watch_links`; the toast (`ToastAction::MidiChanged`), File › Reload MIDI and
+  Linked MIDI, and palette entries. **Checked on screen** with the QA sandbox: import,
+  change the file on disk, the toast, Reload.
+- **Next: phase 6, docs and QA** (§12.16 (6)).
 
 ## 12. Keysounds, piano roll and MIDI import (planned, D-96 to D-105)
 

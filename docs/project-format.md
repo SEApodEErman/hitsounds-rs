@@ -113,7 +113,29 @@ folder unless absolute.
     "base_hitsound_diff": false                  // D-95: also write the base layer as one hitsound difficulty
   },
   "next_channel_id": 7,
-  "schema": []                                 // custom indices saved after a direct export
+  "schema": [],                                // custom indices saved after a direct export
+  // Linked MIDI files (D-104), omitted when there are none. Every import setting is
+  // stored, so a reload repeats the import exactly.
+  "midi_links": [
+    {
+      "path": "midi/drums.mid",                // relative to the project folder when inside it
+      "sha256": "…",                            // the file as last imported or reloaded
+      "timing": { "mode": "absolute", "offset_ms": 0.0, "anchor": { "bar": 1, "beat": 1, "ms": 0.0 } },
+                                               // or "mode": "map"; the anchor is used in map mode only
+      "snap": { "enabled": true, "tolerance_ms": 5.0 },
+      "grouping_leniency_ms": 15.0,
+      "scale_velocity": true,
+      "drum_tracks": [],                       // tracks switched to Drums (1-based)
+      "mapping": [                             // source → channel id, or null to skip
+        { "source": { "track": 1, "channel": 10, "key": 36 }, "target": 1 },
+        { "source": { "track": 2, "channel": 1, "bank": 0, "program": 0 }, "target": 9 },
+        { "source": { "track": 1, "channel": 10, "key": 51 }, "target": null }
+      ],
+      // What the import produced: [channel, time] hits and
+      // [channel, time, key, length, volume] notes.
+      "produced": [ [1, 1000], [9, 1000, 60, 480, 0.8] ]
+    }
+  ]
 }
 ```
 
@@ -126,8 +148,9 @@ instrument channels `instrument` and `notes`. Format 1 files load with every cha
 a sample channel and are written back as format 2. A kit's copied keys live at
 `samples/kits/<kit>/<variant>/<file>` and SoundFont renders at
 `samples/rendered/<sha>/b<bank>-p<preset>-k<key>-v<velocity>-<bucket>ms.wav` (D-106).
-Linked MIDI files (`midi_links`, D-104) are still to come; see
-[design.md](design.md) §12.15 for the draft.
+Linked MIDI files (`midi_links`, D-104) store a file's path, hash, import settings,
+mapping and what it produced; tracks and MIDI channels are 1-based, as the import tab
+shows them.
 
 ## Compatibility rules
 - Bump `format_version` for any change that older builds would misread. `Project::load`

@@ -1046,7 +1046,9 @@ impl Session {
             return;
         }
         let on_change = Arc::clone(&self.on_change);
-        let wanted: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_lowercase()).collect();
+        // Windows paths compare without case and with either slash.
+        let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+        let wanted: Vec<String> = paths.iter().map(|p| key(p)).collect();
         let watch = notify::recommended_watcher(move |event: notify::Result<Event>| {
             let Ok(event) = event else { return };
             if matches!(event.kind, EventKind::Access(_)) {
@@ -1055,7 +1057,7 @@ impl Session {
             if let Some(path) = event
                 .paths
                 .iter()
-                .find(|p| wanted.contains(&p.to_string_lossy().to_lowercase()))
+                .find(|p| wanted.contains(&key(p)))
             {
                 on_change(path);
             }

@@ -310,6 +310,30 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(ui, "Import MIDI…", "", editing) {
             emit(Intent::Job(Job::ImportMidi(None)));
         }
+        // §12.12: reload, edit and unlink linked MIDI files.
+        let links = project.map(|p| p.links.as_slice()).unwrap_or_default();
+        if item(ui, "Reload MIDI", "", editing && !links.is_empty()) {
+            emit(Intent::Job(Job::ReloadMidi(None)));
+        }
+        if !links.is_empty() {
+            ui.add_enabled_ui(editing, |ui| {
+                submenu(ui, "Linked MIDI", |ui| {
+                    for (index, name) in links.iter().enumerate() {
+                        submenu(ui, name, |ui| {
+                            if item(ui, "Reload", "", true) {
+                                emit(Intent::Job(Job::ReloadMidi(Some(index))));
+                            }
+                            if item(ui, "Edit link settings…", "", true) {
+                                emit(Intent::Job(Job::EditMidiLink(index)));
+                            }
+                            if item(ui, "Unlink", "", true) {
+                                emit(Intent::Job(Job::UnlinkMidi(index)));
+                            }
+                        });
+                    }
+                });
+            });
+        }
         ui.separator();
         if item(ui, "Project settings…", "", project.is_some()) {
             emit(Intent::Show(Dialog::Project));
@@ -2083,6 +2107,25 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                                 emit(Intent::UpdateNotes);
                             }
                             if ui.button("Later").clicked() {
+                                emit(Intent::DismissToast);
+                            }
+                        });
+                    }
+                    if let Some(ToastAction::MidiChanged(index)) = toast.action {
+                        ui.horizontal(|ui| {
+                            if t::primary(ui, (t::icon(icons::ARROW_CLOCKWISE), "Reload"))
+                                .on_hover_text("Apply what changed in the file. Anything you edited in the app stays as it is")
+                                .clicked()
+                            {
+                                emit(Intent::Job(Job::ReloadMidi(None)));
+                                emit(Intent::DismissToast);
+                            }
+                            if ui
+                                .button("Review")
+                                .on_hover_text("Open the import tab with the link's settings and see the changes as ghosts")
+                                .clicked()
+                            {
+                                emit(Intent::Job(Job::EditMidiLink(index)));
                                 emit(Intent::DismissToast);
                             }
                         });
