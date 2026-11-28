@@ -1884,7 +1884,7 @@ fn choose_channel(
             rail::soundfont_menu(
                 ui,
                 &timeline.rail.soundfonts,
-                None,
+                super::presets::PresetFor::Channel(None),
                 "New instrument from a SoundFont",
                 emit,
             );

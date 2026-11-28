@@ -598,66 +598,20 @@ fn target_combo(ui: &mut Ui, view: &ProjectView, row: &Row, emit: Emit<'_>) {
     }
 }
 
-/// SoundFont presets for an instrument row: the row's own program first in each font
-/// (§12.9: a preset "defaulting to the track's program").
+/// SoundFont presets for an instrument row: the shared menu, whose picker lists the
+/// row's own program first (§12.9: a preset "defaulting to the track's program";
+/// D-116).
 fn soundfont_picker(ui: &mut Ui, source: SourceKey, soundfonts: &SoundFonts, emit: Emit<'_>) {
-    let SourceKey::Instrument { bank, program, .. } = source else {
+    if !matches!(source, SourceKey::Instrument { .. }) {
         return;
-    };
-    ui.menu_button((t::icon(icons::MUSIC_NOTES), "SoundFont"), |ui| {
-        ui.set_min_width(t::MENU_WIDTH - 40.0);
-        if soundfonts.is_empty() {
-            ui.label(t::muted("No SoundFonts yet. Add one in App settings."));
-        }
-        for (path, presets) in soundfonts.iter() {
-            let name = path.file_stem().map_or_else(
-                || path.display().to_string(),
-                |s| s.to_string_lossy().into_owned(),
-            );
-            let Ok(presets) = presets else {
-                ui.label(t::muted(format!("{name}: can't be read")));
-                continue;
-            };
-            let pick = |bank: u16, preset: u8| {
-                Intent::Job(Job::MidiSoundFont {
-                    source,
-                    path: path.clone(),
-                    bank,
-                    preset,
-                })
-            };
-            ui.menu_button(name, |ui| {
-                if let Some(own) = presets
-                    .iter()
-                    .find(|p| p.bank == bank && p.preset == program)
-                {
-                    if ui
-                        .button(format!(
-                            "{:03}:{:03}  {}  (the track's program)",
-                            own.bank, own.preset, own.name
-                        ))
-                        .clicked()
-                    {
-                        emit(pick(own.bank, own.preset));
-                        ui.close();
-                    }
-                    ui.separator();
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
-                    .show(ui, |ui| {
-                        for preset in presets {
-                            let label =
-                                format!("{:03}:{:03}  {}", preset.bank, preset.preset, preset.name);
-                            if ui.button(label).clicked() {
-                                emit(pick(preset.bank, preset.preset));
-                                ui.close();
-                            }
-                        }
-                    });
-            });
-        }
-    });
+    }
+    super::rail::soundfont_menu(
+        ui,
+        soundfonts,
+        super::presets::PresetFor::Import(source),
+        "SoundFont",
+        emit,
+    );
 }
 
 fn summary(ui: &mut Ui, import: &ImportView) {

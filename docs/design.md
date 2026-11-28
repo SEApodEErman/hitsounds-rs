@@ -802,7 +802,8 @@ each at its own anchor, each as its own link.
   drums model (D-71). Never bundle one, and never add one to the repo (CLAUDE.md:
   synthetic fixtures only).
 - **Preset:** from the MIDI track's bank and program change when imported, otherwise
-  bank 0, preset 0. It can be changed in Channel settings.
+  bank 0, preset 0. It can be changed in Channel settings. Presets are chosen in a
+  searchable picker, which also opens right after a SoundFont is added (D-116).
 - **Rendering:** note-on at a fixed **render velocity** (127 by default, per channel),
   note-off after the note's length, then the release tail until it falls below
   −60 dB, capped at 4 s past note-off. Output is 44.1 kHz stereo 32-bit float WAV in

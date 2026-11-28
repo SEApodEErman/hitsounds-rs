@@ -961,7 +961,7 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
                 },
                 has_kits || has_soundfonts,
                 "Add SoundFont…",
-                Job::AddSoundFont,
+                Job::AddSoundFont(None),
             ),
             (
                 6,
@@ -1521,7 +1521,7 @@ fn settings(
             .button((t::icon(icons::FILE_PLUS), "Add SoundFont…"))
             .clicked()
         {
-            emit(Intent::Job(Job::AddSoundFont));
+            emit(Intent::Job(Job::AddSoundFont(None)));
         }
     });
     widgets::section(ui, "Drum separation model", |ui| {

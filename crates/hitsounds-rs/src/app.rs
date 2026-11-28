@@ -472,6 +472,9 @@ impl Studio {
                     Some(Outcome::Notice(message)) => self.announce(message, false, now),
                     Some(Outcome::SelectChannel(id)) => self.editor.select_channel(id),
                     Some(Outcome::SelectHits(hits)) => self.editor.select_hits(hits),
+                    Some(Outcome::PickPreset { path, target }) => {
+                        self.editor.pick_preset(path, target);
+                    }
                     // §12.12: never automatic; the toast offers Reload and Review.
                     Some(Outcome::LinksChanged(reports)) => {
                         let text: Vec<String> = reports

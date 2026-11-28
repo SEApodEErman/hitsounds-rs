@@ -716,7 +716,13 @@ fn instrument_sound(
             };
             // D-115: the library's kits, then a folder. Notes are kept either way.
             super::rail::kit_menu(ui, library, Some(channel.id), label, emit);
-            soundfont_menu(ui, soundfonts, Some(channel.id), "SoundFont preset", emit);
+            soundfont_menu(
+                ui,
+                soundfonts,
+                super::presets::PresetFor::Channel(Some(channel.id)),
+                "SoundFont preset",
+                emit,
+            );
         });
     });
 }
@@ -873,11 +879,12 @@ fn soundfont_fields(
         ui.add(Label::new(name).truncate())
             .on_hover_text(sf.path.display().to_string());
     });
-    let listed = soundfonts.iter().find(|(path, _)| *path == sf.path);
+    let index = soundfonts.iter().position(|(path, _)| *path == sf.path);
+    let listed = index.map(|i| &soundfonts[i]);
     let presets = listed.and_then(|(_, presets)| presets.as_ref().ok());
     let label = |bank: u16, preset: u8, name: &str| format!("{bank:03}:{preset:03}  {name}");
-    widgets::field(ui, "Preset", |ui| match presets {
-        Some(presets) => {
+    widgets::field(ui, "Preset", |ui| match (index, presets) {
+        (Some(index), Some(presets)) => {
             let current = presets
                 .iter()
                 .find(|p| p.bank == sf.bank && p.preset == sf.preset)
@@ -885,29 +892,20 @@ fn soundfont_fields(
                     || label(sf.bank, sf.preset, ""),
                     |p| label(p.bank, p.preset, &p.name),
                 );
-            ComboBox::from_id_salt("soundfont-preset")
-                .selected_text(current)
-                .width(ui.available_width() - 8.0)
-                .height(360.0)
-                .show_ui(ui, |ui| {
-                    for p in presets {
-                        let on = p.bank == sf.bank && p.preset == sf.preset;
-                        if ui
-                            .selectable_label(on, label(p.bank, p.preset, &p.name))
-                            .clicked()
-                            && !on
-                        {
-                            emit(Intent::Job(Job::UseSoundFont {
-                                channel: Some(channel),
-                                path: sf.path.clone(),
-                                bank: p.bank,
-                                preset: p.preset,
-                            }));
-                        }
-                    }
-                });
+            // D-116: the searchable picker rather than a list of every preset.
+            let button = ui.add(
+                Button::new(current)
+                    .right_text(t::icon(icons::MAGNIFYING_GLASS).size(13.0))
+                    .min_size(vec2(ui.available_width() - 8.0, 0.0)),
+            );
+            if widgets::describe(button, "Choose another preset of this SoundFont", "").clicked() {
+                emit(Intent::Editor(super::Act::PickPreset(
+                    index,
+                    super::presets::PresetFor::Channel(Some(channel)),
+                )));
+            }
         }
-        None => {
+        _ => {
             ui.label(label(sf.bank, sf.preset, ""));
         }
     });

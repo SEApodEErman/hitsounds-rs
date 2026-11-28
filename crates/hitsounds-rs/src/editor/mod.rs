@@ -10,6 +10,7 @@ mod mixer;
 pub(crate) mod model;
 mod paint;
 pub(crate) mod piano_roll;
+pub(crate) mod presets;
 mod rail;
 
 #[cfg(test)]
@@ -135,6 +136,9 @@ pub enum Act {
     OpenPiano(ChannelId, hs_core::Ms),
     /// Group the selected notes into moments (§12.5).
     GroupNotes,
+    /// Open the preset picker on the SoundFont at this place in App settings' list
+    /// (D-116).
+    PickPreset(usize, presets::PresetFor),
 }
 
 /// A read-only summary of the workspace for the menus and the status bar.
@@ -178,6 +182,8 @@ pub struct Editor {
     pub mixer_open: bool,
     pub piano_open: bool,
     difficulty: bool,
+    /// The SoundFont preset picker, while it's open (D-116).
+    presets: Option<presets::PresetPicker>,
 }
 
 impl Editor {
@@ -202,6 +208,7 @@ impl Editor {
             piano_open: flag("piano-open", false),
             piano: piano_roll::PianoRoll::default(),
             difficulty: false,
+            presets: None,
         }
     }
 
@@ -264,6 +271,11 @@ impl Editor {
     /// Selects what an import added (D-101).
     pub fn select_hits(&mut self, hits: Vec<model::Hit>) {
         self.timeline.selection = hits.into_iter().collect();
+    }
+
+    /// Opens the preset picker on a SoundFont (D-116), as after adding one.
+    pub fn pick_preset(&mut self, path: std::path::PathBuf, target: presets::PresetFor) {
+        self.presets = Some(presets::PresetPicker::new(path, target));
     }
 
     /// A MIDI import started: its tab opens in the right dock (§12.9).
@@ -335,6 +347,11 @@ impl Editor {
                 self.set_panel(panel, !open);
             }
             Act::Show(panel) => self.set_panel(panel, true),
+            Act::PickPreset(font, target) => {
+                if let Some((path, _)) = self.timeline.rail.soundfonts.get(font) {
+                    self.presets = Some(presets::PresetPicker::new(path.clone(), target));
+                }
+            }
             Act::OpenPiano(channel, time) => {
                 self.timeline.channel = Some(channel);
                 emit(Intent::SelectChannel(channel));
@@ -525,6 +542,45 @@ impl Editor {
             .show(ctx, |ui| {
                 self.timeline.show(ui, view, clock, ready, reduced, emit);
             });
+        if let Some(picker) = &mut self.presets {
+            let (title, current, suggested) = match picker.target {
+                presets::PresetFor::Channel(Some(id)) => {
+                    let channel = view.project.channel(id);
+                    let current = channel.and_then(|c| match &c.instrument {
+                        Some(hs_core::InstrumentSource::SoundFont(sf))
+                            if sf.path == picker.path =>
+                        {
+                            Some((sf.bank, sf.preset))
+                        }
+                        _ => None,
+                    });
+                    (
+                        format!(
+                            "for {}",
+                            channel.map_or("this channel", |c| c.name.as_str())
+                        ),
+                        current,
+                        None,
+                    )
+                }
+                presets::PresetFor::Channel(None) => {
+                    ("for a new instrument channel".to_owned(), None, None)
+                }
+                presets::PresetFor::Import(source) => (
+                    "for this MIDI track".to_owned(),
+                    None,
+                    match source {
+                        hs_core::midi::SourceKey::Instrument { bank, program, .. } => {
+                            Some((bank, program))
+                        }
+                        hs_core::midi::SourceKey::Drum { .. } => None,
+                    },
+                ),
+            };
+            if picker.show(ctx, &state.soundfonts, &title, current, suggested, emit) {
+                self.presets = None;
+            }
+        }
     }
 
     /// Transport, time, speed, snap, tools, history, panel switches and Export.

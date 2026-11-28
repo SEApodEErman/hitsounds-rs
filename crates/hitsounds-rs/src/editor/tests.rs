@@ -993,17 +993,88 @@ fn channel_settings_show_an_instruments_kit_and_soundfont_preset() {
             if matches!(&props.instrument, Some(InstrumentSource::Kit(k)) if !k.cut_at_note_end)
     )));
 
-    // The SoundFont channel lists the presets of its SoundFont from App settings.
+    // The SoundFont channel's preset opens the picker on its SoundFont (D-116).
     h.state_mut().fixture.timeline.channel = Some(2);
     h.state_mut().intents.clear();
     h.run_steps(3);
-    h.get_by_value("000:000  Sine").click();
-    h.run_steps(3);
-    h.get_by_label("000:048  Strings").click();
+    h.get_by_label_contains("000:000  Sine").click();
     h.run_steps(3);
     assert!(h.state().intents.iter().any(|i| matches!(
         i,
-        Intent::Job(Job::UseSoundFont { channel: Some(2), path, bank: 0, preset: 48 }) if *path == font
+        Intent::Editor(super::Act::PickPreset(
+            0,
+            super::presets::PresetFor::Channel(Some(2))
+        ))
+    )));
+}
+
+#[test]
+fn the_preset_picker_searches_and_uses_a_preset() {
+    use super::presets::{PresetFor, PresetPicker};
+    use hs_session::keysounds::PresetInfo;
+    struct Picker {
+        picker: PresetPicker,
+        soundfonts: crate::worker::SoundFonts,
+        intents: Vec<Intent>,
+        closed: bool,
+    }
+    let font = PathBuf::from("Synthetic.sf2");
+    let preset = |preset, name: &str| PresetInfo {
+        bank: 0,
+        preset,
+        name: name.into(),
+    };
+    let presets = vec![
+        preset(0, "Piano"),
+        preset(48, "Strings"),
+        preset(49, "Slow Strings"),
+    ];
+    let state = Picker {
+        picker: PresetPicker::new(font.clone(), PresetFor::Channel(None)),
+        soundfonts: Arc::new(vec![(font.clone(), Ok(presets))]),
+        intents: Vec::new(),
+        closed: false,
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(800.0, 700.0))
+        .build_state(
+            move |ctx, p: &mut Picker| {
+                if !initialized {
+                    theme::install(ctx);
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                if !p.closed {
+                    p.closed = p.picker.show(
+                        ctx,
+                        &p.soundfonts,
+                        "for a new instrument channel",
+                        None,
+                        None,
+                        &mut |i| intents.push(i),
+                    );
+                }
+                p.intents.extend(intents);
+            },
+            state,
+        );
+    h.run_steps(3);
+    let _ = h.get_by_label("000:000  Piano");
+    h.get_by_role(egui::accesskit::Role::TextInput)
+        .type_text("slow");
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("000:000  Piano").is_none(),
+        "the search filters"
+    );
+    h.get_by_label("000:049  Slow Strings").click();
+    h.run_steps(3);
+    assert!(h.state().closed);
+    assert!(h.state().intents.iter().any(|i| matches!(
+        i,
+        Intent::Job(Job::UseSoundFont { channel: None, path, bank: 0, preset: 49 }) if *path == font
     )));
 }
 

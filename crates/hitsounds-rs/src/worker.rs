@@ -129,8 +129,9 @@ pub enum Job {
         channel: ChannelId,
         middle_c: MiddleC,
     },
-    /// Add a SoundFont to the app-wide list (D-100); asks for the file.
-    AddSoundFont,
+    /// Add a SoundFont to the app-wide list (D-100); asks for the file. With a target,
+    /// the preset picker then opens on it for that target (D-116).
+    AddSoundFont(Option<crate::editor::presets::PresetFor>),
     /// Read a MIDI file into the import tab (D-101); `None` asks for it.
     ImportMidi(Option<PathBuf>),
     /// A change made in the MIDI import tab.
@@ -214,7 +215,7 @@ impl Job {
             Self::UseKit { .. } => "Loading kit",
             Self::UseSoundFont { .. } => "Rendering SoundFont notes",
             Self::KitMiddleC { .. } => "Updating kit",
-            Self::AddSoundFont | Self::RemoveSoundFont(_) => "Updating SoundFonts",
+            Self::AddSoundFont(_) | Self::RemoveSoundFont(_) => "Updating SoundFonts",
             Self::ImportMidi(_) => "Reading MIDI file",
             Self::MidiImport(_)
             | Self::MidiSample { .. }
@@ -255,7 +256,7 @@ impl Job {
                 | Self::AuditionKit(_)
                 | Self::AuditionChannel(_)
                 | Self::AuditionNote { .. }
-                | Self::AddSoundFont
+                | Self::AddSoundFont(_)
                 | Self::RemoveSoundFont(_)
                 | Self::ScanLibrary
                 | Self::ReadDiff(_)
@@ -509,6 +510,11 @@ pub enum Outcome {
     SelectHits(Vec<(ChannelId, hs_core::Ms)>),
     /// Linked MIDI files changed on disk (D-104): offer to reload them.
     LinksChanged(Vec<hs_session::LinkReport>),
+    /// A SoundFont was added for this target: open the preset picker on it (D-116).
+    PickPreset {
+        path: PathBuf,
+        target: crate::editor::presets::PresetFor,
+    },
     /// This project's mapset folder is gone and the cached Songs list has no match;
     /// the shell asks where it is now (D-82).
     MapsetMoved {
@@ -1515,7 +1521,7 @@ impl State {
                 self.settings.set_kit_middle_c(&library, middle_c)?;
                 return Ok(None);
             }
-            Job::AddSoundFont => {
+            Job::AddSoundFont(target) => {
                 let Some(path) = self
                     .dialog("Add a SoundFont")
                     .add_filter("SoundFont", &["sf2"])
@@ -1524,6 +1530,9 @@ impl State {
                     return Ok(None);
                 };
                 self.settings.add_soundfont(&path)?;
+                if let Some(target) = target {
+                    return Ok(Some(Outcome::PickPreset { path, target }));
+                }
                 "SoundFont added"
             }
             Job::RemoveSoundFont(path) => {

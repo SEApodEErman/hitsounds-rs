@@ -5,6 +5,7 @@ use super::{
     Act, Panel,
     canvas::{Canvas, edit},
     grid::timecode,
+    presets::PresetFor,
 };
 use crate::{
     app::Intent,
@@ -1118,7 +1119,7 @@ fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
     soundfont_menu(
         ui,
         &rail.soundfonts,
-        None,
+        PresetFor::Channel(None),
         "Instrument from a SoundFont",
         emit,
     );
@@ -1190,10 +1191,13 @@ pub(super) fn library_kits(
         .collect()
 }
 
+/// A menu of the SoundFonts in App settings (D-100), then *Add SoundFont…*. Picking
+/// one opens the searchable preset picker for `target` (D-116); adding one opens it
+/// once the file is in the list.
 pub(super) fn soundfont_menu(
     ui: &mut Ui,
     soundfonts: &SoundFonts,
-    channel: Option<ChannelId>,
+    target: PresetFor,
     label: &str,
     emit: Emit<'_>,
 ) {
@@ -1202,34 +1206,24 @@ pub(super) fn soundfont_menu(
         if soundfonts.is_empty() {
             ui.label(t::muted("No SoundFonts yet"));
         }
-        for (path, presets) in soundfonts.iter() {
+        for (index, (path, presets)) in soundfonts.iter().enumerate() {
             let name = path.file_stem().map_or_else(
                 || path.display().to_string(),
                 |stem| stem.to_string_lossy().into_owned(),
             );
             match presets {
                 Ok(presets) => {
-                    ui.menu_button(name, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(360.0)
-                            .show(ui, |ui| {
-                                for preset in presets {
-                                    let label = format!(
-                                        "{:03}:{:03}  {}",
-                                        preset.bank, preset.preset, preset.name
-                                    );
-                                    if ui.button(label).clicked() {
-                                        emit(Intent::Job(Job::UseSoundFont {
-                                            channel,
-                                            path: path.clone(),
-                                            bank: preset.bank,
-                                            preset: preset.preset,
-                                        }));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                    });
+                    let button = Button::new(name).right_text(t::meta(
+                        match presets.len() {
+                            1 => "1 preset".to_owned(),
+                            n => format!("{n} presets"),
+                        },
+                        t::MUTED,
+                    ));
+                    if ui.add(button).clicked() {
+                        emit(Intent::Editor(Act::PickPreset(index, target)));
+                        ui.close();
+                    }
                 }
                 Err(error) => {
                     ui.add_enabled(false, Button::new(name))
@@ -1239,7 +1233,7 @@ pub(super) fn soundfont_menu(
         }
         ui.separator();
         if ui.button("Add SoundFont…").clicked() {
-            emit(Intent::Job(Job::AddSoundFont));
+            emit(Intent::Job(Job::AddSoundFont(Some(target))));
             ui.close();
         }
     });
