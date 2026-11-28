@@ -1071,6 +1071,8 @@ round to integer ms (D-32) → merge duplicates.** Times are `f64` until roundin
   notes and allows only **removing a moment** (a `RemoveEvent` override, D-17). Removed
   moments are drawn as hollow ghosts like removed hits (§5.3). The hint bar says
   *Notes are edited on the base layer. Here you can remove a moment for Hard only.*
+  Notes dragged on the base layer stay hidden on Hard where they land, unless they
+  join a moment Hard plays; a chord split by a drag stays hidden in both parts (D-120).
 - `AddEvent` and `ReplaceChannel` overrides into or out of an instrument channel are
   refused in v1, because a moment carries no pitch on its own. `MuteChannel` works as
   today.

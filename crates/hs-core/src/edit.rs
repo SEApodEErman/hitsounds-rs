@@ -278,7 +278,9 @@ impl Project {
     /// the hit lands on a hit the difficulty already plays (a base hit that stays, one of
     /// its own, or another moved hit it doesn't hide), it keeps playing that one and the
     /// removal goes. Each removal is rewritten in place, so the order of overrides holds.
-    fn carry_removals(&mut self, from: &[(ChannelId, Ms)], to: &[(ChannelId, Ms)], on_kept: &[bool]) {
+    /// Where part of a hit `stays` (notes left behind in a chord, D-120), the removal also
+    /// stays and the landing one is added after it, so both parts stay hidden.
+    fn carry_removals(&mut self, from: &[(ChannelId, Ms)], to: &[(ChannelId, Ms)], on_kept: &[bool], stays: &[bool]) {
         for d in &mut self.diffs {
             let hidden: Vec<bool> = from
                 .iter()
@@ -298,26 +300,30 @@ impl Project {
                 })
                 .collect();
             let mut seen = Vec::new();
-            d.overrides = std::mem::take(&mut d.overrides)
-                .into_iter()
-                .filter_map(|o| {
-                    let new = match o {
-                        Override::RemoveEvent { channel, time } => {
-                            match from.iter().zip(&hidden).position(|(&hit, &h)| h && hit == (channel, time)) {
-                                Some(i) => landing[i].clone()?,
-                                None => o,
-                            }
+            let mut overrides = Vec::with_capacity(d.overrides.len());
+            for o in std::mem::take(&mut d.overrides) {
+                let new: Vec<Override> = match o {
+                    Override::RemoveEvent { channel, time } => {
+                        match from.iter().zip(&hidden).position(|(&hit, &h)| h && hit == (channel, time)) {
+                            Some(i) if stays[i] => [Some(o)].into_iter().chain([landing[i].clone()]).flatten().collect(),
+                            Some(i) => landing[i].clone().into_iter().collect(),
+                            None => vec![o],
                         }
-                        other => return Some(other),
-                    };
-                    // Two hidden hits landing together leave one removal.
-                    if seen.contains(&new) {
-                        return None;
                     }
-                    seen.push(new.clone());
-                    Some(new)
-                })
-                .collect();
+                    other => {
+                        overrides.push(other);
+                        continue;
+                    }
+                };
+                for removal in new {
+                    // Two hidden hits landing together leave one removal.
+                    if !seen.contains(&removal) {
+                        seen.push(removal.clone());
+                        overrides.push(removal);
+                    }
+                }
+            }
+            d.overrides = overrides;
         }
     }
 
@@ -469,7 +475,7 @@ impl Project {
                     }
                     self.channel_mut(to).ok_or(EditError::NoChannel(to))?.add_notes(shifted);
                 }
-                self.carry_removals(events, &moved, &on_kept);
+                self.carry_removals(events, &moved, &on_kept, &vec![false; events.len()]);
             }
             Edit::AddEvents { diff: Some(file), events } => {
                 for &(id, t) in events {
@@ -561,6 +567,27 @@ impl Project {
             }
             Edit::MoveNotes { channel, notes, delta, keys } => {
                 let id = *channel;
+                // Notes a difficulty hid stay hidden where they land (D-120): each moment
+                // the notes leave, where they land, and whether notes stay behind.
+                let mut from: Vec<(ChannelId, Ms)> = notes.iter().map(|&(time, _)| (id, time)).collect();
+                from.sort_unstable();
+                from.dedup();
+                let to: Vec<(ChannelId, Ms)> =
+                    from.iter().filter_map(|&(c, t)| Some((c, t.checked_add(*delta)?))).collect();
+                let selected: std::collections::BTreeSet<NoteKey> = notes.iter().copied().collect();
+                let stays: Vec<bool> = from
+                    .iter()
+                    .map(|&(_, t)| {
+                        self.channel(id).is_some_and(|c| {
+                            // Notes are sorted by time, then key.
+                            let start = c.notes.partition_point(|n| n.time < t);
+                            c.notes[start..].iter().take_while(|n| n.time == t).any(|n| !selected.contains(&n.id()))
+                        })
+                    })
+                    .collect();
+                let vacated = |hit: (ChannelId, Ms)| from.iter().zip(&stays).any(|(&f, &s)| f == hit && !s);
+                let on_kept: Vec<bool> =
+                    to.iter().map(|&hit| self.has_base_event(hit) && !vacated(hit)).collect();
                 let channel = self.instrument_mut(id)?;
                 for &(time, key) in notes {
                     channel.note((time, key)).ok_or(EditError::NoNote { channel: id, time, key })?;
@@ -574,6 +601,9 @@ impl Project {
                         .ok_or(EditError::KeyOutOfRange)?;
                 }
                 channel.add_notes(moved);
+                if *delta != 0 {
+                    self.carry_removals(&from, &to, &on_kept, &stays);
+                }
             }
             Edit::ResizeNotes { channel, notes } => {
                 let id = *channel;
@@ -1077,6 +1107,53 @@ mod tests {
             assert_eq!(p.apply(&edit).unwrap_err(), EditError::InstrumentOverride, "{edit:?}");
         }
         p.apply(&Edit::AddOverride { file: "hard.osu".into(), value: Override::MuteChannel { channel: 3, range: None } }).unwrap();
+    }
+
+    /// Piano (3) with a C-E chord at 1000, hidden on Hard, and a C at 2000.
+    fn hidden_chord() -> Project {
+        let mut p = with_instruments();
+        p.apply(&Edit::AddNotes { channel: 3, notes: vec![note(1000, 60), note(1000, 64), note(2000, 60)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: Some("hard.osu".into()), events: vec![(3, 1000)] }).unwrap();
+        p
+    }
+
+    fn hard_plays(p: &Project) -> Vec<(ChannelId, Ms)> {
+        p.diff("hard.osu").unwrap().apply_overrides(p.base_events())
+    }
+
+    #[test]
+    fn dragged_notes_stay_hidden_where_they_land() {
+        // D-120: the whole chord moves, and its removal with it.
+        let mut p = hidden_chord();
+        p.apply(&Edit::MoveNotes { channel: 3, notes: vec![(1000, 60), (1000, 64)], delta: 250, keys: 2 }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(3, 1250)]);
+        assert_eq!(hard_plays(&p), vec![(3, 2000)]);
+
+        // Half the chord moves: both halves stay hidden.
+        let mut p = hidden_chord();
+        p.apply(&Edit::MoveNotes { channel: 3, notes: vec![(1000, 64)], delta: 250, keys: 0 }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(3, 1000), removed(3, 1250)]);
+        assert_eq!(hard_plays(&p), vec![(3, 2000)]);
+
+        // Transposing alone keeps the moment where it is, hidden.
+        let mut p = hidden_chord();
+        p.apply(&Edit::MoveNotes { channel: 3, notes: vec![(1000, 60)], delta: 0, keys: 1 }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(3, 1000)]);
+    }
+
+    #[test]
+    fn dragged_notes_landing_on_a_moment_take_its_state() {
+        // Onto a moment Hard plays: they merge into it, and Hard keeps playing it.
+        let mut p = hidden_chord();
+        p.apply(&Edit::MoveNotes { channel: 3, notes: vec![(1000, 60), (1000, 64)], delta: 1000, keys: 0 }).unwrap();
+        assert!(p.diff("hard.osu").unwrap().overrides.is_empty());
+        assert_eq!(hard_plays(&p), vec![(3, 2000)]);
+
+        // A played note dragged onto the hidden chord joins it, hidden.
+        let mut p = hidden_chord();
+        p.apply(&Edit::MoveNotes { channel: 3, notes: vec![(2000, 60)], delta: -1000, keys: 7 }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(3, 1000)]);
+        assert!(hard_plays(&p).is_empty());
     }
 
     #[test]
