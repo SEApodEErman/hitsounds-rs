@@ -115,8 +115,9 @@ impl Inspector {
                 Tab::Channel => {
                     if let Some(channel) = timeline.channel.and_then(|id| view.project.channel(id))
                     {
+                        let library = timeline.rail.library.as_deref();
                         ui.add_enabled_ui(ready, |ui| {
-                            channel_settings(ui, view, soundfonts, channel, emit)
+                            channel_settings(ui, view, soundfonts, library, channel, emit)
                         });
                     } else {
                         empty(
@@ -495,6 +496,7 @@ fn channel_settings(
     ui: &mut Ui,
     view: &ProjectView,
     soundfonts: &SoundFonts,
+    library: Option<&Vec<hs_session::library::LibraryFolder>>,
     channel: &Channel,
     emit: Emit<'_>,
 ) {
@@ -509,7 +511,7 @@ fn channel_settings(
         });
 
         if channel.is_instrument() {
-            instrument_sound(ui, view, soundfonts, channel, &mut props, emit);
+            instrument_sound(ui, view, soundfonts, library, channel, &mut props, emit);
         } else {
             sample_section(ui, channel, &mut props, emit);
         }
@@ -672,10 +674,12 @@ fn sample_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps, emit
 
 /// The Sound section of an instrument channel: its kit or SoundFont preset (D-99,
 /// D-100), and the notes it has no sample for.
+#[allow(clippy::too_many_arguments)] // Frame inputs are passed flat, as in the other views.
 fn instrument_sound(
     ui: &mut Ui,
     view: &ProjectView,
     soundfonts: &SoundFonts,
+    library: Option<&Vec<hs_session::library::LibraryFolder>>,
     channel: &Channel,
     props: &mut ChannelProps,
     emit: Emit<'_>,
@@ -706,23 +710,12 @@ fn instrument_sound(
         }
         ui.horizontal_wrapped(|ui| {
             let label = if matches!(channel.instrument, Some(InstrumentSource::Kit(_))) {
-                "Change kit…"
+                "Change kit"
             } else {
-                "Choose kit…"
+                "Kit"
             };
-            let kit = ui.button((t::icon(icons::FOLDER_OPEN).size(13.0), label));
-            if widgets::describe(
-                kit,
-                "Pick a folder of per-note samples. You can also drag a kit from the Browser onto the channel. Notes are kept",
-                "",
-            )
-            .clicked()
-            {
-                emit(Intent::Job(Job::UseKit {
-                    channel: Some(channel.id),
-                    path: None,
-                }));
-            }
+            // D-115: the library's kits, then a folder. Notes are kept either way.
+            super::rail::kit_menu(ui, library, Some(channel.id), label, emit);
             soundfont_menu(ui, soundfonts, Some(channel.id), "SoundFont preset", emit);
         });
     });

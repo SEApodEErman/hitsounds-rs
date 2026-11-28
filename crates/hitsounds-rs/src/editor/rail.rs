@@ -55,6 +55,8 @@ pub struct Rail {
     rename: Option<Rename>,
     /// The SoundFonts in App settings, for the *Add channel* menu (D-100).
     pub soundfonts: SoundFonts,
+    /// The library listing, whose kits the *Add channel* menu offers (D-115).
+    pub library: Option<std::sync::Arc<Vec<hs_session::library::LibraryFolder>>>,
 }
 
 struct Rename {
@@ -127,7 +129,9 @@ impl Rail {
                     emit(Intent::SelectChannel(channel.id));
                 }
                 if canvas.ready {
-                    response.context_menu(|ui| channel_menu(ui, view, row, state.range, emit));
+                    response.context_menu(|ui| {
+                        channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
+                    });
                     if let Some(item) = response.dnd_release_payload::<DragItem>() {
                         match &*item {
                             _ if !item.fits(channel) => {}
@@ -173,40 +177,45 @@ impl Rail {
                         .max_rect(rect.shrink2(vec2(t::GAP, 2.0))),
                     |ui| {
                         ui.set_clip_rect(bounds);
-                        let response = ui.add_enabled(
-                            canvas.ready,
-                            Button::new((
-                                t::icon(icons::PLUS).color(t::MUTED),
-                                t::muted("Add channel"),
-                            ))
-                            .frame_when_inactive(false)
-                            .min_size(vec2(ui.available_width(), t::CONTROL_HEIGHT)),
-                        );
+                        // D-115: a split button. The main part adds a sample channel in
+                        // one click; the arrow (or a right-click) offers instruments.
+                        let arrow_width = t::CONTROL_HEIGHT;
+                        let mut response = None;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let main = ui.add_enabled(
+                                canvas.ready,
+                                Button::new((
+                                    t::icon(icons::PLUS).color(t::MUTED),
+                                    t::muted("Add channel"),
+                                ))
+                                // An empty grow on the right keeps the label left.
+                                .right_text("")
+                                .frame_when_inactive(false)
+                                .min_size(vec2(
+                                    (ui.available_width() - arrow_width).max(0.0),
+                                    t::CONTROL_HEIGHT,
+                                )),
+                            );
+                            ui.add_enabled_ui(canvas.ready, |ui| {
+                                let arrow = ui.menu_button(
+                                    t::icon(icons::CARET_DOWN).color(t::MUTED),
+                                    |ui| add_channel_items(ui, self, emit),
+                                );
+                                widgets::describe(
+                                    arrow.response,
+                                    "Add an instrument channel from a kit or SoundFont",
+                                    "",
+                                );
+                            });
+                            response = Some(main);
+                        });
+                        let response = response.expect("drawn above");
                         if response.clicked() {
                             emit(Intent::Job(Job::AddChannel));
                         }
                         if canvas.ready {
-                            response.context_menu(|ui| {
-                                ui.set_min_width(t::MENU_WIDTH - 40.0);
-                                if ui.button("Sample channel").clicked() {
-                                    emit(Intent::Job(Job::AddChannel));
-                                    ui.close();
-                                }
-                                if ui.button("Instrument from a kit…").clicked() {
-                                    emit(Intent::Job(Job::UseKit {
-                                        channel: None,
-                                        path: None,
-                                    }));
-                                    ui.close();
-                                }
-                                soundfont_menu(
-                                    ui,
-                                    &self.soundfonts,
-                                    None,
-                                    "Instrument from a SoundFont",
-                                    emit,
-                                );
-                            });
+                            response.context_menu(|ui| add_channel_items(ui, self, emit));
                         }
                         if canvas.ready
                             && let Some(item) = response.dnd_release_payload::<DragItem>()
@@ -894,7 +903,9 @@ impl Rail {
             self.start_rename(channel);
             ui.ctx().request_repaint();
         }
-        response.context_menu(|ui| channel_menu(ui, view, row, state.range, emit));
+        response.context_menu(|ui| {
+            channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
+        });
         if response.contains_pointer() {
             widgets::hint(
                 ui.ctx(),
@@ -1089,6 +1100,96 @@ pub fn slot_popup(response: &Response, channel: &Channel, emit: Emit<'_>) {
 
 /// A menu of every SoundFont's presets: picking one puts it on `channel`, or on a new
 /// instrument channel (D-100). Ends with *Add SoundFont…*.
+/// What *Add channel* offers: a sample channel, or an instrument from a library kit,
+/// a kit folder or a SoundFont preset (D-115).
+fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
+    ui.set_min_width(t::MENU_WIDTH - 40.0);
+    if ui.button("Sample channel").clicked() {
+        emit(Intent::Job(Job::AddChannel));
+        ui.close();
+    }
+    kit_menu(
+        ui,
+        rail.library.as_deref(),
+        None,
+        "Instrument from a kit",
+        emit,
+    );
+    soundfont_menu(
+        ui,
+        &rail.soundfonts,
+        None,
+        "Instrument from a SoundFont",
+        emit,
+    );
+}
+
+/// A menu of the library's keysound kits (D-99), then *Choose folder…*. Picking one
+/// uses it on `channel`, or on a new instrument channel when that's `None`.
+pub(super) fn kit_menu(
+    ui: &mut Ui,
+    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+    channel: Option<ChannelId>,
+    label: &str,
+    emit: Emit<'_>,
+) {
+    ui.menu_button(label, |ui| {
+        ui.set_min_width(t::MENU_WIDTH - 40.0);
+        let kits = library_kits(library);
+        if kits.is_empty() {
+            ui.label(t::muted("No kits in your library folders"));
+        }
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                for (path, name, summary) in kits {
+                    let button = Button::new(name).right_text(t::meta(summary, t::MUTED));
+                    if ui.add(button).clicked() {
+                        emit(Intent::Job(Job::UseKit {
+                            channel,
+                            path: Some(path),
+                        }));
+                        ui.close();
+                    }
+                }
+            });
+        ui.separator();
+        if ui.button("Choose folder…").clicked() {
+            emit(Intent::Job(Job::UseKit {
+                channel,
+                path: None,
+            }));
+            ui.close();
+        }
+    });
+}
+
+/// Every kit in the library folders as (folder, name, summary), named as the Browser
+/// names it: *Piano › Half* for a kit kept in one subfolder (D-114).
+pub(super) fn library_kits(
+    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+) -> Vec<(std::path::PathBuf, String, String)> {
+    library
+        .into_iter()
+        .flatten()
+        .flat_map(|folder| {
+            folder.kits.iter().map(|kit| {
+                let path = super::library::kit_path(&folder.root, &kit.path);
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                let name = match &kit.inner {
+                    Some(inner) => format!("{name} › {inner}"),
+                    None => name,
+                };
+                (path, name, kit.summary.clone())
+            })
+        })
+        .collect()
+}
+
 pub(super) fn soundfont_menu(
     ui: &mut Ui,
     soundfonts: &SoundFonts,
@@ -1176,6 +1277,7 @@ fn channel_menu(
     view: &ProjectView,
     row: usize,
     range: Option<TimeRange>,
+    library: Option<&Vec<hs_session::library::LibraryFolder>>,
     emit: Emit<'_>,
 ) {
     let channel = &view.project.channels[row];
@@ -1203,13 +1305,7 @@ fn channel_menu(
             emit(Intent::Editor(Act::OpenPiano(channel.id, at)));
             ui.close();
         }
-        if ui.button("Choose kit…").clicked() {
-            emit(Intent::Job(Job::UseKit {
-                channel: Some(channel.id),
-                path: None,
-            }));
-            ui.close();
-        }
+        kit_menu(ui, library, Some(channel.id), "Kit", emit);
     } else {
         sample_items(ui, channel, emit);
     }

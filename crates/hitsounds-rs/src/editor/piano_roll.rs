@@ -1866,9 +1866,40 @@ fn choose_channel(
     );
     let ui = &mut inner;
     if instruments.is_empty() {
-        ui.label(t::muted(
-            "No instrument channels yet. Drag a kit from the Browser onto Add channel, or right-click Add channel for a SoundFont.",
-        ));
+        // D-115: an empty state you can act on, not only read.
+        ui.label(t::display("No instrument channels yet", t::TITLE_SIZE));
+        widgets::help(
+            ui,
+            "An instrument channel plays notes from a keysound kit or a SoundFont preset. Make one, or import a MIDI file:",
+        );
+        ui.add_space(t::SMALL);
+        ui.horizontal_wrapped(|ui| {
+            rail::kit_menu(
+                ui,
+                timeline.rail.library.as_deref(),
+                None,
+                "New instrument from a kit",
+                emit,
+            );
+            rail::soundfont_menu(
+                ui,
+                &timeline.rail.soundfonts,
+                None,
+                "New instrument from a SoundFont",
+                emit,
+            );
+            if ui
+                .button((t::icon(icons::FILE_ARROW_DOWN), "Import MIDI…"))
+                .clicked()
+            {
+                emit(Intent::Job(Job::ImportMidi(None)));
+            }
+        });
+        ui.add_space(t::SMALL);
+        widgets::help(
+            ui,
+            "You can also drag a kit from the Browser onto Add channel.",
+        );
         return;
     }
     ui.label(t::muted(

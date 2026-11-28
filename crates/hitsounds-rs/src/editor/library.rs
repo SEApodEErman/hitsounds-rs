@@ -542,7 +542,7 @@ fn use_sample(emit: Emit<'_>, path: &Path, channel: Option<&Channel>) {
 }
 
 /// The absolute folder of a kit listed relative to its library root.
-fn kit_path(root: &Path, relative: &str) -> PathBuf {
+pub(super) fn kit_path(root: &Path, relative: &str) -> PathBuf {
     relative
         .split('/')
         .filter(|part| !part.is_empty())

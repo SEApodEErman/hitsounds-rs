@@ -495,6 +495,7 @@ impl Editor {
         if !std::sync::Arc::ptr_eq(&self.timeline.rail.soundfonts, &state.soundfonts) {
             self.timeline.rail.soundfonts = state.soundfonts.clone();
         }
+        self.timeline.rail.library = state.library.clone();
         // D-106 (8): the piano roll's own panel goes after the side panels, so it spans
         // the timeline's column and its time axis lines up with the timeline's.
         let mut close_piano = false;

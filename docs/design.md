@@ -656,6 +656,9 @@ each at its own anchor, each as its own link.
 
 - An instrument row looks like a sample row (handle, mute light, solo, knob, name
   button, slot chip), plus a small keys icon at the left of the name.
+- *Add channel* is a split button: one click adds a sample channel, and its arrow
+  offers an instrument from a library kit, a kit folder or a SoundFont preset
+  (D-115).
 - Its lane shows a **mini piano roll** instead of step pads: short dashes placed by
   pitch, spread over the channel's used key range, in the channel colour. A moment
   flashes as the playhead crosses it, like a hit.

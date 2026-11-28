@@ -895,6 +895,12 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
         ui.add_space(t::SMALL);
         let has_library = !state.settings.library.is_empty();
         let has_project = state.recent_exists.iter().any(|&exists| exists);
+        // D-115: keysounds are optional, but a new user should learn they exist here.
+        let has_kits = state
+            .library
+            .as_ref()
+            .is_some_and(|folders| folders.iter().any(|f| !f.kits.is_empty()));
+        let has_soundfonts = !state.soundfonts.is_empty();
         for (index, name, detail, done, button, job) in [
             (
                 1,
@@ -946,6 +952,19 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             ),
             (
                 5,
+                "Keysounds",
+                match (has_kits, has_soundfonts) {
+                    (true, true) => "Kits in your library and SoundFonts added",
+                    (true, false) => "Keysound kits found in your library",
+                    (false, true) => "SoundFonts added for instrument channels",
+                    (false, false) => "Optional: kits or a SoundFont for instruments and MIDI",
+                },
+                has_kits || has_soundfonts,
+                "Add SoundFont…",
+                Job::AddSoundFont,
+            ),
+            (
+                6,
                 "First project",
                 if has_project {
                     "A project is in your recent list"
