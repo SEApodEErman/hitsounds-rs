@@ -21,16 +21,20 @@ pub enum IssueKind {
     /// More than 8 playbacks of one file ring at once here, so stable stops the oldest
     /// (OQ-11, design.md §12.8).
     CutShort,
+    /// Channels of different sample sets share a sound here, so the lower ones are mixed
+    /// into the top one's set (D-09). Listed only when App settings asks (D-125).
+    SetsMerged,
 }
 
 impl IssueKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Empty,
         Self::Fallback,
         Self::Orphaned,
         Self::Tick,
         Self::MissingKey,
         Self::CutShort,
+        Self::SetsMerged,
     ];
 
     pub fn label(self) -> &'static str {
@@ -41,6 +45,7 @@ impl IssueKind {
             Self::Tick => "Custom tick",
             Self::MissingKey => "No sample for this key",
             Self::CutShort => "Cut short",
+            Self::SetsMerged => "Sets merged",
         }
     }
 }
@@ -62,7 +67,7 @@ fn hit_issue(hit: &ProjectedHit) -> Option<IssueKind> {
     }
 }
 
-fn issue_count(projection: &Projection) -> usize {
+fn issue_count(project: &Project, projection: &Projection, set_clashes: bool) -> usize {
     projection
         .hits
         .iter()
@@ -73,6 +78,11 @@ fn issue_count(projection: &Projection) -> usize {
             .iter()
             .filter(|w| matches!(w, Warning::Orphaned { .. }))
             .count()
+        + if set_clashes {
+            hs_core::packing::set_clashes(project, projection).len()
+        } else {
+            0
+        }
 }
 
 pub struct Layer {
@@ -82,7 +92,9 @@ pub struct Layer {
     pub rows: HashMap<ChannelId, usize>,
     pub objects: Option<Objects>,
     pub issues: Vec<Issue>,
-    pub issue_groups: [Vec<usize>; 6],
+    pub issue_groups: [Vec<usize>; 7],
+    /// What a merge of sample sets did, by issue time and merged channel (D-125).
+    pub merges: HashMap<(Ms, Option<ChannelId>), String>,
     pub badges: BTreeMap<String, usize>,
     pub orphans: BTreeSet<Hit>,
 }
@@ -112,7 +124,12 @@ impl Objects {
 }
 
 impl Layer {
-    pub fn from_session(session: &Session, view: &hs_session::Workspace<'_>) -> Self {
+    /// `set_clashes` lists where sample sets merge (D-125), as App settings asks.
+    pub fn from_session(
+        session: &Session,
+        view: &hs_session::Workspace<'_>,
+        set_clashes: bool,
+    ) -> Self {
         // The project as shown, with a pending MIDI import in it (§12.9).
         let mut layer = Self::new(
             session.shown(),
@@ -122,13 +139,20 @@ impl Layer {
             view.timeline.zip(view.projection.as_ref()),
         );
         layer.add_sound_issues(&session.instruments.missing_keys, session.cut_short());
+        if set_clashes && let Some(projection) = &view.projection {
+            layer.add_set_clashes(
+                session.shown(),
+                &hs_core::packing::set_clashes(session.shown(), projection),
+            );
+        }
         for diff in &session.shown().diffs {
             if Some(diff.file.as_str()) == view.active_diff {
                 layer.badges.insert(diff.file.clone(), layer.issues.len());
             } else if let Some(projection) = session.projection_for(&diff.file) {
-                layer
-                    .badges
-                    .insert(diff.file.clone(), issue_count(&projection));
+                layer.badges.insert(
+                    diff.file.clone(),
+                    issue_count(session.shown(), &projection, set_clashes),
+                );
             }
         }
         layer
@@ -231,6 +255,7 @@ impl Layer {
             objects,
             issue_groups: group_issues(&issues),
             issues,
+            merges: HashMap::new(),
             badges: BTreeMap::new(),
             orphans,
         }
@@ -269,6 +294,56 @@ impl Layer {
         self.issue_groups = group_issues(&self.issues);
     }
 
+    /// Lists each moment where channels of different sample sets share a sound (D-125),
+    /// naming the first merged channel, with words for the issue list's hover.
+    pub fn add_set_clashes(&mut self, project: &Project, clashes: &[hs_core::packing::SetClash]) {
+        if self.objects.is_none() {
+            return;
+        }
+        let name = |id: ChannelId| project.channel(id).map_or("A channel", |c| &c.name);
+        for clash in clashes {
+            let channel = clash.merged.first().copied();
+            let merged: Vec<String> = clash
+                .merged
+                .iter()
+                .filter_map(|&id| project.channel(id))
+                .map(|c| {
+                    format!(
+                        "{} ({})",
+                        c.name,
+                        osu_format::sample::sample_file_stem(c.sample_set, c.hitsound, 0)
+                            .unwrap_or_default()
+                    )
+                })
+                .collect();
+            let set = project.channel(clash.winner).map_or_else(String::new, |c| {
+                format!("{:?}", c.sample_set).to_lowercase()
+            });
+            let kind = if clash.additions {
+                "additions"
+            } else {
+                "hitnormals"
+            };
+            self.merges.insert(
+                (clash.time, channel),
+                format!(
+                    "{} {} mixed into the {set} set, because {} is the highest channel playing {kind} here. Players who ignore beatmap hitsounds hear the {set} skin sound.",
+                    merged.join(", "),
+                    if merged.len() == 1 { "is" } else { "are" },
+                    name(clash.winner),
+                ),
+            );
+            self.issues.push(Issue {
+                kind: IssueKind::SetsMerged,
+                time: clash.time,
+                target: Some(clash.target),
+                channel,
+            });
+        }
+        self.issues.sort_by_key(|issue| (issue.time, issue.kind));
+        self.issue_groups = group_issues(&self.issues);
+    }
+
     pub fn contains(&self, &(id, time): &Hit) -> bool {
         self.rows
             .get(&id)
@@ -276,7 +351,7 @@ impl Layer {
     }
 }
 
-fn group_issues(issues: &[Issue]) -> [Vec<usize>; 6] {
+fn group_issues(issues: &[Issue]) -> [Vec<usize>; 7] {
     IssueKind::ALL.map(|kind| {
         issues
             .iter()

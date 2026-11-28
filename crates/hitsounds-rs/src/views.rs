@@ -1633,6 +1633,20 @@ fn settings(
             emit(Intent::Job(Job::KeepPitch(on)));
         }
     });
+    // D-125: off by default, since a merge is how the hierarchy works, not a fault.
+    widgets::section(ui, "Difficulty review", |ui| {
+        widgets::help(
+            ui,
+            "When channels of different sample sets play the same kind of sound at once, the higher channel's set wins and the others are mixed into it, as in Mapping Tools. The map sounds as you built it, but a player who ignores beatmap hitsounds hears only the winning set's skin sound there.",
+        );
+        let mut on = state.settings.warns_set_clashes();
+        if ui
+            .checkbox(&mut on, "List moments where sample sets merge")
+            .changed()
+        {
+            emit(Intent::Job(Job::SetClashWarnings(on)));
+        }
+    });
     // D-123: off by default, since stray clicks changed the curve (D-89).
     widgets::section(ui, "Hit volume lane", |ui| {
         widgets::help(

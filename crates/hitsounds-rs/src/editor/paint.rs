@@ -538,6 +538,7 @@ pub fn issue_color(kind: IssueKind) -> Color32 {
         IssueKind::Tick => t::TICK_HIT,
         IssueKind::MissingKey => t::WARNING,
         IssueKind::CutShort => t::ERROR,
+        IssueKind::SetsMerged => t::MUTED_HIT,
     }
 }
 

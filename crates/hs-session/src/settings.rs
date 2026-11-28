@@ -147,6 +147,10 @@ pub struct AppSettings {
     /// None = off, as D-89 asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_click_volume: Option<bool>,
+    /// List the moments where channels of different sample sets merge (D-125).
+    /// None = off: it is a heads-up, not a fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_clash_warnings: Option<bool>,
     /// Changed keyboard shortcuts (D-92): action id to bindings such as `Ctrl+S`. Only
     /// actions that differ from the defaults are stored; an empty list means unbound.
     /// The app parses them, so this crate stays free of GUI types.
@@ -182,6 +186,11 @@ impl AppSettings {
     /// D-123: adding a Hit volume point takes Ctrl+click unless turned off.
     pub fn plain_click_adds_volume(&self) -> bool {
         self.plain_click_volume.unwrap_or(false)
+    }
+
+    /// D-125: merged sample sets are listed only when asked for.
+    pub fn warns_set_clashes(&self) -> bool {
+        self.set_clash_warnings.unwrap_or(false)
     }
 }
 
@@ -271,6 +280,11 @@ impl Settings {
 
     pub fn set_plain_click_volume(&mut self, on: bool) -> Result<(), String> {
         self.value.plain_click_volume = on.then_some(true);
+        self.save()
+    }
+
+    pub fn set_set_clash_warnings(&mut self, on: bool) -> Result<(), String> {
+        self.value.set_clash_warnings = on.then_some(true);
         self.save()
     }
 

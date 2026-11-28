@@ -104,6 +104,14 @@ playhead move across the view, which then jumps a page when it nears the edge. T
 off **View** > **Follow the playhead** to keep the view where you put it. With reduced
 motion on, the view always turns pages.
 
+### Can I see where two sample sets clash?
+
+When channels of different sample sets play the same kind of sound at once, the higher
+channel's set wins and the others are mixed into it, as in Mapping Tools. The map
+sounds as you built it. Turn on **App settings** > **Difficulty review** > **List
+moments where sample sets merge** to see those moments as **Sets merged** issues.
+Hover one in the issue list to see which channels were merged into which set.
+
 ### Can I edit the map in osu! while hitsounds-rs is open?
 
 Yes. hitsounds-rs watches the mapset and refreshes when you save in the osu! editor.

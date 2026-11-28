@@ -16,7 +16,7 @@
 
 use crate::project::AdditionOnlyNormal;
 use crate::projection::{HitKind, Projection, Target};
-use crate::{Ms, Project, SampleSource};
+use crate::{ChannelId, Ms, Project, SampleSource};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
 use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
@@ -190,6 +190,53 @@ pub fn packages_for(project: &Project, projection: &Projection) -> Vec<Package> 
             Package { time: hit.time, target: hit.target, samples }
         })
         .collect()
+}
+
+/// A moment where channels of different sample sets play the same kind of sound, so
+/// the hierarchy (D-09) mixes the lower ones into the top one's set. In the map's own
+/// samples it sounds as built; with the skin's samples (a player ignoring beatmap
+/// hitsounds) only the top set's sound plays there (D-125).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetClash {
+    pub time: Ms,
+    pub target: Target,
+    /// Additions (whistle, finish, clap) rather than hitnormals.
+    pub additions: bool,
+    /// The highest channel of the kind, whose set the others take.
+    pub winner: ChannelId,
+    /// Lower channels of another set, in priority order.
+    pub merged: Vec<ChannelId>,
+}
+
+/// Every [`SetClash`] of a difficulty's projection, from the samples that actually
+/// sound: a note on a key its kit lacks takes part in nothing.
+pub fn set_clashes(project: &Project, projection: &Projection) -> Vec<SetClash> {
+    let id = |priority: usize| project.channels.get(priority).map(|c| c.id);
+    let mut clashes = Vec::new();
+    for package in packages_for(project, projection) {
+        for additions in [false, true] {
+            let group = || {
+                package
+                    .samples
+                    .iter()
+                    .filter(move |s| s.set != SampleSet::Auto && (s.sound != Hitsound::Normal) == additions)
+            };
+            let Some(top) = group().min_by_key(|s| s.priority) else { continue };
+            let mut merged: Vec<usize> = group().filter(|s| s.set != top.set).map(|s| s.priority).collect();
+            merged.sort_unstable();
+            merged.dedup();
+            if let (Some(winner), false) = (id(top.priority), merged.is_empty()) {
+                clashes.push(SetClash {
+                    time: package.time,
+                    target: package.target,
+                    additions,
+                    winner,
+                    merged: merged.into_iter().filter_map(id).collect(),
+                });
+            }
+        }
+    }
+    clashes
 }
 
 fn top_set<'a>(samples: impl Iterator<Item = &'a PackedSample>) -> Option<SampleSet> {
@@ -391,6 +438,50 @@ pub fn assign(packages: &[ResolvedPackage], schema: &[CustomIndex]) -> Result<Ve
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn set_clashes_name_the_top_channel_and_the_ones_merged_into_its_set() {
+        use crate::{Channel, ProjectedHit};
+        let mut p = Project::new("t", ".");
+        for (name, set, sound) in [
+            ("Kick", SampleSet::Normal, Hitsound::Normal),
+            ("Pad", SampleSet::Soft, Hitsound::Normal),
+            ("Clap", SampleSet::Drum, Hitsound::Clap),
+            ("Hat", SampleSet::Soft, Hitsound::Whistle),
+            ("Kick 2", SampleSet::Normal, Hitsound::Normal),
+        ] {
+            p.add_channel(Channel::new(0, name, set, sound));
+        }
+        let ids: Vec<ChannelId> = p.channels.iter().map(|c| c.id).collect();
+        let hit = |time: Ms, rows: &[usize]| ProjectedHit {
+            time,
+            target: Target::Edge(time as usize),
+            channels: rows.iter().map(|&r| ids[r]).collect(),
+            kind: HitKind::Matched,
+            events: Vec::new(),
+        };
+        let projection = Projection {
+            hits: vec![
+                hit(1, &[1, 0]),       // soft hitnormal under a normal one: merged
+                hit(2, &[3, 2]),       // soft whistle under a drum clap: merged
+                hit(3, &[1, 2]),       // soft hitnormal, drum clap: two kinds, no clash
+                hit(4, &[0, 4]),       // two normal hitnormals: the same set
+                hit(5, &[4, 1, 3, 2]), // both kinds at once
+            ],
+            warnings: Vec::new(),
+        };
+        let clashes = set_clashes(&p, &projection);
+        let summary: Vec<_> = clashes.iter().map(|c| (c.time, c.additions, c.winner, c.merged.clone())).collect();
+        assert_eq!(
+            summary,
+            [
+                (1, false, ids[0], vec![ids[1]]),
+                (2, true, ids[2], vec![ids[3]]),
+                (5, false, ids[1], vec![ids[4]]),
+                (5, true, ids[2], vec![ids[3]]),
+            ]
+        );
+    }
+
     use super::*;
 
     fn sample(priority: usize, set: SampleSet, sound: Hitsound, file: &str) -> PackedSample {

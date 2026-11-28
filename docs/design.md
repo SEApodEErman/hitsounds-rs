@@ -586,6 +586,10 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     channel, and a paste with one new file and one already there. **Not checked:** a
     real drag from Explorer (the cursor read during the drag, and the lit targets) and
     a real Ctrl+V key press.
+  - D-125: *Sets merged* issues (`IssueKind::SetsMerged`, `Layer::add_set_clashes`,
+    `Layer::merges` for the hover), behind an App setting. **Checked on screen** with a
+    normal-hitnormal channel over a soft one: off, 46 issues; on, 48, and the hover
+    names the channels and the set.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 

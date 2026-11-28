@@ -76,6 +76,8 @@ pub enum Job {
     KeepPitch(bool),
     /// Let a plain click add a Hit volume point (D-123).
     PlainClickVolume(bool),
+    /// List where sample sets merge in the Difficulty review (D-125).
+    SetClashWarnings(bool),
     /// Save the changed keyboard shortcuts (D-92).
     Keybinds(std::collections::BTreeMap<String, Vec<String>>),
     UiScale(Option<f32>),
@@ -206,6 +208,7 @@ impl Job {
             | Self::UpdateChecks(_)
             | Self::KeepPitch(_)
             | Self::PlainClickVolume(_)
+            | Self::SetClashWarnings(_)
             | Self::Keybinds(_)
             | Self::UiScale(_)
             | Self::Levels(_) => "Saving settings",
@@ -461,12 +464,13 @@ impl ImportView {
 impl ProjectView {
     fn new(
         session: &Session,
+        set_clashes: bool,
         mapset_changed: Arc<AtomicBool>,
         midi_changed: Arc<AtomicBool>,
         waveform: Arc<Wave>,
     ) -> Self {
         let view = session.workspace();
-        let layer = Layer::from_session(session, &view);
+        let layer = Layer::from_session(session, &view, set_clashes);
         Self {
             file: session.file().to_path_buf(),
             project: session.shown().clone(),
@@ -798,6 +802,7 @@ impl State {
                 .clone();
             self.project_view = Some(Arc::new(ProjectView::new(
                 session,
+                self.settings.value.warns_set_clashes(),
                 self.mapset_changed.clone(),
                 self.midi_changed.clone(),
                 wave,
@@ -1246,6 +1251,11 @@ impl State {
             }
             Job::PlainClickVolume(on) => {
                 self.change_settings(|settings| settings.set_plain_click_volume(on))?;
+                return Ok(None);
+            }
+            Job::SetClashWarnings(on) => {
+                // Not in `changes_project_view`'s list, so the layer is rebuilt.
+                self.change_settings(|settings| settings.set_set_clash_warnings(on))?;
                 return Ok(None);
             }
             Job::Keybinds(keybinds) => {

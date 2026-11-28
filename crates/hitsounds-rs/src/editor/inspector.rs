@@ -370,6 +370,13 @@ impl Inspector {
                                     .frame_when_inactive(current)
                                     .min_size(vec2(ui.available_width(), 22.0)),
                                 );
+                                let response =
+                                    match view.layer.merges.get(&(issue.time, issue.channel)) {
+                                        Some(text) if issue.kind == IssueKind::SetsMerged => {
+                                            response.on_hover_text(text)
+                                        }
+                                        _ => response,
+                                    };
                                 if response.clicked() {
                                     timeline.select_issue(view, *issue, emit);
                                 }
@@ -495,6 +502,7 @@ fn issue_mark(issue: Issue) -> &'static str {
         IssueKind::Tick => icons::DOT,
         IssueKind::MissingKey => icons::PIANO_KEYS,
         IssueKind::CutShort => icons::SCISSORS,
+        IssueKind::SetsMerged => icons::STACK,
     }
 }
 

@@ -2321,6 +2321,42 @@ fn right_click_on_empty_space_offers_group_selection() {
     assert!(h.state().edits.len() == 1, "{:?}", h.state().edits);
 }
 
+/// D-125: a merge of sample sets is listed on the merged channel, with words for why.
+#[test]
+fn the_issue_list_says_where_sample_sets_merge() {
+    use super::model::IssueKind;
+    let mut fixture = Fixture::new(2).diff();
+    fixture.view.project.channels[1].sample_set = SampleSet::Normal;
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    let clash = hs_core::packing::SetClash {
+        time: 500,
+        target: Target::Edge(0),
+        additions: false,
+        winner: ids[0],
+        merged: vec![ids[1]],
+    };
+    let project = fixture.view.project.clone();
+    fixture.view.layer.add_set_clashes(&project, &[clash]);
+    let issue = *fixture
+        .view
+        .layer
+        .issues
+        .iter()
+        .find(|i| i.kind == IssueKind::SetsMerged)
+        .expect("listed");
+    assert_eq!((issue.time, issue.channel), (500, Some(ids[1])));
+    assert_eq!(fixture.view.layer.issue_groups[6].len(), 1);
+    assert_eq!(
+        fixture.view.layer.merges[&(500, Some(ids[1]))],
+        "Track 2 (normal-hitnormal) is mixed into the soft set, because Track 1 is the highest channel playing hitnormals here. Players who ignore beatmap hitsounds hear the soft skin sound."
+    );
+    // The base layer has no review, so it lists nothing.
+    let mut base = Fixture::new(2);
+    let project = base.view.project.clone();
+    base.view.layer.add_set_clashes(&project, &[]);
+    assert!(base.view.layer.issues.is_empty());
+}
+
 /// design.md §12.6, §12.8: a difficulty's review lists notes on keys the kit lacks, at
 /// moments heard there, and the moments where a sample gets cut short.
 #[test]
