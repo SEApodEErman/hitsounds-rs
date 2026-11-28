@@ -414,6 +414,7 @@ impl Editor {
     ) {
         let width = ctx.content_rect().width();
         self.timeline.all_muted = state.settings.levels.hits_muted;
+        self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
         self.toolbar(ctx, view, clock, ready, emit);

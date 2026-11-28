@@ -571,6 +571,13 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   - D-122: playing keeps the playhead at 35 % and scrolls the lanes
     (`Timeline::advance`, `keep_playhead`); View › *Keep the playhead in place* turns
     pages again. Covered by an editor test for both styles and reduced motion.
+    **Checked on screen:** the playhead held at the same x during playback, and the
+    View menu item.
+  - D-123: new Hit volume points step, a right-click on the lit segment switches it,
+    and App settings can let a plain click add points (`Timeline::volume_segment`,
+    `plain_click_adds`, `paint::VolumeLane`). **Checked on screen:** the setting, plain
+    clicks adding points, the lit segment with its hint, and a right-click turning a
+    step into a ramp.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 

@@ -110,6 +110,9 @@ pub struct Timeline {
     /// While playing, keep the playhead in place and scroll the lanes under it, as the
     /// osu! editor does, instead of turning the page (D-122).
     pub keep_playhead: bool,
+    /// A plain click on empty Hit volume lane adds a point, without Ctrl (D-123). The
+    /// app copies it from App settings every frame.
+    pub plain_click_adds: bool,
     /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch (D-92).
     pub show_wave: bool,
     pub hover: String,
@@ -181,6 +184,7 @@ impl Default for Timeline {
             divisor: 4,
             follow: true,
             keep_playhead: true,
+            plain_click_adds: false,
             show_wave: true,
             all_muted: false,
             hover: String::new(),
@@ -1407,19 +1411,20 @@ impl Timeline {
     ) {
         let mut draft = envelope(view).clone();
         let at = self.volume_point(g, &draft, point);
-        // D-89: a plain click must not change the curve by accident. It only grabs an
-        // existing point (to drag it, or to switch ramp and step on release); adding a
-        // point takes Ctrl+click.
-        if !ctrl {
-            if let Some(index) = at {
-                self.gesture = Some(Gesture::Volume {
-                    start: point,
-                    draft,
-                    index,
-                    changed: false,
-                    toggle: true,
-                });
-            }
+        // D-89: a plain click on a point grabs it, to drag it or to switch ramp and step
+        // on release. Adding a point takes Ctrl+click, so a stray click can't change the
+        // curve, unless App settings lets a plain click add one (D-123).
+        if !ctrl && let Some(index) = at {
+            self.gesture = Some(Gesture::Volume {
+                start: point,
+                draft,
+                index,
+                changed: false,
+                toggle: true,
+            });
+            return;
+        }
+        if !ctrl && !self.plain_click_adds {
             return;
         }
         let mut changed = false;
@@ -1428,9 +1433,11 @@ impl Timeline {
             match draft.points.binary_search_by_key(&time, |p| p.time) {
                 Ok(i) => i,
                 Err(i) => {
+                    // D-123: a new point keeps the shape of the segment it splits; the
+                    // first one holds its value (a step) until a ramp is asked for.
                     let curve = i
                         .checked_sub(1)
-                        .map_or(Curve::Linear, |prev| draft.points[prev].curve);
+                        .map_or(Curve::Step, |prev| draft.points[prev].curve);
                     draft.points.insert(
                         i,
                         VolumePoint {
@@ -1462,6 +1469,29 @@ impl Timeline {
             f64::from(t::HIT_RADIUS) / self.viewport.scale,
         )?;
         ((g.volume_y(f64::from(envelope.points[i].volume)) - point.y).abs() <= t::GAP).then_some(i)
+    }
+
+    /// The segment of the curve under `point`, named by the point it starts at, when the
+    /// pointer is in the lane between two points and not on one (D-123).
+    fn volume_segment(&self, g: Geometry, envelope: &VolumeEnvelope, point: Pos2) -> Option<usize> {
+        if !g.volume.contains(point) || self.volume_point(g, envelope, point).is_some() {
+            return None;
+        }
+        let time = self.viewport.time(g.plot, point.x);
+        let after = envelope
+            .points
+            .partition_point(|p| f64::from(p.time) <= time);
+        (after > 0 && after < envelope.points.len()).then(|| after - 1)
+    }
+
+    /// The segment to light under the pointer (D-123), unless a gesture or a typed value
+    /// is under way.
+    pub(super) fn lit_segment(&self, canvas: &Canvas<'_>, hover: Option<Pos2>) -> Option<usize> {
+        if self.gesture.is_some() || self.volume_entry.is_some() {
+            return None;
+        }
+        let envelope = self.draft().unwrap_or_else(|| envelope(canvas.view));
+        self.volume_segment(canvas.geometry, envelope, hover?)
     }
 
     fn drag(&mut self, canvas: &Canvas<'_>, point: Pos2, emit: Emit<'_>) {
@@ -1788,6 +1818,15 @@ impl Timeline {
                 let mut points = envelope.points.clone();
                 points.remove(i);
                 set_volume(emit, view, points);
+            } else if let Some(i) = self.volume_segment(g, envelope, point) {
+                // D-123: the segment itself switches between ramp and step, so the point
+                // it starts at needn't be in view.
+                let mut points = envelope.points.clone();
+                points[i].curve = match points[i].curve {
+                    Curve::Linear => Curve::Step,
+                    Curve::Step => Curve::Linear,
+                };
+                set_volume(emit, view, points);
             }
             return None;
         }
@@ -1852,7 +1891,20 @@ impl Timeline {
                     .key("Drag", "Move point")
                     .key("Right-click", "Delete point")
             } else {
-                line.key("Ctrl+Click", "Add point")
+                let add = if self.plain_click_adds {
+                    "Click"
+                } else {
+                    "Ctrl+Click"
+                };
+                let line = line.key(add, "Add point");
+                if self
+                    .volume_segment(g, envelope(canvas.view), point)
+                    .is_some()
+                {
+                    line.key("Right-click", "Ramp or step")
+                } else {
+                    line
+                }
             }
         } else if g.objects.contains(point) {
             line.key("Click", "Select and seek")

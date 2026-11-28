@@ -1633,6 +1633,20 @@ fn settings(
             emit(Intent::Job(Job::KeepPitch(on)));
         }
     });
+    // D-123: off by default, since stray clicks changed the curve (D-89).
+    widgets::section(ui, "Hit volume lane", |ui| {
+        widgets::help(
+            ui,
+            "Adding a volume point takes Ctrl+click, so a stray click can't change the curve. Turn this on to add points with a plain click; Ctrl+Z undoes one added by mistake.",
+        );
+        let mut on = state.settings.plain_click_adds_volume();
+        if ui
+            .checkbox(&mut on, "Add volume points with a plain click")
+            .changed()
+        {
+            emit(Intent::Job(Job::PlainClickVolume(on)));
+        }
+    });
     widgets::section(ui, "Interface scale", |ui| {
         widgets::help(
             ui,

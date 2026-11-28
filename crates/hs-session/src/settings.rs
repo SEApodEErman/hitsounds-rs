@@ -143,6 +143,10 @@ pub struct AppSettings {
     /// Keep the song's pitch below 1x speed (D-90). None = on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_pitch: Option<bool>,
+    /// A plain click on the Hit volume lane adds a point, without Ctrl (D-123).
+    /// None = off, as D-89 asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_click_volume: Option<bool>,
     /// Changed keyboard shortcuts (D-92): action id to bindings such as `Ctrl+S`. Only
     /// actions that differ from the defaults are stored; an empty list means unbound.
     /// The app parses them, so this crate stays free of GUI types.
@@ -173,6 +177,11 @@ impl AppSettings {
     /// D-90: slowed playback keeps the pitch unless turned off.
     pub fn keeps_pitch(&self) -> bool {
         self.keep_pitch.unwrap_or(true)
+    }
+
+    /// D-123: adding a Hit volume point takes Ctrl+click unless turned off.
+    pub fn plain_click_adds_volume(&self) -> bool {
+        self.plain_click_volume.unwrap_or(false)
     }
 }
 
@@ -257,6 +266,11 @@ impl Settings {
 
     pub fn set_keep_pitch(&mut self, on: bool) -> Result<(), String> {
         self.value.keep_pitch = (!on).then_some(false);
+        self.save()
+    }
+
+    pub fn set_plain_click_volume(&mut self, on: bool) -> Result<(), String> {
+        self.value.plain_click_volume = on.then_some(true);
         self.save()
     }
 
@@ -482,6 +496,8 @@ mod tests {
         settings.set_skin_dir(Some("C:/skins/default".into())).unwrap();
         settings.touch_recent(Path::new("a/project.json"), "A", Path::new("songs/a"));
         settings.set_ui_scale(Some(1.25)).unwrap();
+        assert!(!settings.value.plain_click_adds_volume());
+        settings.set_plain_click_volume(true).unwrap();
         settings
             .set_separation_model(Some(r"\\?\C:\models\drums.onnx".into()))
             .unwrap();
@@ -492,6 +508,7 @@ mod tests {
         let back = Settings::load(Some(path));
         assert_eq!(back.value, settings.value);
         assert_eq!(back.value.ui_scale, Some(1.25));
+        assert!(back.value.plain_click_adds_volume());
     }
 
     #[test]

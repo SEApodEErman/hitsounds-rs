@@ -555,25 +555,25 @@ fn volume_points_need_ctrl_to_add_and_a_click_switches_ramp_and_step() {
         ),
         (1000, 40)
     );
-    // Dragging a point never switches its curve.
-    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Linear);
+    // D-123: a first point holds its value; dragging a point never switches its curve.
+    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Step);
     click(&mut h, a, PointerButton::Primary, Modifiers::NONE);
     // D-93: the switch shows at once but is sent after the double-click time.
     assert_eq!(
         h.state().timeline.draft().unwrap().points[0].curve,
-        Curve::Step
+        Curve::Linear
     );
-    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Linear);
-    settle(&mut h);
     assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Step);
+    settle(&mut h);
+    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Linear);
     assert_eq!(h.state().view.project.volume.points.len(), 2);
     let between = h.state().volume(750.0, 60.0);
     h.hover_at(between);
     h.step();
-    assert!(h.state().timeline.hover.contains("Volume 80%"));
+    assert!(h.state().timeline.hover.contains("Volume 60%"));
     click(&mut h, a, PointerButton::Primary, Modifiers::NONE);
     settle(&mut h);
-    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Linear);
+    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Step);
     // The last point's curve leads nowhere, so a click on it changes nothing.
     let edits = h.state().edits.len();
     click(&mut h, destination, PointerButton::Primary, Modifiers::NONE);
@@ -586,6 +586,74 @@ fn volume_points_need_ctrl_to_add_and_a_click_switches_ramp_and_step() {
         Modifiers::NONE,
     );
     assert_eq!(h.state().view.project.volume.points.len(), 1);
+}
+
+#[test]
+fn a_right_click_on_a_segment_switches_it_and_a_plain_click_can_add_points() {
+    let mut h = harness(Fixture::new(2));
+    let a = h.state().volume(500.0, 80.0);
+    let b = h.state().volume(1000.0, 40.0);
+    let c = h.state().volume(1500.0, 70.0);
+    for point in [a, b, c] {
+        click(&mut h, point, PointerButton::Primary, Modifiers::CTRL);
+    }
+    let curves = |h: &Harness<'_, Fixture>| {
+        h.state()
+            .view
+            .project
+            .volume
+            .points
+            .iter()
+            .map(|p| p.curve)
+            .collect::<Vec<_>>()
+    };
+    // D-123: points added after a step keep stepping.
+    assert_eq!(curves(&h), [Curve::Step; 3]);
+    // The segment between the second and third points is lit and switches at once.
+    let second = h.state().volume(1250.0, 20.0);
+    assert_eq!(lit(&h, second), Some(1));
+    let edits = h.state().edits.len();
+    click(&mut h, second, PointerButton::Secondary, Modifiers::NONE);
+    assert_eq!(curves(&h), [Curve::Step, Curve::Linear, Curve::Step]);
+    assert_eq!(h.state().edits.len(), edits + 1);
+    click(&mut h, second, PointerButton::Secondary, Modifiers::NONE);
+    assert_eq!(curves(&h), [Curve::Step; 3]);
+    // Before the first point and after the last there is no segment to switch.
+    for outside in [
+        h.state().volume(200.0, 50.0),
+        h.state().volume(1800.0, 50.0),
+    ] {
+        assert_eq!(lit(&h, outside), None);
+        click(&mut h, outside, PointerButton::Secondary, Modifiers::NONE);
+    }
+    assert_eq!(h.state().view.project.volume.points.len(), 3);
+    assert_eq!(h.state().edits.len(), edits + 2);
+    // On a point, a right-click still deletes it.
+    assert_eq!(lit(&h, c), None);
+
+    // With the setting on, a plain click on empty lane adds a point, and a plain click
+    // on a point still switches it rather than adding another.
+    h.state_mut().timeline.plain_click_adds = true;
+    let d = h.state().volume(1800.0, 50.0);
+    click(&mut h, d, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.state().view.project.volume.points.len(), 4);
+    click(&mut h, a, PointerButton::Primary, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(h.state().view.project.volume.points.len(), 4);
+    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Linear);
+}
+
+fn lit(h: &Harness<'_, Fixture>, at: Pos2) -> Option<usize> {
+    let f = h.state();
+    let canvas = super::canvas::Canvas {
+        view: &f.view,
+        clock: &f.clock,
+        geometry: f.geometry(),
+        ready: true,
+        reduced: true,
+        all_muted: false,
+    };
+    f.timeline.lit_segment(&canvas, Some(at))
 }
 
 fn bubble(h: &Harness<'_, Fixture>, at: Pos2) -> Option<super::canvas::VolumeBubble> {
@@ -621,6 +689,10 @@ fn volume_lane_shows_the_value_under_the_pointer_and_a_double_click_types_it() {
     let b = h.state().volume(1500.0, 40.0);
     click(&mut h, a, PointerButton::Primary, Modifiers::CTRL);
     click(&mut h, b, PointerButton::Primary, Modifiers::CTRL);
+    // New points step (D-123); a right-click on the segment makes it a ramp.
+    let segment = h.state().volume(1000.0, 20.0);
+    click(&mut h, segment, PointerButton::Secondary, Modifiers::NONE);
+    assert_eq!(h.state().view.project.volume.points[0].curve, Curve::Linear);
     let edits = h.state().edits.len();
 
     // D-93: on a point the bubble gives the point's value, between points the curve's.

@@ -151,8 +151,10 @@ to make sure a hit has landed where you intended. Save the project after the rev
    both difficulties with the song on, especially where two sounds land together.
 3. For a section that needs an overall level change, use the **Hit volume lane (4)**.
    **Ctrl+click** to add a point, drag to move it, double-click to type its value and
-   right-click to delete it. Click a point once to switch the segment after it between
-   a ramp and a step. Edit the curve on **Base** to share it across difficulties. Editing
+   right-click to delete it. A new curve holds each value until the next point (a step).
+   Right-click a segment of the curve, or click the point it starts at, to switch it
+   between a step and a ramp. To add points with a plain click, turn it on in **App
+   settings** > **Hit volume lane**. Edit the curve on **Base** to share it across difficulties. Editing
    it on a difficulty creates a curve for that tab. Use **Use shared** to go back to the
    Base curve.
 

@@ -74,6 +74,8 @@ pub enum Job {
     UpdateChecks(bool),
     /// Keep the song's pitch when slowed (D-90).
     KeepPitch(bool),
+    /// Let a plain click add a Hit volume point (D-123).
+    PlainClickVolume(bool),
     /// Save the changed keyboard shortcuts (D-92).
     Keybinds(std::collections::BTreeMap<String, Vec<String>>),
     UiScale(Option<f32>),
@@ -196,6 +198,7 @@ impl Job {
             | Self::ReduceMotion(_)
             | Self::UpdateChecks(_)
             | Self::KeepPitch(_)
+            | Self::PlainClickVolume(_)
             | Self::Keybinds(_)
             | Self::UiScale(_)
             | Self::Levels(_) => "Saving settings",
@@ -246,6 +249,7 @@ impl Job {
             Self::ReduceMotion(_)
                 | Self::UpdateChecks(_)
                 | Self::KeepPitch(_)
+                | Self::PlainClickVolume(_)
                 | Self::Keybinds(_)
                 | Self::UiScale(_)
                 | Self::Levels(_)
@@ -1223,6 +1227,10 @@ impl State {
                     session.set_keep_pitch(on)?;
                 }
                 self.change_settings(|settings| settings.set_keep_pitch(on))?;
+                return Ok(None);
+            }
+            Job::PlainClickVolume(on) => {
+                self.change_settings(|settings| settings.set_plain_click_volume(on))?;
                 return Ok(None);
             }
             Job::Keybinds(keybinds) => {

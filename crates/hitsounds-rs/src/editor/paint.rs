@@ -71,6 +71,10 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         state.draft().unwrap_or_else(|| envelope(view)),
         (from, until),
         accent,
+        VolumeLane {
+            lit: state.lit_segment(canvas, hover),
+            plain_click_adds: state.plain_click_adds,
+        },
     );
     if let Some(bubble) = state.volume_bubble(canvas, hover) {
         volume_bubble(ui, g, bubble, accent);
@@ -346,6 +350,14 @@ fn waveform(
     wave.add(Shape::mesh(mesh));
 }
 
+/// What the Hit volume lane shows besides the curve (D-123).
+struct VolumeLane {
+    /// The segment under the pointer, by the point it starts at.
+    lit: Option<usize>,
+    /// A plain click adds a point, so the empty-curve hint says so.
+    plain_click_adds: bool,
+}
+
 fn volume(
     painter: &Painter,
     g: Geometry,
@@ -353,6 +365,7 @@ fn volume(
     envelope: &VolumeEnvelope,
     (from, until): (f64, f64),
     color: Color32,
+    lane: VolumeLane,
 ) {
     // D-92: the lane must not read as part of the waveform above it. It gets its own
     // tinted ground and edge, a filled band under a bold curve, and scale labels, so
@@ -372,33 +385,45 @@ fn volume(
     let floor = g.volume.bottom();
     let fill = color.gamma_multiply(0.16);
     let mut area = Mesh::default();
-    let mut segment = |a: Pos2, b: Pos2| {
+    // D-123: the segment under the pointer is lit, since a right-click switches it.
+    let lit = Stroke::new(3.5_f32, t::TEXT);
+    let mut segment = |a: Pos2, b: Pos2, starts: Option<usize>| {
         let base = area.vertices.len() as u32;
         for corner in [a, b, pos2(b.x, floor), pos2(a.x, floor)] {
             area.colored_vertex(corner, fill);
         }
         area.add_triangle(base, base + 1, base + 2);
         area.add_triangle(base, base + 2, base + 3);
-        p.line_segment([a, b], Stroke::new(2.0_f32, color));
+        let stroke = if starts.is_some() && starts == lane.lit {
+            lit
+        } else {
+            Stroke::new(2.0_f32, color)
+        };
+        p.line_segment([a, b], stroke);
     };
     let points = &envelope.points;
     let visible = grid::visible(points, from, until, |point| point.time);
     let mut last = point(from, envelope.at(from));
+    // The point the segment being drawn starts at, if any.
+    let mut starts = points
+        .partition_point(|p| f64::from(p.time) <= from)
+        .checked_sub(1);
     let mut nodes = Vec::new();
     for i in visible {
         let node = points[i];
         let at = point(f64::from(node.time), f64::from(node.volume));
         if i > 0 && points[i - 1].curve == Curve::Step {
             let corner = pos2(at.x, last.y);
-            segment(last, corner);
-            segment(corner, at);
+            segment(last, corner, starts);
+            segment(corner, at, starts);
         } else {
-            segment(last, at);
+            segment(last, at, starts);
         }
         nodes.push(at);
         last = at;
+        starts = Some(i);
     }
-    segment(last, point(until, envelope.at(until)));
+    segment(last, point(until, envelope.at(until)), starts);
     p.add(Shape::mesh(area));
     for at in nodes {
         p.circle(at, 4.0, t::STAGE, Stroke::new(2.0_f32, color));
@@ -419,7 +444,11 @@ fn volume(
         p.text(
             pos2(g.plot.left() + t::SPACE, (y(100.0) + floor) / 2.0),
             Align2::LEFT_CENTER,
-            "Every hit at full volume. Ctrl+click here to add a volume point",
+            if lane.plain_click_adds {
+                "Every hit at full volume. Click here to add a volume point"
+            } else {
+                "Every hit at full volume. Ctrl+click here to add a volume point"
+            },
             FontId::proportional(t::META_SIZE),
             t::TEXT.gamma_multiply(0.8),
         );
