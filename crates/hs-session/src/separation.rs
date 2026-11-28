@@ -3,7 +3,7 @@
 //! ([`Separation`]) while editing and playback go on, and its [`SeparatedStem`] is
 //! applied back as one undo step (`Session::apply_separation`).
 
-use hs_audio::{AudioBuffer, decode_bytes, decode_file};
+use hs_audio::{AudioBuffer, decode_bytes, decode_file, decode_file_with_mp3_trim};
 use hs_core::StemOrigin;
 use hs_separate::{DrumsModel, Progress, SeparateError, load_runtime};
 use sha2::{Digest, Sha256};
@@ -146,16 +146,25 @@ impl Request {
             reused,
             scaled_db,
         };
-        // D-73: the same song and model give the same stem, so reuse one that still exists.
-        if let Some((path, _)) = self
-            .known
-            .iter()
-            .find(|(p, o)| *o == origin && self.root.join(p).is_file())
-        {
+        // D-73: use the same decode as Song monitoring, including tagged MP3 trim.
+        let (song, mp3_trim) = decode_file_with_mp3_trim(&self.song)
+            .map_err(|e| format!("{}: {e}", self.song.display()))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SeparateError::Cancelled.to_string());
+        }
+        // D-73: the same song and model give the same stem, so reuse one that still
+        // exists. D-111: only at the song's length (or the untrimmed MP3 length that
+        // playback trims), since a stem made from an older decode with frames missing
+        // drifts against the song.
+        let lengths = [song.frames(), song.frames() + mp3_trim.map_or(0, |t| t.start + t.end)];
+        if let Some((path, _)) = self.known.iter().find(|(p, o)| {
+            *o == origin
+                && decode_file(&self.root.join(p)).is_ok_and(|stem| {
+                    stem.sample_rate == song.sample_rate && lengths.contains(&stem.frames())
+                })
+        }) {
             return Ok(done(path.clone(), true, None));
         }
-        // D-73: use the same decode as Song monitoring, including tagged MP3 trim.
-        let song = decode_file(&self.song).map_err(|e| format!("{}: {e}", self.song.display()))?;
         if cancel.load(Ordering::Relaxed) {
             return Err(SeparateError::Cancelled.to_string());
         }
@@ -443,12 +452,16 @@ mod tests {
     #[test]
     fn a_known_stem_for_the_same_song_and_model_is_reused_without_a_runtime() {
         let root = tempfile::tempdir().unwrap();
-        let song = root.path().join("song.mp3");
+        let song = root.path().join("song.wav");
         let model = root.path().join("drums.onnx");
-        std::fs::write(&song, b"song bytes").unwrap();
+        let silence = |frames| AudioBuffer::silent(44_100, 2, frames);
+        std::fs::write(&song, hs_export::wav::encode_pcm16(&silence(44_100))).unwrap();
         std::fs::write(&model, b"model bytes").unwrap();
         std::fs::create_dir(root.path().join("stems")).unwrap();
-        std::fs::write(root.path().join("stems/drums.ogg"), b"ogg").unwrap();
+        let ogg = |frames| hs_export::encode::encode_vorbis(&silence(frames)).unwrap();
+        std::fs::write(root.path().join("stems/drums.ogg"), ogg(44_100)).unwrap();
+        // D-111: separated from an older decode that dropped 412 frames.
+        std::fs::write(root.path().join("stems/short.ogg"), ogg(44_100 - 412)).unwrap();
         let origin = StemOrigin::Separated {
             model_sha256: sha256_file(&model).unwrap(),
             song_sha256: sha256_file(&song).unwrap(),
@@ -465,13 +478,22 @@ mod tests {
             known: vec![
                 ("stems/gone.ogg".into(), origin.clone()),
                 ("stems/other.ogg".into(), other),
+                ("stems/short.ogg".into(), origin.clone()),
                 ("stems/drums.ogg".into(), origin.clone()),
             ],
         };
-        let stem = request.run(&AtomicBool::new(false), &mut |_| {}).unwrap();
+        let stem = request.clone().run(&AtomicBool::new(false), &mut |_| {}).unwrap();
         assert!(stem.reused);
         assert_eq!(stem.path, Path::new("stems/drums.ogg"));
         assert_eq!(stem.origin, origin);
+
+        // A stem of the wrong length is separated again, which needs the runtime.
+        let short = Request {
+            known: vec![("stems/short.ogg".into(), origin)],
+            ..request
+        };
+        let err = short.run(&AtomicBool::new(false), &mut |_| {}).unwrap_err();
+        assert!(err.contains("missing.dll"), "{err}");
     }
 
     #[test]

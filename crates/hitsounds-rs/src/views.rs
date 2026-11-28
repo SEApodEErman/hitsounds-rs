@@ -1274,7 +1274,7 @@ fn drum_stem(
             ui.label(t::meta(origin, t::DIM));
             if project.stem_outdated {
                 ui.label(t::meta(
-                    "The song changed since this stem was separated. Separate it again.",
+                    "This stem no longer matches the song. Separate it again.",
                     t::WARNING,
                 ));
             } else if !project.stem_ready {

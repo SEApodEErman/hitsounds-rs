@@ -131,7 +131,8 @@ pub struct Workspace<'a> {
     pub length_ms: f64,
     waveform_version: u32,
     pub stem_ready: bool,
-    /// The stem was separated from a different version of the song (D-73).
+    /// The separated stem no longer matches the song: the song changed (D-73), or the
+    /// stem came from an older decode with frames missing (D-111).
     pub stem_outdated: bool,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -460,10 +461,14 @@ impl Session {
         warnings.extend(self.playback.warnings());
         warnings.extend(self.instruments.warnings(&self.project));
         warnings.extend(self.link_warnings.values().cloned());
-        let stem_outdated = self.stem_outdated();
-        if stem_outdated {
+        let song_changed = self.stem_song_changed();
+        let length_differs = self.stem_length_differs();
+        if song_changed {
             warnings.push("The song changed since the drum stem was separated from it. Separate it again in Project settings.".into());
+        } else if length_differs {
+            warnings.push("The drum stem is not the song's length: an older build decoded the song with frames missing, so the stem drifts from it. Separate it again in Project settings.".into());
         }
+        let stem_outdated = song_changed || length_differs;
         for d in &self.project.diffs {
             if !self.mapset.diffs.contains_key(&d.file) {
                 warnings.push(format!("{} is missing or unreadable. Refresh after restoring it, or disable its export.", d.label));
@@ -639,9 +644,18 @@ impl Session {
         (stamp.path == song?).then_some((song_sha256.as_str(), hash.as_str()))
     }
 
-    fn stem_outdated(&self) -> bool {
+    /// The song changed since its stem was separated (D-73).
+    fn stem_song_changed(&self) -> bool {
         self.stem_song_hashes(self.song())
             .is_some_and(|(stem_hash, song_hash)| stem_hash != song_hash)
+    }
+
+    /// The stem was separated from this song but is not its length: it came from an
+    /// older decode that dropped frames, so it drifts against the song (D-111).
+    fn stem_length_differs(&self) -> bool {
+        self.stem_song_hashes(self.song())
+            .is_some_and(|(stem_hash, song_hash)| stem_hash == song_hash)
+            && self.playback.stem_length_differs()
     }
 
     /// What a drum separation needs (D-70). `model` is the user's ONNX export (D-71),
@@ -1717,6 +1731,49 @@ mod tests {
             ..stem
         };
         assert!(session.apply_separation(&elsewhere).is_err());
+    }
+
+    #[test]
+    fn a_separated_stem_shorter_than_its_song_is_out_of_date() {
+        // D-111: an older build's Vorbis decode dropped frames, so a stem separated from
+        // the same song file can be shorter than the song decodes to now.
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("1 A - B");
+        std::fs::create_dir_all(&dir).unwrap();
+        let osu = diff("Hard").replace("Mode: 0", "AudioFilename: audio.wav\nMode: 0");
+        std::fs::write(dir.join("A - B (me) [Hard].osu"), osu).unwrap();
+        let silence = |frames| hs_audio::AudioBuffer::silent(44_100, 2, frames);
+        std::fs::write(dir.join("audio.wav"), hs_export::wav::encode_pcm16(&silence(44_100))).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        let project = session.root().to_path_buf();
+        std::fs::create_dir(project.join("stems")).unwrap();
+        let separated = |file: &str, frames| {
+            let ogg = hs_export::encode::encode_vorbis(&silence(frames)).unwrap();
+            std::fs::write(project.join("stems").join(file), ogg).unwrap();
+            SeparatedStem {
+                root: project.clone(),
+                song: dir.join("audio.wav"),
+                path: Path::new("stems").join(file),
+                origin: StemOrigin::Separated {
+                    model_sha256: "0".repeat(64),
+                    song_sha256: separation::sha256_file(&dir.join("audio.wav")).unwrap(),
+                },
+                reused: false,
+                scaled_db: None,
+            }
+        };
+
+        session.apply_separation(&separated("short.ogg", 44_100 - 412)).unwrap();
+        let view = session.workspace();
+        assert!(view.stem_ready && view.stem_outdated);
+        assert!(view.warnings.iter().any(|w| w.contains("not the song's length")), "{:?}", view.warnings);
+
+        session.apply_separation(&separated("drums.ogg", 44_100)).unwrap();
+        let view = session.workspace();
+        assert!(view.stem_ready && !view.stem_outdated);
+        assert!(!view.warnings.iter().any(|w| w.contains("stem")), "{:?}", view.warnings);
     }
 
     #[test]

@@ -44,6 +44,9 @@ struct Track {
     stamp: Option<(u64, Option<SystemTime>)>,
     mp3_trim: Option<SongTrim>,
     song_trim: Option<SongTrim>,
+    /// Sample rate and frame count as decoded (after any legacy stem trim), before
+    /// conversion to the device rate: a separated stem must match the song's (D-111).
+    decoded: Option<(u32, usize)>,
     audio: Option<Arc<AudioBuffer>>,
     peaks: Vec<i8>,
     warning: Option<String>,
@@ -84,6 +87,7 @@ impl Track {
                     if let Some(song) = song_trim {
                         song.trim_legacy_stem(&mut audio);
                     }
+                    self.decoded = Some((audio.sample_rate, audio.frames()));
                     match rate {
                         Some(rate) => conform(&audio, rate, 2).map_err(|e| e.to_string()),
                         None => Ok(audio),
@@ -196,6 +200,16 @@ impl Playback {
 
     pub fn stem_ready(&self) -> bool {
         self.stem.audio.is_some()
+    }
+
+    /// The loaded stem and song decode to different lengths. A stem separated from
+    /// the song always has the song's (D-73), so one that doesn't was made from an
+    /// older, faulty decode and runs ahead of or behind the song (D-111).
+    pub(crate) fn stem_length_differs(&self) -> bool {
+        match (self.original.decoded, self.stem.decoded) {
+            (Some(song), Some(stem)) => song != stem,
+            _ => false,
+        }
     }
 
     pub fn length_ms(&self) -> f64 {

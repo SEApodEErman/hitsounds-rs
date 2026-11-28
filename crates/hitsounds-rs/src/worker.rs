@@ -331,7 +331,7 @@ pub struct ProjectView {
     pub available_diffs: Vec<String>,
     pub length_ms: f64,
     pub stem_ready: bool,
-    /// The separated stem was made from an older version of the song (D-73).
+    /// The separated stem no longer matches the song (D-73, D-111).
     pub stem_outdated: bool,
     pub can_undo: bool,
     pub can_redo: bool,
