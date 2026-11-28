@@ -562,6 +562,12 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   opens it; the MIDI import tab leads with the mapping and pins Import. **Checked on
   screen** with `sandbox/keysound-qa` and a synthetic sine SoundFont at 1440 × 860.
   **Not checked:** by ear (no audio in the QA run), and with the user's library.
+- **2026-11-29, tester feedback round (D-121 onward):**
+  - D-121: the drums model is made by `make-drums-model.ps1`, which the app writes out
+    and then picks up. **Checked:** the script end to end from a clean environment
+    (verify passed, 92.5 dB), and on screen in `sandbox/feedback-qa`: the steps, the
+    written folder, *Use this model* appearing within two seconds, and the setting
+    saved. **Not checked:** winget installing uv, since uv was already installed.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 

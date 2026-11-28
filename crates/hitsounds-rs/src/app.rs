@@ -140,6 +140,9 @@ pub struct Studio {
     refresh_at: Option<f64>,
     /// When to look at the linked MIDI files after one changed (D-104).
     midi_check_at: Option<f64>,
+    /// When to look again for the model the script makes (D-121), once the script was
+    /// written this session.
+    made_model_at: Option<f64>,
     entered_at: f64,
     reduced: bool,
     /// Pixels per point the minimum window size was last set for (D-68).
@@ -215,6 +218,7 @@ impl Studio {
             settle_until: 0.0,
             refresh_at: None,
             midi_check_at: None,
+            made_model_at: None,
             entered_at: 0.0,
             reduced: false,
             min_size_ppp: 0.0,
@@ -271,6 +275,27 @@ impl Studio {
             }
             Err(e) => self.announce(format!("Could not start the separation: {e}"), true, now),
         }
+    }
+
+    /// D-121: the model script runs outside the app, so once it was written look for
+    /// its file every two seconds, until that file is the model in use.
+    fn poll_made_model(&mut self, ctx: &Context, now: f64) {
+        let (Some(state), Some(at)) = (self.state.as_mut(), self.made_model_at) else {
+            return;
+        };
+        if state.made_model.is_some() && state.settings.separation_model == state.made_model {
+            self.made_model_at = None;
+            return;
+        }
+        if now >= at {
+            self.made_model_at = Some(now + 2.0);
+            let made = crate::worker::made_model();
+            if made != state.made_model {
+                state.made_model = made;
+                ctx.request_repaint();
+            }
+        }
+        ctx.request_repaint_after(Duration::from_secs(2));
     }
 
     /// Picks up a finished separation and hands it to the worker when it is free.
@@ -341,6 +366,9 @@ impl Studio {
     }
 
     fn start(&mut self, job: Job, now: f64) {
+        if matches!(job, Job::MakeModelScript) {
+            self.made_model_at = Some(now);
+        }
         if self.ready() {
             let label = job.label();
             if self.worker.jobs.send(job).is_ok() {
@@ -994,6 +1022,7 @@ impl eframe::App for Studio {
         let hovered = widgets::begin_hints(ctx);
         self.poll(ctx, now);
         self.poll_separation(now);
+        self.poll_made_model(ctx, now);
         self.songs.poll(ctx);
         if let Some(state) = &self.state {
             keys::install(&state.settings.keybinds);

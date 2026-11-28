@@ -7,7 +7,19 @@ the model file once with these scripts, then choose it in hitsounds-rs under
 
 ## Make the model
 
-Tested with Python 3.12, PyTorch 2.15 (CPU) and ONNX Runtime 1.24:
+The quick way (D-121) needs only [uv](https://docs.astral.sh/uv/), and offers to
+install it with winget:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File make-drums-model.ps1
+```
+
+It sets up Python 3.12, installs the packages below, exports, runs `reference.py
+verify`, and removes its environment (pass `-KeepEnvironment` to keep it). The app
+embeds these three scripts and writes them out from **App settings → Drum separation
+model → Make the model script…**, since releases don't include this folder.
+
+By hand, tested with Python 3.12, PyTorch 2.15 (CPU) and ONNX Runtime 1.24:
 
 ```sh
 uv venv --python 3.12 .venv

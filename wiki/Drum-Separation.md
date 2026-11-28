@@ -6,10 +6,21 @@ other tool instead.
 
 Separation uses the drums model of **HT-Demucs FT** (Meta's Demucs, MIT). The licence of
 its trained weights isn't clear, so hitsounds-rs never ships, hosts or downloads them.
-You convert the official model to a file once, with a script in the repository, and
-point hitsounds-rs at it.
+You convert the official model to a file once, with a script hitsounds-rs gives you,
+and point hitsounds-rs at it.
 
 ## Make the model file (once)
+
+1. **App settings** > **Drum separation model** > **Make the model script…** (or
+   **Make model…** on the home screen). Explorer opens on `make-drums-model.ps1`.
+2. Right-click it and choose **Run with PowerShell**. It needs
+   [uv](https://docs.astral.sh/uv/) and offers to install it for you. It downloads the
+   official weights (80 MB) and about 1 GB of Python tools, writes
+   `htdemucs_ft_drums.onnx` (185 MB), checks it, and removes the tools. Expect a few
+   minutes.
+3. When the window says **Done**, go back to App settings and click **Use this model**.
+
+### By hand
 
 You need Python 3.12 and [uv](https://docs.astral.sh/uv/). From a copy of the
 repository:
@@ -29,8 +40,9 @@ has the details and a check you can run.
 
 ## Use it
 
-1. **App settings** > **Drum separation model** > choose the `.onnx` file. hitsounds-rs
-   loads it once to check that it's the drums model.
+1. **App settings** > **Drum separation model** > **Use this model**, or **Choose
+   model…** for a file made by hand. hitsounds-rs loads it once to check that it's the
+   drums model.
 2. Open a project, then **Project settings** > **Drum stem** > **Separate from song**.
    New projects offer it right after they're created.
 3. A progress card shows the segments and the time left. You can keep editing and

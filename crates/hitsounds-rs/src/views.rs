@@ -943,12 +943,22 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
                 "Drum separation",
                 if state.model_ready {
                     "Drums model configured"
+                } else if state.made_model.is_some() {
+                    "The model script made a model"
                 } else {
                     "Optional: separate drum stems in the app"
                 },
                 state.model_ready,
-                "Choose model…",
-                Job::ChooseModel,
+                // D-121: new users have no model file, so the row starts the script.
+                if state.made_model.is_some() {
+                    "Use model"
+                } else {
+                    "Make model…"
+                },
+                state
+                    .made_model
+                    .clone()
+                    .map_or(Job::MakeModelScript, |made| Job::ChooseModel(Some(made))),
             ),
             (
                 5,
@@ -1527,7 +1537,7 @@ fn settings(
     widgets::section(ui, "Drum separation model", |ui| {
         widgets::help(
             ui,
-            "The HT-Demucs FT drums model as an ONNX file, used by Separate from song in Project settings. hitsounds-rs doesn't include it, since the licence of the Demucs weights is unclear. Make it once with tools/demucs-export (see its README), then choose the .onnx file here.",
+            "The HT-Demucs FT drums model as an ONNX file, used by Separate from song in Project settings. hitsounds-rs can't include it, because the licence of the Demucs weights is unclear, so you make it once on this computer.",
         );
         if let Some(path) = &state.settings.separation_model {
             path_label(ui, path);
@@ -1540,6 +1550,43 @@ fn settings(
                 "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs, so separation is unavailable.",
                 t::WARNING,
             ));
+        }
+        // D-121: the script's model, offered once it exists and isn't the one in use.
+        let made = state
+            .made_model
+            .as_ref()
+            .filter(|made| state.settings.separation_model.as_ref() != Some(*made));
+        if let Some(made) = made {
+            ui.add_space(t::SMALL);
+            ui.label("make-drums-model.ps1 made a model:");
+            path_label(ui, made);
+            if ui
+                .add_enabled(state.runtime_ready, |ui: &mut Ui| {
+                    t::primary(ui, (t::icon(icons::CHECK), "Use this model"))
+                })
+                .on_hover_text("hitsounds-rs loads the file once to check it is the drums model")
+                .clicked()
+            {
+                emit(Intent::Job(Job::ChooseModel(Some(made.clone()))));
+            }
+            ui.add_space(t::SMALL);
+        } else if state.settings.separation_model.is_none() {
+            ui.add_space(t::SMALL);
+            ui.label("1. Write the script. Explorer opens on it.");
+            if ui
+                .button((t::icon(icons::TERMINAL_WINDOW), "Make the model script…"))
+                .clicked()
+            {
+                emit(Intent::Job(Job::MakeModelScript));
+            }
+            ui.label("2. Right-click make-drums-model.ps1 and choose Run with PowerShell.");
+            widgets::help(
+                ui,
+                "It downloads the official weights (80 MB) and the Python tools to convert them (about 1 GB), then removes the tools. Expect a few minutes.",
+            );
+            ui.label("3. When it says Done, Use this model appears here.");
+            ui.add_space(t::SMALL);
+            widgets::help(ui, "Already have the .onnx file? Choose it instead.");
         }
         ui.horizontal(|ui| {
             let label = if state.settings.separation_model.is_some() {
@@ -1555,7 +1602,7 @@ fn settings(
                 .on_hover_text("hitsounds-rs loads the file once to check it is the drums model")
                 .clicked()
             {
-                emit(Intent::Job(Job::ChooseModel));
+                emit(Intent::Job(Job::ChooseModel(None)));
             }
             if state.settings.separation_model.is_some() && ui.button("Clear").clicked() {
                 emit(Intent::Job(Job::ClearModel));

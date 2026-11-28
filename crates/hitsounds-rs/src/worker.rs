@@ -81,8 +81,11 @@ pub enum Job {
     Levels(Levels),
     ImportStem,
     RemoveStem,
-    /// Choose the user's drums model file for separation (D-71).
-    ChooseModel,
+    /// Use the user's drums model file for separation (D-71): this file, or one picked
+    /// in a file dialog.
+    ChooseModel(Option<PathBuf>),
+    /// Write the model scripts to their folder and show them in Explorer (D-121).
+    MakeModelScript,
     ClearModel,
     /// Prepare a drum separation of the song (D-70); it runs on its own thread.
     Separate,
@@ -197,7 +200,8 @@ impl Job {
             | Self::UiScale(_)
             | Self::Levels(_) => "Saving settings",
             Self::ImportStem | Self::RemoveStem | Self::ApplySeparation(_) => "Updating drum stem",
-            Self::ChooseModel => "Checking the drums model",
+            Self::ChooseModel(_) => "Checking the drums model",
+            Self::MakeModelScript => "Writing the model script",
             Self::ClearModel => "Saving settings",
             Self::Separate => "Preparing drum separation",
             Self::Fallback(_) => "Updating default fallback",
@@ -260,7 +264,8 @@ impl Job {
                 | Self::RemoveSoundFont(_)
                 | Self::ScanLibrary
                 | Self::ReadDiff(_)
-                | Self::ChooseModel
+                | Self::ChooseModel(_)
+                | Self::MakeModelScript
                 | Self::ClearModel
                 | Self::Separate
         )
@@ -315,6 +320,8 @@ pub struct Snapshot {
     pub model_ready: bool,
     /// `onnxruntime.dll` is next to the app (D-72).
     pub runtime_ready: bool,
+    /// The model that `make-drums-model.ps1` wrote, once it exists (D-121).
+    pub made_model: Option<PathBuf>,
     pub recent_exists: Vec<bool>,
     /// The Songs folder the mapset picker lists: the setting, else the one found in
     /// the standard osu! install (D-82). `None` when neither is a folder.
@@ -670,6 +677,50 @@ pub fn runtime_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("onnxruntime.dll"))
 }
 
+/// The scripts that make the drums model, embedded so a release can write them out
+/// (D-121). The portable archive must stay flat (D-84), so they don't ship as files.
+const MODEL_SCRIPTS: [(&str, &str); 3] = [
+    (
+        "make-drums-model.ps1",
+        include_str!("../../../tools/demucs-export/make-drums-model.ps1"),
+    ),
+    (
+        "export_drums_onnx.py",
+        include_str!("../../../tools/demucs-export/export_drums_onnx.py"),
+    ),
+    (
+        "reference.py",
+        include_str!("../../../tools/demucs-export/reference.py"),
+    ),
+];
+
+/// The file `make-drums-model.ps1` writes next to itself by default.
+pub const MADE_MODEL: &str = "htdemucs_ft_drums.onnx";
+
+/// Where the model scripts are written: local app data, since the model is 185 MB
+/// and shouldn't roam with the profile (D-121).
+pub fn model_script_folder() -> Option<PathBuf> {
+    std::env::var_os("HITSOUNDS_RS_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| dirs::data_local_dir().map(|d| d.join("dev.hitsounds-rs.app")))
+        .map(|d| d.join("drums-model"))
+}
+
+/// The model the script made, once it exists (D-121).
+pub fn made_model() -> Option<PathBuf> {
+    Some(model_script_folder()?.join(MADE_MODEL)).filter(|path| path.is_file())
+}
+
+/// Writes the model scripts into `folder` and returns the path of the one to run.
+/// Only the scripts are replaced; the Python environment and a made model stay.
+fn write_model_scripts(folder: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    for (name, text) in MODEL_SCRIPTS {
+        std::fs::write(folder.join(name), text)?;
+    }
+    Ok(folder.join(MODEL_SCRIPTS[0].0))
+}
+
 pub fn config_folder() -> Option<PathBuf> {
     std::env::var_os("HITSOUNDS_RS_CONFIG_DIR")
         .map(PathBuf::from)
@@ -760,6 +811,7 @@ impl State {
                 .as_deref()
                 .is_some_and(Path::is_file),
             runtime_ready: runtime_path().is_file(),
+            made_model: made_model(),
             recent_exists: settings.recent.iter().map(|p| p.file.is_file()).collect(),
             settings,
             warning: self.settings.warning.clone(),
@@ -1207,25 +1259,41 @@ impl State {
                 })?;
                 "Drum stem cleared"
             }
-            Job::ChooseModel => {
-                let mut dialog = self
-                    .dialog("Choose the drums model made by tools/demucs-export")
-                    .add_filter("ONNX model", &["onnx"]);
-                if let Some(dir) = self
-                    .settings
-                    .value
-                    .separation_model
-                    .as_deref()
-                    .and_then(Path::parent)
-                {
-                    dialog = dialog.set_directory(dir);
-                }
-                let Some(path) = dialog.pick_file() else {
-                    return Ok(None);
+            Job::ChooseModel(path) => {
+                let path = match path {
+                    Some(path) => path,
+                    None => {
+                        let mut dialog = self
+                            .dialog("Choose the drums model (.onnx)")
+                            .add_filter("ONNX model", &["onnx"]);
+                        if let Some(dir) = self
+                            .settings
+                            .value
+                            .separation_model
+                            .as_deref()
+                            .and_then(Path::parent)
+                        {
+                            dialog = dialog.set_directory(dir);
+                        }
+                        let Some(path) = dialog.pick_file() else {
+                            return Ok(None);
+                        };
+                        path
+                    }
                 };
                 separation::check_model(&path, &runtime_path())?;
                 self.change_settings(|settings| settings.set_separation_model(Some(path)))?;
                 "Drums model ready"
+            }
+            Job::MakeModelScript => {
+                let folder = model_script_folder()
+                    .ok_or("hitsounds-rs couldn't find your local app data folder")?;
+                let script = write_model_scripts(&folder)
+                    .map_err(|e| format!("Couldn't write the model script: {e}"))?;
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{}", script.display()))
+                    .spawn();
+                "Right-click make-drums-model.ps1 and choose Run with PowerShell"
             }
             Job::ClearModel => {
                 self.change_settings(|settings| settings.set_separation_model(None))?;
@@ -1707,6 +1775,22 @@ mod tests {
             Some(PathBuf::from(r"C:\osu!"))
         );
         assert_eq!(install_from_command(r#""C:\Other\app.exe" "%1""#), None);
+    }
+
+    #[test]
+    fn model_scripts_are_written_without_touching_a_made_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("drums-model");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(MADE_MODEL), b"model").unwrap();
+        let script = write_model_scripts(&folder).unwrap();
+        assert_eq!(script, folder.join("make-drums-model.ps1"));
+        for (name, text) in MODEL_SCRIPTS {
+            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), text);
+        }
+        assert_eq!(std::fs::read(folder.join(MADE_MODEL)).unwrap(), b"model");
+        // The script must run in Windows PowerShell 5.1, which reads it as ANSI.
+        assert!(MODEL_SCRIPTS[0].1.is_ascii());
     }
 
     #[test]
