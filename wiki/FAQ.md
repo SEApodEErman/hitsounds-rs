@@ -10,7 +10,7 @@ can still import hitsounds from a mania hitsound diff into a new project.
 Direct export backs up every `.osu` file it changes to `<project>.hsproj\backups\`
 first. It reads the result back and checks every hit before it writes, and blocks the
 export if anything doesn't match. **Hitsound-only copies** never touches the mapset.
-It's still an alpha, so keep your own backups of maps you care about.
+It's still a beta, so keep your own backups of maps you care about.
 
 ### Does hitsounds-rs send any data?
 
@@ -27,7 +27,7 @@ follow the osu! wiki, Mapping Tools and listening tests in osu!stable.
 
 ### Windows says "Windows protected your PC".
 
-Alpha builds aren't code signed yet. Choose **More info** > **Run anyway**. See
+Beta builds aren't code signed yet. Choose **More info** > **Run anyway**. See
 [[Setting Up|Setting-Up]].
 
 ### Installer or portable?
@@ -40,6 +40,11 @@ themselves and share the same settings.
 
 It needs to write to its own folder. Move it out of a read-only location (such as
 `Program Files`), or download new versions from Releases by hand.
+
+### An older version can't open my project.
+
+0.1.0-beta.2 saves projects in a newer format, which earlier versions refuse to open.
+Update to the latest version, or open a copy you saved before.
 
 ### How do I uninstall?
 
@@ -73,6 +78,24 @@ if it can't find it, the mapset picker opens so you can choose the new location.
 Set a fallback channel, adjust **Match within**, or add hits on that difficulty's tab.
 See [[First Project|First-Project#4-check-each-difficulty]].
 
+### Can I keysound, or import a MIDI file?
+
+Yes. Instrument channels play a keysound kit or a SoundFont preset, and you write their
+notes in the piano roll (**F10**) or import them with **File** > **Import MIDI…**. One
+channel holds a whole instrument. See [[Keysounds]].
+
+### My kit's keys are grey, or its notes are silent.
+
+The kit's **Middle C** setting in **Channel** decides which file plays which key.
+Try **C3**, **C4** and **C5** and press **▶** to hear middle C. See
+[[Keysounds|Keysounds#if-something-sounds-wrong]].
+
+### Some notes of a chord don't play on a difficulty.
+
+Each note plays only if it lands on an object. Select the chord in the piano roll and
+press **Ctrl+G** to group it onto one moment. Hollow notes in the piano roll are the
+ones a difficulty won't play.
+
 ### Can I edit the map in osu! while hitsounds-rs is open?
 
 Yes. hitsounds-rs watches the mapset and refreshes when you save in the osu! editor.
@@ -87,6 +110,12 @@ than silent. This is a known limitation.
 Separation runs on the CPU and takes about half the song's length on a 6-core
 desktop CPU. It needs the model file you make yourself, and `onnxruntime.dll` next to
 `hitsounds-rs.exe`. See [[Drum Separation|Drum-Separation]].
+
+### The song drifts ahead of the beat markers, but not in osu!.
+
+Before 0.1.0-beta.2, some Ogg Vorbis songs were decoded a little short, so they played
+ahead of the map. Update to fix it. A drum stem separated from the old decode is
+marked out of date: choose **Separate again**.
 
 ### The app closed without warning.
 

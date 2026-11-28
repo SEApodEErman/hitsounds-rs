@@ -8,8 +8,9 @@ cargo run -p hitsounds-rs              # debug build
 cargo run -p hitsounds-rs --release    # smooth timeline and audio
 ```
 
-The fetch script downloads ONNX Runtime (Microsoft's CPU build, pinned and checked
-against its SHA-256) for drum separation; the build copies it next to the exe. Without
+The fetch script downloads ONNX Runtime (Microsoft's CPU build from the NuGet package
+`Microsoft.ML.OnnxRuntime`, pinned and checked against its SHA-256) for drum
+separation; the build copies it next to the exe. Without
 it, everything except separation works.
 
 ## Test and lint
@@ -89,10 +90,13 @@ These are compiled out of release builds. The README screenshots were taken with
 
 ## Releasing
 
-1. Set `version` in the workspace `Cargo.toml` (for example `0.1.0-alpha.2`) and commit.
-2. Tag and push: `git tag v0.1.0-alpha.2` then `git push origin v0.1.0-alpha.2`.
-3. The **Release** workflow tests, builds and packages, then opens a **draft** release
-   with generated notes, the setup, the portable zip and `SHA256SUMS.txt`.
+1. Set `version` in the workspace `Cargo.toml` (for example `0.1.0-beta.2`), run
+   `cargo update -w`, and commit.
+2. Push `main`, then tag and push the tag: `git tag -a v0.1.0-beta.2 -m "hitsounds-rs
+   0.1.0-beta.2"` then `git push origin v0.1.0-beta.2`.
+3. The **CI** workflow runs clippy and the tests, then builds and packages, and opens
+   a **draft** release with generated notes, the setup, the portable zip and
+   `SHA256SUMS.txt`.
 4. Edit the notes and press **Publish**. Only published releases reach the updater.
    A version with a `-` suffix is marked as a prerelease.
 

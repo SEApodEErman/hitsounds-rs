@@ -45,4 +45,7 @@ Press **T** to switch between the song and the stem.
 - Separating the same song with the same model again reuses the stem.
 - If the mapset's song changes, hitsounds-rs says the stem is out of date and offers to
   separate it again.
+- Before 0.1.0-beta.2, some Ogg Vorbis songs were decoded a little short. A stem
+  separated from such a decode doesn't match the song's length, so hitsounds-rs marks
+  it out of date and makes **Separate again** the main choice.
 - Applying a stem is one undo step.

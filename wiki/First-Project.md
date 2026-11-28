@@ -4,8 +4,8 @@ copy of **yama - Mahi (TV Size)** mapped by Amami Yuu. **Extreme** is the rhythm
 and **Insane** is the second difficulty. The example follows the first phrase so you can
 see each step clearly. Use the same process through the rest of your song.
 
-This guide uses the default shortcuts in hitsounds-rs 0.1.0-beta.1. **F1** opens the
-app's shortcut and gesture list. [Release notes](https://github.com/SEApodEErman/hitsounds-rs/releases/tag/v0.1.0-beta.1)
+This guide uses the default shortcuts in hitsounds-rs 0.1.0-beta.2. **F1** opens the
+app's shortcut and gesture list. [Release notes](https://github.com/SEApodEErman/hitsounds-rs/releases/tag/v0.1.0-beta.2)
 
 ## 1. Create the project
 
@@ -45,7 +45,8 @@ to in **File** > **Project settings**. Use **File** > **Open recent** when you c
 3. To change the sample on an existing channel, select the row and double-click a
    file in the Browser, or drag the file onto the row. **Choose file…** in **Channel**
    also works. Use **Add channel (5)** below the rack when starting with a skin sample.
-   Double-click a channel name in the rack to rename it.
+   The **▾** beside it adds an instrument channel for keysounds instead; see
+   [[Keysounds]]. Double-click a channel name in the rack to rename it.
 
 ![Browser with a selected sample and New channel button, a three-channel rack, and the hat's Soft Whistle slot in Channel settings](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/02-add-channels.png)
 
@@ -223,6 +224,8 @@ For the game controls, see the [osu! editor menu](https://osu.ppy.sh/wiki/en/Cli
 - **The exported map sounds like the old version.** Confirm the Output folder and
   difficulty and reload the map in osu!stable. In osu!'s options, turn off **Ignore
   beatmap hitsounds** and **Use skin's sound samples** if either is on. [osu! options](https://osu.ppy.sh/wiki/en/Client/Options)
+- **You want piano, synth or other melodic hitsounds.** Use an instrument channel with
+  a keysound kit or a SoundFont, or import the notes from a MIDI file. See [[Keysounds]].
 - **You are working with an already hitsounded map.** Use a copy or open **Hitsound-only
   copies** first. Read the warning about Empty edges and the `.osu` comparison before
   writing any original difficulty. If you have a separate mania hitsound difficulty,

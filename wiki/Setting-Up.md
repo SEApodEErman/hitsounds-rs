@@ -18,7 +18,7 @@ Both kinds keep their settings in the same place, so you can switch between them
 
 ### "Windows protected your PC"
 
-Alpha builds aren't code signed yet, so Microsoft Defender SmartScreen doesn't know
+Beta builds aren't code signed yet, so Microsoft Defender SmartScreen doesn't know
 them. The first time you run the setup or the exe, choose **More info** >
 **Run anyway**. Updates that hitsounds-rs downloads itself don't ask again.
 
@@ -47,6 +47,14 @@ folder. If yours wasn't found, choose it in **App settings**.
 
 Add the folders where you keep your hitsound samples. The **Browser** (**F8**) lists
 them: click a sample to hear it, double-click it or drag it onto a channel to use it.
+Folders of per-note samples show as keysound kits; see [[Keysounds]].
+
+### Keysounds (optional)
+
+To keysound with a SoundFont, add the `.sf2` file here with **Add SoundFont…**, or
+later under **App settings** > **SoundFonts**. Keysound kits need no setup beyond a
+sample folder. This step shows **Ready** once the library has a kit or a SoundFont is
+added. See [[Keysounds]].
 
 ### Drum separation (optional)
 
@@ -72,8 +80,11 @@ The download is checked against its SHA-256 before anything is installed. The ch
 sends nothing except the request itself. Turn it off, or check by hand, in
 **App settings** > **Updates**.
 
-Alpha builds move to newer alpha builds and then to the first stable release. A stable
-build never gets alpha builds.
+Alpha and beta builds move to newer prereleases and then to the first stable release.
+A stable build never gets a prerelease.
+
+> **Project format:** 0.1.0-beta.2 saves projects in a newer format, which earlier
+> versions can't open. Keep a copy of a project folder if you might go back.
 
 ## Where hitsounds-rs keeps things
 

@@ -10,6 +10,8 @@ hitsounds-rs fits them to every difficulty and writes them into the mapset.
 
 - [[Setting Up|Setting-Up]]: install, first run, skin samples, Songs folder, updates.
 - [[First Project|First-Project]]: from an empty project to an exported mapset.
+- [[Keysounds]]: instrument channels with keysound kits or SoundFonts, the piano roll,
+  and MIDI import from your DAW.
 - [[Drum Separation|Drum-Separation]]: make the optional drums model and separate a stem.
 - [[FAQ]]: common questions and problems.
 

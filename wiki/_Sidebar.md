@@ -3,6 +3,7 @@
 **Using hitsounds-rs**
 - [[Setting Up|Setting-Up]]
 - [[First Project|First-Project]]
+- [[Keysounds]]
 - [[Drum Separation|Drum-Separation]]
 - [[FAQ]]
 
