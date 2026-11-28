@@ -30,14 +30,14 @@ pub const KEY_HEIGHT: f32 = 14.0;
 /// The piano keys at the right of the keyboard column; the names sit left of them.
 const KEYBOARD_WIDTH: f32 = 72.0;
 /// The velocity lane under the notes (§12.5).
-pub const VELOCITY_HEIGHT: f32 = 64.0;
+pub const VELOCITY_HEIGHT: f32 = 48.0;
 pub(crate) const HEADER_HEIGHT: f32 = 32.0;
 /// How close to a note's right end a press resizes it.
 const EDGE_GRAB: f32 = 5.0;
 /// How long a key plays when it is clicked or a note is placed.
 const AUDITION_MS: Ms = 600;
 /// The default panel height.
-pub const DEFAULT_HEIGHT: f32 = 280.0;
+pub const DEFAULT_HEIGHT: f32 = 300.0;
 
 /// The panel's state. The selection is of notes of the shown channel, by identity.
 pub struct PianoRoll {
@@ -432,6 +432,12 @@ impl PianoRoll {
             rect.bottom() - t::HAIRLINE,
             t::stroke(t::EDGE),
         );
+        // A grip on the top edge, which the panel is resized by.
+        ui.painter().rect_filled(
+            Rect::from_center_size(pos2(rect.center().x, rect.top() + 4.0), vec2(32.0, 3.0)),
+            2,
+            t::EDGE_STRONG,
+        );
         let mut header = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(t::SPACE, 0.0)))
@@ -569,32 +575,37 @@ impl PianoRoll {
             .copied()
     }
 
-    /// The note whose velocity bar is under `x` in the velocity lane: the nearest within
-    /// reach, preferring the selection when there is one.
+    /// The notes whose velocity bar is under `x` in the velocity lane: the nearest
+    /// within reach, preferring a selected one. Every bar answers (D-113): an
+    /// unselected bar near no selected one gives its whole chord.
     fn bar_at(&self, timeline: &Timeline, frame: &Frame<'_>, x: f32) -> Vec<NoteKey> {
         let time = timeline.viewport.time(frame.layout.velocity, x);
         let reach = f64::from(t::HIT_RADIUS) / timeline.viewport.scale;
         let notes = &frame.channel.notes;
-        let near = grid::visible(notes, time - reach, time + reach, |n| n.time);
-        let best = notes[near]
-            .iter()
-            .filter(|n| self.selection.is_empty() || self.selection.contains(&n.id()))
-            .min_by(|a, b| {
-                (f64::from(a.time) - time)
-                    .abs()
-                    .total_cmp(&(f64::from(b.time) - time).abs())
-            });
-        let Some(best) = best else {
+        let near = &notes[grid::visible(notes, time - reach, time + reach, |n| n.time)];
+        let closest = |selected_only: bool| {
+            near.iter()
+                .filter(|n| !selected_only || self.selection.contains(&n.id()))
+                .min_by(|a, b| {
+                    (f64::from(a.time) - time)
+                        .abs()
+                        .total_cmp(&(f64::from(b.time) - time).abs())
+                })
+        };
+        if let Some(best) = closest(true) {
+            // A chord's bars share an x: its selected ones move together.
+            return frame
+                .channel
+                .notes_at(best.time)
+                .iter()
+                .filter(|n| self.selection.contains(&n.id()))
+                .map(Note::id)
+                .collect();
+        }
+        let Some(best) = closest(false) else {
             return Vec::new();
         };
-        // A chord's bars share an x: all of them (or the selected ones) move together.
-        frame
-            .channel
-            .notes_at(best.time)
-            .iter()
-            .filter(|n| self.selection.is_empty() || self.selection.contains(&n.id()))
-            .map(Note::id)
-            .collect()
+        frame.channel.notes_at(best.time).iter().map(Note::id).collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -874,8 +885,13 @@ impl PianoRoll {
             if !frame.editable {
                 return;
             }
-            let draft = self
-                .bar_at(timeline, frame, point.x)
+            let bars = self.bar_at(timeline, frame, point.x);
+            // D-113: grabbing a bar outside the selection selects its chord instead, so
+            // the drag changes that chord only, as the selection rule then says.
+            if !self.selection.is_empty() && bars.iter().any(|id| !self.selection.contains(id)) {
+                self.selection = bars.iter().copied().collect();
+            }
+            let draft = bars
                 .into_iter()
                 .filter_map(|id| Some((id, frame.channel.note(id)?.volume)))
                 .collect();
@@ -2240,11 +2256,16 @@ fn velocity(
         layout.velocity.top() + 0.5,
         t::stroke(t::EDGE),
     );
-    for value in [0.5, 1.0] {
-        p.hline(
-            layout.velocity.x_range(),
-            layout.velocity_y(value),
-            t::stroke(t::GRID),
+    // The scale, as the Hit volume lane shows it.
+    for (value, text) in [(0.5, "50%"), (1.0, "100%")] {
+        let y = layout.velocity_y(value);
+        p.hline(layout.velocity.x_range(), y, t::stroke(t::GRID));
+        p.text(
+            pos2(layout.velocity.right() - t::GAP, y + 1.0),
+            Align2::RIGHT_TOP,
+            text,
+            FontId::monospace(t::META_SIZE - 1.0),
+            t::DIM,
         );
     }
     let label = ui.painter().with_clip_rect(layout.label);

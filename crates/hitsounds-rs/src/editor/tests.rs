@@ -1725,6 +1725,26 @@ fn the_velocity_lane_sets_draws_a_line_and_types_a_value() {
 }
 
 #[test]
+fn a_velocity_bar_outside_the_selection_still_answers() {
+    let mut h = piano_harness(with_piano());
+    // D-113: with one note selected, as after drawing it, the other bars still work.
+    h.state_mut().roll_mut().selection = [(1000, 67)].into();
+    let chord = h.state().velocity_bar(500.0, 1.0);
+    let low = h.state().velocity_bar(500.0, 0.3);
+    drag_with(&mut h, chord, low);
+    let notes = h.state().notes();
+    let volume = |time, key| notes.iter().find(|n| (n.0, n.1) == (time, key)).unwrap().3;
+    assert!((volume(500, 60) - 0.3).abs() < 0.02, "{notes:?}");
+    assert_eq!(volume(500, 60), volume(500, 64), "the chord moves together");
+    assert_eq!(volume(1000, 67), 1.0, "the old selection is left alone");
+    assert_eq!(
+        h.state().roll().selection,
+        [(500, 60), (500, 64)].into(),
+        "the grabbed chord becomes the selection"
+    );
+}
+
+#[test]
 fn piano_keys_select_transpose_delete_and_clear_while_it_has_focus() {
     let mut h = piano_harness(with_piano());
     h.state_mut().timeline.tool = Tool::Select;

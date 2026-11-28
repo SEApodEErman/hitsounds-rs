@@ -718,7 +718,9 @@ each at its own anchor, each as its own link.
     apart with a 15 ms leniency stay apart; unselected notes don't move; undo restores
     every time and length.
 - **Velocity lane:** under the notes, one bar per note showing its volume as %. Drag a
-  bar to set it, drag across bars to draw a line through several. A value bubble
+  bar to set it, drag across bars to draw a line through several. Every bar answers,
+  even with notes selected; grabbing one outside the selection selects its chord
+  (D-113). A value bubble
   follows the pointer (D-93), and a double-click on a bar types a value.
 - **Objects:** in a difficulty layer, the layer's objects show as faint vertical
   lines, and a note with no object under it is drawn hollow, the projection's
