@@ -1349,7 +1349,14 @@ impl State {
                 let session = active(slot)?;
                 let color = theme::channel_default(session.project.next_channel_id);
                 let (id, scan) = session.use_kit(channel, &path, middle_c, color)?;
-                let keys: usize = scan.kit.variants.iter().map(|v| v.keys.len()).sum();
+                // Keys, not files: a key in two length variants is still one key.
+                let keys = scan
+                    .kit
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.keys.keys())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
                 let mut text = format!("{keys} keys from {}", scan.kit.name);
                 if scan.kit.variants.len() > 1 {
                     text.push_str(&format!(" in {} length variants", scan.kit.variants.len()));
