@@ -84,7 +84,7 @@ settings are never touched.
 |---|---|
 | `HITSOUNDS_RS_QA_SIZE=1440x860` | Starts with this window size. |
 | `HITSOUNDS_RS_QA_CAPTURE=<file>` | When `<file>` contains a PNG path, the app saves a screenshot of its window there and deletes `<file>`. |
-| `HITSOUNDS_RS_QA_INPUT=<file>` | Reads one input event per write: `move x y`, `down x y`, `up x y`, `rightdown x y`, `key F8`, `key E ctrl`, `wheel x y lines [ctrl\|shift\|alt]`. Coordinates are in UI points (pixels divided by the interface scale). |
+| `HITSOUNDS_RS_QA_INPUT=<file>` | Reads one input event per write: `move x y`, `down x y`, `up x y`, `rightdown x y`, `key F8`, `key E ctrl`, `wheel x y lines [ctrl\|shift\|alt]`, `type some text`, `drop <path>`. Coordinates are in UI points (pixels divided by the interface scale). |
 
 These are compiled out of release builds. The README screenshots were taken with them.
 

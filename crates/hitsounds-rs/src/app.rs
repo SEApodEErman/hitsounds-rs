@@ -950,6 +950,11 @@ impl eframe::App for Studio {
                         }
                     }
                 }
+                // Text typed into the focused field, such as a search.
+                ["type", ..] => {
+                    let text = line.trim_start().trim_start_matches("type").trim();
+                    input.events.push(Event::Text(text.to_owned()));
+                }
                 // A file dropped on the window, such as a .mid for the import (§12.9).
                 ["drop", ..] => {
                     let path = line.trim_start().trim_start_matches("drop").trim();
