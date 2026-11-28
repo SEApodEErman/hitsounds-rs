@@ -158,6 +158,25 @@ pub fn guess_middle_c(names: &[KeyName]) -> Option<MiddleC> {
     MiddleC::ALL.into_iter().find(|m| m.octave() == middle)
 }
 
+/// The convention for a kit [`guess_middle_c`] can't place (D-112): the one whose
+/// range of keys centres nearest MIDI 60, so the kit opens around middle C instead of
+/// off to one side. A tie goes to C4, then C5. `None` with no note names.
+pub fn centre_middle_c(names: &[KeyName]) -> Option<MiddleC> {
+    let pitches: BTreeSet<i32> = names
+        .iter()
+        .filter_map(|n| match n {
+            KeyName::Note(p) => Some(*p),
+            KeyName::Midi(_) => None,
+        })
+        .collect();
+    let (&low, &high) = (pitches.first()?, pitches.last()?);
+    [MiddleC::C4, MiddleC::C5, MiddleC::C3]
+        .into_iter()
+        // Twice the distance from 60 to the middle key, `(low + high) / 2 − 12 × octave
+        // + 60`, kept in whole numbers. `min_by_key` keeps the first of a tie.
+        .min_by_key(|m| (low + high - 24 * m.octave()).abs())
+}
+
 /// Whether every name is a MIDI number, so the kit needs no middle-C convention.
 pub fn midi_numbered(names: &[KeyName]) -> bool {
     !names.is_empty() && names.iter().all(|n| matches!(n, KeyName::Midi(_)))
@@ -328,6 +347,19 @@ mod tests {
             "no convention puts middle C at C7"
         );
         assert_eq!(guess_middle_c(&[]), None);
+    }
+
+    #[test]
+    fn a_partial_kit_centres_on_middle_c() {
+        let notes = |from: i32, to: i32| (from..=to).map(KeyName::Note).collect::<Vec<_>>();
+        // Files C5–B6: under C5 they're MIDI 60–83, under C4 72–95.
+        assert_eq!(centre_middle_c(&notes(60, 83)), Some(MiddleC::C5));
+        // C3–C6 sits as far either side of 60 under C4 and C5: C4 wins the tie.
+        assert_eq!(centre_middle_c(&notes(36, 72)), Some(MiddleC::C4));
+        // C2–B3 is low under C4 (36–59) but around 60 under C3.
+        assert_eq!(centre_middle_c(&notes(24, 47)), Some(MiddleC::C3));
+        assert_eq!(centre_middle_c(&[KeyName::Midi(60)]), None);
+        assert_eq!(centre_middle_c(&[]), None);
     }
 
     #[test]

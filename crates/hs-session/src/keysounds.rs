@@ -131,8 +131,8 @@ pub struct KitScan {
     pub kit: Kit,
     /// Keys two files claimed; the first in natural order won (D-99).
     pub duplicates: Vec<Duplicate>,
-    /// The convention came from neither the names nor the user, so C4 was assumed and
-    /// the kit's settings should ask (D-99).
+    /// The convention came from neither a full piano nor the user, so it was chosen to
+    /// centre the kit on middle C (D-112) and may be worth checking.
     pub needs_middle_c: bool,
 }
 
@@ -216,7 +216,13 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
     let middle_c = if numbered {
         None
     } else {
-        Some(remembered.or(guessed).unwrap_or(MiddleC::C4))
+        // D-112: a kit with no full piano to go by centres on middle C.
+        Some(
+            remembered
+                .or(guessed)
+                .or_else(|| kit::centre_middle_c(&names))
+                .unwrap_or(MiddleC::C4),
+        )
     };
     let mut duplicates = Vec::new();
     let variants: Vec<KitVariant> = parts
@@ -678,7 +684,8 @@ mod tests {
             scan.needs_middle_c,
             "12 keys don't give the convention away"
         );
-        assert_eq!(scan.kit.middle_c, Some(MiddleC::C4));
+        // D-112: C5–B5 centres on middle C under C5.
+        assert_eq!(scan.kit.middle_c, Some(MiddleC::C5));
         assert_eq!(scan.kit.name, "Grand");
         let lengths: Vec<(&str, u32)> = scan
             .kit
@@ -688,13 +695,13 @@ mod tests {
             .collect();
         assert_eq!(lengths, vec![("long", 2000), ("short", 300)]);
         assert_eq!(
-            scan.kit.variants[0].keys[&72], "C5.wav",
-            "C5 is MIDI 72 under C4"
+            scan.kit.variants[0].keys[&60], "C5.wav",
+            "C5 is MIDI 60 under C5"
         );
 
-        let remembered = scan_kit(&kit_dir, Some(MiddleC::C5)).unwrap();
+        let remembered = scan_kit(&kit_dir, Some(MiddleC::C4)).unwrap();
         assert!(!remembered.needs_middle_c);
-        assert_eq!(remembered.kit.variants[0].keys[&60], "C5.wav");
+        assert_eq!(remembered.kit.variants[0].keys[&72], "C5.wav");
         assert!(scan_kit(&dir.path().join("missing"), None).is_err());
         write(&dir.path().join("Drums"), &["kick.wav"], 10);
         assert!(

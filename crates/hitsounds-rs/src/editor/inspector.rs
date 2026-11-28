@@ -763,11 +763,32 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
                 }
             }
             ui.add_space(t::SMALL);
-            let play = t::icon_button(ui, icons::PLAY, "Play middle C (MIDI 60) with this kit");
-            if play.clicked() {
+            // D-112: middle C when the kit has it, else the kit's C nearest it, so the
+            // button always makes a sound to judge by.
+            let has = super::piano_roll::sounding_keys(channel);
+            let cs: Vec<u8> = has.iter().copied().filter(|k| k % 12 == 0).collect();
+            let key = if has.contains(&60) {
+                Some(60)
+            } else {
+                super::piano_roll::nearest(&cs, 60).or_else(|| super::piano_roll::nearest(&has, 60))
+            };
+            let tip = match key {
+                Some(60) => "Play middle C (MIDI 60) with this kit".to_owned(),
+                Some(key) => format!(
+                    "This kit has no middle C here. Play {} (MIDI {key}), its nearest",
+                    super::piano_roll::key_name(channel, key)
+                ),
+                None => "This kit has no keys under this setting".to_owned(),
+            };
+            let play = ui
+                .add_enabled_ui(key.is_some(), |ui| t::icon_button(ui, icons::PLAY, &tip))
+                .inner;
+            if let Some(key) = key
+                && play.clicked()
+            {
                 emit(Intent::Job(Job::AuditionNote {
                     channel: channel.id,
-                    key: 60,
+                    key,
                     length: 1000,
                 }));
             }

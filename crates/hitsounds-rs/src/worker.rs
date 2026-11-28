@@ -1339,9 +1339,6 @@ impl State {
                 if scan.kit.variants.len() > 1 {
                     text.push_str(&format!(" in {} length variants", scan.kit.variants.len()));
                 }
-                if scan.needs_middle_c {
-                    text.push_str(". Check its middle C in Channel settings");
-                }
                 if !scan.duplicates.is_empty() {
                     text.push_str(&format!(
                         ". {} files named a key another file had",

@@ -226,6 +226,19 @@ pub fn key_name(channel: &Channel, key: u8) -> String {
     hs_core::kit::note_name(key, middle_c(channel))
 }
 
+/// The keys the channel's sound has a sample for, lowest first.
+pub fn sounding_keys(channel: &Channel) -> Vec<u8> {
+    let Some(source) = channel.instrument.as_ref() else {
+        return Vec::new();
+    };
+    (0..=127).filter(|&k| source.has_key(k)).collect()
+}
+
+/// The key in `keys` nearest `target`; the lower one on a tie.
+pub fn nearest(keys: &[u8], target: u8) -> Option<u8> {
+    keys.iter().copied().min_by_key(|&k| (k.abs_diff(target), k))
+}
+
 pub fn surface_id() -> Id {
     Id::new("piano-roll-surface")
 }
@@ -390,7 +403,21 @@ impl PianoRoll {
         }
         if self.scroll.is_nan() {
             let keys: Vec<u8> = frame.channel.notes.iter().map(|n| n.key).collect();
-            self.scroll = center(&keys).or_else(|| center(&[60])).unwrap_or(0.0);
+            self.scroll = center(&keys)
+                .or_else(|| {
+                    // An empty channel opens on the keys its sound has (D-112): the whole
+                    // range when it fits, else around the key nearest middle C.
+                    let has = sounding_keys(frame.channel);
+                    let (&low, &high) = (has.first()?, has.last()?);
+                    let rows = frame.rows.index(high)? - frame.rows.index(low)? + 1;
+                    if rows as f32 * KEY_HEIGHT <= frame.layout.notes.height() {
+                        center(&[low, high])
+                    } else {
+                        center(&[nearest(&has, 60)?])
+                    }
+                })
+                .or_else(|| center(&[60]))
+                .unwrap_or(0.0);
         }
         self.scroll = self.scroll.clamp(0.0, frame.max_scroll());
     }
@@ -1327,9 +1354,14 @@ impl PianoRoll {
         let time = timeline.viewport.time(frame.layout.notes, point.x);
         match frame.key_at(point.y, self.scroll) {
             Some(key) => format!(
-                "{} at {}",
+                "{} at {}{}",
                 key_name(channel, key),
-                grid::timecode(f64::from(timeline.snap(frame.view, time)))
+                grid::timecode(f64::from(timeline.snap(frame.view, time))),
+                if channel.instrument.as_ref().is_some_and(|s| s.has_key(key)) {
+                    ""
+                } else {
+                    ": no sample for this key"
+                }
             ),
             None => grid::timecode(time),
         }
@@ -2130,12 +2162,13 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
             volume: 1.0,
         };
         if let Some(rect) = roll.note_rect(timeline, frame, &note) {
-            notes_p.rect_stroke(
-                rect,
-                2,
-                t::stroke(color.gamma_multiply(0.55)),
-                StrokeKind::Inside,
-            );
+            // Amber where the sound has no sample, before the click makes a silent note.
+            let outline = if has(key) {
+                color.gamma_multiply(0.55)
+            } else {
+                t::WARNING
+            };
+            notes_p.rect_stroke(rect, 2, t::stroke(outline), StrokeKind::Inside);
         }
     }
     if channel.notes.is_empty() {

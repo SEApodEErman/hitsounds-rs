@@ -744,8 +744,9 @@ each at its own anchor, each as its own link.
 - **Middle C.** Three conventions are common: C3, C4 or C5 = MIDI 60 (findings §13).
   The app guesses from a full 88-key set: if it spans A*n* to C*n*+8, middle C is
   C*n*+4. So A0–C8 means C4 and A1–C9 means C5. The user's own library is A1–C9,
-  FL Studio's naming. If there's no full set, or the guess fails, the kit's settings
-  ask *Middle C is C3 / C4 / C5* with a button to play it, with C4 preselected. The
+  FL Studio's naming. If there's no full set, or the guess fails, the kit takes the
+  convention that centres its keys nearest MIDI 60 (D-112), and the kit's settings
+  offer *Middle C is C3 / C4 / C5* with a button to play it. The
   answer is remembered per kit in app settings. Kits named by MIDI number need no
   convention.
 - **Length variants.** A folder whose subfolders are kits with the same keys (at least
