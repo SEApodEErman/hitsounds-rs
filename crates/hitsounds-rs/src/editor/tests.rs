@@ -46,6 +46,8 @@ struct Fixture {
     auditions: Vec<(u32, u8, hs_core::Ms)>,
     notices: Vec<String>,
     acts: Vec<Act>,
+    /// Files dropped on Add channel to become a channel each (D-124).
+    new_channels: Vec<Vec<PathBuf>>,
 }
 
 impl Fixture {
@@ -107,6 +109,7 @@ impl Fixture {
             piano_rect: Rect::NOTHING,
             auditions: Vec::new(),
             notices: Vec::new(),
+            new_channels: Vec::new(),
             acts: Vec::new(),
         }
     }
@@ -207,6 +210,7 @@ impl Fixture {
                     length,
                 }) => self.auditions.push((channel, key, length)),
                 Intent::Notice(text) => self.notices.push(text),
+                Intent::Job(Job::NewChannels(files)) => self.new_channels.push(files),
                 Intent::Editor(act) => self.acts.push(act),
                 Intent::Transport(action) => {
                     match action {
@@ -962,6 +966,57 @@ fn follow_fit_priority_and_sample_drop() {
     pointer(&h, second, PointerButton::Primary, false, Modifiers::NONE);
     h.step();
     assert_eq!(h.state().imported, [(Some(1), path)]);
+}
+
+#[test]
+fn files_dropped_from_explorer_load_into_a_row_or_become_channels() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"synthetic").unwrap();
+        path
+    };
+    let (kick, snare, notes) = (file("kick.wav"), file("snare.ogg"), file("notes.txt"));
+    let mut h = harness(Fixture::new(2));
+    let g = h.state().geometry();
+    let at = |row: usize| pos2(g.rail.center().x, g.row(row, 0.0).center().y);
+    let drop = |h: &mut Harness<'_, Fixture>, pos: Pos2, files: Vec<PathBuf>| {
+        h.state_mut().timeline.rail.drop = Some(super::OsDrop { pos, files });
+        h.step();
+        assert!(
+            h.state().timeline.rail.drop.is_none(),
+            "the row takes the drop"
+        );
+    };
+    // D-124: one sample loads into the row it lands on.
+    drop(&mut h, at(1), vec![kick.clone()]);
+    assert_eq!(h.state().imported, [(Some(2), kick.clone())]);
+    // Several on a row: the first loads, and the user hears why the rest didn't.
+    drop(
+        &mut h,
+        at(0),
+        vec![notes.clone(), snare.clone(), kick.clone()],
+    );
+    assert_eq!(h.state().imported[1], (Some(1), snare.clone()));
+    assert!(h.state().notices.last().unwrap().contains("Add channel"));
+    // Several on Add channel: a channel each, in one job.
+    drop(
+        &mut h,
+        at(2),
+        vec![kick.clone(), notes.clone(), snare.clone()],
+    );
+    assert_eq!(h.state().new_channels, [vec![kick.clone(), snare]]);
+    // Nothing that is audio: nothing loads.
+    let before = h.state().imported.len();
+    drop(&mut h, at(0), vec![notes]);
+    assert_eq!(h.state().imported.len(), before);
+    assert!(
+        h.state()
+            .notices
+            .last()
+            .unwrap()
+            .contains("Only audio files")
+    );
 }
 
 #[test]

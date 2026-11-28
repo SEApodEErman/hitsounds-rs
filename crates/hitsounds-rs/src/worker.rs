@@ -83,6 +83,13 @@ pub enum Job {
     Levels(Levels),
     ImportStem,
     RemoveStem,
+    /// Copy files into a library folder (D-124).
+    AddToLibrary {
+        folder: PathBuf,
+        files: Vec<PathBuf>,
+    },
+    /// A sample channel for each file, as one undo step (D-124).
+    NewChannels(Vec<PathBuf>),
     /// Use the user's drums model file for separation (D-71): this file, or one picked
     /// in a file dialog.
     ChooseModel(Option<PathBuf>),
@@ -204,6 +211,8 @@ impl Job {
             | Self::Levels(_) => "Saving settings",
             Self::ImportStem | Self::RemoveStem | Self::ApplySeparation(_) => "Updating drum stem",
             Self::ChooseModel(_) => "Checking the drums model",
+            Self::AddToLibrary { .. } => "Copying into the library",
+            Self::NewChannels(_) => "Adding channels",
             Self::MakeModelScript => "Writing the model script",
             Self::ClearModel => "Saving settings",
             Self::Separate => "Preparing drum separation",
@@ -267,6 +276,7 @@ impl Job {
                 | Self::AddSoundFont(_)
                 | Self::RemoveSoundFont(_)
                 | Self::ScanLibrary
+                | Self::AddToLibrary { .. }
                 | Self::ReadDiff(_)
                 | Self::ChooseModel(_)
                 | Self::MakeModelScript
@@ -517,6 +527,11 @@ pub enum Outcome {
     Separate(Box<Request>),
     /// A project was just created; the shell may offer to separate its drums.
     Created(String),
+    /// Files went into the library (D-124): say so and show this one in the Browser.
+    LibraryAdded {
+        notice: String,
+        show: Option<PathBuf>,
+    },
     /// Select what an import added (D-101).
     SelectHits(Vec<(ChannelId, hs_core::Ms)>),
     /// Linked MIDI files changed on disk (D-104): offer to reload them.
@@ -1622,6 +1637,48 @@ impl State {
                 self.settings.remove_soundfont(&path)?;
                 "SoundFont removed"
             }
+            Job::AddToLibrary { folder, files } => {
+                // D-124: only into a library folder, never anywhere else on disk.
+                if !self
+                    .settings
+                    .value
+                    .library
+                    .iter()
+                    .any(|root| folder.starts_with(root))
+                {
+                    return Err("That folder isn't in the sample library.".into());
+                }
+                let added = library::add_files(&folder, &files)?;
+                self.library = Some(Arc::new(
+                    self.settings
+                        .value
+                        .library
+                        .iter()
+                        .map(|path| library::scan(path))
+                        .collect(),
+                ));
+                return Ok(Some(Outcome::LibraryAdded {
+                    notice: added_notice(&added, &folder),
+                    show: added.copied.first().or(added.present.first()).cloned(),
+                }));
+            }
+            Job::NewChannels(files) => {
+                let session = active(slot)?;
+                let first = session.project.next_channel_id;
+                let mut edits = Vec::new();
+                for (offset, file) in files.iter().enumerate() {
+                    // D-45: a sample is copied into the project when a channel uses it.
+                    let path = session.import_audio(file, false)?;
+                    let id = first + offset as u32;
+                    let name = file.file_stem().map_or_else(
+                        || format!("Channel {id}"),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
+                    edits.push(new_channel(id, name, SampleSource::File { path }));
+                }
+                session.edit(&Edit::Batch { edits })?;
+                return Ok(Some(Outcome::SelectChannel(first)));
+            }
             Job::ScanLibrary => {
                 self.library = Some(Arc::new(
                     self.settings
@@ -1711,7 +1768,44 @@ fn import_notice(
 
 fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Result<(), String> {
     let id = session.project.next_channel_id;
-    session.edit(&Edit::AddChannel {
+    session.edit(&new_channel(id, name, sample))
+}
+
+/// What D-124's copy did, in words.
+fn added_notice(added: &library::Added, folder: &Path) -> String {
+    let folder = folder.file_name().map_or_else(
+        || folder.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    );
+    let name = |path: &PathBuf| {
+        path.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    let mut parts = Vec::new();
+    match added.copied.as_slice() {
+        [] => {}
+        [one] => parts.push(format!("Copied {} into {folder}", name(one))),
+        many => parts.push(format!("Copied {} samples into {folder}", many.len())),
+    }
+    match added.present.as_slice() {
+        [] => {}
+        [one] => parts.push(format!("Already there: {}", name(one))),
+        many => parts.push(format!("Already there: {} samples", many.len())),
+    }
+    match added.skipped {
+        0 => {}
+        1 => parts.push("Skipped 1 file that isn't audio".into()),
+        n => parts.push(format!("Skipped {n} files that aren't audio")),
+    }
+    if parts.is_empty() {
+        return "Nothing to copy".into();
+    }
+    parts.join(" · ")
+}
+
+/// A new sample channel with the default look.
+fn new_channel(id: u32, name: String, sample: SampleSource) -> Edit {
+    Edit::AddChannel {
         props: ChannelProps {
             name,
             color: theme::channel_default(id).into(),
@@ -1725,7 +1819,7 @@ fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Res
         index: None,
         events: Vec::new(),
         notes: Vec::new(),
-    })
+    }
 }
 
 fn active(slot: &mut Option<Session>) -> Result<&mut Session, String> {
@@ -1799,6 +1893,29 @@ mod tests {
         assert_eq!(std::fs::read(folder.join(MADE_MODEL)).unwrap(), b"model");
         // The script must run in Windows PowerShell 5.1, which reads it as ANSI.
         assert!(MODEL_SCRIPTS[0].1.is_ascii());
+    }
+
+    #[test]
+    fn a_library_copy_says_what_it_did() {
+        let folder = Path::new("lib").join("Drums");
+        let added = library::Added {
+            copied: vec![folder.join("kick.wav")],
+            present: vec![folder.join("hat.wav"), folder.join("clap.wav")],
+            skipped: 1,
+        };
+        assert_eq!(
+            added_notice(&added, &folder),
+            "Copied kick.wav into Drums · Already there: 2 samples · Skipped 1 file that isn't audio"
+        );
+        let present = library::Added {
+            present: vec![folder.join("hat.wav")],
+            ..Default::default()
+        };
+        assert_eq!(added_notice(&present, &folder), "Already there: hat.wav");
+        assert_eq!(
+            added_notice(&library::Added::default(), &folder),
+            "Nothing to copy"
+        );
     }
 
     #[test]

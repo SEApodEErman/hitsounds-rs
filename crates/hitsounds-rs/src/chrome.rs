@@ -1,11 +1,14 @@
 //! D-57: extend the egui client into the caption while retaining Win32 window styles.
 
-use eframe::egui::{Context, Rect, Vec2};
+use eframe::egui::{Context, Pos2, Rect, Vec2, pos2};
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
     Win32WindowHandle, WindowHandle,
 };
-use std::{cell::RefCell, mem::size_of, num::NonZeroIsize, ptr::null_mut};
+use std::{
+    cell::RefCell, mem::size_of, num::NonZeroIsize, os::windows::ffi::OsStringExt,
+    path::PathBuf, ptr::null_mut,
+};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
@@ -15,17 +18,24 @@ use windows_sys::Win32::{
             MonitorFromWindow, ScreenToClient,
         },
     },
+    System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    },
     UI::{
         HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi},
         Input::KeyboardAndMouse::{
-            TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_SPACE,
+            GetKeyState, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
+            VK_MENU, VK_SHIFT, VK_SPACE,
         },
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, DragQueryFileW, HDROP, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
 
 const SUBCLASS_ID: usize = 0x4853_5354;
+/// The clipboard format Explorer's Copy puts files in (`CF_HDROP` in `System::Ole`,
+/// a large feature for one constant).
+const CF_HDROP: u32 = 15;
 
 /// Native file dialogs use the live root window as owner. The shell waits for the
 /// worker before closing it. The integer handle is safe to send to the dialog thread.
@@ -65,6 +75,9 @@ struct State {
     max: RECT,
     max_hover: bool,
     alt_space: bool,
+    /// Files on the clipboard when Ctrl+V was pressed (D-124). egui sees no paste at all
+    /// when the clipboard holds no text, so the window procedure reads them.
+    pasted: Vec<PathBuf>,
     reduce_motion: bool,
     /// Minimum client size in physical pixels (D-63, scaled by D-68). Zero = winit's.
     min_size: POINT,
@@ -90,6 +103,7 @@ pub fn install(owner: Owner, ctx: Context) -> bool {
             max: RECT::default(),
             max_hover: false,
             alt_space: false,
+            pasted: Vec::new(),
             reduce_motion: system_reduces_motion(),
             min_size: POINT::default(),
         }));
@@ -261,6 +275,78 @@ pub fn take_alt_space() -> bool {
     STATE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| std::mem::take(&mut s.alt_space)))
 }
 
+/// Files pasted with Ctrl+V since the last call (D-124).
+pub fn take_pasted_files() -> Vec<PathBuf> {
+    STATE.with_borrow_mut(|s| s.as_mut().map(|s| std::mem::take(&mut s.pasted)).unwrap_or_default())
+}
+
+/// Where the mouse is over the window, in points (D-124). Windows sends the window no
+/// mouse moves while files are dragged over it from another app, and winit 0.30 gives
+/// drops no position, so egui's own pointer is stale then.
+pub fn cursor_point(ctx: &Context) -> Option<Pos2> {
+    let hwnd = STATE.with_borrow(|s| s.as_ref().map(|s| s.hwnd))?;
+    let mut point = POINT::default();
+    // SAFETY: the handle is the live main window, used on its own thread.
+    unsafe {
+        if GetCursorPos(&mut point) == 0 || ScreenToClient(hwnd, &mut point) == 0 {
+            return None;
+        }
+    }
+    let scale = ctx.pixels_per_point();
+    Some(pos2(point.x as f32 / scale, point.y as f32 / scale))
+}
+
+/// Reads the files on the clipboard as Ctrl+V does (D-124), for the QA input hook.
+#[cfg(debug_assertions)]
+pub fn paste_clipboard_files() {
+    if let Some(hwnd) = STATE.with_borrow(|s| s.as_ref().map(|s| s.hwnd)) {
+        // SAFETY: the live main window, on its own thread.
+        unsafe { paste_files_from(hwnd) };
+    }
+}
+
+/// Keeps the clipboard's files for [`take_pasted_files`].
+///
+/// # Safety
+/// Call on the window's thread with its live handle.
+unsafe fn paste_files_from(hwnd: HWND) {
+    let files = unsafe { clipboard_files(hwnd) };
+    if !files.is_empty() {
+        STATE.with_borrow_mut(|s| {
+            if let Some(s) = s {
+                s.pasted = files;
+                s.ctx.request_repaint();
+            }
+        });
+    }
+}
+
+/// The files Explorer copied, if the clipboard holds any.
+///
+/// # Safety
+/// Call on the window's thread with its live handle.
+unsafe fn clipboard_files(hwnd: HWND) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP) == 0 || OpenClipboard(hwnd) == 0 {
+            return files;
+        }
+        let drop = GetClipboardData(CF_HDROP) as HDROP;
+        if !drop.is_null() {
+            let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
+            for index in 0..count {
+                let length = DragQueryFileW(drop, index, null_mut(), 0);
+                let mut name = vec![0_u16; length as usize + 1];
+                let written = DragQueryFileW(drop, index, name.as_mut_ptr(), name.len() as u32);
+                name.truncate(written as usize);
+                files.push(PathBuf::from(std::ffi::OsString::from_wide(&name)));
+            }
+        }
+        CloseClipboard();
+    }
+    files
+}
+
 pub fn reduce_motion() -> bool {
     STATE.with_borrow(|s| {
         s.as_ref()
@@ -341,6 +427,17 @@ unsafe extern "system" fn window_proc(
                 return 0;
             }
             WM_SYSCHAR if wparam == VK_SPACE as usize && lparam & (1 << 29) != 0 => return 0,
+            // D-124: Ctrl+V with files on the clipboard. The key still goes on to egui,
+            // which pastes text (hits, D-88) when there is any.
+            WM_KEYDOWN
+                if wparam == usize::from(b'V')
+                    && lparam & (1 << 30) == 0
+                    && GetKeyState(i32::from(VK_CONTROL)) < 0
+                    && GetKeyState(i32::from(VK_SHIFT)) >= 0
+                    && GetKeyState(i32::from(VK_MENU)) >= 0 =>
+            {
+                paste_files_from(hwnd);
+            }
             WM_SETTINGCHANGE => STATE.with_borrow_mut(|s| {
                 if let Some(s) = s {
                     s.reduce_motion = system_reduces_motion();

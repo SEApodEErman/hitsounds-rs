@@ -54,6 +54,10 @@ impl DragItem {
 #[derive(Default)]
 pub struct Rail {
     rename: Option<Rename>,
+    /// Where files from another app are being dragged, in points (D-124).
+    pub drag: Option<egui::Pos2>,
+    /// Files from another app dropped this frame, for a row to take (D-124).
+    pub drop: Option<super::OsDrop>,
     /// The SoundFonts in App settings, for the *Add channel* menu (D-100).
     pub soundfonts: SoundFonts,
     /// The library listing, whose kits the *Add channel* menu offers (D-115).
@@ -109,9 +113,33 @@ impl Rail {
                     Id::new(("rail-row", channel.id)),
                     Sense::click(),
                 );
+                // D-124: files dragged in from Explorer light a sample row too.
+                let row_area = rect.intersect(bounds);
+                let os_over = self.drag.is_some_and(|at| row_area.contains(at));
+                if os_over {
+                    widgets::hint(
+                        ui.ctx(),
+                        Hint::new(if channel.is_instrument() {
+                            "An instrument channel plays a kit or SoundFont preset. Drop a sample on a sample channel or Add channel".to_owned()
+                        } else {
+                            format!("Drop to load the sample into {}", channel.name)
+                        }),
+                    );
+                }
+                if self.drop.as_ref().is_some_and(|d| row_area.contains(d.pos)) {
+                    let drop = self.drop.take().expect("checked above");
+                    if canvas.ready && !channel.is_instrument() {
+                        load_dropped(emit, Some(channel), drop.files);
+                    } else if channel.is_instrument() {
+                        emit(Intent::Notice(
+                            "Drop samples on a sample channel or Add channel".into(),
+                        ));
+                    }
+                }
                 let fill = if response
                     .dnd_hover_payload::<DragItem>()
                     .is_some_and(|item| item.fits(channel))
+                    || (os_over && !channel.is_instrument())
                 {
                     t::ACCENT_SURFACE
                 } else if state.selected == Some(channel.id) {
@@ -214,6 +242,25 @@ impl Rail {
                         let response = response.expect("drawn above");
                         if response.clicked() {
                             emit(Intent::Job(Job::AddChannel));
+                        }
+                        // D-124: files from Explorer each become a channel.
+                        let area = response.rect.intersect(bounds);
+                        if self.drag.is_some_and(|at| area.contains(at)) {
+                            ui.painter().rect_filled(
+                                area,
+                                t::SMALL,
+                                t::ACCENT.gamma_multiply(0.18),
+                            );
+                            widgets::hint(
+                                ui.ctx(),
+                                Hint::new("Drop to make a channel for each sample"),
+                            );
+                        }
+                        if self.drop.as_ref().is_some_and(|d| area.contains(d.pos)) {
+                            let drop = self.drop.take().expect("checked above");
+                            if canvas.ready {
+                                load_dropped(emit, None, drop.files);
+                            }
                         }
                         if canvas.ready {
                             response.context_menu(|ui| add_channel_items(ui, self, emit));
@@ -1497,4 +1544,38 @@ fn add_override(emit: Emit<'_>, file: &str, value: Override) {
             value,
         },
     );
+}
+
+/// Files dropped from another app (D-124): the first sample loads into `channel`, or
+/// each becomes a new channel. Only audio files count.
+fn load_dropped(emit: Emit<'_>, channel: Option<&Channel>, files: Vec<PathBuf>) {
+    let mut samples: Vec<PathBuf> = files
+        .into_iter()
+        .filter(|file| file.is_file() && hs_session::library::is_audio(file))
+        .collect();
+    if samples.is_empty() {
+        emit(Intent::Notice(
+            "Only audio files (WAV, OGG, MP3, FLAC) can be dropped here".into(),
+        ));
+        return;
+    }
+    match channel {
+        Some(channel) => {
+            if samples.len() > 1 {
+                emit(Intent::Notice(format!(
+                    "A channel plays one sample, so {} got the first. Drop several on Add channel for a channel each",
+                    channel.name
+                )));
+            }
+            emit(Intent::Job(Job::UseSample {
+                channel: Some(channel.id),
+                path: Some(samples.swap_remove(0)),
+            }));
+        }
+        None if samples.len() == 1 => emit(Intent::Job(Job::UseSample {
+            channel: None,
+            path: samples.pop(),
+        })),
+        None => emit(Intent::Job(Job::NewChannels(samples))),
+    }
 }

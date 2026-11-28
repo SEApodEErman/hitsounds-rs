@@ -175,8 +175,18 @@ impl Status {
     }
 }
 
+/// Files dropped on the window from another app, such as Explorer (D-124), and where.
+pub struct OsDrop {
+    pub pos: egui::Pos2,
+    pub files: Vec<std::path::PathBuf>,
+}
+
 pub struct Editor {
     pub timeline: Timeline,
+    /// Where files from another app are being dragged over the window (D-124).
+    pub os_drag: Option<egui::Pos2>,
+    /// Files from another app dropped this frame (D-124).
+    pub os_drop: Option<OsDrop>,
     pub piano: piano_roll::PianoRoll,
     inspector: inspector::Inspector,
     library: library::Library,
@@ -198,6 +208,8 @@ impl Editor {
                 .unwrap_or(default)
         };
         Self {
+            os_drag: None,
+            os_drop: None,
             timeline: {
                 let mut timeline = Timeline::default();
                 timeline.show_wave = flag("waveform-shown", true);
@@ -223,6 +235,35 @@ impl Editor {
         storage.set_string("piano-open", self.piano_open.to_string());
         storage.set_string("waveform-shown", self.timeline.show_wave.to_string());
         storage.set_string("keep-playhead", self.timeline.keep_playhead.to_string());
+    }
+
+    /// Files copied in Explorer and pasted with Ctrl+V (D-124) go into a Browser folder
+    /// when the pointer is over the Browser.
+    pub fn paste_files(
+        &mut self,
+        files: Vec<std::path::PathBuf>,
+        pointer: Option<egui::Pos2>,
+        roots: &[std::path::PathBuf],
+        emit: Emit<'_>,
+    ) {
+        if !self.browser_open || !pointer.is_some_and(|at| self.library.contains(at)) {
+            return;
+        }
+        match self.library.paste_target(roots) {
+            Some(folder) => emit(Intent::Job(Job::AddToLibrary { folder, files })),
+            None if roots.is_empty() => emit(Intent::Notice(
+                "Add a sample folder first, then paste files into it".into(),
+            )),
+            None => emit(Intent::Notice(
+                "Click a folder in the Browser first, then paste".into(),
+            )),
+        }
+    }
+
+    /// Selects a file just copied into the library (D-124).
+    pub fn show_library_file(&mut self, path: std::path::PathBuf) {
+        self.browser_open = true;
+        self.library.show_file(path);
     }
 
     pub fn new_project(&mut self) {
@@ -417,6 +458,10 @@ impl Editor {
         self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
+        // D-124: the Browser takes a drop on one of its folders, the rack one on a row.
+        self.library.drag = self.os_drag.filter(|_| self.browser_open);
+        self.library.drop = self.os_drop.take().filter(|_| self.browser_open);
+        self.timeline.rail.drag = self.os_drag;
         self.toolbar(ctx, view, clock, ready, emit);
         layer_strip(ctx, view, ready, emit);
 
@@ -495,6 +540,7 @@ impl Editor {
         if close_browser {
             self.browser_open = false;
         }
+        self.timeline.rail.drop = self.library.drop.take();
         let names = state.settings.midi_maps.iter().map(|m| &m.name);
         if !names.clone().eq(self.inspector.midi_maps.iter()) {
             self.inspector.midi_maps = names.cloned().collect();
@@ -555,6 +601,11 @@ impl Editor {
             .show(ctx, |ui| {
                 self.timeline.show(ui, view, clock, ready, reduced, emit);
             });
+        if self.timeline.rail.drop.take().is_some() {
+            emit(Intent::Notice(
+                "Drop samples on a sample channel, on Add channel, or on a Browser folder".into(),
+            ));
+        }
         if let Some(picker) = &mut self.presets {
             let (title, current, suggested) = match picker.target {
                 presets::PresetFor::Channel(Some(id)) => {

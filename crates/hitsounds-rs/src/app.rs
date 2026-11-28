@@ -277,6 +277,64 @@ impl Studio {
         }
     }
 
+    /// D-124: files from Explorer, dragged over the window, dropped on it, or pasted
+    /// with Ctrl+V, go to the editor, which knows its rows and folders.
+    fn take_files(
+        &mut self,
+        ctx: &Context,
+        hovering: bool,
+        dropped: Vec<std::path::PathBuf>,
+        now: f64,
+    ) {
+        let open = self.active().is_some() && self.export.is_none() && self.dialog.is_none();
+        let at = (hovering || !dropped.is_empty())
+            .then(|| crate::chrome::cursor_point(ctx))
+            .flatten();
+        // QA runs drop through the input hook, whose pointer is not the system cursor.
+        #[cfg(debug_assertions)]
+        let at = if std::env::var_os("HITSOUNDS_RS_QA_INPUT").is_some() {
+            ctx.input(|i| i.pointer.latest_pos())
+        } else {
+            at
+        };
+        self.editor.os_drag = at.filter(|_| hovering && open);
+        if hovering {
+            // Windows sends no mouse moves during the drag, so nothing else repaints.
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        if !dropped.is_empty() {
+            if !open {
+                if self.active().is_none() {
+                    self.announce(
+                        "Open a project first, then drop samples on a channel or the Browser.",
+                        true,
+                        now,
+                    );
+                }
+            } else if let Some(pos) = at {
+                self.editor.os_drop = Some(crate::editor::OsDrop {
+                    pos,
+                    files: dropped,
+                });
+            }
+        }
+        let pasted = crate::chrome::take_pasted_files();
+        if !pasted.is_empty() && open {
+            let pointer = ctx.input(|i| i.pointer.latest_pos());
+            let roots = self
+                .state
+                .as_ref()
+                .map(|s| s.settings.library.clone())
+                .unwrap_or_default();
+            let mut intents = Vec::new();
+            self.editor
+                .paste_files(pasted, pointer, &roots, &mut |intent| intents.push(intent));
+            for intent in intents {
+                self.dispatch(intent, ctx, now);
+            }
+        }
+    }
+
     /// D-121: the model script runs outside the app, so once it was written look for
     /// its file every two seconds, until that file is the model in use.
     fn poll_made_model(&mut self, ctx: &Context, now: f64) {
@@ -543,6 +601,12 @@ impl Studio {
                     Some(Outcome::Separate(request)) => self.start_separation(*request, ctx, now),
                     Some(Outcome::MapsetMoved { file, moved }) => {
                         self.open_picker(Purpose::Relocate { file, moved }, ctx);
+                    }
+                    Some(Outcome::LibraryAdded { notice, show }) => {
+                        self.announce(notice, false, now);
+                        if let Some(path) = show {
+                            self.editor.show_library_file(path);
+                        }
                     }
                     Some(Outcome::Created(message)) => {
                         self.announce(message, false, now);
@@ -991,6 +1055,8 @@ impl eframe::App for Studio {
                         ..Default::default()
                     });
                 }
+                // Ctrl+V's clipboard read (D-124), without a real key press.
+                ["pastefiles"] => crate::chrome::paste_clipboard_files(),
                 ["wheel", x, y, lines, ..] => {
                     let modifiers = match words.get(4).copied() {
                         Some("ctrl") => Modifiers::CTRL,
@@ -1041,18 +1107,24 @@ impl eframe::App for Studio {
         }
         self.apply_scale(ctx);
         // §12.9: a .mid dropped on the window opens the import tab.
-        let dropped = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|file| file.path.clone())
-                .find(|path| {
-                    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                        e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi")
-                    })
-                })
+        let (hovering, dropped) = ctx.input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|file| file.path.clone())
+                    .collect::<Vec<_>>(),
+            )
         });
-        if let Some(path) = dropped {
+        let is_midi = |path: &std::path::Path| {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
+        };
+        let (midi, others): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| is_midi(p));
+        self.take_files(ctx, hovering, others, now);
+        if let Some(path) = midi.into_iter().next() {
             if self.active().is_some() && self.ready() && self.export.is_none() {
                 self.start(Job::ImportMidi(Some(path)), now);
             } else if self.active().is_none() {

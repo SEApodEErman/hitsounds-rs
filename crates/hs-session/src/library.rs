@@ -1,5 +1,7 @@
 //! Sample library browser (D-45): lists the audio files under the user's library
-//! folders. Read-only; a sample is copied into the project only when it is used.
+//! folders. A sample is copied into the project only when it is used. The library is
+//! written only when the user drops or pastes files into one of its folders (D-124),
+//! and then nothing there is ever replaced.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,77 @@ pub fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| AUDIO.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+/// What [`add_files`] did with each file it was given.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    /// Where each copied file landed, in the order given.
+    pub copied: Vec<PathBuf>,
+    /// Files already in the folder under the same name with the same bytes.
+    pub present: Vec<PathBuf>,
+    /// Files that aren't audio, or that are folders.
+    pub skipped: usize,
+}
+
+/// Copies audio `files` into `folder` (D-124). A taken name gets ` (2)` and so on
+/// before its extension; nothing is ever replaced. A file whose twin is already there
+/// under its name or a numbered one is not copied again.
+pub fn add_files(folder: &Path, files: &[PathBuf]) -> Result<Added, String> {
+    let mut added = Added::default();
+    for file in files {
+        if !file.is_file() || !is_audio(file) {
+            added.skipped += 1;
+            continue;
+        }
+        let name = file.file_name().ok_or_else(|| format!("{}: no file name", file.display()))?;
+        let stem = Path::new(name).file_stem().unwrap_or(name).to_string_lossy().into_owned();
+        let extension = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned());
+        let mut source = std::fs::File::open(file).map_err(io(file))?;
+        for number in 1.. {
+            let candidate = if number == 1 {
+                folder.join(name)
+            } else {
+                let base = format!("{stem} ({number})");
+                folder.join(match &extension {
+                    Some(extension) => format!("{base}.{extension}"),
+                    None => base,
+                })
+            };
+            if candidate.is_file() {
+                if same_bytes(file, &candidate).map_err(io(&candidate))? {
+                    added.present.push(candidate);
+                    break;
+                }
+                continue;
+            }
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+                Ok(mut target) => {
+                    if let Err(e) = std::io::copy(&mut source, &mut target) {
+                        drop(target);
+                        let _ = std::fs::remove_file(&candidate);
+                        return Err(io(&candidate)(e));
+                    }
+                    added.copied.push(candidate);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(io(&candidate)(e)),
+            }
+        }
+    }
+    Ok(added)
+}
+
+fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
+    move |e| format!("{}: {e}", path.display())
+}
+
+fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+    if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
+        return Ok(false);
+    }
+    Ok(std::fs::read(a)? == std::fs::read(b)?)
 }
 
 pub fn scan(root: &Path) -> LibraryFolder {
@@ -132,5 +205,33 @@ mod tests {
         let listed = scan(Path::new("this/folder/does/not/exist"));
         assert!(listed.error.is_some());
         assert!(listed.files.is_empty());
+    }
+
+    #[test]
+    fn added_files_never_replace_and_twins_are_not_copied_again() {
+        let from = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let kick = from.path().join("kick.wav");
+        let other = from.path().join("other").join("kick.wav");
+        let notes = from.path().join("notes.txt");
+        std::fs::create_dir(other.parent().unwrap()).unwrap();
+        std::fs::write(&kick, b"kick one").unwrap();
+        std::fs::write(&other, b"kick two").unwrap();
+        std::fs::write(&notes, b"not audio").unwrap();
+        std::fs::write(library.path().join("kick.wav"), b"already here").unwrap();
+
+        let files = [kick.clone(), other, notes, from.path().join("other")];
+        let added = add_files(library.path(), &files).unwrap();
+        let first = library.path().join("kick (2).wav");
+        let second = library.path().join("kick (3).wav");
+        assert_eq!(added.copied, [first.clone(), second.clone()]);
+        assert_eq!(added.skipped, 2);
+        assert_eq!(std::fs::read(library.path().join("kick.wav")).unwrap(), b"already here");
+        assert_eq!(std::fs::read(&first).unwrap(), b"kick one");
+        assert_eq!(std::fs::read(&second).unwrap(), b"kick two");
+
+        // The same files again are found under their numbered names, not copied again.
+        let again = add_files(library.path(), &[kick, first.clone()]).unwrap();
+        assert_eq!(again, Added { present: vec![first.clone(), first], ..Added::default() });
     }
 }

@@ -1,7 +1,7 @@
 //! D-45: a virtualized tree/search view. The worker scans folders and auditions files.
 //! Keysound kits (D-99) show as folders with a keys icon and drag onto the rack.
 
-use super::rail::DragItem;
+use super::{OsDrop, rail::DragItem};
 use crate::{
     app::Intent,
     theme as t,
@@ -10,7 +10,7 @@ use crate::{
     worker::{Job, Snapshot},
 };
 use eframe::egui::{
-    self, Align, Button, Id, Key, Layout, Modifiers, ScrollArea, Sense, TextEdit, Ui,
+    self, Align, Button, Id, Key, Layout, Modifiers, Pos2, Rect, ScrollArea, Sense, TextEdit, Ui,
 };
 use egui_phosphor::regular as icons;
 use hs_core::Channel;
@@ -37,6 +37,16 @@ pub struct Library {
     selected: Option<PathBuf>,
     focus: bool,
     reveal: Option<usize>,
+    /// Where files from another app are being dragged, in points (D-124).
+    pub drag: Option<Pos2>,
+    /// Files from another app dropped this frame, for a folder row to take (D-124).
+    pub drop: Option<OsDrop>,
+    /// The folder of the row clicked last: Ctrl+V pastes files there (D-124).
+    folder: Option<PathBuf>,
+    /// A file to select and scroll to once the listing has it (D-124).
+    pending: Option<PathBuf>,
+    /// The dock's area, for drops and pastes.
+    panel: Option<Rect>,
 }
 
 enum Row {
@@ -63,6 +73,14 @@ impl Library {
         ready: bool,
         emit: Emit<'_>,
     ) {
+        self.panel = Some(ui.max_rect());
+        let roots = &state.settings.library;
+        if self.drop_here() && roots.is_empty() {
+            self.drop = None;
+            emit(Intent::Notice(
+                "Add a sample folder first, then drop files on it to copy them there".into(),
+            ));
+        }
         if state.settings.library.is_empty() {
             ui.add_space(t::GAP);
             ui.label(t::display("No sample folders yet", t::TITLE_SIZE));
@@ -111,7 +129,7 @@ impl Library {
                 let Some(path) = self.selected.clone() else {
                     widgets::help(
                         ui,
-                        "Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument.",
+                        "Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument. Drop or paste (Ctrl+V) files from Explorer on a folder to copy them in.",
                     );
                     return;
                 };
@@ -156,6 +174,65 @@ impl Library {
                 ..Default::default()
             }))
             .show_inside(ui, |ui| self.rows(ui, channel, ready, emit));
+        // D-124: a drop in the dock but on no folder goes to the only folder, if one.
+        if self.drop_here() {
+            let drop = self.drop.take().expect("checked above");
+            match roots.as_slice() {
+                [root] => add_files(emit, root, drop.files),
+                _ => emit(Intent::Notice(
+                    "Drop the files on a folder to copy them into it".into(),
+                )),
+            }
+        }
+        if self
+            .drag
+            .is_some_and(|at| self.panel.is_some_and(|p| p.contains(at)))
+        {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn drop_here(&self) -> bool {
+        self.drop
+            .as_ref()
+            .is_some_and(|drop| self.panel.is_some_and(|panel| panel.contains(drop.pos)))
+    }
+
+    /// Where Ctrl+V puts files copied in Explorer (D-124): the folder of the row clicked
+    /// last, else the only library folder.
+    pub fn paste_target(&self, roots: &[PathBuf]) -> Option<PathBuf> {
+        self.folder
+            .clone()
+            .filter(|folder| roots.iter().any(|root| folder.starts_with(root)))
+            .or_else(|| match roots {
+                [root] => Some(root.clone()),
+                _ => None,
+            })
+    }
+
+    /// Whether `at` is over the Browser dock.
+    pub fn contains(&self, at: Pos2) -> bool {
+        self.panel.is_some_and(|panel| panel.contains(at))
+    }
+
+    /// Selects `path` and scrolls to it once the listing has it, opening its folders
+    /// (D-124: a file just copied into the library).
+    pub fn show_file(&mut self, path: PathBuf) {
+        let roots = self
+            .listing
+            .iter()
+            .flat_map(|list| list.iter().map(|folder| folder.root.clone()))
+            .collect::<Vec<_>>();
+        for folder in path.ancestors().skip(1) {
+            self.expanded.insert(folder.to_path_buf());
+            if roots.iter().any(|root| root == folder) {
+                break;
+            }
+        }
+        self.folder = path.parent().map(Path::to_path_buf);
+        self.selected = Some(path.clone());
+        self.pending = Some(path);
+        self.rebuild();
     }
 
     fn rows(&mut self, ui: &mut Ui, channel: Option<&Channel>, ready: bool, emit: Emit<'_>) {
@@ -198,6 +275,30 @@ impl Library {
             );
         }
         let mut toggle = None;
+        // D-124: files dragged in from another app light the folder they would go to.
+        let drag = self.drag;
+        let drop = self.drop.as_ref().map(|drop| drop.pos);
+        let mut dropped_on = None;
+        let mut target = |ui: &Ui, rect: Rect, folder: Option<&Path>| {
+            let Some(folder) = folder else {
+                return;
+            };
+            if drag.is_some_and(|at| rect.contains(at)) {
+                ui.painter()
+                    .rect_filled(rect, t::SMALL, t::ACCENT.gamma_multiply(0.18));
+                let name = folder.file_name().map_or_else(
+                    || folder.display().to_string(),
+                    |n| n.to_string_lossy().into(),
+                );
+                widgets::hint(
+                    ui.ctx(),
+                    widgets::Hint::new(format!("Drop to copy the files into {name}")),
+                );
+            }
+            if drop.is_some_and(|at| rect.contains(at)) {
+                dropped_on = Some(folder.to_path_buf());
+            }
+        };
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().interact_size.y = ROW;
         scroll.show_rows(ui, ROW, self.rows.len(), |ui, range| {
@@ -259,10 +360,12 @@ impl Library {
                         } else {
                             let label = count
                                 .map_or_else(|| name.clone(), |count| format!("{name}  {count}"));
-                            if row_button(ui, *depth, (caret, label), false, None, Sense::click())
-                                .clicked()
-                            {
+                            let response =
+                                row_button(ui, *depth, (caret, label), false, None, Sense::click());
+                            target(ui, response.rect, Some(path));
+                            if response.clicked() {
                                 toggle = Some(path.clone());
+                                self.folder = Some(path.clone());
                             }
                         }
                     }
@@ -283,6 +386,7 @@ impl Library {
                             Sense::click_and_drag(),
                         )
                         .on_hover_text(path.display().to_string());
+                        target(ui, response.rect, path.parent());
                         if response.contains_pointer() {
                             widgets::hint(
                                 ui.ctx(),
@@ -302,6 +406,7 @@ impl Library {
                                 use_sample(emit, path, channel);
                             } else if response.clicked() {
                                 self.selected = Some(path.clone());
+                                self.folder = path.parent().map(Path::to_path_buf);
                                 emit(Intent::Job(Job::AuditionFile(path.clone())));
                             }
                         }
@@ -321,6 +426,11 @@ impl Library {
                 self.expanded.insert(path);
             }
             self.rebuild();
+        }
+        if let Some(folder) = dropped_on
+            && let Some(drop) = self.drop.take()
+        {
+            add_files(emit, &folder, drop.files);
         }
     }
 
@@ -360,6 +470,19 @@ impl Library {
     }
 
     fn rebuild(&mut self) {
+        self.fill_rows();
+        if let Some(pending) = &self.pending
+            && let Some(index) = self
+                .rows
+                .iter()
+                .position(|row| matches!(row, Row::Sample { path, .. } if path == pending))
+        {
+            self.reveal = Some(index);
+            self.pending = None;
+        }
+    }
+
+    fn fill_rows(&mut self) {
         self.rows.clear();
         let Some(listing) = &self.listing else {
             self.kits.clear();
@@ -532,6 +655,14 @@ fn row_button<'a>(
         response
     });
     result.inner
+}
+
+/// Copies files into a library folder (D-124).
+fn add_files(emit: Emit<'_>, folder: &Path, files: Vec<PathBuf>) {
+    emit(Intent::Job(Job::AddToLibrary {
+        folder: folder.to_path_buf(),
+        files,
+    }));
 }
 
 fn use_sample(emit: Emit<'_>, path: &Path, channel: Option<&Channel>) {

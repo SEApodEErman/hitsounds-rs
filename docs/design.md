@@ -578,6 +578,14 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     `plain_click_adds`, `paint::VolumeLane`). **Checked on screen:** the setting, plain
     clicks adding points, the lit segment with its hint, and a right-click turning a
     step into a ramp.
+  - D-124: files from Explorer drop on rack rows, Add channel and Browser folders, and
+    paste into the Browser (`chrome::cursor_point`, `chrome::take_pasted_files`,
+    `hs_session::library::add_files`, `Job::AddToLibrary`, `Job::NewChannels`).
+    **Checked on screen** through the QA hook (`drop`, and `pastefiles`, which runs
+    Ctrl+V's clipboard read on a real `CF_HDROP` clipboard): a drop on a folder, on Add
+    channel, and a paste with one new file and one already there. **Not checked:** a
+    real drag from Explorer (the cursor read during the drag, and the lit targets) and
+    a real Ctrl+V key press.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 

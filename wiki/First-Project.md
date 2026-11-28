@@ -47,6 +47,11 @@ to in **File** > **Project settings**. Use **File** > **Open recent** when you c
    also works. Use **Add channel (5)** below the rack when starting with a skin sample.
    The **▾** beside it adds an instrument channel for keysounds instead; see
    [[Keysounds]]. Double-click a channel name in the rack to rename it.
+4. Samples can also come straight from Explorer. Drop a file on a channel row to load
+   it, or drop several on **Add channel** to make a channel for each. To add files to
+   your library, drop them on a folder in the Browser, or copy them in Explorer and
+   press **Ctrl+V** with the pointer over the Browser. They go into the folder you
+   clicked last. Nothing in the folder is ever replaced: a taken name gets ` (2)`.
 
 ![Browser with a selected sample and New channel button, a three-channel rack, and the hat's Soft Whistle slot in Channel settings](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/02-add-channels.png)
 
