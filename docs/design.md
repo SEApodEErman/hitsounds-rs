@@ -664,8 +664,8 @@ each at its own anchor, each as its own link.
   flashes as the playhead crosses it, like a hit.
 - In the lane, all four tools act on **moments**: select, box select, drag in time,
   delete, copy and paste. Draw and Paint don't place anything there, because a moment
-  has no pitch; the hint bar says *Double-click to open the piano roll*. A
-  double-click opens the piano roll scrolled to that time.
+  has no pitch. A Draw click on empty lane, or a double-click with any tool, opens the
+  piano roll scrolled to that time (D-117).
 - Channel settings for an instrument channel shows the source (kit or SoundFont), the
   kit's middle-C convention and variant rule, the missing-key count, and the slot grid
   as today.
@@ -727,7 +727,7 @@ each at its own anchor, each as its own link.
   follows the pointer (D-93), and a double-click on a bar types a value.
 - **Objects:** in a difficulty layer, the layer's objects show as faint vertical
   lines, and a note with no object under it is drawn hollow, the projection's
-  orphaned state (§5.3). In the base layer a header field *Objects from* picks a
+  orphaned state (§5.3). In the base layer a header field *Check against* (D-117) picks a
   difficulty to show (by default the one with the most objects; *Claude's call*),
   because the base layer is where notes are written and a note between objects in
   standard or catch is never heard.

@@ -1265,6 +1265,12 @@ fn instrument_lanes_show_moments_and_draw_and_paint_place_nothing() {
         drag(&mut h, from, to);
     }
     assert!(h.state().edits.is_empty(), "{:?}", h.state().edits);
+    // D-117: a Draw click on empty lane opens the piano roll there instead.
+    assert!(
+        h.state().acts.contains(&Act::OpenPiano(2, 2000)),
+        "{:?}",
+        h.state().acts
+    );
     // Draw still selects a moment and drags it in time, notes and all.
     h.state_mut().timeline.tool = Tool::Draw;
     let chord = h.state().lane(1, 500.0);

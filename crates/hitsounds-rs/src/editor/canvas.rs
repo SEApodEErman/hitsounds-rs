@@ -1607,7 +1607,16 @@ impl Timeline {
             } => {
                 let rect = Rect::from_two_pos(start, end);
                 if rect.width().max(rect.height()) < t::DRAG_THRESHOLD {
-                    if place && !additive {
+                    let instrument = view
+                        .project
+                        .channel(channel)
+                        .is_some_and(Channel::is_instrument);
+                    if place && !additive && instrument {
+                        // D-117: a Draw click on an instrument lane opens the piano roll
+                        // there, since a moment has no pitch to place.
+                        self.selection.clear();
+                        emit(Intent::Editor(super::Act::OpenPiano(channel, time)));
+                    } else if place && !additive {
                         self.place(view, (channel, time), emit);
                     } else if !additive {
                         self.selection.clear();
@@ -1853,6 +1862,13 @@ impl Timeline {
                     .key("Drag", "Move")
                     .key("Double-click", "Open piano roll")
                     .key("Right-click", "Delete"),
+                // D-117: a Draw click opens the piano roll here.
+                (Tool::Draw, false) => Hint::new(format!(
+                    "{}  ·  Notes are drawn in the piano roll",
+                    self.hover
+                ))
+                .key("Click", "Open piano roll")
+                .key("Drag", "Select moments"),
                 (_, false) => Hint::new(format!(
                     "{}  ·  Notes are drawn in the piano roll",
                     self.hover

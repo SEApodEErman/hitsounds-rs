@@ -226,6 +226,24 @@ pub fn key_name(channel: &Channel, key: u8) -> String {
     hs_core::kit::note_name(key, middle_c(channel))
 }
 
+/// The header's word on the sound, without repeating the channel's name (D-117):
+/// *Keysound kit*, *Rhodes kit* or *SoundFont Sine · 000:048*.
+fn source_label(channel: &Channel) -> String {
+    match &channel.instrument {
+        None => "No sound yet".to_owned(),
+        Some(InstrumentSource::Kit(kit)) if kit.name == channel.name => "Keysound kit".to_owned(),
+        Some(InstrumentSource::Kit(kit)) => format!("{} kit", kit.name),
+        Some(InstrumentSource::SoundFont(sf)) => format!(
+            "SoundFont {} · {:03}:{:03}",
+            sf.path
+                .file_stem()
+                .map_or_else(|| "SoundFont".into(), |stem| stem.to_string_lossy()),
+            sf.bank,
+            sf.preset
+        ),
+    }
+}
+
 /// The keys the channel's sound has a sample for, lowest first.
 pub fn sounding_keys(channel: &Channel) -> Vec<u8> {
     let Some(source) = channel.instrument.as_ref() else {
@@ -455,7 +473,7 @@ impl PianoRoll {
         if let Some(channel) = channel {
             ui.label(t::icon(icons::PIANO_KEYS).color(t::channel_color(&channel.color)));
             ui.add(egui::Label::new(egui::RichText::new(&channel.name).color(t::TEXT)).truncate());
-            ui.label(t::muted(rail::sound_label(channel)));
+            ui.label(t::muted(source_label(channel)));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             close = t::icon_button(ui, icons::X, "Hide this panel").clicked();
@@ -473,15 +491,22 @@ impl PianoRoll {
                 self.scroll = f32::NAN;
             }
             if let Some(file) = view.layer.file.as_deref() {
+                // D-117: a short tag here; the notes area says the rest in a strip.
                 let label = view.project.diff(file).map_or(file, |d| d.label.as_str());
                 ui.add(
-                    egui::Label::new(t::meta(
-                        format!("Notes are edited on the base layer. Here you can remove a moment for {label} only."),
-                        t::DIFFICULTY,
-                    ))
-                    .truncate(),
+                    egui::Label::new(t::meta(format!("{label}: remove moments only"), t::DIFFICULTY))
+                        .truncate(),
                 );
             } else if !view.project.diffs.is_empty() {
+                // D-117: what a hollow note means, beside the choice it depends on.
+                let legend = ui.label(t::muted("not heard there"));
+                let (glyph, _) = ui.allocate_exact_size(vec2(14.0, 8.0), Sense::hover());
+                ui.painter().rect_stroke(glyph, 2, t::stroke(t::MUTED), StrokeKind::Inside);
+                widgets::describe(
+                    legend,
+                    "A hollow note has no object of the chosen difficulty under it, so it makes no sound there",
+                    "",
+                );
                 let current = self.guide_file(view);
                 let shown = current
                     .as_deref()
@@ -501,10 +526,10 @@ impl PianoRoll {
                             }
                         }
                     });
-                let label = ui.label(t::muted("Objects from"));
+                let label = ui.label(t::muted("Check against"));
                 widgets::describe(
                     label,
-                    "Objects from: whose objects show as guides. A note with no object under it is drawn hollow, since it isn't heard there",
+                    "Check against: the difficulty whose objects show as guide lines. Notes are written once, for every difficulty, but a note is only heard where an object lands on it",
                     "",
                 );
             }
@@ -1406,9 +1431,7 @@ impl PianoRoll {
                 .as_deref()
                 .and_then(|f| frame.view.project.diff(f))
                 .map_or("this difficulty", |d| d.label.as_str());
-            return Hint::new(format!(
-                "Notes are edited on the base layer. Here you can remove a moment for {label} only."
-            ))
+            return Hint::new(format!("{label}: notes are edited on the base layer"))
             .key("Delete tool", "Remove a moment")
             .key("Right-click", "Remove a moment");
         }
@@ -2239,6 +2262,28 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
             text,
             FontId::proportional(t::BODY_SIZE),
             t::MUTED,
+        );
+    }
+    // D-117: in a difficulty, say what can be done here in a tinted strip over the
+    // notes, where it has room, rather than cut short in the header.
+    if let Some(file) = view.layer.file.as_deref() {
+        let label = view.project.diff(file).map_or(file, |d| d.label.as_str());
+        let strip = Rect::from_min_size(
+            layout.notes.left_bottom() - vec2(0.0, 22.0),
+            vec2(layout.notes.width(), 22.0),
+        );
+        notes_p.rect_filled(strip, 0, t::DIFFICULTY.gamma_multiply(0.14));
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            format!("Notes are edited on the base layer. In {label} you can only remove moments."),
+            FontId::proportional(t::META_SIZE),
+            t::DIFFICULTY,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(strip.width() - 2.0 * t::SPACE);
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        notes_p.galley(
+            pos2(strip.left() + t::SPACE, strip.center().y - galley.size().y / 2.0),
+            galley,
+            t::DIFFICULTY,
         );
     }
 
