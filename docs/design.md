@@ -553,6 +553,15 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
 - **2026-11-27, phase 6 done:** docs updated (architecture, findings §13,
   project-format, README, CLAUDE.md); the keysound work is built. **Next:** the user's
   hands-on pass with real kits, a SoundFont and a DAW export.
+- **2026-11-28, new-user pass on keysounds** (D-112 to D-118): a partial kit centres on
+  middle C and an empty channel opens on its keys; every velocity bar answers; kits
+  in the Browser are one row each and can be previewed; *Add channel* is a split
+  button and the empty piano roll, Channel settings and the channel menu list library
+  kits; SoundFont presets are chosen in a searchable picker; the piano roll header
+  names its sound and explains hollow notes, and a Draw click on an instrument lane
+  opens it; the MIDI import tab leads with the mapping and pins Import. **Checked on
+  screen** with `sandbox/keysound-qa` and a synthetic sine SoundFont at 1440 × 860.
+  **Not checked:** by ear (no audio in the QA run), and with the user's library.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 
