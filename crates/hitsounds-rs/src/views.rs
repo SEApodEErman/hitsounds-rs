@@ -458,6 +458,16 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) {
             emit(Intent::Editor(Act::Follow));
         }
+        // D-122: the lanes scroll under a still playhead, as in the osu! editor.
+        if check(
+            ui,
+            editor.is_some_and(|status| status.keep_playhead),
+            "Keep the playhead in place",
+            "",
+            editing && editor.is_some_and(|status| status.follow),
+        ) {
+            emit(Intent::Editor(Act::KeepPlayhead));
+        }
         if check(
             ui,
             editor.is_some_and(|status| status.waveform),

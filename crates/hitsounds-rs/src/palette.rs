@@ -332,6 +332,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         ("Zoom out", Act::ZoomOut),
         ("Fit the whole song", Act::Fit),
         ("Follow the playhead on or off", Act::Follow),
+        ("Keep the playhead in place on or off", Act::KeepPlayhead),
         ("Select all hits", Act::SelectAll),
         ("Copy selected hits", Act::Copy),
         ("Cut selected hits", Act::Cut),

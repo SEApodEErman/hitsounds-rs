@@ -96,6 +96,14 @@ Each note plays only if it lands on an object. Select the chord in the piano rol
 press **Ctrl+G** to group it onto one moment. Hollow notes in the piano roll are the
 ones a difficulty won't play.
 
+### The lanes scroll under the playhead while the song plays. Can the page turn instead?
+
+While the song plays, the playhead stays in one place and the lanes scroll under it,
+as in the osu! editor. Turn off **View** > **Keep the playhead in place** to have the
+playhead move across the view, which then jumps a page when it nears the edge. Turn
+off **View** > **Follow the playhead** to keep the view where you put it. With reduced
+motion on, the view always turns pages.
+
 ### Can I edit the map in osu! while hitsounds-rs is open?
 
 Yes. hitsounds-rs watches the mapset and refreshes when you save in the osu! editor.

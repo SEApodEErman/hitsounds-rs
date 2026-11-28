@@ -28,6 +28,9 @@ const MAX_SCALE: f64 = 1.8;
 const END_PAD_MS: f64 = 500.0;
 /// Blank lead-in before 0 ms, in points, so a hit at the very start is not cut in half.
 const LEAD: f64 = 18.0;
+/// Where a followed playhead sits, as a fraction of the plot's width: a seek with
+/// Follow on puts it here, and playback keeps it here (D-122).
+const PLAYHEAD_ANCHOR: f64 = 0.35;
 /// While scrubbing the playhead, the view scrolls once the pointer is this close to an edge.
 const EDGE_ZONE: f32 = 32.0;
 /// Edge scroll speed in points per second for each point the pointer is into the zone.
@@ -104,6 +107,9 @@ pub struct Timeline {
     pub issue: Option<Issue>,
     pub divisor: u32,
     pub follow: bool,
+    /// While playing, keep the playhead in place and scroll the lanes under it, as the
+    /// osu! editor does, instead of turning the page (D-122).
+    pub keep_playhead: bool,
     /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch (D-92).
     pub show_wave: bool,
     pub hover: String,
@@ -174,6 +180,7 @@ impl Default for Timeline {
             issue: None,
             divisor: 4,
             follow: true,
+            keep_playhead: true,
             show_wave: true,
             all_muted: false,
             hover: String::new(),
@@ -456,8 +463,14 @@ impl Timeline {
 
     pub fn jump(&mut self, view: &ProjectView, time: Ms) {
         self.tween = None;
+        self.pin(view, f64::from(time));
+    }
+
+    /// Scrolls so `time` sits at [`PLAYHEAD_ANCHOR`] of the plot's width, or as near as
+    /// the song's ends allow.
+    fn pin(&mut self, view: &ProjectView, time: f64) {
         self.viewport.left =
-            (f64::from(time) * self.viewport.scale + LEAD - f64::from(self.width) * 0.35).max(0.0);
+            (time * self.viewport.scale + LEAD - f64::from(self.width) * PLAYHEAD_ANCHOR).max(0.0);
         self.viewport = self.viewport.bounded(view.length_ms, self.width);
     }
 
@@ -844,10 +857,16 @@ impl Timeline {
         let moved = clock.playing || (clock.position_ms - self.last_position).abs() > 0.5;
         self.last_position = clock.position_ms;
         if self.follow && moved && self.tween.is_none() && self.gesture.is_none() {
-            // Measured from the plot's left edge, which `Viewport::x` adds back.
-            let x = self.viewport.x(Rect::ZERO, clock.position_ms);
-            if x < 0.0 || x > self.width * 0.88 {
-                self.jump(view, clock.position_ms as Ms);
+            // D-122: playing, the lanes scroll under a still playhead. Reduced motion
+            // and a paused seek turn the page instead, so the view never slides.
+            if self.keep_playhead && clock.playing && !reduced {
+                self.pin(view, clock.position_ms);
+            } else {
+                // Measured from the plot's left edge, which `Viewport::x` adds back.
+                let x = self.viewport.x(Rect::ZERO, clock.position_ms);
+                if x < 0.0 || x > self.width * 0.88 {
+                    self.jump(view, clock.position_ms as Ms);
+                }
             }
         }
         self.viewport = self.viewport.bounded(view.length_ms, self.width);

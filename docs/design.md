@@ -568,6 +568,9 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     (verify passed, 92.5 dB), and on screen in `sandbox/feedback-qa`: the steps, the
     written folder, *Use this model* appearing within two seconds, and the setting
     saved. **Not checked:** winget installing uv, since uv was already installed.
+  - D-122: playing keeps the playhead at 35 % and scrolls the lanes
+    (`Timeline::advance`, `keep_playhead`); View › *Keep the playhead in place* turns
+    pages again. Covered by an editor test for both styles and reduced motion.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 

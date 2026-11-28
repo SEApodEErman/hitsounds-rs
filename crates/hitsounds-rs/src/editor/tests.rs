@@ -37,6 +37,8 @@ struct Fixture {
     /// While playing, a seek shows in the clock this many ms early, as the engine's
     /// clock does until the seek is heard (D-92).
     lag: f64,
+    /// Reduced motion, as the app passes it. On by default so views settle at once.
+    reduced: bool,
     /// A piano roll drawn under the timeline, as the editor does (D-106 (8)).
     piano: Option<PianoRoll>,
     piano_rect: Rect,
@@ -100,6 +102,7 @@ impl Fixture {
             edits: Vec::new(),
             body: Rect::NOTHING,
             lag: 0.0,
+            reduced: true,
             piano: None,
             piano_rect: Rect::NOTHING,
             auditions: Vec::new(),
@@ -166,7 +169,7 @@ impl Fixture {
             self.body = Rect::from_min_max(full.min, pos2(full.right(), split));
             self.piano_rect = Rect::from_min_max(pos2(full.left(), split), full.max);
             self.timeline
-                .advance(ui.ctx(), &self.view, &self.clock, true);
+                .advance(ui.ctx(), &self.view, &self.clock, self.reduced);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.piano_rect));
             piano.show(
                 &mut child,
@@ -174,15 +177,15 @@ impl Fixture {
                 &self.view,
                 &self.clock,
                 true,
-                true,
+                self.reduced,
                 emit,
             );
             let mut top = ui.new_child(egui::UiBuilder::new().max_rect(self.body));
             self.timeline
-                .show(&mut top, &self.view, &self.clock, true, true, emit);
+                .show(&mut top, &self.view, &self.clock, true, self.reduced, emit);
         } else {
             self.timeline
-                .show(ui, &self.view, &self.clock, true, true, emit);
+                .show(ui, &self.view, &self.clock, true, self.reduced, emit);
         }
         for intent in intents {
             match intent {
@@ -803,6 +806,51 @@ fn objects_ticks_and_difficulty_removal_stay_separate_from_base() {
     click(&mut h, hit, PointerButton::Secondary, Modifiers::NONE);
     assert_eq!(h.state().view.layer.lanes[0].removed, [500]);
     assert!(h.state().view.project.channels[0].events.contains(&500));
+}
+
+#[test]
+fn a_kept_playhead_stays_in_place_while_playing_and_the_page_turns_otherwise() {
+    let mut fixture = Fixture::new(3);
+    fixture.reduced = false;
+    let mut h = harness(fixture);
+    let anchor = |h: &Harness<'_, Fixture>| {
+        let plot = h.state().geometry().plot;
+        h.state().x(h.state().clock.position_ms) - plot.left()
+    };
+    h.state_mut().clock.playing = true;
+    h.state_mut().clock.position_ms = 60_000.0;
+    h.step();
+    let first = anchor(&h);
+    for ms in [60_016.0, 60_033.0, 61_000.0, 75_000.0] {
+        h.state_mut().clock.position_ms = ms;
+        h.step();
+        assert!(
+            (anchor(&h) - first).abs() < 0.5,
+            "D-122: the playhead stays put at {ms} ms ({} vs {first})",
+            anchor(&h)
+        );
+    }
+    // Near the start the view can't scroll before 0, so the playhead moves instead.
+    h.state_mut().clock.position_ms = 100.0;
+    h.step();
+    assert!(anchor(&h) < first);
+
+    // Turning it off brings back the page turn: the playhead walks across the view.
+    h.state_mut().timeline.keep_playhead = false;
+    h.state_mut().clock.position_ms = 60_000.0;
+    h.step();
+    let before = anchor(&h);
+    h.state_mut().clock.position_ms = 61_000.0;
+    h.step();
+    assert!(anchor(&h) > before + 10.0);
+
+    // Reduced motion turns the page even when the playhead is kept.
+    h.state_mut().timeline.keep_playhead = true;
+    h.state_mut().reduced = true;
+    let before = anchor(&h);
+    h.state_mut().clock.position_ms = 61_200.0;
+    h.step();
+    assert!(anchor(&h) > before + 20.0);
 }
 
 #[test]

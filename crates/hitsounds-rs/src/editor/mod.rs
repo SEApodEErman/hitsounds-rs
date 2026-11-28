@@ -120,6 +120,8 @@ pub enum Act {
     ZoomOut,
     Fit,
     Follow,
+    /// Keep the playhead in place while playing, or turn the page (D-122).
+    KeepPlayhead,
     /// Show or hide the song waveform (D-92).
     Waveform,
     SelectAll,
@@ -147,6 +149,7 @@ pub struct Status {
     pub tool: Tool,
     pub divisor: u32,
     pub follow: bool,
+    pub keep_playhead: bool,
     pub waveform: bool,
     pub browser: bool,
     pub inspector: Option<Tab>,
@@ -198,6 +201,7 @@ impl Editor {
             timeline: {
                 let mut timeline = Timeline::default();
                 timeline.show_wave = flag("waveform-shown", true);
+                timeline.keep_playhead = flag("keep-playhead", true);
                 timeline
             },
             inspector: inspector::Inspector::default(),
@@ -218,13 +222,19 @@ impl Editor {
         storage.set_string("mixer-open", self.mixer_open.to_string());
         storage.set_string("piano-open", self.piano_open.to_string());
         storage.set_string("waveform-shown", self.timeline.show_wave.to_string());
+        storage.set_string("keep-playhead", self.timeline.keep_playhead.to_string());
     }
 
     pub fn new_project(&mut self) {
-        let (tool, show_wave) = (self.timeline.tool, self.timeline.show_wave);
+        let (tool, show_wave, keep_playhead) = (
+            self.timeline.tool,
+            self.timeline.show_wave,
+            self.timeline.keep_playhead,
+        );
         self.timeline = Timeline::default();
         self.timeline.tool = tool;
         self.timeline.show_wave = show_wave;
+        self.timeline.keep_playhead = keep_playhead;
         self.inspector = inspector::Inspector::default();
         self.piano = piano_roll::PianoRoll::default();
         self.difficulty = false;
@@ -300,6 +310,7 @@ impl Editor {
             tool: self.timeline.tool,
             divisor: self.timeline.divisor,
             follow: self.timeline.follow,
+            keep_playhead: self.timeline.keep_playhead,
             waveform: self.timeline.show_wave,
             browser: self.browser_open,
             inspector: self.inspector_open.then_some(self.inspector.tab),
@@ -328,6 +339,7 @@ impl Editor {
             Act::ZoomOut => self.timeline.zoom_center(view, 0.75, now, reduced),
             Act::Fit => self.timeline.fit(view, now, reduced),
             Act::Follow => self.timeline.follow = !self.timeline.follow,
+            Act::KeepPlayhead => self.timeline.keep_playhead = !self.timeline.keep_playhead,
             Act::Waveform => self.timeline.show_wave = !self.timeline.show_wave,
             Act::SelectAll => self.timeline.select_all(view),
             Act::Deselect => self.timeline.reset_layer(),
