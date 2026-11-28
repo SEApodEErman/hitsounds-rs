@@ -410,11 +410,16 @@ impl PianoRoll {
                     let has = sounding_keys(frame.channel);
                     let (&low, &high) = (has.first()?, has.last()?);
                     // Rows run from the highest key down.
-                    let rows = frame.rows.index(low)? - frame.rows.index(high)? + 1;
-                    if rows as f32 * KEY_HEIGHT <= frame.layout.notes.height() {
+                    let (top, bottom) = (frame.rows.index(high)?, frame.rows.index(low)?);
+                    let page = frame.layout.notes.height();
+                    if (bottom - top + 1) as f32 * KEY_HEIGHT <= page {
                         center(&[low, high])
                     } else {
-                        center(&[nearest(&has, 60)?])
+                        // Around middle C, but never past the kit's ends.
+                        let around = center(&[nearest(&has, 60)?])?;
+                        let first = top as f32 * KEY_HEIGHT;
+                        let last = (bottom + 1) as f32 * KEY_HEIGHT - page;
+                        Some(around.clamp(first, last))
                     }
                 })
                 .or_else(|| center(&[60]))

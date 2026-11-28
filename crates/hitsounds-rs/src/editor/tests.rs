@@ -1731,38 +1731,47 @@ fn an_empty_kit_channel_opens_on_the_keys_it_has() {
         InstrumentSource,
         instrument::{Kit, KitVariant, MiddleC, VariantRule},
     };
-    // D-112: a kit far from middle C opens on its own keys, not on greyed-out ones.
-    let kit = Kit {
-        library_path: PathBuf::from("Library").join("High"),
-        name: "High".into(),
-        middle_c: Some(MiddleC::C4),
-        variants: vec![KitVariant {
-            name: String::new(),
-            length_ms: 300,
-            keys: (84..90).map(|k| (k, format!("{k}.wav"))).collect(),
-        }],
-        variant_rule: VariantRule::ByLength,
-        cut_at_note_end: true,
+    // D-112: an empty kit channel opens on its own keys, not on greyed-out ones.
+    let shown = |keys: std::ops::Range<u8>| {
+        let kit = Kit {
+            library_path: PathBuf::from("Library").join("Kit"),
+            name: "Kit".into(),
+            middle_c: Some(MiddleC::C4),
+            variants: vec![KitVariant {
+                name: String::new(),
+                length_ms: 300,
+                keys: keys.map(|k| (k, format!("{k}.wav"))).collect(),
+            }],
+            variant_rule: VariantRule::ByLength,
+            cut_at_note_end: true,
+        };
+        let mut fixture = Fixture::new(1);
+        fixture.view.project.add_channel(Channel::instrument(
+            0,
+            "Kit",
+            Some(InstrumentSource::Kit(kit)),
+        ));
+        fixture.view.layer =
+            Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+        let h = piano_harness(fixture);
+        let layout = h.state().roll().layout.expect("the roll is drawn");
+        let scroll = h.state().roll().scroll;
+        // Rows run from key 127 down; the keys whose rows lie wholly in view.
+        let top = (scroll / piano_roll::KEY_HEIGHT).ceil() as i32;
+        let bottom = ((scroll + layout.notes.height()) / piano_roll::KEY_HEIGHT).floor() as i32 - 1;
+        (127 - bottom)..=(127 - top)
     };
-    let mut fixture = Fixture::new(1);
-    fixture.view.project.add_channel(Channel::instrument(
-        0,
-        "High",
-        Some(InstrumentSource::Kit(kit)),
-    ));
-    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
-    let h = piano_harness(fixture);
-    let layout = h.state().roll().layout.expect("the roll is drawn");
-    for key in [84_u8, 89] {
-        let index = 127 - usize::from(key);
-        let top =
-            layout.notes.top() + index as f32 * piano_roll::KEY_HEIGHT - h.state().roll().scroll;
-        assert!(
-            layout.notes.y_range().contains(top),
-            "key {key} shows (top {top}, rows {:?})",
-            layout.notes.y_range()
-        );
-    }
+    // A few high keys fit: all of them show.
+    let view = shown(84..90);
+    assert!(view.contains(&84) && view.contains(&89), "{view:?}");
+    // Many keys from middle C up don't fit: the view starts at the kit's lowest key
+    // rather than centring on it with greyed-out keys below.
+    let view = shown(60..96);
+    assert!(view.contains(&60), "{view:?}");
+    assert!(
+        *view.start() >= 59,
+        "at most a part row below the kit: {view:?}"
+    );
 }
 
 #[test]
