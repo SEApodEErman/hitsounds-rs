@@ -1726,6 +1726,46 @@ fn the_velocity_lane_sets_draws_a_line_and_types_a_value() {
 }
 
 #[test]
+fn an_empty_kit_channel_opens_on_the_keys_it_has() {
+    use hs_core::{
+        InstrumentSource,
+        instrument::{Kit, KitVariant, MiddleC, VariantRule},
+    };
+    // D-112: a kit far from middle C opens on its own keys, not on greyed-out ones.
+    let kit = Kit {
+        library_path: PathBuf::from("Library").join("High"),
+        name: "High".into(),
+        middle_c: Some(MiddleC::C4),
+        variants: vec![KitVariant {
+            name: String::new(),
+            length_ms: 300,
+            keys: (84..90).map(|k| (k, format!("{k}.wav"))).collect(),
+        }],
+        variant_rule: VariantRule::ByLength,
+        cut_at_note_end: true,
+    };
+    let mut fixture = Fixture::new(1);
+    fixture.view.project.add_channel(Channel::instrument(
+        0,
+        "High",
+        Some(InstrumentSource::Kit(kit)),
+    ));
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    let h = piano_harness(fixture);
+    let layout = h.state().roll().layout.expect("the roll is drawn");
+    for key in [84_u8, 89] {
+        let index = 127 - usize::from(key);
+        let top =
+            layout.notes.top() + index as f32 * piano_roll::KEY_HEIGHT - h.state().roll().scroll;
+        assert!(
+            layout.notes.y_range().contains(top),
+            "key {key} shows (top {top}, rows {:?})",
+            layout.notes.y_range()
+        );
+    }
+}
+
+#[test]
 fn a_velocity_bar_outside_the_selection_still_answers() {
     let mut h = piano_harness(with_piano());
     // D-113: with one note selected, as after drawing it, the other bars still work.

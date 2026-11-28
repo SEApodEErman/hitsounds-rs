@@ -409,7 +409,8 @@ impl PianoRoll {
                     // range when it fits, else around the key nearest middle C.
                     let has = sounding_keys(frame.channel);
                     let (&low, &high) = (has.first()?, has.last()?);
-                    let rows = frame.rows.index(high)? - frame.rows.index(low)? + 1;
+                    // Rows run from the highest key down.
+                    let rows = frame.rows.index(low)? - frame.rows.index(high)? + 1;
                     if rows as f32 * KEY_HEIGHT <= frame.layout.notes.height() {
                         center(&[low, high])
                     } else {
