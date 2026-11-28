@@ -153,6 +153,9 @@ impl PresetPicker {
                             Some(_) => {
                                 egui::ScrollArea::vertical()
                                     .max_height(list_height)
+                                    // A long list fills the room it has; egui would
+                                    // otherwise scroll it in a strip two rows tall.
+                                    .min_scrolled_height(list_height)
                                     .auto_shrink([false, true])
                                     .show(ui, |ui| {
                                         for (index, (bank, preset, name)) in rows.iter().enumerate() {
