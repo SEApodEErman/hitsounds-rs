@@ -269,8 +269,8 @@ turns a Hitsound Preview Helper style difficulty into channels. Verified unless 
   importer reads holds as their head only).
 
 - **Ogg Vorbis samples.** osu! loads them through BASS like WAV. libvorbis output decodes
-  to exactly the input length with the onset in place (tested with symphonia's gapless
-  decoder in `hs_export::encode`). **Unverified in game:** that BASS decodes them with
+  to exactly the input length with the onset in place (tested with hs-audio's decoder
+  in `hs_export::encode`). **Unverified in game:** that BASS decodes them with
   the same alignment, and that 32-bit float WAVs are converted to 16-bit on load (BASS
   documents this for `BASS_SampleLoad` without `BASS_SAMPLE_FLOAT`, which stable doesn't
   pass).
@@ -287,7 +287,15 @@ Exported through a standard slot, a filename sample that played at ×1.0 in mani
 that slot's playback gain (×0.8 for hitnormal, §1), so it sounds slightly quieter than
 it did in the mania preview.
 
-## 11. MP3 song timing
+## 11. Song decode timing
+
+osu!stable opens the song as a BASS decoding stream (`BASS_STREAM_DECODE |
+BASS_STREAM_PRESCAN`, under BASS_FX tempo) and reads the song time from the stream's
+position, converted from bytes to milliseconds. Every frame the decoder outputs
+therefore moves the song clock, and a decode that is missing frames plays ahead of the
+map from that point on.
+
+### MP3
 
 osu!stable sets BASS config option 68 to 1.
 The installed BASS 2.4.15.2 decoder, tested with that setting, removed the 1105
@@ -302,6 +310,23 @@ For the affected song, 829 identifiable drum transients matched the original
 sample for sample. The first full-mix attack loses much of its level during
 HT-Demucs separation. Its first 5%-of-full-scale peak was about 35 ms later in
 the model output, at the same sample as in the encoded Ogg.
+
+### Ogg Vorbis (D-111)
+
+BASS uses granule positions as libvorbis does: it discards the first packet's output
+and the padding signalled by the last page, and ignores the granule positions between
+them. Some songs have mid-stream pages whose granule position is a few hundred frames
+lower than the frames decoded so far (ffmpeg reports "non monotonically increasing
+dts" for them). Symphonia 0.6.1's Ogg demuxer treats the excess on every such page as
+end padding, so its gapless decode drops real audio there. One 5 min 28 s song lost
+412 frames at each of 18 pages, 7,416 frames (168 ms) in all. Song monitoring and the
+drum stem separated from that decode drifted earlier against the map, in 9.3 ms steps.
+In stable, the same song stays on the beat. hitsounds-rs now decodes Vorbis without
+per-packet trims and cuts the track's delay and padding at the ends only.
+
+Verified against decoded PCM: the installed BASS 2.4.15.2, called with stable's stream
+flags, ffmpeg and hitsounds-rs all gave the song's 14,450,295 frames, matching to within
+4e-7. **Unverified:** the in-game sync was not measured, only reported by ear.
 
 ## 12. The Songs folder and `osu!.db` (D-82)
 

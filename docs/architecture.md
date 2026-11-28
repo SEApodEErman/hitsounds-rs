@@ -96,8 +96,9 @@ The real-time stack uses the following components.
 
 - **cpal** output stream. The audio callback owns the clock, and the UI reads the
   playback position every frame.
-- **symphonia** decodes the song (mp3/ogg) and samples (wav/ogg). **rubato** resamples
-  everything to the device rate once, at load time.
+- **symphonia** decodes the song (mp3/ogg) and samples (wav/ogg). Ogg Vorbis is decoded
+  without per-packet trims and cut only at the stream's ends, as BASS does (D-111).
+  **rubato** resamples everything to the device rate once, at load time.
 - **Voices**. The app sends transport commands and the compiled hitsound schedule
   through a channel. The mixer starts voices at their frame within the output
   block and loops sustained slider sounds through their scheduled end.

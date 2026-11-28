@@ -4,7 +4,7 @@ use crate::AudioBuffer;
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
-use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_VORBIS};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -112,7 +112,14 @@ fn decode(
         (params.codec == CODEC_ID_MP3 && (start > 0 || end > 0)).then_some(Mp3Trim { start, end });
     // BASS with MP3_OLDGAPS still honours Xing/Info delay and padding metadata.
     // With no recognised tag, the MP3 demuxer supplies no trim (findings §11).
-    let options = AudioDecoderOptions::default().gapless(true);
+    //
+    // Vorbis is decoded untrimmed and cut at the ends below (D-111). Symphonia's Ogg
+    // demuxer trims any packet that runs past its page's granule position, on every
+    // page, so a file with a low mid-stream granule loses real audio there and plays
+    // ahead of the map from then on. BASS, like libvorbis, uses the granule only at
+    // the start and end of the stream (findings §11).
+    let vorbis = params.codec == CODEC_ID_VORBIS;
+    let options = AudioDecoderOptions::default().gapless(!vorbis);
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &options)
         .map_err(|e| fail(e.to_string()))?;
@@ -148,6 +155,12 @@ fn decode(
     if out.sample_rate == 0 || out.channels == 0 {
         // A header with no audio data, e.g. the 44-byte blank WAV.
         return Ok((AudioBuffer::silent(44_100, 2, 0), None));
+    }
+    if vorbis {
+        // The first packet's output (the delay) and the last page's padding.
+        let keep = out.frames().saturating_sub(start + end);
+        out.samples.truncate((start + keep) * usize::from(out.channels));
+        out.trim_start(start);
     }
     Ok((out, mp3_trim))
 }
@@ -218,6 +231,74 @@ mod tests {
         assert_eq!(trim, None);
         assert_eq!(padded.frames(), 3456);
         assert_eq!(audio.samples, padded.samples[1105..1105 + 1764]);
+    }
+
+    /// Synthetic stereo noise encoded as Ogg Vorbis.
+    fn vorbis_noise(frames: usize) -> Vec<u8> {
+        let rate = std::num::NonZeroU32::new(44_100).unwrap();
+        let channels = std::num::NonZeroU8::new(2).unwrap();
+        let mut encoder = vorbis_rs::VorbisEncoderBuilder::new_with_serial(rate, channels, Vec::new(), 1)
+            .build()
+            .unwrap();
+        let mut seed = 0x1234_5678u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32 * 0.6 - 0.3
+        };
+        let planes: [Vec<f32>; 2] = std::array::from_fn(|_| (0..frames).map(|_| noise()).collect());
+        for block in 0..frames.div_ceil(4096) {
+            let range = block * 4096..((block + 1) * 4096).min(frames);
+            encoder.encode_audio_block([&planes[0][range.clone()], &planes[1][range]]).unwrap();
+        }
+        encoder.finish().unwrap()
+    }
+
+    /// Byte offsets of each Ogg page.
+    fn ogg_pages(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+        let mut pages = Vec::new();
+        let mut at = 0;
+        while at + 27 <= bytes.len() {
+            assert_eq!(&bytes[at..at + 4], b"OggS");
+            let segments = usize::from(bytes[at + 26]);
+            let body: usize = bytes[at + 27..at + 27 + segments].iter().map(|&s| usize::from(s)).sum();
+            pages.push(at..at + 27 + segments + body);
+            at += 27 + segments + body;
+        }
+        pages
+    }
+
+    /// The Ogg page checksum: CRC-32, polynomial 0x04C11DB7, unreflected, zero start.
+    fn ogg_crc(page: &[u8]) -> u32 {
+        page.iter().fold(0u32, |mut crc, &byte| {
+            crc ^= u32::from(byte) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04C1_1DB7 } else { crc << 1 };
+            }
+            crc
+        })
+    }
+
+    #[test]
+    fn vorbis_keeps_every_frame_when_a_mid_stream_granule_is_low() {
+        // D-111: some encoders write a mid-stream granule position a few hundred frames
+        // low. Only the first and last pages may trim, as in BASS.
+        let frames = 44_100 * 4;
+        let clean = vorbis_noise(frames);
+        let pages = ogg_pages(&clean);
+        assert!(pages.len() > 6, "only {} pages", pages.len());
+        let page = pages[pages.len() / 2].clone();
+        let mut broken = clean.clone();
+        let granule = u64::from_le_bytes(broken[page.start + 6..page.start + 14].try_into().unwrap());
+        broken[page.start + 6..page.start + 14].copy_from_slice(&(granule - 412).to_le_bytes());
+        broken[page.start + 22..page.start + 26].fill(0);
+        let crc = ogg_crc(&broken[page.clone()]);
+        broken[page.start + 22..page.start + 26].copy_from_slice(&crc.to_le_bytes());
+
+        let want = decode_bytes(clean, "ogg").unwrap();
+        assert_eq!((want.sample_rate, want.channels, want.frames()), (44_100, 2, frames));
+        let got = decode_bytes(broken, "ogg").unwrap();
+        assert_eq!(got.frames(), frames);
+        assert_eq!(got.samples, want.samples);
     }
 
     fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
