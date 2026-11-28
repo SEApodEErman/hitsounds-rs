@@ -101,6 +101,8 @@ pub enum Job {
         path: Option<PathBuf>,
     },
     AuditionFile(PathBuf),
+    /// Play a kit folder from the Browser: a few notes around middle C (D-114).
+    AuditionKit(PathBuf),
     AuditionChannel(ChannelId),
     /// Play one key of an instrument channel once (D-97).
     AuditionNote {
@@ -205,9 +207,10 @@ impl Job {
             Self::Edit(_) => "Updating timeline",
             Self::AddChannel => "Adding channel",
             Self::UseSample { .. } => "Loading sample",
-            Self::AuditionFile(_) | Self::AuditionChannel(_) | Self::AuditionNote { .. } => {
-                "Auditioning sample"
-            }
+            Self::AuditionFile(_)
+            | Self::AuditionKit(_)
+            | Self::AuditionChannel(_)
+            | Self::AuditionNote { .. } => "Auditioning sample",
             Self::UseKit { .. } => "Loading kit",
             Self::UseSoundFont { .. } => "Rendering SoundFont notes",
             Self::KitMiddleC { .. } => "Updating kit",
@@ -249,6 +252,7 @@ impl Job {
                 | Self::ChooseProjectsDir
                 | Self::ClearProjectsDir
                 | Self::AuditionFile(_)
+                | Self::AuditionKit(_)
                 | Self::AuditionChannel(_)
                 | Self::AuditionNote { .. }
                 | Self::AddSoundFont
@@ -1310,6 +1314,11 @@ impl State {
             }
             Job::AuditionFile(path) => {
                 active(slot)?.audition_file(&path)?;
+                return Ok(None);
+            }
+            Job::AuditionKit(path) => {
+                let middle_c = self.settings.kit_middle_c(&path);
+                active(slot)?.audition_kit(&path, middle_c)?;
                 return Ok(None);
             }
             Job::AuditionChannel(id) => {

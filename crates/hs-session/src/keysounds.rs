@@ -25,8 +25,11 @@ pub struct KitFolder {
     pub keys: usize,
     /// Length variants (subfolders); 1 for a kit without them.
     pub variants: usize,
-    /// *88 keys · A1–C9*, in the files' own naming.
+    /// *88 keys · A1–C9*, in the files' own naming, plus *· 2 lengths* with variants.
     pub summary: String,
+    /// The one subfolder a kit keeps its files in (`Piano/Half`). The Browser lists it
+    /// as one row, *Piano › Half*, instead of two identical kits (D-114).
+    pub inner: Option<String>,
 }
 
 fn stem(file: &str) -> &str {
@@ -99,26 +102,41 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
         }
     }
     let mut out = Vec::new();
+    // Kits listed through their parent instead (D-114).
+    let mut inner: BTreeSet<&str> = BTreeSet::new();
     for (dir, children) in &parents {
         let sets: Vec<BTreeSet<KeyName>> = children.iter().map(|c| kits[c].clone()).collect();
         // Only kits below it: a folder with other folders too is a category, not a kit.
         let only_kits = subdirs.get(dir).is_some_and(|s| s.len() == children.len());
         if !by_dir.contains_key(dir) && only_kits && kit::are_variants(&sets) {
             let all: BTreeSet<KeyName> = sets.into_iter().flatten().collect();
+            let mut text = summary(&all);
+            if children.len() > 1 {
+                text.push_str(&format!(" · {} lengths", children.len()));
+            }
+            let only = match children.as_slice() {
+                [child] => {
+                    inner.insert(child);
+                    Some(child.rsplit('/').next().unwrap_or(child).to_owned())
+                }
+                _ => None,
+            };
             out.push(KitFolder {
                 path: (*dir).to_owned(),
                 keys: all.len(),
                 variants: children.len(),
-                summary: summary(&all),
+                summary: text,
+                inner: only,
             });
         }
     }
-    for (dir, keys) in &kits {
+    for (dir, keys) in kits.iter().filter(|(dir, _)| !inner.contains(*dir)) {
         out.push(KitFolder {
             path: (*dir).to_owned(),
             keys: keys.len(),
             variants: 1,
             summary: summary(keys),
+            inner: None,
         });
     }
     out.sort_by_cached_key(|k| natural_key(&k.path));
@@ -248,6 +266,35 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
         duplicates,
         needs_middle_c: !numbered && remembered.is_none() && guessed.is_none(),
     })
+}
+
+/// The library files a kit's Browser preview plays, in order: a rising C major
+/// arpeggio from the kit's C nearest middle C (D-114), from its shortest variant. Keys
+/// the kit lacks are left out; a kit with none of them plays its key nearest 60.
+pub fn preview_files(kit: &Kit) -> Vec<PathBuf> {
+    let Some(variant) = kit.variants.iter().min_by_key(|v| v.length_ms) else {
+        return Vec::new();
+    };
+    let keys: Vec<u8> = variant.keys.keys().copied().collect();
+    let nearest = |only_c: bool| {
+        keys.iter()
+            .copied()
+            .filter(|k| !only_c || k % 12 == 0)
+            .min_by_key(|&k| (k.abs_diff(60), k))
+    };
+    let root = nearest(true).or_else(|| nearest(false));
+    let Some(root) = root else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = [0, 4, 7, 12]
+        .into_iter()
+        .filter_map(|step| variant.keys.get(&root.checked_add(step)?))
+        .map(|name| kit.library_file(variant, name))
+        .collect();
+    if files.is_empty() {
+        files.push(kit.library_file(variant, &variant.keys[&root]));
+    }
+    files
 }
 
 /// A name for a kit's copies that no other kit in the project uses (D-106).
@@ -649,26 +696,55 @@ mod tests {
             keys,
             variants,
             summary: format!("{keys} keys · C5–B5"),
+            inner: None,
         };
         assert_eq!(
             kits,
             vec![
-                kit("Keys/Grand", 12, 2),
+                KitFolder {
+                    summary: "12 keys · C5–B5 · 2 lengths".into(),
+                    ..kit("Keys/Grand", 12, 2)
+                },
                 KitFolder {
                     path: "Keys/Grand/long".into(),
                     keys: 11,
                     variants: 1,
-                    summary: "11 keys · C5–A#5".into()
+                    summary: "11 keys · C5–A#5".into(),
+                    inner: None,
                 },
                 kit("Keys/Grand/short", 12, 1),
                 kit("Keys/Rhodes", 12, 1),
-                kit("Keys/Upright", 12, 1),
-                kit("Keys/Upright/Half", 12, 1),
+                // D-114: a kit kept in one subfolder is one row, not two.
+                KitFolder {
+                    inner: Some("Half".into()),
+                    ..kit("Keys/Upright", 12, 1)
+                },
             ]
         );
         // A folder holding two different kits side by side isn't one kit: Keys has
         // Rhodes and Upright, plus Grand, which has no files of its own.
         assert!(!kits.iter().any(|k| k.path == "Keys"));
+    }
+
+    #[test]
+    fn a_kit_preview_plays_an_arpeggio_from_its_shortest_variant() {
+        let dir = tempfile::tempdir().unwrap();
+        let kit_dir = dir.path().join("Grand");
+        let names = octave("", 5);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        write(&kit_dir.join("short"), &names, 300);
+        write(&kit_dir.join("long"), &names, 2000);
+        let scan = scan_kit(&kit_dir, Some(MiddleC::C5)).unwrap();
+        let files: Vec<PathBuf> = preview_files(&scan.kit)
+            .iter()
+            .map(|f| f.strip_prefix(&kit_dir).unwrap().to_path_buf())
+            .collect();
+        // C5 is middle C; the kit has no C6, so the arpeggio stops at G.
+        let expected: Vec<PathBuf> = ["C5.wav", "E5.wav", "G5.wav"]
+            .iter()
+            .map(|f| Path::new("short").join(f))
+            .collect();
+        assert_eq!(files, expected);
     }
 
     #[test]

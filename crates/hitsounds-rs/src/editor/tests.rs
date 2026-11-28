@@ -1035,6 +1035,7 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
             keys: 12,
             variants: 1,
             summary: "12 keys · C5–B5".into(),
+            inner: None,
         }],
     };
     let mut settings = hs_session::settings::AppSettings::default();

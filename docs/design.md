@@ -737,7 +737,8 @@ each at its own anchor, each as its own link.
 
 - **What counts as a kit:** a folder where at least 8 files, and at least 80 % of its
   audio files, are named by note (*Claude's call*). The Browser (D-45) marks it with a
-  keys icon and a summary like *88 keys · A1–C9*.
+  keys icon and a summary like *88 keys · A1–C9*, and a play button previews it
+  (D-114).
 - **Note names** (pure parsing in `hs-core`): a letter A–G in either case, an optional
   accidental (`#`, `b` or `s` for sharp), and an octave number that may be negative.
   The name may be the whole stem (`C#4`) or be separated from other words by a space,

@@ -30,6 +30,8 @@ pub struct Library {
     expanded: HashSet<PathBuf>,
     /// Kit folders by absolute path, with their summary (*88 keys · A1–C9*).
     kits: HashMap<PathBuf, String>,
+    /// The one subfolder a kit keeps its files in, by the kit's path (D-114).
+    inner: HashMap<PathBuf, String>,
     rows: Vec<Row>,
     query: String,
     selected: Option<PathBuf>,
@@ -114,7 +116,7 @@ impl Library {
                     return;
                 };
                 if let Some(summary) = self.kits.get(&path) {
-                    kit_actions(ui, &path, summary, channel, ready, emit);
+                    kit_actions(ui, &path, &self.kit_name(&path), summary, channel, ready, emit);
                     return;
                 }
                 let name = path
@@ -218,6 +220,7 @@ impl Library {
                         };
                         let caret = t::icon(glyph).size(t::META_SIZE);
                         if let Some(summary) = kit {
+                            let name = self.kit_name(path);
                             let selected = self.selected.as_ref() == Some(path);
                             let response = row_button(
                                 ui,
@@ -343,12 +346,35 @@ impl Library {
         }
     }
 
+    /// A kit's name in the Browser: its folder, then *› Half* when it keeps its files in
+    /// one subfolder (D-114).
+    fn kit_name(&self, path: &Path) -> String {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        match self.inner.get(path) {
+            Some(inner) => format!("{name} › {inner}"),
+            None => name,
+        }
+    }
+
     fn rebuild(&mut self) {
         self.rows.clear();
         let Some(listing) = &self.listing else {
             self.kits.clear();
+            self.inner.clear();
             return;
         };
+        self.inner = listing
+            .iter()
+            .flat_map(|folder| {
+                folder
+                    .kits
+                    .iter()
+                    .filter_map(|kit| Some((kit_path(&folder.root, &kit.path), kit.inner.clone()?)))
+            })
+            .collect();
         self.kits = listing
             .iter()
             .flat_map(|folder| {
@@ -367,11 +393,11 @@ impl Library {
             for folder in &**listing {
                 for kit in &folder.kits {
                     let path = kit_path(&folder.root, &kit.path);
-                    let name = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_lowercase())
-                        .unwrap_or_default();
-                    let lower = format!("{} {name}", kit.path.to_lowercase());
+                    let lower = format!(
+                        "{} {}",
+                        kit.path.to_lowercase(),
+                        kit.inner.as_deref().unwrap_or_default().to_lowercase()
+                    );
                     if terms.iter().all(|term| lower.contains(term)) {
                         self.rows.push(Row::Folder {
                             path,
@@ -528,14 +554,12 @@ fn kit_path(root: &Path, relative: &str) -> PathBuf {
 fn kit_actions(
     ui: &mut Ui,
     path: &Path,
+    name: &str,
     summary: &str,
     channel: Option<&Channel>,
     ready: bool,
     emit: Emit<'_>,
 ) {
-    let name = path
-        .file_name()
-        .map_or_else(|| "Kit".into(), |name| name.to_string_lossy());
     ui.horizontal(|ui| {
         ui.label(
             t::icon(icons::PIANO_KEYS)
@@ -547,6 +571,16 @@ fn kit_actions(
     });
     ui.horizontal(|ui| {
         ui.add_enabled_ui(ready, |ui| {
+            // Hear a kit before using it, as a sample is heard before loading it.
+            if t::icon_button(
+                ui,
+                icons::PLAY,
+                "Preview this kit: a few notes around middle C",
+            )
+            .clicked()
+            {
+                emit(Intent::Job(Job::AuditionKit(path.to_owned())));
+            }
             if let Some(channel) = channel.filter(|c| c.is_instrument()) {
                 let load = t::primary(ui, format!("Use on {}", channel.name));
                 if widgets::describe(

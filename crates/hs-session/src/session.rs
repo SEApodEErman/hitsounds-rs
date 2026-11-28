@@ -1317,6 +1317,29 @@ impl Session {
             .collect()
     }
 
+    /// Plays a kit from the Browser before it's used (D-114): a short rising arpeggio
+    /// around middle C, under `middle_c` when the user chose one for the kit.
+    pub fn audition_kit(&self, dir: &Path, middle_c: Option<hs_core::instrument::MiddleC>) -> Result<(), String> {
+        const STEP_MS: usize = 160;
+        const RATE: u32 = 44_100;
+        let scan = crate::keysounds::scan_kit(dir, middle_c)?;
+        let files = crate::keysounds::preview_files(&scan.kit);
+        if files.is_empty() {
+            return Err("This kit has no keys to play.".into());
+        }
+        let mut parts = Vec::new();
+        for (i, file) in files.iter().enumerate() {
+            let audio = hs_audio::conform(&decode_file(file).map_err(err)?, RATE, 2).map_err(err)?;
+            let lead = i * STEP_MS * RATE as usize / 1000;
+            let mut part = hs_audio::AudioBuffer::silent(RATE, 2, lead);
+            part.samples.extend_from_slice(&audio.samples);
+            parts.push(part);
+        }
+        let inputs: Vec<(&hs_audio::AudioBuffer, f32)> = parts.iter().map(|p| (p, 0.8)).collect();
+        let mixed = hs_audio::mix::mix(&inputs).map_err(err)?;
+        self.playback.audition(&mixed, 1.0)
+    }
+
     pub fn audition_file(&self, path: &Path) -> Result<(), String> {
         if !crate::library::is_audio(path) {
             return Err("Choose a WAV, OGG, MP3 or FLAC file.".into());
