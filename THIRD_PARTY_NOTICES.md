@@ -56,12 +56,13 @@ Ported so far:
 
 ## ONNX Runtime
 
-Drum separation runs on [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+Drum separation runs on [ONNX Runtime](https://onnxruntime.ai)
 (Copyright (c) Microsoft Corporation, MIT License), through the `ort` crate (MIT or
 Apache-2.0). hitsounds-rs ships Microsoft's CPU build 1.31.1 unchanged as
 `onnxruntime.dll` next to the exe (D-74), together with its licence
 (`onnxruntime-LICENSE.txt`) and its own third-party notices
-(`onnxruntime-ThirdPartyNotices.txt`), as `tools/fetch-onnxruntime.ps1` fetches them.
+(`onnxruntime-ThirdPartyNotices.txt`), as `tools/fetch-onnxruntime.ps1` fetches them
+from Microsoft's NuGet package `Microsoft.ML.OnnxRuntime`.
 The MIT notice above applies to it, with Microsoft's copyright line.
 
 ## rustysynth

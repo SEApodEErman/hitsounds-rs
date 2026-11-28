@@ -5,31 +5,43 @@
 #
 #     powershell -ExecutionPolicy Bypass -File tools/fetch-onnxruntime.ps1
 #
-# The version is pinned and the archive is checked against its SHA-256 (the digest
-# GitHub publishes for the release asset), so every build ships the same DLL.
+# The version is pinned, and both the package and the DLL are checked against their
+# SHA-256, so every build ships the same DLL. It comes from Microsoft's NuGet package
+# Microsoft.ML.OnnxRuntime: the GitHub release this used to fetch went away with the
+# microsoft/onnxruntime repository in November 2026. The package's win-x64 DLL,
+# LICENSE and ThirdPartyNotices.txt are byte for byte the files of the GitHub
+# release's onnxruntime-win-x64-1.31.1.zip (D-74).
 
 $ErrorActionPreference = 'Stop'
 $Version = '1.31.1'
-$Sha256 = '5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c'
-$Name = "onnxruntime-win-x64-$Version"
-$Url = "https://github.com/microsoft/onnxruntime/releases/download/v$Version/$Name.zip"
+$PackageSha256 = '6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a'
+$DllSha256 = 'cb2fa518b18356617f6f9f460c012501da2819ec7e5c1d80bd8f5de20492db0c'
+$Name = "microsoft.ml.onnxruntime.$Version"
+$Url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$Version/$Name.nupkg"
 $Target = Join-Path $PSScriptRoot '..\crates\hitsounds-rs\runtime'
+
+function Assert-Sha256($Path, $Expected) {
+    $Actual = (Get-FileHash -Algorithm SHA256 $Path).Hash.ToLowerInvariant()
+    if ($Actual -ne $Expected) {
+        throw "SHA-256 mismatch for $(Split-Path -Leaf $Path): expected $Expected, got $Actual"
+    }
+}
 
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hitsounds-rs-ort-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $Work | Out-Null
 try {
+    # A .nupkg is a zip; Expand-Archive wants the extension.
     $Zip = Join-Path $Work "$Name.zip"
-    Write-Host "Downloading ONNX Runtime $Version (CPU)..."
+    Write-Host "Downloading ONNX Runtime $Version (CPU) from NuGet..."
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
-    $Actual = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLowerInvariant()
-    if ($Actual -ne $Sha256) {
-        throw "SHA-256 mismatch for $Name.zip: expected $Sha256, got $Actual"
-    }
-    Expand-Archive -Path $Zip -DestinationPath $Work
-    $Source = Join-Path $Work $Name
+    Assert-Sha256 $Zip $PackageSha256
+    $Source = Join-Path $Work 'package'
+    Expand-Archive -Path $Zip -DestinationPath $Source
+    $Dll = Join-Path $Source 'runtimes\win-x64\native\onnxruntime.dll'
+    Assert-Sha256 $Dll $DllSha256
     New-Item -ItemType Directory -Force -Path $Target | Out-Null
-    Copy-Item (Join-Path $Source 'lib\onnxruntime.dll') (Join-Path $Target 'onnxruntime.dll')
+    Copy-Item $Dll (Join-Path $Target 'onnxruntime.dll')
     Copy-Item (Join-Path $Source 'LICENSE') (Join-Path $Target 'onnxruntime-LICENSE.txt')
     Copy-Item (Join-Path $Source 'ThirdPartyNotices.txt') (Join-Path $Target 'onnxruntime-ThirdPartyNotices.txt')
     Set-Content -Path (Join-Path $Target 'VERSION') -Value $Version -Encoding ascii
