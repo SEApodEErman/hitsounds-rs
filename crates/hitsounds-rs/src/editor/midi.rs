@@ -11,12 +11,14 @@ use crate::{
     worker::{ImportView, Job, ProjectView, SoundFonts},
 };
 use eframe::egui::{
-    self, Align, Button, ComboBox, DragValue, Frame, Id, Key, Layout, Margin, RichText, Sense, Ui,
+    self, Align, Button, ComboBox, DragValue, Frame, Id, Key, Layout, Margin, RichText, ScrollArea,
+    Sense, Ui,
 };
 use egui_phosphor::regular as icons;
 use hs_core::midi::{Anchor, Division, Snap, SourceKey, Timing, TimingMode, gm};
 use hs_core::{InstrumentSource, SampleSource};
 use hs_session::Clock;
+use hs_session::library::LibraryFolder;
 use hs_session::midi_import::{Choice, ImportChange, Row};
 use osu_format::Hitsound;
 
@@ -30,60 +32,151 @@ pub fn show(
     view: &ProjectView,
     import: &ImportView,
     soundfonts: &SoundFonts,
+    library: Option<&Vec<LibraryFolder>>,
     maps: &[String],
     clock: &Clock,
     ready: bool,
     emit: Emit<'_>,
 ) {
     ui.add_enabled_ui(ready, |ui| {
-        file(ui, import);
-        timing(ui, import, clock, emit);
-        widgets::section(ui, "Snap", |ui| {
-            let snap = import.settings.snap;
-            let mut on = snap.enabled;
-            if ui
-                .checkbox(&mut on, "Snap to the beat grid")
-                .on_hover_text("Each note or chord moves to the nearest 1/1 to 1/16 tick within the tolerance")
-                .changed()
-            {
-                change(emit, ImportChange::Snap(Snap { enabled: on, ..snap }));
-            }
-            if on
-                && let Some(ms) = widgets::field(ui, "Tolerance", |ui| {
-                    ms_field(ui, Id::new("midi-snap"), snap.tolerance_ms, 0.0..=20.0)
-                })
-            {
-                change(emit, ImportChange::Snap(Snap { tolerance_ms: ms, ..snap }));
-            }
-        });
-        widgets::section(ui, "Grouping", |ui| {
-            if let Some(ms) = widgets::field(ui, "Leniency", |ui| {
-                ms_field(ui, Id::new("midi-group"), import.settings.grouping_leniency_ms, 0.0..=50.0)
-            }) {
-                change(emit, ImportChange::Grouping(ms));
-            }
-            widgets::help(
-                ui,
-                "Notes this close together become one moment, at the time of the note on the highest channel, as export does. A chord played a few ms apart then lands on one object in every difficulty. 0 turns it off.",
-            );
-        });
-        widgets::section(ui, "Velocity", |ui| {
-            let mut scale = import.settings.scale_velocity;
-            if ui
-                .checkbox(&mut scale, "Scale so the loudest note is 100 %")
-                .changed()
-            {
-                change(emit, ImportChange::ScaleVelocity(scale));
-            }
-            widgets::help(
-                ui,
-                "A note's velocity sets its hit volume. Drum hits keep their channel's volume.",
-            );
-        });
-        mapping(ui, view, import, soundfonts, maps, emit);
-        summary(ui, import);
-        footer(ui, import, emit);
+        // D-118: the summary's headline and Import stay in view, as the Browser keeps
+        // its action bar; the choices scroll above them, the mapping first.
+        egui::TopBottomPanel::bottom("midi-import-actions")
+            .frame(Frame::new().inner_margin(Margin {
+                top: t::GAP as i8,
+                ..Default::default()
+            }))
+            .show_separator_line(true)
+            .show_inside(ui, |ui| {
+                headline(ui, import);
+                footer(ui, import, emit);
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::new())
+            .show_inside(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("midi-import-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        file(ui, import);
+                        mapping(ui, view, import, soundfonts, library, maps, emit);
+                        timing(ui, import, clock, emit);
+                        egui::CollapsingHeader::new(t::display(
+                            "Snap, grouping and velocity",
+                            t::TITLE_SIZE,
+                        ))
+                        .id_salt("midi-advanced")
+                        .default_open(false)
+                        .show(ui, |ui| advanced(ui, import, emit));
+                        summary(ui, import);
+                    });
+            });
     });
+}
+
+/// Snap, grouping and velocity scaling (§12.10, §12.11, §12.7): defaults that suit most
+/// imports, so they start folded away (D-118).
+fn advanced(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
+    widgets::section(ui, "Snap", |ui| {
+        let snap = import.settings.snap;
+        let mut on = snap.enabled;
+        if ui
+            .checkbox(&mut on, "Snap to the beat grid")
+            .on_hover_text(
+                "Each note or chord moves to the nearest 1/1 to 1/16 tick within the tolerance",
+            )
+            .changed()
+        {
+            change(
+                emit,
+                ImportChange::Snap(Snap {
+                    enabled: on,
+                    ..snap
+                }),
+            );
+        }
+        if on
+            && let Some(ms) = widgets::field(ui, "Tolerance", |ui| {
+                ms_field(ui, Id::new("midi-snap"), snap.tolerance_ms, 0.0..=20.0)
+            })
+        {
+            change(
+                emit,
+                ImportChange::Snap(Snap {
+                    tolerance_ms: ms,
+                    ..snap
+                }),
+            );
+        }
+    });
+    widgets::section(ui, "Grouping", |ui| {
+        if let Some(ms) = widgets::field(ui, "Leniency", |ui| {
+            ms_field(
+                ui,
+                Id::new("midi-group"),
+                import.settings.grouping_leniency_ms,
+                0.0..=50.0,
+            )
+        }) {
+            change(emit, ImportChange::Grouping(ms));
+        }
+        widgets::help(
+            ui,
+            "Notes this close together become one moment, at the time of the note on the highest channel, as export does. A chord played a few ms apart then lands on one object in every difficulty. 0 turns it off.",
+        );
+    });
+    widgets::section(ui, "Velocity", |ui| {
+        let mut scale = import.settings.scale_velocity;
+        if ui
+            .checkbox(&mut scale, "Scale so the loudest note is 100 %")
+            .changed()
+        {
+            change(emit, ImportChange::ScaleVelocity(scale));
+        }
+        widgets::help(
+            ui,
+            "A note's velocity sets its hit volume. Drum hits keep their channel's volume.",
+        );
+    });
+}
+
+/// The summary's first line, pinned above Import (D-118), with a warning count that
+/// points to the full summary when there is one.
+fn headline(ui: &mut Ui, import: &ImportView) {
+    let Ok(summary) = &import.summary else {
+        return;
+    };
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    ui.label(
+        RichText::new(format!(
+            "{} · {} · {}",
+            plural(import.new_ids.len(), "new channel", "new channels"),
+            plural(summary.hits, "hit", "hits"),
+            plural(summary.notes, "note", "notes"),
+        ))
+        .color(t::TEXT),
+    );
+    let warnings = usize::from(import.settings.snap.enabled && summary.off_grid > 0)
+        + usize::from(summary.outside_song > 0)
+        + usize::from(import.status.out_of_range > 0)
+        + usize::from(
+            import
+                .status
+                .on_no_object
+                .as_ref()
+                .is_some_and(|(_, n)| *n > 0),
+        )
+        + summary.off_beat.len();
+    if warnings > 0 {
+        ui.label(t::meta(
+            format!(
+                "{}: see Summary, at the end",
+                plural(warnings, "warning", "warnings")
+            ),
+            t::WARNING,
+        ));
+    }
 }
 
 fn file(ui: &mut Ui, import: &ImportView) {
@@ -279,6 +372,7 @@ fn mapping(
     view: &ProjectView,
     import: &ImportView,
     soundfonts: &SoundFonts,
+    library: Option<&Vec<LibraryFolder>>,
     maps: &[String],
     emit: Emit<'_>,
 ) {
@@ -286,10 +380,10 @@ fn mapping(
         saved_maps(ui, import, maps, emit);
         widgets::help(
             ui,
-            "One row per drum sound and per instrument. Drop a Browser sample on a drum row, or a kit on an instrument row, to make its new channel play it.",
+            "One row per drum sound and per instrument. Drop a Browser sample on a drum row, or pick or drop a kit on an instrument row, to make its new channel play it.",
         );
         for row in &import.rows {
-            mapping_row(ui, view, import, row, soundfonts, emit);
+            mapping_row(ui, view, import, row, soundfonts, library, emit);
         }
     });
 }
@@ -323,17 +417,20 @@ fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>)
     let mut draft = ui
         .data(|d| d.get_temp::<String>(id))
         .unwrap_or_else(|| import.map.clone().unwrap_or_default());
-    ui.horizontal(|ui| {
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut draft)
-                .hint_text("Mapping name")
-                .desired_width(ui.available_width() - 150.0),
-        );
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    // D-118: laid out from the right, so the field takes what the button leaves and
+    // nothing runs past the dock's edge.
+    let row = egui::vec2(ui.available_width(), t::CONTROL_HEIGHT);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         let save = ui.add_enabled(
             !draft.trim().is_empty(),
-            Button::new((t::icon(icons::FLOPPY_DISK), "Save mapping as")),
+            Button::new((t::icon(icons::FLOPPY_DISK), "Save as")),
         );
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut draft)
+                .hint_text("Name this mapping")
+                .desired_width(ui.available_width()),
+        );
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if (save.clicked() || enter) && !draft.trim().is_empty() {
             emit(Intent::Job(Job::SaveMidiMap(draft.trim().to_owned())));
         }
@@ -361,6 +458,7 @@ fn mapping_row(
     import: &ImportView,
     row: &Row,
     soundfonts: &SoundFonts,
+    library: Option<&Vec<LibraryFolder>>,
     emit: Emit<'_>,
 ) {
     let source = row.info.key;
@@ -446,9 +544,9 @@ fn mapping_row(
                     });
                 }
                 Choice::NewInstrument { source: sound, .. } => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let plays = match sound {
-                            None => "No sound yet: drop a kit here".to_owned(),
+                            None => "No sound yet: pick a kit or SoundFont".to_owned(),
                             Some(InstrumentSource::Kit(kit)) => format!("Kit {}", kit.name),
                             Some(InstrumentSource::SoundFont(sf)) => format!(
                                 "{} {}:{}",
@@ -464,6 +562,10 @@ fn mapping_row(
                             ))
                             .truncate(),
                         );
+                        // D-118: a kit can be picked here, not only dropped.
+                        super::rail::kit_menu_with(ui, library, "Kit", emit, |path| {
+                            path.map(|path| Intent::Job(Job::MidiKit { source, path }))
+                        });
                         soundfont_picker(ui, source, soundfonts, emit);
                     });
                 }

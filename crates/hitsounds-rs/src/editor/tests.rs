@@ -2339,8 +2339,12 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
             choice: Choice::Skip
         })
     );
+    // D-118: an instrument row picks a kit from a menu, not only by a drop, and Import
+    // stays pinned in view below the scrolling choices.
+    let _ = h.get_by_label("Kit");
+    assert!(h.get_by_label_contains("Import").rect().bottom() <= 1400.0);
     // §12.9: the rows save as a named mapping, and a saved one can be dropped again.
-    h.get_by_label_contains("Save mapping as").click();
+    h.get_by_label_contains("Save as").click();
     h.run_steps(2);
     h.get(
         egui_kittest::kittest::By::new()

@@ -1134,6 +1134,21 @@ pub(super) fn kit_menu(
     label: &str,
     emit: Emit<'_>,
 ) {
+    kit_menu_with(ui, library, label, emit, |path| {
+        Some(Intent::Job(Job::UseKit { channel, path }))
+    });
+}
+
+/// The kit menu with its own action: `pick` turns a kit folder, or `None` for
+/// *Choose folder…*, into what to do. *Choose folder…* shows only when `pick(None)`
+/// does something.
+pub(super) fn kit_menu_with(
+    ui: &mut Ui,
+    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+    label: &str,
+    emit: Emit<'_>,
+    pick: impl Fn(Option<std::path::PathBuf>) -> Option<Intent>,
+) {
     ui.menu_button(label, |ui| {
         ui.set_min_width(t::MENU_WIDTH - 40.0);
         let kits = library_kits(library);
@@ -1147,21 +1162,19 @@ pub(super) fn kit_menu(
                 for (path, name, summary) in kits {
                     let button = Button::new(name).right_text(t::meta(summary, t::MUTED));
                     if ui.add(button).clicked() {
-                        emit(Intent::Job(Job::UseKit {
-                            channel,
-                            path: Some(path),
-                        }));
+                        if let Some(intent) = pick(Some(path)) {
+                            emit(intent);
+                        }
                         ui.close();
                     }
                 }
             });
-        ui.separator();
-        if ui.button("Choose folder…").clicked() {
-            emit(Intent::Job(Job::UseKit {
-                channel,
-                path: None,
-            }));
-            ui.close();
+        if let Some(intent) = pick(None) {
+            ui.separator();
+            if ui.button("Choose folder…").clicked() {
+                emit(intent);
+                ui.close();
+            }
         }
     });
 }

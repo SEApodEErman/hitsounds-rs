@@ -884,7 +884,9 @@ each at its own anchor, each as its own link.
   diff-only and removed hits, §5.3). Pending new channels show as dimmed rows at the
   bottom of the rack marked *new*. Pending notes **play** in the preview, which is the
   point of nudging the offset while listening.
-- **Contents, top to bottom:**
+- **Contents, top to bottom** (as planned; D-118 moved Mapping up to second place,
+  folded Snap, Grouping and Velocity together, and pinned the summary's headline,
+  Keep linked, Import and Cancel below the scrolling part):
   1. **File:** name, tracks, notes, tempo changes, time signatures, length, division.
   2. **Timing** (§12.10): *Absolute* or *Map timing*. Offset in ms with −10, −1, +1
      and +10 buttons (arrow keys, Shift for 10, while the field has focus) and *Align

@@ -31,7 +31,7 @@ use hs_core::{
 };
 use osu_format::SampleSet;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
     #[default]
     Channel,
@@ -108,8 +108,27 @@ impl Inspector {
             });
         });
         ui.add_space(t::SMALL);
+        // D-118: the import tab keeps its actions pinned under its own scroll area.
+        if self.tab == Tab::Midi {
+            if let Some(import) = &view.import {
+                super::midi::show(
+                    ui,
+                    view,
+                    import,
+                    soundfonts,
+                    timeline.rail.library.as_deref(),
+                    &self.midi_maps,
+                    clock,
+                    ready,
+                    emit,
+                );
+            }
+            return close;
+        }
+        // D-118: each tab keeps its own scroll position, so a tab never opens part-way
+        // down because another was scrolled.
         ScrollArea::vertical()
-            .id_salt("inspector-scroll")
+            .id_salt(("inspector-scroll", self.tab))
             .auto_shrink([false, false])
             .show(ui, |ui| match self.tab {
                 Tab::Channel => {
@@ -141,20 +160,7 @@ impl Inspector {
                         pick_difficulty(ui, view, ready, emit);
                     }
                 }
-                Tab::Midi => {
-                    if let Some(import) = &view.import {
-                        super::midi::show(
-                            ui,
-                            view,
-                            import,
-                            soundfonts,
-                            &self.midi_maps,
-                            clock,
-                            ready,
-                            emit,
-                        );
-                    }
-                }
+                Tab::Midi => {}
             });
         close
     }
