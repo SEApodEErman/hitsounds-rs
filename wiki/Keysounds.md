@@ -7,7 +7,8 @@ file made in your DAW.
 
 This page uses hitsounds-rs 0.1.0-beta.2. If you haven't made a project yet, start
 with [[First Project|First-Project]]: instrument channels sit in the same rack and
-export the same way as sample channels.
+export the same way as sample channels. The screenshots continue that walkthrough's
+practice copy of **yama - Mahi (TV Size)** with a made-up kit, SoundFont and MIDI file.
 
 ## What you need
 
@@ -33,19 +34,29 @@ variant. A kit kept in a single subfolder shows as one Browser row, such as
 
 Any of these works:
 
-- **From the Browser** (**F8**): select a kit (it has a keys icon and a summary such
-  as *24 keys · C5–B6*). Press **▶** to hear a few notes of it, then click **New
-  instrument channel**, or drag the kit onto **Add channel**.
-- **From the rack**: click the **▾** beside **Add channel** and choose **Instrument
-  from a kit** or **Instrument from a SoundFont**. A click on **Add channel** itself
-  still adds a sample channel.
+- **From the Browser** (**F8**): select a **kit (1)**. It has a keys icon and a
+  summary such as *36 keys · C3–B5 · 2 lengths*, and its **length variants (2)** are
+  listed under it. Press **▶ (3)** to hear a few notes of it, then click **New
+  instrument channel (4)**, or drag the kit onto **Add channel**.
+
+  ![Browser with the Demo Keys kit selected, its Long and Short variants, the preview button and New instrument channel](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/01-kit-in-browser.png)
+
+- **From the rack**: click the **▾ (1)** beside **Add channel** and choose **Instrument
+  from a kit (2)**, then a **kit (3)** from your library or **Choose folder… (4)**.
+  **Instrument from a SoundFont** works the same way. A click on **Add channel**
+  itself still adds a sample channel.
+
+  ![Add channel's menu open on Instrument from a kit, listing Demo Keys, its variants and Choose folder](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/02-add-instrument.png)
+
 - **From an empty piano roll** (**F10**): it offers **New instrument from a kit**,
   **New instrument from a SoundFont** and **Import MIDI…**.
 - **By importing a MIDI file**: see [Import a MIDI file](#import-a-midi-file).
 
 A SoundFont menu lists your SoundFonts with their preset counts. Pick one to open the
-preset list. Type to search by name or number (`piano`, `48`), then click a preset or
-use the arrow keys and **Enter**.
+preset list. Type in the **search field (1)** to filter by name or number (`str`,
+`piano`, `48`), then click a **preset (2)** or use the arrow keys and **Enter**.
+
+![The Choose a preset window searching for str, listing Strings and Slow Strings](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/04-preset-picker.png)
 
 A new instrument channel exports on **soft-hitwhistle**. Change the slot in **Channel**
 (**F6**) like any channel's. Each instrument channel needs its own slot, just as two
@@ -53,16 +64,22 @@ sample channels that play together do.
 
 ### Channel settings for an instrument
 
-**Channel** (**F6**) shows the channel's **Sound**:
+**Channel** (**F6**) shows the channel's **Sound**. The numbers match the screenshot
+below.
 
 | Setting | What it does |
 | --- | --- |
-| **Kit**, **Keys** | The kit folder and how many keys it has. **Change kit** swaps the kit and keeps your notes. |
-| **Middle C** | Which file name is middle C (MIDI 60): **C3**, **C4** or **C5**. Kits disagree: an 88-key set from A1 to C9 (FL Studio's naming) means C5, A0 to C8 means C4. hitsounds-rs works it out from a full piano, and otherwise picks the setting that centres the kit on middle C. **▶** plays middle C, or the kit's nearest C. Changing it moves the kit's files by octaves; your notes stay on their keys. It matters most for MIDI from a DAW. |
-| **Length** | For a kit with variants: **By note length** uses the shortest variant at least as long as each note, or the longest. You can also fix one variant. |
-| **Cut at note end** | On by default. Each note stops at its length, rounded up to 125, 250, 500, 1000, 2000 or 4000 ms, with a short fade. That keeps the number of samples per key down. Turn it off to let every note ring to the end of its sample, as osu! plays any hitsound. |
+| **Kit**, **Keys** (1) | The kit folder and how many keys it has. **Change kit** swaps the kit and keeps your notes. |
+| **Middle C** (2) | Which file name is middle C (MIDI 60): **C3**, **C4** or **C5**. Kits disagree: an 88-key set from A1 to C9 (FL Studio's naming) means C5, A0 to C8 means C4. hitsounds-rs works it out from a full piano, and otherwise picks the setting that centres the kit on middle C. **▶** plays middle C, or the kit's nearest C. Changing it moves the kit's files by octaves; your notes stay on their keys. It matters most for MIDI from a DAW. |
+| **Length** (3) | For a kit with variants: **By note length** uses the shortest variant at least as long as each note, or the longest. You can also fix one variant. |
+| **Cut at note end** (4) | On by default. Each note stops at its length, rounded up to 125, 250, 500, 1000, 2000 or 4000 ms, with a short fade. That keeps the number of samples per key down. Turn it off to let every note ring to the end of its sample, as osu! plays any hitsound. |
 | **SoundFont**, **Preset** | For a SoundFont channel. Click **Preset** to choose another from the searchable list. |
 | **Render velocity** | Every SoundFont note is rendered at this velocity. A note's own velocity sets its hit volume instead, so it never counts twice. |
+
+**Change kit** and **SoundFont preset (5)** swap the sound and keep the notes. The
+**slot (6)** is where the channel's notes go in osu!.
+
+![Channel settings for Demo Keys: kit, keys, middle C, length rule, Cut at note end, Change kit and SoundFont preset, and the Soft Whistle slot](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/03-instrument-settings.png)
 
 If notes sit on keys the sound has no sample for, Channel settings says how many.
 They make no sound.
@@ -74,10 +91,13 @@ lane, or click an empty spot in the lane with **Draw**. It opens under the timel
 and shares its zoom, scroll, playhead and **Snap**, so the two always line up. Drag its
 top edge to make it taller.
 
-The keyboard on the left names keys in the kit's convention. Click a key to hear it.
-Keys the sound has no sample for are greyed out, and the Draw tool's outline turns
-amber over them. Use the wheel over the keyboard to scroll through the keys, and
-**Fold** to show only the keys in use.
+The **keyboard (1)** on the left names keys in the kit's convention. Click a key to
+hear it. Keys the sound has no sample for are greyed out, and the Draw tool's outline
+turns amber over them. Use the wheel over the keyboard to scroll through the keys, and
+**Fold (2)** to show only the keys in use. The **Velocity lane (3)** is under the
+notes.
+
+![The piano roll for Demo Keys: a folded keyboard, chords and a melody, Fold, and the velocity lane with an 88% value bubble](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/06-piano-roll.png)
 
 The tools are the timeline's, with the same keys:
 
@@ -116,13 +136,21 @@ A hitsound plays only where an object (a circle or a slider edge) lands. Notes a
 written once, on **Base**, and every difficulty plays the ones that fall on its
 objects.
 
-- **Check against** in the header shows a difficulty's objects as faint lines. A note
-  drawn **hollow** has no object under it, so that difficulty never plays it.
+- **Check against (1)** in the header shows a difficulty's objects as faint lines. A
+  note drawn **hollow (2)** has no object under it, so that difficulty never plays it.
+  The **legend (3)** beside it is a reminder.
+
+  ![Check against set to Take's Normal: the first notes are hollow because that difficulty has no objects there](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/07-check-against.png)
+
 - A chord played a few milliseconds apart can land partly off an object. Select the
   notes and press **Ctrl+G** (*Group selected notes into moments*). Notes within the
   project's grouping leniency move to the time of the first one and keep their end.
-- On a difficulty tab, you can only remove a moment for that difficulty: **Delete**
-  tool or right-click. The strip at the bottom of the piano roll says so.
+- On a **difficulty tab (1)**, you can only remove a moment for that difficulty:
+  **Delete** tool or right-click. The **header tag (2)** and the **strip (3)** at the
+  bottom of the piano roll say so.
+
+  ![The Insane tab with the piano roll open: the Insane tag in its header and the strip saying notes are edited on the base layer](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/09-difficulty-layer.png)
+
 
 On the timeline, an instrument lane shows its notes as short dashes. A **moment** (all
 the notes that start together) can be selected, moved in time, copied and deleted
@@ -164,11 +192,22 @@ check the import before you commit it.
    how many custom indices the export will need.
 6. Click **Import**. It's one undo step, and the new hits and notes are selected.
 
+In the screenshot, the **ghost notes (1)** sit on the Demo Keys lane. In the
+**Mapping (2)**, the kick and snare rows go to the existing **kick** and **snare**
+channels and the Keys track to **Demo Keys**. **Offset (3)** is 0 because the MIDI was
+made against the song. **Import (4)** stays at the bottom however far you scroll.
+
+![The MIDI import tab: kick, snare and Keys rows mapped to existing channels, hatched ghost notes on the Demo Keys lane, Offset and Import](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/05-midi-import.png)
+
 ### Keep the MIDI linked
 
 With **Keep linked** on (the default), the project remembers the file and its
-settings. When you export it again from your DAW, a message offers **Reload**. A
-reload applies only what changed in the file: notes you moved, deleted or edited in
+settings. When you export it again from your DAW, a message says what changed and
+offers **Reload (1)** and **Review (2)**.
+
+![A message reading mahi-keys.mid changed: +2 -0, with Reload and Review buttons](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/08-linked-reload.png)
+
+A reload applies only what changed in the file: notes you moved, deleted or edited in
 hitsounds-rs stay as they are. **Review** shows the changes as ghosts first, and lets
 you map any new sounds.
 
