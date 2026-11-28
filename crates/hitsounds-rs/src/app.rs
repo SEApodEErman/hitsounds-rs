@@ -1317,7 +1317,14 @@ fn qa_capture(ctx: &Context) {
                     width: image.size[0] as u32,
                     height: image.size[1] as u32,
                 };
-                std::fs::write(target, icon.to_png_bytes().unwrap()).unwrap();
+                // A QA hook: a bad capture path is reported, not a crash.
+                let written = icon
+                    .to_png_bytes()
+                    .map_err(|e| e.to_string())
+                    .and_then(|png| std::fs::write(target, png).map_err(|e| e.to_string()));
+                if let Err(error) = written {
+                    eprintln!("QA capture to {target:?} failed: {error}");
+                }
             }
         }
     });
