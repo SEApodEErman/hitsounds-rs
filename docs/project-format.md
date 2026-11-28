@@ -89,7 +89,7 @@ folder unless absolute.
       "volume": null,                           // own envelope replacing the base one, or null
       "overrides": [
         { "op": "replace_channel", "from": 1, "to": 3, "range": { "start": 0, "end": 45000 } },
-        { "op": "remove_event", "channel": 2, "time": 20123 },
+        { "op": "remove_event", "channel": 2, "time": 20123 },   // follows its base hit when it moves; goes when it's deleted (D-119)
         { "op": "add_event", "channel": 4, "time": 30500 },
         { "op": "mute_channel", "channel": 6, "range": null },
         { "op": "slider_body", "slider_time": 41000, "sample_set": "soft", "whistle": false }

@@ -261,12 +261,85 @@ impl Project {
     pub fn apply(&mut self, edit: &Edit) -> Result<(), EditError> {
         let mut next = self.clone();
         next.apply_in_place(edit)?;
+        next.drop_removals_of_deleted_hits(self);
         debug_assert!(
             next.channels.iter().all(Channel::moments_in_sync),
             "an edit broke the events invariant (D-96): {edit:?}"
         );
         *self = next;
         Ok(())
+    }
+
+    fn has_base_event(&self, (id, time): (ChannelId, Ms)) -> bool {
+        self.channel(id).is_some_and(|c| c.events.binary_search(&time).is_ok())
+    }
+
+    /// A difficulty's removal of a base hit follows the hit when it moves (D-119). Where
+    /// the hit lands on a hit the difficulty already plays (a base hit that stays, one of
+    /// its own, or another moved hit it doesn't hide), it keeps playing that one and the
+    /// removal goes. Each removal is rewritten in place, so the order of overrides holds.
+    fn carry_removals(&mut self, from: &[(ChannelId, Ms)], to: &[(ChannelId, Ms)], on_kept: &[bool]) {
+        for d in &mut self.diffs {
+            let hidden: Vec<bool> = from
+                .iter()
+                .map(|&(channel, time)| d.overrides.contains(&Override::RemoveEvent { channel, time }))
+                .collect();
+            if !hidden.contains(&true) {
+                continue;
+            }
+            let landing: Vec<Option<Override>> = to
+                .iter()
+                .enumerate()
+                .map(|(i, &(channel, time))| {
+                    let played = on_kept[i]
+                        || d.overrides.contains(&Override::AddEvent { channel, time })
+                        || to.iter().zip(&hidden).any(|(&hit, &h)| !h && hit == (channel, time));
+                    (!played).then_some(Override::RemoveEvent { channel, time })
+                })
+                .collect();
+            let mut seen = Vec::new();
+            d.overrides = std::mem::take(&mut d.overrides)
+                .into_iter()
+                .filter_map(|o| {
+                    let new = match o {
+                        Override::RemoveEvent { channel, time } => {
+                            match from.iter().zip(&hidden).position(|(&hit, &h)| h && hit == (channel, time)) {
+                                Some(i) => landing[i].clone()?,
+                                None => o,
+                            }
+                        }
+                        other => return Some(other),
+                    };
+                    // Two hidden hits landing together leave one removal.
+                    if seen.contains(&new) {
+                        return None;
+                    }
+                    seen.push(new.clone());
+                    Some(new)
+                })
+                .collect();
+        }
+    }
+
+    /// A removal goes with the base hit it hides (D-119). Only hits this edit deleted
+    /// count: a hit taken out and put back at the same time (a paste, a MIDI reload)
+    /// keeps its removals, removals that were already stale are left alone, and a removed
+    /// channel's removals stay inert as `RemoveChannel` explains.
+    fn drop_removals_of_deleted_hits(&mut self, before: &Project) {
+        let channels = &self.channels;
+        for d in &mut self.diffs {
+            d.overrides.retain(|o| match *o {
+                Override::RemoveEvent { channel, time } => {
+                    let deleted = before.has_base_event((channel, time))
+                        && channels
+                            .iter()
+                            .find(|c| c.id == channel)
+                            .is_some_and(|c| c.events.binary_search(&time).is_err());
+                    !deleted
+                }
+                _ => true,
+            });
+        }
     }
 
     fn instrument_mut(&mut self, id: ChannelId) -> Result<&mut Channel, EditError> {
@@ -366,6 +439,11 @@ impl Project {
                         return Err(EditError::KindMismatch);
                     }
                 }
+                // Hits that land on a base hit that stays where it is (D-119).
+                let on_kept: Vec<bool> = moved
+                    .iter()
+                    .map(|&hit| self.has_base_event(hit) && !events.contains(&hit))
+                    .collect();
                 // Take everything first, so a moment moving onto another moved one
                 // doesn't carry it along.
                 let mut carried: Vec<(ChannelId, Vec<crate::Note>)> = Vec::new();
@@ -377,7 +455,7 @@ impl Project {
                         channel.remove_event(t);
                     }
                 }
-                for (id, t) in moved {
+                for &(id, t) in &moved {
                     let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
                     if !channel.is_instrument() {
                         channel.add_event(t);
@@ -391,6 +469,7 @@ impl Project {
                     }
                     self.channel_mut(to).ok_or(EditError::NoChannel(to))?.add_notes(shifted);
                 }
+                self.carry_removals(events, &moved, &on_kept);
             }
             Edit::AddEvents { diff: Some(file), events } => {
                 for &(id, t) in events {
@@ -675,6 +754,111 @@ mod tests {
         assert_eq!(p.channels[1].events, vec![1000], "the base layer is untouched");
         let d = p.diff("hard.osu").unwrap();
         assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 1010)]);
+    }
+
+    fn removed(channel: ChannelId, time: Ms) -> Override {
+        Override::RemoveEvent { channel, time }
+    }
+
+    #[test]
+    fn a_hidden_base_hit_stays_hidden_when_it_moves() {
+        // D-119: Hard hides the kick at 1000. Nudging it on the base layer must not
+        // bring it back on Hard, and must not leave a removal at the old time.
+        let mut p = project();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000), (1, 2000)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: Some("hard.osu".into()), events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(1, 1000)], delta: 10, rows: 0 }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert_eq!(d.overrides, vec![removed(1, 1010)]);
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 2000)]);
+        // Moving it to another channel carries the removal there too.
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(1, 1010)], delta: 0, rows: 1 }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(2, 1010)]);
+        // A hit placed later at the old time plays on Hard.
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000)] }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 1000), (1, 2000)]);
+    }
+
+    #[test]
+    fn a_shifted_run_keeps_each_removal_on_its_own_hit() {
+        // Hits at 1000 and 1010 shift together by 10: the hidden one is now at 1010, and
+        // the one that moved off 1010 to 1020 still plays.
+        let mut p = project();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000), (1, 1010)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: Some("hard.osu".into()), events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(1, 1000), (1, 1010)], delta: 10, rows: 0 }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert_eq!(d.overrides, vec![removed(1, 1010)]);
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 1020)]);
+    }
+
+    #[test]
+    fn a_hidden_hit_landing_on_a_played_one_keeps_it_playing() {
+        let hard = || Some("hard.osu".to_string());
+        // Onto a base hit that stays: the two merge, and Hard keeps playing it.
+        let mut p = project();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000), (1, 1010)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: hard(), events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(1, 1000)], delta: 10, rows: 0 }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert!(d.overrides.is_empty());
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 1010)]);
+
+        // Onto Hard's own hit: that hit keeps playing.
+        let mut p = project();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: hard(), events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::AddEvents { diff: hard(), events: vec![(1, 1500)] }).unwrap();
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(1, 1000)], delta: 500, rows: 0 }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert_eq!(d.overrides, vec![Override::AddEvent { channel: 1, time: 1500 }]);
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 1500)]);
+
+        // Onto another moved hit that Hard plays: it keeps playing.
+        let mut p = project();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000), (2, 1000)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: hard(), events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::MoveEvents { diff: None, events: vec![(1, 1000)], delta: 0, rows: 1 }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert!(d.overrides.is_empty());
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(2, 1000)]);
+    }
+
+    #[test]
+    fn deleting_a_base_hit_drops_its_removals() {
+        let mut p = project();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: Some("hard.osu".into()), events: vec![(1, 1000)] }).unwrap();
+        // Taken out and put back in one edit (as a paste does): still hidden.
+        p.apply(&Edit::Batch {
+            edits: vec![
+                Edit::RemoveEvents { diff: None, events: vec![(1, 1000)] },
+                Edit::AddEvents { diff: None, events: vec![(1, 1000)] },
+            ],
+        })
+        .unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(1, 1000)]);
+        // Deleted: the removal goes, so a new hit there plays on Hard.
+        p.apply(&Edit::RemoveEvents { diff: None, events: vec![(1, 1000)] }).unwrap();
+        assert!(p.diff("hard.osu").unwrap().overrides.is_empty());
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 1000)] }).unwrap();
+        let d = p.diff("hard.osu").unwrap();
+        assert_eq!(d.apply_overrides(p.base_events()), vec![(1, 1000)]);
+    }
+
+    #[test]
+    fn removals_of_absent_hits_and_removed_channels_are_left_alone() {
+        let mut p = project();
+        // A removal that hides nothing, as an older project can hold.
+        p.apply(&Edit::AddOverride { file: "hard.osu".into(), value: removed(1, 3000) }).unwrap();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(2, 1000)] }).unwrap();
+        p.apply(&Edit::RemoveEvents { diff: Some("hard.osu".into()), events: vec![(2, 1000)] }).unwrap();
+        p.apply(&Edit::AddEvents { diff: None, events: vec![(1, 500)] }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(1, 3000), removed(2, 1000)]);
+        // Removing the channel keeps its removals inert, for undo.
+        p.apply(&Edit::RemoveChannel { id: 2 }).unwrap();
+        assert_eq!(p.diff("hard.osu").unwrap().overrides, vec![removed(1, 3000), removed(2, 1000)]);
     }
 
     #[test]
