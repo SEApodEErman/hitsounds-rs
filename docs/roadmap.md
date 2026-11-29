@@ -161,7 +161,14 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [x] Version `0.1.0-beta.2`: keysounds, the piano roll and MIDI import (D-96 to
   D-110), the Ogg Vorbis timing fix (D-111) and the new-user pass (D-112 to D-118).
   A `beta.1` install picks it up (unit test in `update.rs`).
-- [ ] Push `main` and tag `v0.1.0-beta.2`; review the drafted notes and publish.
+- [x] Push `main` and tag `v0.1.0-beta.2`; review the drafted notes and publish.
+
+## Third beta (D-85)
+- [x] Version `0.1.0-beta.3`: the tester feedback round (D-121 to D-125): the drums
+  model from one script, the kept playhead, step hit volume with in-place switching,
+  samples dropped or pasted from Explorer, and the optional Sets merged review. A
+  `beta.2` install picks it up (unit test in `update.rs`).
+- [ ] Push `main` and tag `v0.1.0-beta.3`; review the drafted notes and publish.
 
 ## Keysounds, piano roll and MIDI import ✅ (D-96 to D-110)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
