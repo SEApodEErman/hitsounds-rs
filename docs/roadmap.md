@@ -168,7 +168,15 @@ Separate the drum stem inside the app instead of importing one from a website.
   model from one script, the kept playhead, step hit volume with in-place switching,
   samples dropped or pasted from Explorer, and the optional Sets merged review. A
   `beta.2` install picks it up (unit test in `update.rs`).
-- [ ] Push `main` and tag `v0.1.0-beta.3`; review the drafted notes and publish.
+- [x] Push `main` and tag `v0.1.0-beta.3`; review the drafted notes and publish.
+
+## Fourth beta (D-85)
+- [x] Version `0.1.0-beta.4`: the security hardening (D-126 to D-133): safe project
+  names, network paths only on trusted servers, signed updates, a pinned and audited
+  workflow, decoder panics as errors, recovery copies of unsaved changes, DLL search
+  limited to System32, and a hash-locked drums model script. A `beta.3` install picks
+  it up (unit test in `update.rs`).
+- [ ] Push `main` and tag `v0.1.0-beta.4`; review the drafted notes and publish.
 
 ## Keysounds, piano roll and MIDI import ✅ (D-96 to D-110)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already

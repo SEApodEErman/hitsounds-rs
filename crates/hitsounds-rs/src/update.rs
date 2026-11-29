@@ -890,6 +890,25 @@ mod tests {
     }
 
     #[test]
+    fn the_third_beta_moves_on_to_the_fourth() {
+        // beta.3 was published as the latest release; beta.4 is drafted as a
+        // prerelease (D-85). A beta install takes the newer prerelease.
+        let b3 = both("0.1.0-beta.3");
+        let b4 = both("0.1.0-beta.4");
+        let releases = [
+            release("v0.1.0-beta.4", true, &[&b4[0], &b4[1]]),
+            release("v0.1.0-beta.3", false, &[&b3[0], &b3[1]]),
+        ];
+        for install in [Install::Installed, Install::Portable] {
+            assert_eq!(
+                pick(&releases, "0.1.0-beta.3", install).as_deref(),
+                Some("0.1.0-beta.4")
+            );
+        }
+        assert_eq!(pick(&releases, "0.1.0-beta.4", Install::Installed), None);
+    }
+
+    #[test]
     fn a_stable_install_never_gets_a_prerelease() {
         let a = both("0.2.0-alpha.1");
         let releases = [release("v0.2.0-alpha.1", true, &[&a[0], &a[1]])];
