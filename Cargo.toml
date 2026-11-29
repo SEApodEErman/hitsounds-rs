@@ -35,7 +35,9 @@ midly = { version = "0.5.3", default-features = false, features = ["std"] }
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# Unwind, so a panic in a decoder reading a bad file becomes an error (D-130). The
+# panic hook still ends the app on any other panic, as abort did (D-75).
+panic = "unwind"
 # Line tables in a separate .pdb next to the exe, so crash.log backtraces name
 # functions and lines (D-75). `strip = true` would skip the .pdb.
 debug = "line-tables-only"

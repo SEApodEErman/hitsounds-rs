@@ -47,8 +47,15 @@ impl std::fmt::Debug for Font {
 
 impl Font {
     pub fn read(bytes: &[u8]) -> Result<Self, SoundFontError> {
-        let font = SoundFont::new(&mut std::io::Cursor::new(bytes))
-            .map_err(|e| SoundFontError::Read(e.to_string()))?;
+        // D-130: rustysynth allocates every chunk at the size its header claims, and a
+        // failed allocation can't be caught, so the sizes are checked against the file
+        // first. A panic while it reads is an error, not a crash.
+        chunks_fit(bytes).map_err(SoundFontError::Read)?;
+        let font = crate::guard::catch("The SoundFont", || {
+            SoundFont::new(&mut std::io::Cursor::new(bytes))
+        })
+        .map_err(SoundFontError::Read)?
+        .map_err(|e| SoundFontError::Read(e.to_string()))?;
         Ok(Self(Arc::new(font)))
     }
 
@@ -77,8 +84,23 @@ impl Font {
     }
 
     /// Renders one note of `preset` in `bank` (128 and up is percussion). The buffer is
-    /// stereo at [`RENDER_RATE`], `length_ms` long plus the release tail.
+    /// stereo at [`RENDER_RATE`], `length_ms` long plus the release tail. A panic in
+    /// the synthesizer is an error (D-130).
     pub fn render(
+        &self,
+        bank: u16,
+        preset: u8,
+        key: u8,
+        velocity: u8,
+        length_ms: u32,
+    ) -> Result<AudioBuffer, SoundFontError> {
+        crate::guard::catch("The SoundFont", || {
+            self.render_unguarded(bank, preset, key, velocity, length_ms)
+        })
+        .map_err(SoundFontError::Synth)?
+    }
+
+    fn render_unguarded(
         &self,
         bank: u16,
         preset: u8,
@@ -141,6 +163,42 @@ impl Font {
             samples,
         })
     }
+}
+
+/// Checks that every RIFF chunk of a SoundFont fits in the file (D-130), so a header
+/// can't make the reader allocate more than the file holds. Walks the `RIFF sfbk` form
+/// and its `LIST` chunks; chunk bodies are padded to an even length.
+fn chunks_fit(bytes: &[u8]) -> Result<(), String> {
+    fn walk(body: &[u8], depth: u32) -> Result<(), String> {
+        let mut at = 0;
+        while at < body.len() {
+            // Fewer bytes than a header claim nothing; the reader ignores them too.
+            let Some(header) = body.get(at..at + 8) else {
+                break;
+            };
+            let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+            let start = at + 8;
+            let end = start
+                .checked_add(size)
+                .filter(|&end| end <= body.len())
+                .ok_or("a chunk claims more data than the file has")?;
+            if &header[..4] == b"LIST" {
+                if depth >= 4 || size < 4 {
+                    return Err("its chunks are nested wrongly".into());
+                }
+                walk(&body[start + 4..end], depth + 1)?;
+            }
+            at = end + (size % 2);
+        }
+        Ok(())
+    }
+    let header = bytes.get(..12).ok_or("the file is too short")?;
+    if &header[..4] != b"RIFF" || &header[8..12] != b"sfbk" {
+        return Err("it isn't a SoundFont 2 file".into());
+    }
+    // The chunks are checked against the file itself, not the RIFF size, which some
+    // tools write wrongly and the reader doesn't rely on.
+    walk(&bytes[12..], 0)
 }
 
 /// Builds a minimal SoundFont: one preset (bank 0, preset 0, "Sine") whose one
@@ -255,6 +313,22 @@ pub fn test_sine_sf2() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunk_claiming_more_than_the_file_is_refused_before_reading() {
+        // D-130: a few bytes claiming a 4 GB sample chunk would otherwise be allocated.
+        let good = test_sine_sf2();
+        assert!(chunks_fit(&good).is_ok());
+        assert!(Font::read(&good).is_ok());
+        let mut bomb = b"RIFF\x00\x00\x00\x00sfbkLIST".to_vec();
+        bomb.extend_from_slice(&u32::MAX.to_le_bytes());
+        bomb.extend_from_slice(b"sdtasmpl");
+        assert!(chunks_fit(&bomb).is_err());
+        assert!(matches!(Font::read(&bomb), Err(SoundFontError::Read(_))));
+        // A cut-off file and a file that isn't a SoundFont.
+        assert!(Font::read(&good[..good.len() - 10]).is_err());
+        assert!(Font::read(b"RIFF\x04\x00\x00\x00WAVE").is_err());
+    }
 
     fn crossings(buf: &AudioBuffer, from: usize, frames: usize) -> usize {
         let left: Vec<f32> = buf

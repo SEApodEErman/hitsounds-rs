@@ -566,9 +566,12 @@ fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), String> {
     let staging = dir.join(STAGING);
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-    let names = unpack(archive, &staging).inspect_err(|_| {
-        let _ = fs::remove_dir_all(&staging);
-    })?;
+    // D-130: a zip library panic is a failed update, not a crash at exit.
+    let names = hs_session::guard::catch("The update archive", || unpack(archive, &staging))
+        .and_then(|unpacked| unpacked)
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&staging);
+        })?;
     if !names.iter().any(|n| n == EXE) {
         let _ = fs::remove_dir_all(&staging);
         return Err(format!("the archive has no {EXE}."));

@@ -9,10 +9,12 @@
 //! * [`stretch`]: keeps the song's pitch when playback is slowed (D-90).
 //! * [`peaks`]: waveform overview for the timeline.
 //! * [`soundfont`]: SoundFont notes rendered to samples (D-100).
+//! * [`guard`]: a decoder panic on a bad file becomes an error (D-130).
 
 pub mod buffer;
 pub mod decode;
 pub mod engine;
+pub mod guard;
 pub mod mix;
 pub mod mixer;
 pub mod peaks;

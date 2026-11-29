@@ -50,6 +50,13 @@ pub fn decode_file_with_mp3_trim(path: &Path) -> Result<(AudioBuffer, Option<Mp3
 /// only this (D-99).
 pub fn duration_ms(path: &Path) -> Result<u32, DecodeError> {
     let shown = path.display().to_string();
+    // D-130: the probe reads the header with third-party code too.
+    crate::guard::catch(&shown, || duration_ms_unguarded(path))
+        .map_err(|message| DecodeError::Decode { path: shown, message })?
+}
+
+fn duration_ms_unguarded(path: &Path) -> Result<u32, DecodeError> {
+    let shown = path.display().to_string();
     let file = File::open(path).map_err(|source| DecodeError::Open { path: shown.clone(), source })?;
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -86,10 +93,29 @@ pub fn decode_bytes(bytes: Vec<u8>, ext: &str) -> Result<AudioBuffer, DecodeErro
     .map(|(audio, _)| audio)
 }
 
+/// The most interleaved samples one file may decode to: an hour of 48 kHz stereo,
+/// 1.4 GB as f32 (D-130). A few kilobytes of FLAC or Ogg can claim hours of silence
+/// at any rate, and running out of memory can't be caught, so decoding stops here.
+pub const MAX_SAMPLES: usize = 60 * 60 * 48_000 * 2;
+/// More channels than any song or sample has.
+const MAX_CHANNELS: usize = 8;
+
+/// Decodes with [`crate::guard`], so a decoder panic on a damaged file is an error.
 fn decode(
     mss: MediaSourceStream,
     ext: Option<String>,
     shown: String,
+) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
+    let name = shown.clone();
+    crate::guard::catch(&shown, || decode_unguarded(mss, ext, name, MAX_SAMPLES))
+        .map_err(|message| DecodeError::Decode { path: shown, message })?
+}
+
+fn decode_unguarded(
+    mss: MediaSourceStream,
+    ext: Option<String>,
+    shown: String,
+    max_samples: usize,
 ) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
     let fail = |message: String| DecodeError::Decode { path: shown.clone(), message };
     let mut hint = Hint::new();
@@ -140,8 +166,15 @@ fn decode(
         match decoder.decode(&packet) {
             Ok(buf) => {
                 if out.sample_rate == 0 {
+                    let channels = buf.spec().channels().count();
+                    if channels > MAX_CHANNELS {
+                        return Err(fail(format!("{channels} channels is more than an audio file for osu! has")));
+                    }
                     out.sample_rate = buf.spec().rate();
-                    out.channels = buf.spec().channels().count() as u16;
+                    out.channels = channels as u16;
+                }
+                if out.samples.len() + buf.samples_interleaved() > max_samples {
+                    return Err(fail("it is longer than an hour of stereo audio, which hitsounds-rs doesn't load".into()));
                 }
                 chunk.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut chunk);
@@ -205,6 +238,18 @@ mod tests {
         let buf = decode_file(&path).unwrap();
         assert_eq!((buf.sample_rate, buf.channels, buf.frames()), (22_050, 2, 2));
         assert!((buf.samples[1] - 0.5).abs() < 1e-3 && (buf.samples[2] + 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn audio_past_the_sample_limit_is_an_error() {
+        // D-130, with a small limit standing in for MAX_SAMPLES.
+        let samples = vec![1000_i16; 20_000];
+        let stream = |bytes: Vec<u8>| MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+        let wav = wav_bytes(44_100, 2, &samples);
+        let fits = decode_unguarded(stream(wav.clone()), Some("wav".into()), "a.wav".into(), 20_000);
+        assert_eq!(fits.unwrap().0.samples.len(), 20_000);
+        let over = decode_unguarded(stream(wav), Some("wav".into()), "a.wav".into(), 19_999);
+        assert!(over.is_err_and(|e| e.to_string().contains("longer than an hour")));
     }
 
     #[test]

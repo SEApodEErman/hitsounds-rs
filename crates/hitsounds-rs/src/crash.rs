@@ -20,6 +20,11 @@ const ROTATE_BYTES: u64 = 256 * 1024;
 
 /// Installs the hook. The default hook still runs after it, so dev builds print the
 /// panic to the console as before.
+///
+/// D-130: release builds unwind, so a decoder that panics on a bad file can be caught
+/// by [`hs_session::guard`]. Such a panic is logged and left to the guard, which turns
+/// it into an error. Any other panic is reported, and in a release build ends the
+/// app as `panic = "abort"` did.
 pub fn install() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -27,9 +32,18 @@ pub fn install() {
         let report = report(info, &message);
         let saved = save(&report);
         default(info);
+        if hs_session::guard::active() {
+            return;
+        }
         tell_user(&message, saved);
+        if ENDS_APP {
+            std::process::abort();
+        }
     }));
 }
+
+/// Release builds close on an unexpected panic; dev builds keep running (D-75).
+const ENDS_APP: bool = !cfg!(debug_assertions);
 
 fn message(info: &PanicHookInfo<'_>) -> String {
     let payload = info.payload();
@@ -43,9 +57,15 @@ fn message(info: &PanicHookInfo<'_>) -> String {
 fn report(info: &PanicHookInfo<'_>, message: &str) -> String {
     let thread = std::thread::current();
     let mut text = String::new();
+    // D-130: a panic a guard catches is only a failed file read.
+    let what = if hs_session::guard::active() {
+        "caught a decoder panic and kept running"
+    } else {
+        "crashed"
+    };
     let _ = writeln!(
         text,
-        "=== hitsounds-rs {} crashed, {} ===",
+        "=== hitsounds-rs {} {what}, {} ===",
         env!("CARGO_PKG_VERSION"),
         local_time()
     );
@@ -90,7 +110,7 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
     if SHOWN.swap(true, Ordering::SeqCst) {
         return;
     }
-    let ending = if cfg!(panic = "abort") {
+    let ending = if ENDS_APP {
         "hitsounds-rs ran into a bug and has to close."
     } else {
         "hitsounds-rs ran into a bug. This dev build keeps running, but may misbehave."
