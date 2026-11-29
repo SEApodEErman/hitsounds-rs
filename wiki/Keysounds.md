@@ -238,7 +238,8 @@ and can't stay linked; link from **Base**.
   keep playing, but a note on a new key needs the kit again (**Change kit**).
 - **A kit doesn't show in the Browser.** Its files need note names (see [What you
   need](#what-you-need)), and its folder must be under a **Sample folder**. Use the
-  refresh button at the top of the Browser after adding files.
+  refresh button at the top of the Browser after adding files in Explorer. Files you
+  drop or paste into the Browser show up at once.
 - **A chord only partly plays on a difficulty.** Some notes are off the object.
   Select them and press **Ctrl+G**, or raise the import's grouping leniency.
 - **The imported notes are early or late.** Nudge **Offset** while the song plays.

@@ -127,6 +127,7 @@ where a rhythm is mapped. **Ctrl+S** saves your work to the project.
 | Fallback | A configured channel fills an object where no placed hit landed. Set it under **File** > **Project settings** > **Fallback channel**, or for one difficulty under **Rules for this difficulty** > **Empty objects**. |
 | Orphaned | A placed hit has nowhere to play on this chart. Check the Objects lane before moving it. It may already land correctly on another difficulty. |
 | Muted ends / Custom ticks | These reflect the difficulty's slider rules. Check slider heads, repeats and tails as you listen. |
+| Sets merged | Shown only with **App settings** > **Difficulty review** > **List moments where sample sets merge** on. Channels of different sample sets play together, so the higher channel's set wins. Hover the issue to see which channels were merged. |
 
 ### Make one edit on Insane
 
@@ -159,9 +160,9 @@ to make sure a hit has landed where you intended. Save the project after the rev
    right-click to delete it. A new curve holds each value until the next point (a step).
    Right-click a segment of the curve, or click the point it starts at, to switch it
    between a step and a ramp. To add points with a plain click, turn it on in **App
-   settings** > **Hit volume lane**. Edit the curve on **Base** to share it across difficulties. Editing
-   it on a difficulty creates a curve for that tab. Use **Use shared** to go back to the
-   Base curve.
+   settings** > **Hit volume lane**. Edit the curve on **Base** to share it across
+   difficulties. Editing it on a difficulty creates a curve for that tab. Use **Use
+   shared** to go back to the Base curve.
 
 ![Mixer showing the Listening controls, three channel faders, and the Hit volume lane above the grid](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/07-balance-levels.png)
 

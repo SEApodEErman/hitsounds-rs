@@ -47,7 +47,9 @@ folder. If yours wasn't found, choose it in **App settings**.
 
 Add the folders where you keep your hitsound samples. The **Browser** (**F8**) lists
 them: click a sample to hear it, double-click it or drag it onto a channel to use it.
-Folders of per-note samples show as keysound kits; see [[Keysounds]].
+To add samples, drop files from Explorer on a Browser folder, or copy them in Explorer
+and press **Ctrl+V** over the Browser. Folders of per-note samples show as keysound
+kits; see [[Keysounds]].
 
 ### Keysounds (optional)
 
@@ -59,7 +61,8 @@ added. See [[Keysounds]].
 ### Drum separation (optional)
 
 hitsounds-rs can separate the song's drums into a stem, so you can hear what you are
-hitsounding. It needs a model file you make once; see [[Drum Separation|Drum-Separation]].
+hitsounding. It needs a model file you make once: **Make model…** saves a script that
+builds it, and **Use model** loads the result. See [[Drum Separation|Drum-Separation]].
 Everything else works without it, and you can always import a stem you separated
 elsewhere.
 
