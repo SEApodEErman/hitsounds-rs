@@ -136,6 +136,8 @@ pub enum Act {
     Show(Panel),
     /// Open the piano roll on an instrument channel at a time (design.md §12.4).
     OpenPiano(ChannelId, hs_core::Ms),
+    /// Go to a channel's next hit whose sample set is merged (D-134).
+    NextMerge(ChannelId),
     /// Group the selected notes into moments (§12.5).
     GroupNotes,
     /// Open the preset picker on the SoundFont at this place in App settings' list
@@ -410,6 +412,9 @@ impl Editor {
                 emit(Intent::SelectChannel(channel));
                 self.piano.reveal(channel, time);
                 self.piano_open = true;
+            }
+            Act::NextMerge(channel) => {
+                self.timeline.next_merge(view, clock.position_ms, channel, emit);
             }
             Act::GroupNotes => {
                 if let Some(channel) = self

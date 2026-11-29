@@ -108,9 +108,15 @@ motion on, the view always turns pages.
 
 When channels of different sample sets play the same kind of sound at once, the higher
 channel's set wins and the others are mixed into it, as in Mapping Tools. The map
-sounds as you built it. Turn on **App settings** > **Difficulty review** > **List
-moments where sample sets merge** to see those moments as **Sets merged** issues.
-Hover one in the issue list to see which channels were merged into which set.
+sounds as you built it. Turn on **App settings** > **Sample set merges** > **Show where
+sample sets merge** to see them in each difficulty:
+
+- An amber mark with a count at the end of a channel's name shows how many of its hits
+  were merged into a higher channel's set. Click it to jump to the next one.
+- An amber bar under a hit marks it. Hover the hit to see which set it plays in, and
+  under which channel.
+- The Difficulty review lists each moment as a **Sets merged** issue. Hover one to see
+  which channels were merged into which set.
 
 ### Can I edit the map in osu! while hitsounds-rs is open?
 

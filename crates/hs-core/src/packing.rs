@@ -15,7 +15,7 @@
 //!   samples are baked into the mix at their relative gain.
 
 use crate::project::AdditionOnlyNormal;
-use crate::projection::{HitKind, Projection, Target};
+use crate::projection::{HitKind, ProjectedHit, Projection, Target};
 use crate::{ChannelId, Ms, Project, SampleSource};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
 use osu_format::{Hitsound, SampleSet};
@@ -156,40 +156,42 @@ pub struct ResolvedPackage {
 /// relative to it, as for any channel, so a lone note costs no extra file. A note
 /// whose key the source lacks makes no sound (D-99).
 pub fn packages_for(project: &Project, projection: &Projection) -> Vec<Package> {
-    projection
-        .hits
-        .iter()
-        .filter(|h| matches!(h.kind, HitKind::Matched | HitKind::Fallback))
-        .map(|hit| {
-            let mut samples = Vec::new();
-            for &id in &hit.channels {
-                let (Some(ch), Some(priority)) = (project.channel(id), project.priority(id)) else {
+    sounding(projection).map(|hit| package(project, hit)).collect()
+}
+
+/// The hits of a projection that play something.
+fn sounding(projection: &Projection) -> impl Iterator<Item = &ProjectedHit> {
+    projection.hits.iter().filter(|h| matches!(h.kind, HitKind::Matched | HitKind::Fallback))
+}
+
+fn package(project: &Project, hit: &ProjectedHit) -> Package {
+    let mut samples = Vec::new();
+    for &id in &hit.channels {
+        let (Some(ch), Some(priority)) = (project.channel(id), project.priority(id)) else {
+            continue;
+        };
+        let sample = |source, volume| PackedSample { priority, set: ch.sample_set, sound: ch.hitsound, source, volume };
+        if ch.is_instrument() {
+            let Some(instrument) = &ch.instrument else { continue };
+            for &(c, t) in &hit.events {
+                if c != id {
                     continue;
-                };
-                let sample = |source, volume| PackedSample { priority, set: ch.sample_set, sound: ch.hitsound, source, volume };
-                if ch.is_instrument() {
-                    let Some(instrument) = &ch.instrument else { continue };
-                    for &(c, t) in &hit.events {
-                        if c != id {
-                            continue;
-                        }
-                        for note in ch.notes_at(t) {
-                            if let Some(path) = instrument.note_file(note) {
-                                samples.push(sample(Source::File { path }, ch.volume * note.volume));
-                            }
-                        }
+                }
+                for note in ch.notes_at(t) {
+                    if let Some(path) = instrument.note_file(note) {
+                        samples.push(sample(Source::File { path }, ch.volume * note.volume));
                     }
-                } else {
-                    let source = match &ch.sample {
-                        SampleSource::SkinDefault => Source::Skin { set: ch.sample_set, sound: ch.hitsound },
-                        SampleSource::File { path } => Source::File { path: path.clone() },
-                    };
-                    samples.push(sample(source, ch.volume));
                 }
             }
-            Package { time: hit.time, target: hit.target, samples }
-        })
-        .collect()
+        } else {
+            let source = match &ch.sample {
+                SampleSource::SkinDefault => Source::Skin { set: ch.sample_set, sound: ch.hitsound },
+                SampleSource::File { path } => Source::File { path: path.clone() },
+            };
+            samples.push(sample(source, ch.volume));
+        }
+    }
+    Package { time: hit.time, target: hit.target, samples }
 }
 
 /// A moment where channels of different sample sets play the same kind of sound, so
@@ -206,6 +208,9 @@ pub struct SetClash {
     pub winner: ChannelId,
     /// Lower channels of another set, in priority order.
     pub merged: Vec<ChannelId>,
+    /// The merged channels' events that landed here, as `(channel, event time)`, so the
+    /// editor can mark those hits (D-134). None for a fallback.
+    pub events: Vec<(ChannelId, Ms)>,
 }
 
 /// Every [`SetClash`] of a difficulty's projection, from the samples that actually
@@ -213,7 +218,8 @@ pub struct SetClash {
 pub fn set_clashes(project: &Project, projection: &Projection) -> Vec<SetClash> {
     let id = |priority: usize| project.channels.get(priority).map(|c| c.id);
     let mut clashes = Vec::new();
-    for package in packages_for(project, projection) {
+    for hit in sounding(projection) {
+        let package = package(project, hit);
         for additions in [false, true] {
             let group = || {
                 package
@@ -226,12 +232,14 @@ pub fn set_clashes(project: &Project, projection: &Projection) -> Vec<SetClash> 
             merged.sort_unstable();
             merged.dedup();
             if let (Some(winner), false) = (id(top.priority), merged.is_empty()) {
+                let merged: Vec<ChannelId> = merged.into_iter().filter_map(id).collect();
                 clashes.push(SetClash {
                     time: package.time,
                     target: package.target,
                     additions,
                     winner,
-                    merged: merged.into_iter().filter_map(id).collect(),
+                    events: hit.events.iter().filter(|(c, _)| merged.contains(c)).copied().collect(),
+                    merged,
                 });
             }
         }
@@ -452,12 +460,13 @@ mod tests {
             p.add_channel(Channel::new(0, name, set, sound));
         }
         let ids: Vec<ChannelId> = p.channels.iter().map(|c| c.id).collect();
+        // Events sit at times of their own (`time * 10 - 1`), not the object's time.
         let hit = |time: Ms, rows: &[usize]| ProjectedHit {
             time,
             target: Target::Edge(time as usize),
             channels: rows.iter().map(|&r| ids[r]).collect(),
             kind: HitKind::Matched,
-            events: Vec::new(),
+            events: rows.iter().map(|&r| (ids[r], time * 10 - 1)).collect(),
         };
         let projection = Projection {
             hits: vec![
@@ -480,6 +489,9 @@ mod tests {
                 (5, true, ids[2], vec![ids[3]]),
             ]
         );
+        // Only the merged channels' events, for the editor's marks (D-134).
+        let events: Vec<_> = clashes.iter().map(|c| c.events.clone()).collect();
+        assert_eq!(events, [vec![(ids[1], 9)], vec![(ids[3], 19)], vec![(ids[4], 49)], vec![(ids[3], 49)]]);
     }
 
     use super::*;

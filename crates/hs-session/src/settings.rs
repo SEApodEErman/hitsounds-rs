@@ -148,7 +148,8 @@ pub struct AppSettings {
     /// None = off, as D-89 asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_click_volume: Option<bool>,
-    /// List the moments where channels of different sample sets merge (D-125).
+    /// Show the moments where channels of different sample sets merge: in the review
+    /// (D-125), and on the rack rows and lanes (D-134).
     /// None = off: it is a heads-up, not a fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_clash_warnings: Option<bool>,

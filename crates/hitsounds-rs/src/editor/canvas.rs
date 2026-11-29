@@ -506,6 +506,40 @@ impl Timeline {
         self.select_issue(view, issues[next], emit);
     }
 
+    /// Selects `channel`'s first merged hit after `position`, wrapping round, and seeks
+    /// to it (D-134). The row stays where it is, since its rack mark was just clicked.
+    pub fn next_merge(
+        &mut self,
+        view: &ProjectView,
+        position: f64,
+        channel: ChannelId,
+        emit: Emit<'_>,
+    ) {
+        let hits = || {
+            view.layer
+                .merged
+                .range((channel, Ms::MIN)..=(channel, Ms::MAX))
+        };
+        let Some((&hit, merge)) = hits()
+            .find(|((_, time), _)| f64::from(*time) > position + 0.5)
+            .or_else(|| hits().next())
+        else {
+            return;
+        };
+        self.channel = Some(channel);
+        self.selection = BTreeSet::from([hit]);
+        self.object = Some(merge.target);
+        // The review's list follows along when this moment is one of its issues.
+        self.issue = view
+            .layer
+            .issues
+            .iter()
+            .find(|i| i.kind == IssueKind::SetsMerged && i.target == Some(merge.target))
+            .copied();
+        self.jump(view, hit.1);
+        seek(emit, f64::from(hit.1));
+    }
+
     pub fn select_issue(&mut self, view: &ProjectView, issue: Issue, emit: Emit<'_>) {
         self.issue = Some(issue);
         self.object = issue.target;
@@ -2001,10 +2035,14 @@ impl Timeline {
         if let Some(row) = g.row_at(point.y, self.scroll)
             && let Some(channel) = view.project.channels.get(row)
         {
-            let at = self
-                .hit_at(canvas, point)
-                .map_or_else(|| self.snap(view, time), |hit| hit.1);
-            return format!("{} at {}", channel.name, grid::timecode(f64::from(at)));
+            let hit = self.hit_at(canvas, point);
+            let at = hit.map_or_else(|| self.snap(view, time), |hit| hit.1);
+            let line = format!("{} at {}", channel.name, grid::timecode(f64::from(at)));
+            // D-134: a merged hit says which set it plays in, and under whom.
+            return match hit.and_then(|hit| view.layer.merged.get(&hit)) {
+                Some(merge) => format!("{line}  ·  {}", merge.note),
+                None => line,
+            };
         }
         grid::timecode(time)
     }

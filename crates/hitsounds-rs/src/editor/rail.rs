@@ -887,6 +887,14 @@ impl Rail {
         response.widget_info(|| {
             WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &channel.name)
         });
+        // D-134: hits whose sample set is merged get an amber mark at the plate's end.
+        let merges = view
+            .layer
+            .merge_counts
+            .get(&channel.id)
+            .copied()
+            .unwrap_or(0);
+        let badge = (merges > 0).then(|| merge_badge_rect(rect, merges));
         let color = t::channel_color(&channel.color);
         let selected = state.selected == Some(channel.id);
         let tint = if selected {
@@ -937,13 +945,17 @@ impl Rail {
             FontId::proportional(t::BODY_SIZE),
             if channel.muted { t::MUTED } else { t::TEXT },
         );
-        job.wrap = TextWrapping::truncate_at_width(rect.right() - left - 6.0);
+        job.wrap = TextWrapping::truncate_at_width(
+            badge.map_or(rect.right(), |badge| badge.left()) - left - 6.0,
+        );
         let galley = p.layout_job(job);
         p.galley(
             pos2(left, rect.center().y - galley.size().y / 2.0),
             galley,
             t::TEXT,
         );
+        let on_badge = badge
+            .is_some_and(|badge| merge_badge(ui, badge, channel, merges, emit).contains_pointer());
         if response.clicked() {
             emit(Intent::SelectChannel(channel.id));
         }
@@ -954,7 +966,7 @@ impl Rail {
         response.context_menu(|ui| {
             channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
         });
-        if response.contains_pointer() {
+        if response.contains_pointer() && !on_badge {
             widgets::hint(
                 ui.ctx(),
                 Hint::new(format!(
@@ -969,6 +981,84 @@ impl Rail {
             );
         }
     }
+}
+
+/// Where a name plate's merge mark goes (D-134). Too narrow a plate keeps only the icon.
+fn merge_badge_rect(plate: Rect, count: usize) -> Rect {
+    let width = if plate.width() >= 96.0 {
+        24.0 + 6.5 * count.to_string().len() as f32
+    } else {
+        20.0
+    };
+    Rect::from_min_max(
+        pos2(plate.right() - 3.0 - width, plate.top() + 3.0),
+        pos2(plate.right() - 3.0, plate.bottom() - 3.0),
+    )
+}
+
+/// The amber mark at the end of a name plate counting the channel's hits whose sample
+/// set is merged into a higher channel's (D-134). A click goes to the next one.
+fn merge_badge(ui: &Ui, rect: Rect, channel: &Channel, count: usize, emit: Emit<'_>) -> Response {
+    let label = count.to_string();
+    // The badge's width shows whether the count fitted.
+    let counted = rect.width() > 20.0;
+    let response = ui.interact(rect, ui.id().with("merges"), Sense::click());
+    let hits = if count == 1 { "hit" } else { "hits" };
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            format!(
+                "{count} {hits} of {} merged into another sample set",
+                channel.name
+            ),
+        )
+    });
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        t::SMALL,
+        t::WARNING.gamma_multiply(if response.hovered() { 0.3 } else { 0.16 }),
+    );
+    let icon = FontId::new(t::META_SIZE + 1.0, t::icon_family());
+    if counted {
+        p.text(
+            pos2(rect.left() + 5.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            icons::STACK,
+            icon,
+            t::WARNING,
+        );
+        p.text(
+            pos2(rect.right() - 5.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            label,
+            FontId::proportional(t::META_SIZE),
+            t::WARNING,
+        );
+    } else {
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            icons::STACK,
+            icon,
+            t::WARNING,
+        );
+    }
+    if response.contains_pointer() {
+        widgets::hint(
+            ui.ctx(),
+            Hint::new(format!(
+                "Sets merged: {count} {hits} of {} play in a higher channel's sample set",
+                channel.name
+            ))
+            .key("Click", "Go to the next"),
+        );
+    }
+    if response.clicked() {
+        emit(Intent::Editor(Act::NextMerge(channel.id)));
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn mini(

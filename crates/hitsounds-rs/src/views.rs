@@ -1634,14 +1634,15 @@ fn settings(
         }
     });
     // D-125: off by default, since a merge is how the hierarchy works, not a fault.
-    widgets::section(ui, "Difficulty review", |ui| {
+    // D-134: on, the rack, the lanes and the review all show them.
+    widgets::section(ui, "Sample set merges", |ui| {
         widgets::help(
             ui,
-            "When channels of different sample sets play the same kind of sound at once, the higher channel's set wins and the others are mixed into it, as in Mapping Tools. The map sounds as you built it, but a player who ignores beatmap hitsounds hears only the winning set's skin sound there.",
+            "When channels of different sample sets play the same kind of sound at once, the higher channel's set wins and the others are mixed into it, as in Mapping Tools. The map sounds as you built it, but a player who ignores beatmap hitsounds hears only the winning set's skin sound there. Turn this on to see it in a difficulty: an amber mark on each merged channel's rack row and under each merged hit, and a Sets merged issue in the Difficulty review.",
         );
         let mut on = state.settings.warns_set_clashes();
         if ui
-            .checkbox(&mut on, "List moments where sample sets merge")
+            .checkbox(&mut on, "Show where sample sets merge")
             .changed()
         {
             emit(Intent::Job(Job::SetClashWarnings(on)));

@@ -2334,6 +2334,7 @@ fn the_issue_list_says_where_sample_sets_merge() {
         additions: false,
         winner: ids[0],
         merged: vec![ids[1]],
+        events: vec![(ids[1], 500)],
     };
     let project = fixture.view.project.clone();
     fixture.view.layer.add_set_clashes(&project, &[clash]);
@@ -2355,6 +2356,80 @@ fn the_issue_list_says_where_sample_sets_merge() {
     let project = base.view.project.clone();
     base.view.layer.add_set_clashes(&project, &[]);
     assert!(base.view.layer.issues.is_empty());
+}
+
+/// D-134: Track 2's hits at 500 and 1125 are merged under Track 1's normal set.
+fn merged_fixture() -> Fixture {
+    let mut fixture = Fixture::new(2).diff();
+    fixture.view.project.channels[0].sample_set = SampleSet::Normal;
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    let clash = |time, target| hs_core::packing::SetClash {
+        time,
+        target: Target::Edge(target),
+        additions: false,
+        winner: ids[0],
+        merged: vec![ids[1]],
+        // 1126 is not on the lane, so it gets no mark.
+        events: vec![(ids[1], time), (ids[1], 1126)],
+    };
+    let project = fixture.view.project.clone();
+    fixture
+        .view
+        .layer
+        .add_set_clashes(&project, &[clash(500, 0), clash(1125, 1)]);
+    fixture
+}
+
+/// D-134: merged hits are marked on their lane and counted on their rack row, whose
+/// mark steps through them.
+#[test]
+fn the_rack_marks_a_channel_whose_sample_set_merges() {
+    let fixture = merged_fixture();
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    let layer = &fixture.view.layer;
+    assert_eq!(
+        layer.merged.keys().copied().collect::<Vec<_>>(),
+        [(ids[1], 500), (ids[1], 1125)]
+    );
+    assert_eq!(
+        layer.merged[&(ids[1], 500)].note,
+        "Plays in the normal set here, under Track 1"
+    );
+    assert_eq!(layer.merge_counts.get(&ids[1]), Some(&2));
+    assert_eq!(
+        layer.merge_counts.get(&ids[0]),
+        None,
+        "the winner is not marked"
+    );
+
+    let mut h = harness(fixture);
+    assert!(h.query_by_label_contains("of Track 1 merged").is_none());
+    h.get_by_label("2 hits of Track 2 merged into another sample set")
+        .click();
+    h.run_steps(2);
+    assert!(matches!(h.state().acts[..], [Act::NextMerge(id)] if id == ids[1]));
+
+    // The act steps through Track 2's merged hits after the playhead, wrapping round.
+    let state = h.state_mut();
+    let mut seeks = Vec::new();
+    for position in [0.0, 500.0, 1125.0] {
+        let mut intents = Vec::new();
+        state
+            .timeline
+            .next_merge(&state.view, position, ids[1], &mut |i| intents.push(i));
+        seeks.extend(intents.into_iter().filter_map(|i| match i {
+            Intent::Transport(Transport::Seek { ms }) => Some(ms),
+            _ => None,
+        }));
+    }
+    assert_eq!(seeks, [500.0, 1125.0, 500.0]);
+    assert_eq!(state.timeline.selection, [(ids[1], 500)].into());
+    assert_eq!(state.timeline.channel, Some(ids[1]));
+    assert_eq!(state.timeline.object, Some(Target::Edge(0)));
+    assert_eq!(
+        state.timeline.issue.map(|i| (i.time, i.kind)),
+        Some((500, super::model::IssueKind::SetsMerged))
+    );
 }
 
 /// design.md §12.6, §12.8: a difficulty's review lists notes on keys the kit lacks, at

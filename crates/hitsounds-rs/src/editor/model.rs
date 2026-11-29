@@ -95,8 +95,21 @@ pub struct Layer {
     pub issue_groups: [Vec<usize>; 7],
     /// What a merge of sample sets did, by issue time and merged channel (D-125).
     pub merges: HashMap<(Ms, Option<ChannelId>), String>,
+    /// Hits whose sample set is mixed into a higher channel's here, marked on their
+    /// lane (D-134).
+    pub merged: BTreeMap<Hit, Merge>,
+    /// How many of each channel's hits are merged, for the mark on its rack row (D-134).
+    pub merge_counts: HashMap<ChannelId, usize>,
     pub badges: BTreeMap<String, usize>,
     pub orphans: BTreeSet<Hit>,
+}
+
+/// One merged hit (D-134).
+pub struct Merge {
+    /// The object it plays on.
+    pub target: Target,
+    /// Words for the hint bar, such as "Plays in the normal set here, under Kick".
+    pub note: String,
 }
 
 #[derive(Default)]
@@ -256,6 +269,8 @@ impl Layer {
             issue_groups: group_issues(&issues),
             issues,
             merges: HashMap::new(),
+            merged: BTreeMap::new(),
+            merge_counts: HashMap::new(),
             badges: BTreeMap::new(),
             orphans,
         }
@@ -295,7 +310,8 @@ impl Layer {
     }
 
     /// Lists each moment where channels of different sample sets share a sound (D-125),
-    /// naming the first merged channel, with words for the issue list's hover.
+    /// naming the first merged channel, with words for the issue list's hover. Every
+    /// merged hit is also kept for its lane's mark and counted for its rack row (D-134).
     pub fn add_set_clashes(&mut self, project: &Project, clashes: &[hs_core::packing::SetClash]) {
         if self.objects.is_none() {
             return;
@@ -339,6 +355,24 @@ impl Layer {
                 target: Some(clash.target),
                 channel,
             });
+            for &hit in &clash.events {
+                if self.contains(&hit) {
+                    self.merged.insert(
+                        hit,
+                        Merge {
+                            target: clash.target,
+                            note: format!(
+                                "Plays in the {set} set here, under {}",
+                                name(clash.winner)
+                            ),
+                        },
+                    );
+                }
+            }
+        }
+        self.merge_counts.clear();
+        for &(channel, _) in self.merged.keys() {
+            *self.merge_counts.entry(channel).or_default() += 1;
         }
         self.issues.sort_by_key(|issue| (issue.time, issue.kind));
         self.issue_groups = group_issues(&self.issues);

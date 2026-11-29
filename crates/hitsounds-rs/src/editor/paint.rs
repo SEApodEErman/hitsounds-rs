@@ -538,7 +538,8 @@ pub fn issue_color(kind: IssueKind) -> Color32 {
         IssueKind::Tick => t::TICK_HIT,
         IssueKind::MissingKey => t::WARNING,
         IssueKind::CutShort => t::ERROR,
-        IssueKind::SetsMerged => t::MUTED_HIT,
+        // D-134: amber, as the rack row and the lane mark show it.
+        IssueKind::SetsMerged => t::WARNING,
     }
 }
 
@@ -712,6 +713,9 @@ fn hit_row(
         if view.layer.orphans.contains(&key) {
             painter.circle_filled(pos2(x, y - 12.0), 1.8, t::ORPHAN_HIT);
         }
+        if view.layer.merged.contains_key(&key) {
+            merge_mark(painter, pos2(x, y + 12.5));
+        }
         if let Some(import) = &view.import
             && import.ghosts.contains(&key)
         {
@@ -726,6 +730,16 @@ fn hit_row(
     if let Some(batch) = batch {
         painter.set(batch, Shape::mesh(mesh));
     }
+}
+
+/// The mark under a hit whose sample set is merged into a higher channel's (D-134): a
+/// short amber bar, where an orphan's dot sits above.
+fn merge_mark(painter: &Painter, center: Pos2) {
+    painter.rect_filled(
+        Rect::from_center_size(center, vec2(7.0, 2.0)),
+        1,
+        t::WARNING,
+    );
 }
 
 /// A hit or moment a pending MIDI import adds (§12.9): a diagonal hatch over it in the
@@ -857,6 +871,9 @@ fn note_row(
         }
         if view.layer.orphans.contains(&key) {
             painter.circle_filled(pos2(bounds.left(), area.top() + 4.0), 1.8, t::ORPHAN_HIT);
+        }
+        if view.layer.merged.contains_key(&key) {
+            merge_mark(painter, pos2(bounds.left(), area.bottom() - 2.5));
         }
         if let Some(import) = &view.import
             && import.ghosts.contains(&key)

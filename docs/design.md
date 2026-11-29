@@ -590,6 +590,15 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     `Layer::merges` for the hover), behind an App setting. **Checked on screen** with a
     normal-hitnormal channel over a soft one: off, 46 issues; on, 48, and the hover
     names the channels and the set.
+- **2026-11-29, merges on the channel (D-134):** with the same setting on, a difficulty
+  marks merges in the rack and the lanes as well: an amber count at the end of the
+  name plate (`rail::merge_badge`, a click is `Act::NextMerge` and
+  `Timeline::next_merge`), an amber bar under each merged hit (`paint::merge_mark`),
+  and the hint bar says which set the hit plays in (`Layer::merged`,
+  `Layer::merge_counts`, from `SetClash::events`). **Checked on screen** in
+  `sandbox/feedback-qa` on Hard: the `≡ 2` mark on the soft row, bars under its two
+  merged hits, the mark's hint, two clicks stepping 0.5 s then 1.0 s with the review
+  issue highlighted, and the hit's hover line. The base layer showed none.
 
 ## 12. Keysounds, piano roll and MIDI import (D-96 to D-110)
 

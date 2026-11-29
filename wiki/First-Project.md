@@ -127,7 +127,7 @@ where a rhythm is mapped. **Ctrl+S** saves your work to the project.
 | Fallback | A configured channel fills an object where no placed hit landed. Set it under **File** > **Project settings** > **Fallback channel**, or for one difficulty under **Rules for this difficulty** > **Empty objects**. |
 | Orphaned | A placed hit has nowhere to play on this chart. Check the Objects lane before moving it. It may already land correctly on another difficulty. |
 | Muted ends / Custom ticks | These reflect the difficulty's slider rules. Check slider heads, repeats and tails as you listen. |
-| Sets merged | Shown only with **App settings** > **Difficulty review** > **List moments where sample sets merge** on. Channels of different sample sets play together, so the higher channel's set wins. Hover the issue to see which channels were merged. |
+| Sets merged | Shown only with **App settings** > **Sample set merges** > **Show where sample sets merge** on. Channels of different sample sets play together, so the higher channel's set wins. Hover the issue to see which channels were merged. The merged channels also get an amber mark on their rack row, and their merged hits an amber bar underneath. |
 
 ### Make one edit on Insane
 
