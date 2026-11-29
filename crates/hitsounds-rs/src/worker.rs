@@ -22,6 +22,7 @@ use hs_session::{
 };
 use osu_format::{Hitsound, SampleSet};
 use rfd::FileDialog;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
     path::{Path, PathBuf},
@@ -190,6 +191,27 @@ pub enum Job {
 }
 
 impl Job {
+    /// The paths the user chose in the UI to open or use: picked in the mapset picker
+    /// or the Browser, dropped or pasted from Explorer (D-127). A path the job only
+    /// names, such as a recent project or a library folder to remove, isn't one.
+    fn chosen_paths(&self) -> Vec<PathBuf> {
+        match self {
+            Self::CreateFrom(path)
+            | Self::SetMapset(path)
+            | Self::ChooseModel(Some(path))
+            | Self::UseSample { path: Some(path), .. }
+            | Self::UseKit { path: Some(path), .. }
+            | Self::UseSoundFont { path, .. }
+            | Self::ImportMidi(Some(path))
+            | Self::MidiSample { path, .. }
+            | Self::MidiKit { path, .. }
+            | Self::MidiSoundFont { path, .. }
+            | Self::OpenRelocated { mapset: Some(path), .. } => vec![path.clone()],
+            Self::AddToLibrary { files, .. } | Self::NewChannels(files) => files.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Create | Self::CreateFrom(_) => "Creating project",
@@ -577,7 +599,12 @@ impl Worker {
                     if job.changes_project_view() {
                         state.project_view = None;
                     }
+                    // D-127: paths the user chose in the UI are trusted before the
+                    // job uses them, and what a dialog picked once it returns.
+                    state.trust(job.chosen_paths(), &mut session);
                     let result = state.run(job, &mut session);
+                    let picked = state.picked.take();
+                    state.trust(picked, &mut session);
                     if !state.reply(&replies, &session, result) {
                         break;
                     }
@@ -627,6 +654,51 @@ struct State {
     /// The Songs folder of the standard osu! install, looked up once (D-82).
     detected_songs: Option<PathBuf>,
     soundfonts: SoundFonts,
+    /// What the file dialogs of the current job returned (D-127).
+    picked: RefCell<Vec<PathBuf>>,
+}
+
+/// A file dialog that remembers what the user chose, so the server of a network path
+/// they pick is trusted (D-127).
+struct Picker<'a> {
+    dialog: FileDialog,
+    picked: &'a RefCell<Vec<PathBuf>>,
+}
+
+impl Picker<'_> {
+    fn add_filter(self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
+        Self { dialog: self.dialog.add_filter(name, extensions), ..self }
+    }
+
+    fn set_directory<P: AsRef<Path>>(self, path: P) -> Self {
+        Self { dialog: self.dialog.set_directory(path), ..self }
+    }
+
+    fn set_file_name(self, name: impl Into<String>) -> Self {
+        Self { dialog: self.dialog.set_file_name(name), ..self }
+    }
+
+    fn pick_file(self) -> Option<PathBuf> {
+        let picked = self.dialog.pick_file();
+        Self::keep(self.picked, picked)
+    }
+
+    fn pick_folder(self) -> Option<PathBuf> {
+        let picked = self.dialog.pick_folder();
+        Self::keep(self.picked, picked)
+    }
+
+    fn save_file(self) -> Option<PathBuf> {
+        let picked = self.dialog.save_file();
+        Self::keep(self.picked, picked)
+    }
+
+    fn keep(list: &RefCell<Vec<PathBuf>>, path: Option<PathBuf>) -> Option<PathBuf> {
+        if let Some(path) = &path {
+            list.borrow_mut().push(path.clone());
+        }
+        path
+    }
 }
 
 /// The Songs folder of the osu!stable install (D-82): the standard place, else
@@ -765,6 +837,7 @@ impl State {
             library: None,
             detected_songs: detect_songs_dir(),
             soundfonts: Arc::default(),
+            picked: RefCell::default(),
         }
     }
 
@@ -848,8 +921,22 @@ impl State {
         sent
     }
 
-    fn dialog(&self, title: &str) -> FileDialog {
-        FileDialog::new().set_title(title).set_parent(&self.owner)
+    fn dialog(&self, title: &str) -> Picker<'_> {
+        Picker {
+            dialog: FileDialog::new().set_title(title).set_parent(&self.owner),
+            picked: &self.picked,
+        }
+    }
+
+    /// Trusts the servers of paths the user chose (D-127) and gives the open project
+    /// the app's trust, which also follows changed folder settings.
+    fn trust<P: AsRef<Path>>(&mut self, chosen: impl IntoIterator<Item = P>, slot: &mut Option<Session>) {
+        for path in chosen {
+            self.settings.trust_chosen(path.as_ref());
+        }
+        if let Some(session) = slot {
+            session.set_network_trust(self.settings.value.network_trust());
+        }
     }
 
     fn watcher(&self, changed: Arc<AtomicBool>) -> OnMapsetChange {
@@ -873,7 +960,7 @@ impl State {
     fn set_project(
         &mut self,
         slot: &mut Option<Session>,
-        session: Session,
+        mut session: Session,
         changed: Arc<AtomicBool>,
     ) {
         self.settings
@@ -883,6 +970,7 @@ impl State {
         // Each session opens its own audio engine, so it starts at the app's levels.
         let _ = session.set_levels(&self.settings.value.levels);
         let _ = session.set_keep_pitch(self.settings.value.keeps_pitch());
+        session.set_network_trust(self.settings.value.network_trust());
         *slot = Some(session);
     }
 
@@ -933,7 +1021,7 @@ impl State {
     /// Opens a project. When its mapset folder is gone, the cached Songs list is asked
     /// where it went (D-82); if it doesn't know, the shell asks the user.
     fn open(&mut self, slot: &mut Option<Session>, path: &Path) -> Result<Option<Outcome>, String> {
-        if let Some(moved) = hs_session::moved_mapset(path) {
+        if let Some(moved) = hs_session::moved_mapset(path, &self.settings.value.network_trust()) {
             let found = songs_cache()
                 .and_then(|cache| SongIndex::load(&cache))
                 .filter(|index| Some(&index.root) == self.songs_dir().0.as_ref())
@@ -955,6 +1043,7 @@ impl State {
             self.watcher(Arc::clone(&changed)),
             path,
             self.settings.value.skin_dir.clone(),
+            &self.settings.value.network_trust(),
         )?;
         self.set_project(slot, session, changed);
         Ok(None)
@@ -972,6 +1061,7 @@ impl State {
             path,
             self.settings.value.skin_dir.clone(),
             mapset,
+            &self.settings.value.network_trust(),
         )?;
         self.set_project(slot, session, changed);
         Ok(())

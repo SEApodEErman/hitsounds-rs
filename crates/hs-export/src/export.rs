@@ -1037,6 +1037,10 @@ fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option
         Source::Skin { set, sound } => library.skin_file(*set, *sound).ok()?,
         Source::SkinSlider { .. } | Source::Silent => return None,
     };
+    // D-127: an untrusted network file is left to `library.load`, which reports it.
+    if !library.allows(&path) {
+        return None;
+    }
     let bytes = std::fs::read(&path).ok()?;
     let kind = SourceKind::of(&path, &bytes);
     Some(Single { path, bytes, kind, full_gain: mix.gain_pct == 100, keysound })

@@ -3,6 +3,7 @@
 //! write out of the project folder, and a path it gives must not reach the network
 //! unless the user trusts that place.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, Prefix};
 
 /// Whether `name` is one plain file or folder name, as Windows allows it: not empty, not
@@ -28,16 +29,16 @@ pub fn is_inside(path: &Path) -> bool {
         })
 }
 
-/// Whether opening `path` would reach another computer or a device: a UNC path
-/// (`\\server\share`), its verbatim form (`\\?\UNC\server\share`) or a device path
-/// (`\\.\pipe\…`). Windows signs in to a server with the user's credentials as soon as
-/// one of its paths is opened (D-127).
+/// Whether opening `path` could reach another computer or a device rather than a drive:
+/// a UNC path (`\\server\share`), its verbatim form (`\\?\UNC\server\share`), a device
+/// path (`\\.\pipe\…`) or any other verbatim path (`\\?\GLOBALROOT\…`). Only drive
+/// paths (`C:\…`, `\\?\C:\…`) and relative paths are local. Windows signs in to a
+/// server with the user's credentials as soon as one of its paths is opened (D-127).
 pub fn is_network(path: &Path) -> bool {
     match path.components().next() {
-        Some(Component::Prefix(prefix)) => matches!(
-            prefix.kind(),
-            Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(_)
-        ),
+        Some(Component::Prefix(prefix)) => {
+            !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
         // A path like `//server/share` read on another platform, or a root-only path
         // that Windows could still treat as UNC.
         _ => {
@@ -45,6 +46,71 @@ pub fn is_network(path: &Path) -> bool {
             text.starts_with(r"\\") || text.starts_with("//")
         }
     }
+}
+
+/// The server a UNC path names, lower-cased: `nas` for `\\NAS\share\kit`.
+pub fn network_server(path: &Path) -> Option<String> {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => {
+                let server = server.to_str()?.to_lowercase();
+                (!server.is_empty()).then_some(server)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The servers the user has chosen files on, so a project may use network paths there
+/// (D-127). Local paths are always allowed. A network path is allowed only when its
+/// server is trusted; device and other verbatim paths never are. Nothing here touches
+/// the network.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NetworkTrust(BTreeSet<String>);
+
+impl NetworkTrust {
+    /// Trusts the server of `path`, if it names one.
+    pub fn trust(&mut self, path: &Path) {
+        if let Some(server) = network_server(path) {
+            self.0.insert(server);
+        }
+    }
+
+    /// Trusts a server by name, as settings store it.
+    pub fn trust_server(&mut self, server: &str) {
+        let server = server.trim().trim_start_matches(['\\', '/']).to_lowercase();
+        if !server.is_empty() {
+            self.0.insert(server);
+        }
+    }
+
+    pub fn allows(&self, path: &Path) -> bool {
+        !is_network(path) || network_server(path).is_some_and(|s| self.0.contains(&s))
+    }
+
+    pub fn servers(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
+impl<P: AsRef<Path>> FromIterator<P> for NetworkTrust {
+    fn from_iter<I: IntoIterator<Item = P>>(paths: I) -> Self {
+        let mut trust = Self::default();
+        for path in paths {
+            trust.trust(path.as_ref());
+        }
+        trust
+    }
+}
+
+/// The message for a network path a project names on a server the user hasn't used
+/// (D-127). Callers treat the file as missing.
+pub fn untrusted_message(path: &Path) -> String {
+    format!(
+        "{} is on a network location you haven't chosen in hitsounds-rs, so it wasn't opened. Choose it again to use it.",
+        path.display()
+    )
 }
 
 /// Whether `hex` is a lowercase SHA-256 digest: exactly 64 hex digits.
@@ -128,6 +194,35 @@ mod tests {
         ] {
             assert!(!is_network(Path::new(path)), "{path}");
         }
+        assert!(is_network(Path::new(
+            r"\\?\GLOBALROOT\Device\Mup\server\share"
+        )));
+    }
+
+    #[test]
+    fn only_trusted_servers_are_allowed() {
+        let trust: NetworkTrust = [r"\\NAS\kits\Piano", r"C:\Kits"].into_iter().collect();
+        assert_eq!(trust.servers().collect::<Vec<_>>(), ["nas"]);
+        for path in [
+            r"\\nas\kits\Rhodes",
+            r"\\NAS\other\x.wav",
+            r"\\?\UNC\nas\kits\x.wav",
+            r"C:\anything",
+            r"samples\kick.wav",
+        ] {
+            assert!(trust.allows(Path::new(path)), "{path}");
+        }
+        for path in [
+            r"\\attacker\share\x.wav",
+            r"\\nas.attacker\share\x.wav",
+            r"\\.\pipe\nas",
+            r"\\?\GLOBALROOT\Device\Mup\nas\kits",
+        ] {
+            assert!(!trust.allows(Path::new(path)), "{path}");
+        }
+        let mut named = NetworkTrust::default();
+        named.trust_server(r"\\Studio-PC");
+        assert!(named.allows(Path::new(r"\\studio-pc\share\a.wav")));
     }
 
     #[test]

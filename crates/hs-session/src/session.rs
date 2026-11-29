@@ -9,6 +9,7 @@ use crate::playback::{Playback, Waveform};
 use crate::separation::{self, SeparatedStem};
 use hs_audio::{Command, decode_file};
 use hs_core::packing::Source;
+use hs_core::paths::{NetworkTrust, untrusted_message};
 use hs_core::project::Monitor;
 use hs_core::projection::{Redline, project};
 use hs_core::{DiffTimeline, Edit, History, Ms, Project, Projection, SampleSource, StemOrigin};
@@ -59,6 +60,9 @@ pub struct Session {
     /// Linked files that are missing or don't parse, by link index; the link is kept
     /// and tried again when the file changes (§12.12).
     pub link_warnings: std::collections::BTreeMap<usize, String>,
+    /// The servers the project's own paths may reach (D-127): the project and mapset
+    /// folders' and those the app trusts. Other network paths count as missing.
+    trust: NetworkTrust,
 }
 
 /// What reloading one linked MIDI file does or did (§12.12), for the toast.
@@ -172,12 +176,15 @@ pub struct MovedMapset {
 
 /// `Some` when the project at `path` reads but its mapset folder is missing, so the
 /// shell can look for the mapset before opening it (D-82). Any other problem is left
-/// for [`Session::open`] to report.
-pub fn moved_mapset(path: &Path) -> Option<MovedMapset> {
+/// for [`Session::open`] to report. A mapset on a network server `trust` doesn't
+/// allow counts as missing, and is never looked at (D-127).
+pub fn moved_mapset(path: &Path, trust: &NetworkTrust) -> Option<MovedMapset> {
     let file = path.canonicalize().ok()?;
     let project = Project::load(&file).ok()?;
     let mapset_dir = file.parent()?.join(&project.mapset_dir);
-    (!mapset_dir.is_dir()).then(|| MovedMapset {
+    let mut trust = trust.clone();
+    trust.trust(&file);
+    (!trust.allows(&mapset_dir) || !mapset_dir.is_dir()).then(|| MovedMapset {
         name: project.name.clone(),
         mapset_dir: project.mapset_dir.clone(),
         diff_files: project.diffs.iter().map(|d| d.file.clone()).collect(),
@@ -228,17 +235,20 @@ impl Session {
             let _ = std::fs::remove_dir(&project_dir);
             return Err(err(e));
         }
-        Ok(Self::new(on_change, file, project, mapset, skin_dir))
+        let trust = NetworkTrust::default();
+        Ok(Self::new(on_change, file, project, mapset, skin_dir, &trust))
     }
 
     /// Opens a project. With no app-wide skin folder yet, a format-1 project's own
     /// `skin_dir` is used instead; the caller adopts it as the app setting (D-40).
+    /// `trust` is the servers the project's network paths may reach (D-127).
     pub fn open(
         on_change: OnMapsetChange,
         path: &Path,
         skin_dir: Option<PathBuf>,
+        trust: &NetworkTrust,
     ) -> Result<Self, String> {
-        Self::open_at(on_change, path, skin_dir, None)
+        Self::open_at(on_change, path, skin_dir, None, trust)
     }
 
     /// Opens a project whose mapset folder moved, with the mapset at `mapset` (D-82).
@@ -248,8 +258,9 @@ impl Session {
         path: &Path,
         skin_dir: Option<PathBuf>,
         mapset: &Path,
+        trust: &NetworkTrust,
     ) -> Result<Self, String> {
-        Self::open_at(on_change, path, skin_dir, Some(mapset))
+        Self::open_at(on_change, path, skin_dir, Some(mapset), trust)
     }
 
     fn open_at(
@@ -257,11 +268,22 @@ impl Session {
         path: &Path,
         skin_dir: Option<PathBuf>,
         relocated: Option<&Path>,
+        trust: &NetworkTrust,
     ) -> Result<Self, String> {
         let file = path.canonicalize().map_err(err)?;
         let mut project = Project::load(&file).map_err(err)?;
         let root = file.parent().ok_or("Project file has no parent folder.")?;
-        let legacy = project.legacy_skin_dir.take().map(|p| root.join(p));
+        let mut trust = trust.clone();
+        trust.trust(root);
+        if let Some(dir) = relocated {
+            // The shell asked the user for this folder.
+            trust.trust(dir);
+        }
+        let legacy = project
+            .legacy_skin_dir
+            .take()
+            .map(|p| root.join(p))
+            .filter(|p| trust.allows(p));
         let skin_dir = skin_dir.or(legacy);
         let stored_mapset = project.mapset_dir.clone();
         project.mapset_dir = match relocated {
@@ -270,7 +292,13 @@ impl Session {
                 read_targets(&dir)?;
                 dir
             }
-            None => directory(&root.join(&project.mapset_dir))?,
+            None => {
+                let dir = root.join(&project.mapset_dir);
+                if !trust.allows(&dir) {
+                    return Err(untrusted_message(&dir));
+                }
+                directory(&dir)?
+            }
         };
         outside_mapset(root, &project.mapset_dir)?;
         if let Some(invalid) = project
@@ -284,7 +312,7 @@ impl Session {
             ));
         }
         let mapset = Mapset::read(&project.mapset_dir)?;
-        let mut session = Self::new(on_change, file, project, mapset, skin_dir);
+        let mut session = Self::new(on_change, file, project, mapset, skin_dir, &trust);
         if relocated.is_some() {
             session.saved.mapset_dir = stored_mapset;
         }
@@ -297,8 +325,15 @@ impl Session {
         project: Project,
         mapset: Mapset,
         skin_dir: Option<PathBuf>,
+        trust: &NetworkTrust,
     ) -> Self {
-        let library = SampleLibrary::new(file.parent().expect("project file has a parent"), None);
+        let mut trust = trust.clone();
+        trust.trust(&file);
+        trust.trust(&project.mapset_dir);
+        let mut library = SampleLibrary::new(file.parent().expect("project file has a parent"), None);
+        library.set_trust(trust.clone());
+        let mut keysounds = Keysounds::default();
+        keysounds.set_trust(trust.clone());
         let mut session = Self {
             saved: project.clone(),
             project,
@@ -314,7 +349,7 @@ impl Session {
             on_change,
             skin_dir,
             song_hash: None,
-            keysounds: Keysounds::default(),
+            keysounds,
             instruments: InstrumentStatus::default(),
             import: None,
             shown: None,
@@ -323,6 +358,7 @@ impl Session {
             link_watcher: None,
             watched_links: Vec::new(),
             link_warnings: std::collections::BTreeMap::new(),
+            trust,
         };
         session.mapset.update_profiles(&mut session.project);
         session.watch();
@@ -344,6 +380,22 @@ impl Session {
             self.pending_export = None;
             self.sync_playback();
         }
+    }
+
+    /// The servers the app trusts (D-127), when the user chooses something on a new
+    /// one or changes a folder setting. The project and mapset folders' stay trusted.
+    pub fn set_network_trust(&mut self, mut trust: NetworkTrust) {
+        trust.trust(&self.file);
+        trust.trust(&self.project.mapset_dir);
+        if trust == self.trust {
+            return;
+        }
+        self.trust = trust;
+        self.library.set_trust(self.trust.clone());
+        self.keysounds.set_trust(self.trust.clone());
+        self.watched_links.clear();
+        self.pending_export = None;
+        self.sync_playback();
     }
 
     fn root(&self) -> &Path {
@@ -608,7 +660,8 @@ impl Session {
             .audio
             .stem
             .as_ref()
-            .map(|p| self.root().join(p));
+            .map(|p| self.root().join(p))
+            .filter(|p| self.trust.allows(p));
         self.playback.sync_project_tracks(
             original,
             stem.as_deref(),
@@ -685,6 +738,7 @@ impl Session {
             .chain(std::iter::once(&self.saved))
             .chain(self.history.states())
             .filter_map(|p| Some((p.audio.stem.clone()?, p.audio.stem_origin.clone()?)))
+            .filter(|(p, _)| self.trust.allows(&self.root().join(p)))
             .collect();
         Ok(separation::Request {
             root: self.root().to_path_buf(),
@@ -1040,6 +1094,15 @@ impl Session {
         }
     }
 
+    /// The bytes of a link's file, unless it is on a network server the user hasn't
+    /// chosen (D-127).
+    fn read_link(&self, path: &Path, name: &str) -> Result<Vec<u8>, String> {
+        if !self.trust.allows(path) {
+            return Err(untrusted_message(path));
+        }
+        std::fs::read(path).map_err(|e| format!("{name} can't be read: {e}"))
+    }
+
     /// How a link stores `path`: relative to the project folder when inside it, else
     /// absolute, as `mapset_dir` is (§12.12).
     fn link_store_path(&self, path: &Path) -> PathBuf {
@@ -1050,7 +1113,13 @@ impl Session {
     /// Watches the folders of the linked files, and calls the change callback with the
     /// file's path when one of them changes (D-104). Rebuilt only when the links do.
     fn watch_links(&mut self) {
-        let paths: Vec<PathBuf> = self.project.midi_links.iter().map(|l| self.link_path(l)).collect();
+        let paths: Vec<PathBuf> = self
+            .project
+            .midi_links
+            .iter()
+            .map(|l| self.link_path(l))
+            .filter(|p| self.trust.allows(p))
+            .collect();
         if paths == self.watched_links {
             return;
         }
@@ -1104,7 +1173,7 @@ impl Session {
         let link = self.project.midi_links.get(index).ok_or("This MIDI link no longer exists.")?;
         let path = self.link_path(link);
         let name = self.link_name(index);
-        let bytes = std::fs::read(&path).map_err(|e| format!("{name} can't be read: {e}"))?;
+        let bytes = self.read_link(&path, &name)?;
         let sha256 = separation::sha256_bytes(&bytes);
         let midi = Midi::parse(&bytes).map_err(|e| format!("{name}: {e}"))?;
         let mapping: std::collections::BTreeMap<_, _> = link
@@ -1164,6 +1233,10 @@ impl Session {
         for index in 0..self.project.midi_links.len() {
             let link = &self.project.midi_links[index];
             let path = self.link_path(link);
+            if !self.trust.allows(&path) {
+                self.link_warnings.insert(index, untrusted_message(&path));
+                continue;
+            }
             let sha = match std::fs::read(&path) {
                 Ok(bytes) => separation::sha256_bytes(&bytes),
                 Err(_) => {
@@ -1211,7 +1284,7 @@ impl Session {
         let link = self.project.midi_links.get(index).ok_or("This MIDI link no longer exists.")?.clone();
         let path = self.link_path(&link);
         let name = self.link_name(index);
-        let bytes = std::fs::read(&path).map_err(|e| format!("{name} can't be read: {e}"))?;
+        let bytes = self.read_link(&path, &name)?;
         let sha256 = separation::sha256_bytes(&bytes);
         let mut pending = PendingImport::new(&path, &bytes, sha256, &self.project, None)?;
         pending.restore_link(&self.project, &link, index);
@@ -1825,26 +1898,68 @@ mod tests {
         session.save().unwrap();
         let file = session.file().to_path_buf();
         drop(session);
-        assert_eq!(moved_mapset(&file), None);
+        assert_eq!(moved_mapset(&file, &NetworkTrust::default()), None);
 
         let songs = root.path().join("Songs");
         std::fs::create_dir(&songs).unwrap();
         std::fs::rename(&old, songs.join("1 A - B")).unwrap();
-        let moved = moved_mapset(&file).unwrap();
+        let moved = moved_mapset(&file, &NetworkTrust::default()).unwrap();
         assert_eq!(moved.diff_files, ["A - B (me) [Hard].osu"]);
-        assert!(Session::open(Arc::new(|_| {}), &file, None).is_err());
+        assert!(Session::open(Arc::new(|_| {}), &file, None, &NetworkTrust::default()).is_err());
 
         let new = songs.join("1 A - B").canonicalize().unwrap();
-        let mut session = Session::open_relocated(Arc::new(|_| {}), &file, None, &new).unwrap();
+        let mut session = Session::open_relocated(Arc::new(|_| {}), &file, None, &new, &NetworkTrust::default()).unwrap();
         assert_eq!(session.project.mapset_dir, new);
         assert!(session.workspace().dirty, "the new folder is an unsaved change");
         session.save().unwrap();
         drop(session);
-        assert_eq!(moved_mapset(&file), None);
+        assert_eq!(moved_mapset(&file, &NetworkTrust::default()), None);
         // A folder without standard or catch difficulties is refused as before.
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
-        assert!(Session::open_relocated(Arc::new(|_| {}), &file, None, &empty).is_err());
+        assert!(Session::open_relocated(Arc::new(|_| {}), &file, None, &empty, &NetworkTrust::default()).is_err());
+    }
+
+    #[test]
+    fn network_paths_a_project_names_are_not_opened_unless_trusted() {
+        // D-127: `.invalid` never resolves, so a lookup would fail slowly instead of
+        // being refused at once with the network message.
+        let share = r"\\hitsounds-rs-test.invalid\share";
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        let kit = hs_core::instrument::Kit {
+            library_path: PathBuf::from(format!(r"{share}\Piano")),
+            name: "Piano".into(),
+            middle_c: None,
+            variants: vec![hs_core::instrument::KitVariant {
+                name: String::new(),
+                length_ms: 500,
+                keys: [(60, "60.wav".to_owned())].into(),
+            }],
+            variant_rule: hs_core::instrument::VariantRule::ByLength,
+            cut_at_note_end: false,
+        };
+        let mut piano = hs_core::Channel::instrument(0, "Piano", Some(hs_core::InstrumentSource::Kit(kit)));
+        piano.add_notes([hs_core::Note { time: 1000, key: 60, length: 100, volume: 1.0 }]);
+        session.project.add_channel(piano);
+        session.sync_playback();
+        let untrusted = |text: &str| text.contains("network location you haven't chosen");
+        assert!(session.instruments.errors.iter().any(|e| untrusted(e)), "{:?}", session.instruments.errors);
+        assert!(!root.path().join("p.hsproj/samples").exists(), "nothing was copied");
+        session.save().unwrap();
+        let file = session.file().to_path_buf();
+        drop(session);
+
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        json["mapset_dir"] = format!(r"{share}\1 A - B").into();
+        std::fs::write(&file, json.to_string()).unwrap();
+        // The shell is told the mapset is missing, so it asks the user for it.
+        assert!(moved_mapset(&file, &NetworkTrust::default()).is_some());
+        let opened = Session::open(Arc::new(|_| {}), &file, None, &NetworkTrust::default());
+        assert!(opened.is_err_and(|e| untrusted(&e)));
     }
 
     #[test]

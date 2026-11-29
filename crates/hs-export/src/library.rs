@@ -2,6 +2,7 @@
 
 use hs_audio::{AudioBuffer, conform, decode_file};
 use hs_core::packing::{Source, SourceMix};
+use hs_core::paths::NetworkTrust;
 use osu_format::sample::sample_file_stem;
 use osu_format::{Hitsound, SampleSet};
 use std::collections::{BTreeSet, HashMap};
@@ -16,6 +17,9 @@ pub enum RenderError {
     MissingSkinSample(String),
     #[error("{0}")]
     Decode(String),
+    /// A network path on a server the user hasn't chosen (D-127).
+    #[error("{0}")]
+    Untrusted(String),
 }
 
 /// Extensions osu! accepts for samples, in lookup order.
@@ -33,12 +37,30 @@ pub fn find_sample(dir: &Path, stem: &str) -> Option<PathBuf> {
 pub struct SampleLibrary {
     project_dir: PathBuf,
     skin_dir: Option<PathBuf>,
+    /// The project folder's own server is always trusted; others come from the app (D-127).
+    trust: NetworkTrust,
     cache: HashMap<Source, Result<Arc<AudioBuffer>, RenderError>>,
 }
 
 impl SampleLibrary {
     pub fn new(project_dir: impl Into<PathBuf>, skin_dir: Option<PathBuf>) -> Self {
-        Self { project_dir: project_dir.into(), skin_dir, cache: HashMap::new() }
+        let project_dir = project_dir.into();
+        let trust = std::iter::once(&project_dir).collect();
+        Self { project_dir, skin_dir, trust, cache: HashMap::new() }
+    }
+
+    /// The servers a sample path may be on (D-127), on top of the project folder's.
+    pub fn set_trust(&mut self, mut trust: NetworkTrust) {
+        trust.trust(&self.project_dir);
+        if self.trust != trust {
+            self.trust = trust;
+            self.forget_failures();
+        }
+    }
+
+    /// Whether a resolved sample path may be opened (D-127).
+    pub fn allows(&self, path: &Path) -> bool {
+        self.trust.allows(path)
     }
 
     pub fn skin_dir(&self) -> Option<&Path> {
@@ -93,7 +115,14 @@ impl SampleLibrary {
                     .and_then(|dir| find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem)));
                 path.and_then(|p| decode_file(&p).map_err(|e| RenderError::Decode(e.to_string())))
             }
-            Source::File { path } => decode_file(&self.resolve_path(path)).map_err(|e| RenderError::Decode(e.to_string())),
+            Source::File { path } => {
+                let path = self.resolve_path(path);
+                if self.allows(&path) {
+                    decode_file(&path).map_err(|e| RenderError::Decode(e.to_string()))
+                } else {
+                    Err(RenderError::Untrusted(hs_core::paths::untrusted_message(&path)))
+                }
+            }
         }
         .map(Arc::new);
         self.cache.insert(source.clone(), loaded.clone());
@@ -141,4 +170,22 @@ pub fn describe(mixes: &BTreeSet<SourceMix>) -> String {
         })
         .collect();
     parts.join(" + ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_on_an_untrusted_server_is_not_opened() {
+        // D-127: `.invalid` never resolves, so only a refusal returns `Untrusted`.
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = SampleLibrary::new(dir.path(), None);
+        let path = PathBuf::from(r"\\hitsounds-rs-test.invalid\share\kick.wav");
+        let source = Source::File { path: path.clone() };
+        assert!(matches!(library.load(&source), Err(RenderError::Untrusted(_))));
+        library.set_trust(std::iter::once(&path).collect());
+        assert!(library.allows(&path));
+        assert!(library.allows(Path::new("samples/kick.wav")));
+    }
 }

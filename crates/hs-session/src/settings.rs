@@ -5,6 +5,7 @@
 //! whether slowed playback keeps the song's pitch (D-90), and the user's keyboard
 //! shortcuts (D-92). Nothing here belongs to a project.
 
+use hs_core::paths::NetworkTrust;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -170,6 +171,11 @@ pub struct AppSettings {
     /// The mapping last used, applied to the next import where its keys match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_midi_map: Option<String>,
+    /// Servers the user chose a file or folder on, in a dialog or from Explorer (D-127),
+    /// lower-cased. A project may use network paths on these and on the servers of the
+    /// folders above; any other network path counts as missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted_servers: Vec<String>,
 }
 
 impl AppSettings {
@@ -191,6 +197,26 @@ impl AppSettings {
     /// D-125: merged sample sets are listed only when asked for.
     pub fn warns_set_clashes(&self) -> bool {
         self.set_clash_warnings.unwrap_or(false)
+    }
+
+    /// The servers a project may reach (D-127): those of every folder and file the
+    /// user set here, and the ones they chose files on.
+    pub fn network_trust(&self) -> NetworkTrust {
+        let mut trust: NetworkTrust = self
+            .skin_dir
+            .iter()
+            .chain(&self.library)
+            .chain(&self.separation_model)
+            .chain(&self.songs_dir)
+            .chain(&self.projects_dir)
+            .chain(&self.soundfonts)
+            .chain(self.kit_middle_c.keys())
+            .chain(self.recent.iter().map(|r| &r.file))
+            .collect();
+        for server in &self.trusted_servers {
+            trust.trust_server(server);
+        }
+        trust
     }
 }
 
@@ -405,6 +431,18 @@ impl Settings {
 
     pub fn kit_middle_c(&self, kit: &Path) -> Option<hs_core::instrument::MiddleC> {
         self.value.kit_middle_c.get(&plain(kit)).copied()
+    }
+
+    /// Trusts the server of a path the user chose (D-127). Local paths change nothing.
+    /// A failed save is only a warning: the trust still holds until the app closes.
+    pub fn trust_chosen(&mut self, path: &Path) {
+        let Some(server) = hs_core::paths::network_server(path) else {
+            return;
+        };
+        if !self.value.trusted_servers.contains(&server) {
+            self.value.trusted_servers.push(server);
+            self.save_or_warn();
+        }
     }
 
     pub fn forget_recent(&mut self, file: &Path) -> Result<(), String> {

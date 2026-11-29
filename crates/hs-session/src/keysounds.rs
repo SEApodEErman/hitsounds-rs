@@ -13,6 +13,7 @@ use hs_core::instrument::{
     length_bucket,
 };
 use hs_core::kit::{self, Duplicate, KeyName};
+use hs_core::paths::{NetworkTrust, untrusted_message};
 use hs_core::{ChannelId, Project};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -399,6 +400,8 @@ pub struct Keysounds {
     present: HashSet<PathBuf>,
     /// Loaded SoundFonts by path, with the hash they had.
     fonts: HashMap<PathBuf, Result<(String, Font), String>>,
+    /// The servers kit folders and SoundFonts may be on (D-127).
+    trust: NetworkTrust,
 }
 
 impl Keysounds {
@@ -406,6 +409,15 @@ impl Keysounds {
     pub fn forget(&mut self) {
         self.present.clear();
         self.fonts.clear();
+    }
+
+    /// The servers kit folders and SoundFonts may be on (D-127). A change forgets
+    /// failed SoundFont loads, so a newly trusted one loads on the next prepare.
+    pub fn set_trust(&mut self, trust: NetworkTrust) {
+        if self.trust != trust {
+            self.trust = trust;
+            self.fonts.retain(|_, loaded| loaded.is_ok());
+        }
     }
 
     /// Makes sure every note of every instrument channel has its file in the project:
@@ -418,6 +430,13 @@ impl Keysounds {
             let Some(source) = &channel.instrument else {
                 continue;
             };
+            // D-127: a kit folder on a server the user hasn't chosen counts as gone.
+            if let InstrumentSource::Kit(kit) = source
+                && !self.trust.allows(&kit.library_path)
+                && !channel.notes.is_empty()
+            {
+                status.errors.push(untrusted_message(&kit.library_path));
+            }
             for note in &channel.notes {
                 if !source.has_key(note.key) {
                     status
@@ -473,7 +492,7 @@ impl Keysounds {
             let target = root.join(&file);
             let result = match need {
                 Need::Copy(_) | Need::Cut { .. } => {
-                    let Some(from) = need.kit_file(root) else {
+                    let Some(from) = need.kit_file(root, &self.trust) else {
                         let notes = project.channel(channel).map(|c| {
                             c.notes
                                 .iter()
@@ -520,7 +539,7 @@ impl Keysounds {
                     let variant = kit.variant_for(length).ok_or("The kit has no variants.")?;
                     let name = variant.keys.get(&key).ok_or("This key has no sample in the kit.")?;
                     let need = kit_need(kit, variant, name, length);
-                    let from = need.kit_file(root).ok_or(
+                    let from = need.kit_file(root, &self.trust).ok_or(
                         "The kit folder no longer has this key. Choose the kit again.",
                     )?;
                     make_kit_file(&need, &from, &target)?;
@@ -536,6 +555,9 @@ impl Keysounds {
     }
 
     fn font(&mut self, preset: &SoundFontPreset) -> Result<Font, String> {
+        if !self.trust.allows(&preset.path) {
+            return Err(untrusted_message(&preset.path));
+        }
         let entry = self.fonts.entry(preset.path.clone()).or_insert_with(|| {
             let bytes = std::fs::read(&preset.path)
                 .map_err(|e| format!("{}: {e}", preset.path.display()))?;
@@ -591,13 +613,14 @@ enum Need {
 }
 
 impl Need {
-    /// Where a kit key can be read from now, if anywhere.
-    fn kit_file(&self, root: &Path) -> Option<PathBuf> {
+    /// Where a kit key can be read from now, if anywhere. A library file on an
+    /// untrusted server is never looked at (D-127).
+    fn kit_file(&self, root: &Path, trust: &NetworkTrust) -> Option<PathBuf> {
         match self {
-            Self::Copy(from) => from.is_file().then(|| from.clone()),
+            Self::Copy(from) => (trust.allows(from) && from.is_file()).then(|| from.clone()),
             Self::Cut { from, copy, .. } => [from.clone(), root.join(copy)]
                 .into_iter()
-                .find(|p| p.is_file()),
+                .find(|p| trust.allows(p) && p.is_file()),
             Self::Render { .. } => None,
         }
     }
