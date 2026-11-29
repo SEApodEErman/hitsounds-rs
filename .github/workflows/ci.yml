@@ -2,14 +2,18 @@
 # version tag (D-85). One workflow, so a release always passes the same checks.
 #
 #   check    clippy and the tests, on every run.
-#   release  only for a tag `v<version>` or a run by hand, and only once check has
-#            passed. Builds the release, packages the installer and portable zip,
+#   audit    cargo audit against the RustSec advisories, on every run (D-129).
+#   release  only for a tag `v<version>` or a run by hand, and only once check and
+#            audit have passed. Builds the release, packages the installer and portable zip,
 #            and for a tag creates a *draft* GitHub release with generated notes.
 #            Review the notes and press Publish; only published releases reach the
 #            in-app updater (D-84). A version with a `-` suffix is marked prerelease.
 #
 # Run it by hand (Actions > CI > Run workflow) to build the files without a
 # release; they are kept as a workflow artifact.
+#
+# D-129: third-party actions are pinned to a commit (the tag is in the comment), the
+# release job builds without a shared cache, and checkouts keep no token.
 name: CI
 
 on:
@@ -31,11 +35,13 @@ jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Fetch ONNX Runtime (D-74)
         shell: pwsh
         run: ./tools/fetch-onnxruntime.ps1
@@ -44,16 +50,29 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      - name: Audit dependencies
+        run: cargo audit
+
   release:
-    needs: check
+    needs: [check, audit]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # No rust-cache here: a cache another run wrote must not end up in a release.
 
       - name: Read the version
         id: version
@@ -81,7 +100,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup --no-progress -y
+            choco install innosetup --version 6.7.1 --no-progress -y
           }
 
       - name: Package
@@ -113,7 +132,7 @@ jobs:
           rsign verify -p crates/hitsounds-rs/update-key.pub -x dist/SHA256SUMS.txt.minisig dist/SHA256SUMS.txt
           if ($LASTEXITCODE -ne 0) { throw 'The signature does not match the update key the app checks.' }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hitsounds-rs-${{ steps.version.outputs.version }}
           path: |
