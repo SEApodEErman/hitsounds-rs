@@ -12,6 +12,7 @@ pub mod mapset;
 pub mod midi_import;
 mod osudb;
 pub mod playback;
+pub mod recovery;
 pub mod separation;
 pub mod session;
 pub mod settings;

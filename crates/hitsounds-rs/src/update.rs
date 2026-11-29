@@ -729,6 +729,13 @@ fn image_path(pid: u32) -> Option<PathBuf> {
     written.then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
 }
 
+/// Whether process `pid` is a running hitsounds-rs other than this one, such as the
+/// writer of a recovery copy (D-131).
+pub fn runs_this_app(pid: u32) -> bool {
+    pid != std::process::id()
+        && image_path(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)))
+}
+
 /// Paths compared as Windows does: without case and with either slash.
 fn same_file_key(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\").to_lowercase()

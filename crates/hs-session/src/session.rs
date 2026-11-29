@@ -569,6 +569,29 @@ impl Session {
         Ok(())
     }
 
+    /// Whether the project has changes that aren't saved.
+    pub fn dirty(&self) -> bool {
+        self.project != self.saved
+    }
+
+    /// Puts a recovered project (D-131) on top of the one on disk, as unsaved changes
+    /// that the user may save or discard. The mapset folder stays the one this session
+    /// opened; undo starts afresh.
+    pub fn restore(&mut self, mut project: Project) {
+        project.mapset_dir = self.project.mapset_dir.clone();
+        self.mapset.update_profiles(&mut project);
+        self.project = project;
+        self.history = History::default();
+        self.pending_export = None;
+        self.import = None;
+        self.shown = None;
+        if self.active.as_deref().is_some_and(|f| self.project.diff(f).is_none()) {
+            self.active = None;
+        }
+        self.watched_links.clear();
+        self.sync_playback();
+    }
+
     pub fn select_diff(&mut self, file: Option<String>) -> Result<(), String> {
         if file
             .as_deref()
@@ -1918,6 +1941,29 @@ mod tests {
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
         assert!(Session::open_relocated(Arc::new(|_| {}), &file, None, &empty, &NetworkTrust::default()).is_err());
+    }
+
+    #[test]
+    fn a_restored_project_is_an_unsaved_change_on_its_mapset() {
+        // D-131.
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        assert!(!session.dirty());
+        let mut recovered = session.project.clone();
+        recovered.name = "Recovered".into();
+        recovered.mapset_dir = root.path().join("elsewhere");
+        let mut kick = hs_core::Channel::new(0, "Kick", osu_format::SampleSet::Drum, osu_format::Hitsound::Normal);
+        kick.add_event(1000);
+        recovered.add_channel(kick);
+        session.restore(recovered);
+        assert!(session.dirty());
+        assert_eq!(session.project.name, "Recovered");
+        assert_eq!(session.project.mapset_dir, dir.canonicalize().unwrap(), "the opened mapset stays");
+        assert_eq!(session.project.channels.len(), 1);
+        session.save().unwrap();
+        assert!(!session.dirty());
     }
 
     #[test]

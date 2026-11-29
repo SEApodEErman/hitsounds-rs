@@ -14,7 +14,7 @@ use hs_core::{
 use hs_session::keysounds::{Font, PresetInfo};
 use hs_session::midi_import::{ImportChange, PendingImport};
 use hs_session::{
-    Clock, Levels, OnMapsetChange, Session, Settings, Transport, import,
+    Clock, Levels, OnMapsetChange, Session, Settings, Transport, import, recovery,
     library::{self, LibraryFolder},
     separation::{self, Request, SeparatedStem},
     settings::AppSettings,
@@ -32,6 +32,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::Duration,
 };
 
 pub enum Job {
@@ -54,6 +55,12 @@ pub enum Job {
         mapset: Option<PathBuf>,
     },
     Close,
+    /// Reopen a project with the unsaved changes of this recovery copy (D-131).
+    Recover(PathBuf),
+    /// Drop this recovery copy (D-131).
+    DiscardRecovery(PathBuf),
+    /// The app is closing, after the save prompt (D-131).
+    Shutdown,
     Save,
     Refresh {
         automatic: bool,
@@ -219,6 +226,9 @@ impl Job {
             Self::ChangeMapset | Self::SetMapset(_) => "Changing mapset",
             Self::Open | Self::OpenRecent(_) | Self::OpenRelocated { .. } => "Opening project",
             Self::Close => "Closing project",
+            Self::Recover(_) => "Restoring unsaved changes",
+            Self::DiscardRecovery(_) => "Discarding unsaved changes",
+            Self::Shutdown => "Closing hitsounds-rs",
             Self::Save => "Saving project",
             Self::Refresh { .. } => "Refreshing mapset",
             Self::ChooseSkin | Self::ClearSkin => "Updating skin folder",
@@ -280,7 +290,9 @@ impl Job {
     fn changes_project_view(&self) -> bool {
         !matches!(
             self,
-            Self::ReduceMotion(_)
+            Self::DiscardRecovery(_)
+                | Self::Shutdown
+                | Self::ReduceMotion(_)
                 | Self::UpdateChecks(_)
                 | Self::KeepPitch(_)
                 | Self::PlainClickVolume(_)
@@ -573,12 +585,16 @@ pub enum Outcome {
         file: PathBuf,
         moved: hs_session::MovedMapset,
     },
+    /// A recovery copy of an unsaved project was found at start (D-131).
+    Recoverable(recovery::Recovery),
 }
 
 pub struct Worker {
     session: Arc<Mutex<Option<Session>>>,
     pub jobs: Sender<Job>,
     pub replies: Receiver<Reply>,
+    /// Joined on drop, so the last job (D-131's shutdown) finishes before the app ends.
+    thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Worker {
@@ -587,15 +603,31 @@ impl Worker {
         let (replies, receive_reply) = mpsc::channel();
         let session = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&session);
-        thread::Builder::new()
+        let thread = thread::Builder::new()
             .name("hitsounds-rs-worker".into())
             .spawn(move || {
                 let mut state = State::new(ctx, owner);
-                if !state.reply(&replies, &None, Ok(None)) {
+                let offer = state.recovery_offer();
+                if !state.reply(&replies, &None, Ok(offer)) {
                     return;
                 }
-                for job in jobs {
+                loop {
+                    // D-131: waking when idle writes the recovery copy of a change that
+                    // no later job follows.
+                    let job = match jobs.recv_timeout(AUTOSAVE_IDLE) {
+                        Ok(job) => Some(job),
+                        Err(mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
                     let mut session = slot.lock().expect("worker owns session mutations");
+                    let Some(job) = job else {
+                        state.autosave(&session, true);
+                        continue;
+                    };
+                    if matches!(job, Job::Shutdown) {
+                        state.shut_down();
+                        continue;
+                    }
                     if job.changes_project_view() {
                         state.project_view = None;
                     }
@@ -605,6 +637,7 @@ impl Worker {
                     let result = state.run(job, &mut session);
                     let picked = state.picked.take();
                     state.trust(picked, &mut session);
+                    state.autosave(&session, false);
                     if !state.reply(&replies, &session, result) {
                         break;
                     }
@@ -614,6 +647,7 @@ impl Worker {
             session,
             jobs: send_job,
             replies: receive_reply,
+            thread: Some(thread),
         })
     }
 
@@ -641,6 +675,41 @@ impl Worker {
     }
 }
 
+/// How long the worker waits for a job before writing a recovery copy (D-131).
+const AUTOSAVE_IDLE: Duration = Duration::from_secs(3);
+/// While jobs keep coming, the copy is written at most this often.
+const AUTOSAVE_BUSY: Duration = Duration::from_secs(10);
+
+impl Drop for Worker {
+    /// The app is closing: the user has saved or discarded (D-131), so the recovery
+    /// copy goes, unless this is a panic unwinding, when it must stay.
+    fn drop(&mut self) {
+        if !thread::panicking() {
+            let _ = self.jobs.send(Job::Shutdown);
+        }
+        // Closing the channel ends the worker's loop.
+        self.jobs = mpsc::channel().0;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The recovery copy of the open project (D-131).
+#[derive(Default)]
+struct Autosave {
+    /// The project file the copy is for.
+    tracked: Option<PathBuf>,
+    /// What the copy holds, so an unchanged project isn't written again.
+    written: Option<Project>,
+    last: Option<std::time::Instant>,
+    /// Whether this run wrote the copy. A copy left by an earlier run that the user
+    /// didn't restore stays until they discard it or this run writes its own.
+    ours: bool,
+    /// After shutdown, nothing is written.
+    closed: bool,
+}
+
 struct State {
     ctx: Context,
     owner: Owner,
@@ -656,6 +725,7 @@ struct State {
     soundfonts: SoundFonts,
     /// What the file dialogs of the current job returned (D-127).
     picked: RefCell<Vec<PathBuf>>,
+    autosave: Autosave,
 }
 
 /// A file dialog that remembers what the user chose, so the server of a network path
@@ -798,6 +868,11 @@ pub fn model_script_folder() -> Option<PathBuf> {
     local_folder().map(|d| d.join("drums-model"))
 }
 
+/// Where recovery copies of unsaved projects go (D-131).
+fn recovery_folder() -> Option<PathBuf> {
+    local_folder().map(|d| d.join("recovery"))
+}
+
 /// The app's folder in local (not roaming) app data, for large or machine-bound files:
 /// the drums model (D-121) and downloaded updates (D-128).
 pub fn local_folder() -> Option<PathBuf> {
@@ -843,6 +918,7 @@ impl State {
             detected_songs: detect_songs_dir(),
             soundfonts: Arc::default(),
             picked: RefCell::default(),
+            autosave: Autosave::default(),
         }
     }
 
@@ -931,6 +1007,69 @@ impl State {
             dialog: FileDialog::new().set_title(title).set_parent(&self.owner),
             picked: &self.picked,
         }
+    }
+
+    /// A recovery copy left by a run that ended without the user deciding (D-131),
+    /// newest first. A copy a running hitsounds-rs is still writing isn't one.
+    fn recovery_offer(&self) -> Option<Outcome> {
+        let dir = recovery_folder()?;
+        recovery::list(&dir)
+            .into_iter()
+            .find(|copy| !crate::update::runs_this_app(copy.pid))
+            .map(Outcome::Recoverable)
+    }
+
+    /// Keeps the recovery copy of the open project current (D-131): written while it
+    /// has unsaved changes, removed once it has none or the user closed it.
+    fn autosave(&mut self, slot: &Option<Session>, idle: bool) {
+        let Some(dir) = recovery_folder().filter(|_| !self.autosave.closed) else {
+            return;
+        };
+        let current = slot.as_ref().map(|s| s.file().to_path_buf());
+        if self.autosave.tracked != current {
+            // Closed or replaced after the save prompt, so its copy is no longer needed.
+            if let Some(old) = self.autosave.tracked.take().filter(|_| self.autosave.ours) {
+                recovery::remove(&dir, &old);
+            }
+            self.autosave = Autosave {
+                tracked: current,
+                ..Autosave::default()
+            };
+        }
+        let Some(session) = slot else {
+            return;
+        };
+        if !session.dirty() {
+            if self.autosave.written.take().is_some() {
+                recovery::remove(&dir, session.file());
+            }
+            return;
+        }
+        if self.autosave.written.as_ref() == Some(&session.project)
+            || (!idle
+                && self
+                    .autosave
+                    .last
+                    .is_some_and(|t| t.elapsed() < AUTOSAVE_BUSY))
+        {
+            return;
+        }
+        // A failed write leaves the last copy; the next change tries again.
+        if recovery::write(&dir, session.file(), &session.project).is_ok() {
+            self.autosave.written = Some(session.project.clone());
+            self.autosave.ours = true;
+        }
+        self.autosave.last = Some(std::time::Instant::now());
+    }
+
+    /// The user saved or discarded before closing, so this run's copy goes (D-131).
+    fn shut_down(&mut self) {
+        if let Some(dir) = recovery_folder()
+            && let Some(file) = self.autosave.tracked.as_ref().filter(|_| self.autosave.ours)
+        {
+            recovery::remove(&dir, file);
+        }
+        self.autosave.closed = true;
     }
 
     /// Trusts the servers of paths the user chose (D-127) and gives the open project
@@ -1235,6 +1374,34 @@ impl State {
                 self.waveform = None;
                 "Project closed"
             }
+            Job::Recover(copy) => {
+                let (file, project) = recovery::load(&copy)?;
+                if let Some(outcome @ Outcome::MapsetMoved { .. }) = self.open(slot, &file)? {
+                    // The copy stays, and is offered again once the project opens.
+                    return Ok(Some(outcome));
+                }
+                active(slot)?.restore(project);
+                // Its changes are in the project now, and this run's copy replaces it
+                // when the job ends.
+                if copy.parent() == recovery_folder().as_deref() {
+                    let _ = std::fs::remove_file(&copy);
+                }
+                // The restored changes are this run's now: kept current, and removed
+                // once saved or discarded.
+                self.autosave = Autosave {
+                    tracked: Some(file),
+                    ours: true,
+                    ..Autosave::default()
+                };
+                "Unsaved changes restored. Save to keep them"
+            }
+            Job::DiscardRecovery(copy) => {
+                if copy.parent() == recovery_folder().as_deref() {
+                    let _ = std::fs::remove_file(&copy);
+                }
+                "Unsaved changes discarded"
+            }
+            Job::Shutdown => return Ok(None),
             Job::Save => {
                 active(slot)?.save()?;
                 "Project saved"

@@ -2234,6 +2234,25 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                             }
                         });
                     }
+                    if toast.action == Some(ToastAction::Recover) {
+                        ui.horizontal(|ui| {
+                            if t::primary(ui, (t::icon(icons::ARROW_COUNTER_CLOCKWISE), "Restore"))
+                                .on_hover_text("Open the project with the changes it had. They stay unsaved until you save")
+                                .clicked()
+                            {
+                                emit(Intent::DismissToast);
+                                emit(Intent::Recover { restore: true });
+                            }
+                            if ui
+                                .button("Discard")
+                                .on_hover_text("Throw the unsaved changes away. The project keeps its last save")
+                                .clicked()
+                            {
+                                emit(Intent::DismissToast);
+                                emit(Intent::Recover { restore: false });
+                            }
+                        });
+                    }
                     if toast.action == Some(ToastAction::Separate) {
                         ui.horizontal(|ui| {
                             if t::primary(ui, (t::icon(icons::WAVEFORM), "Separate drum stem"))

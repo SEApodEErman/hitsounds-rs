@@ -77,6 +77,10 @@ pub enum Intent {
     RestartToUpdate,
     /// Open the downloaded update's release page.
     UpdateNotes,
+    /// Restore the offered recovery copy, or discard it (D-131).
+    Recover {
+        restore: bool,
+    },
     Exit,
 }
 
@@ -89,6 +93,8 @@ pub enum ToastAction {
     Update,
     /// Linked MIDI files changed (D-104): Reload them all, or Review this link.
     MidiChanged(usize),
+    /// A project wasn't saved when the app last ended (D-131): Restore or Discard.
+    Recover,
 }
 
 pub struct Toast {
@@ -132,6 +138,8 @@ pub struct Studio {
     after_save: Option<Departure>,
     exit_when_ready: bool,
     exit_approved: bool,
+    /// The recovery copy the Recover toast offers (D-131).
+    recovery: Option<hs_session::recovery::Recovery>,
     clock: Clock,
     last_frame: f64,
     editor: Editor,
@@ -211,6 +219,7 @@ impl Studio {
             after_save: None,
             exit_when_ready: false,
             exit_approved: false,
+            recovery: None,
             clock: Clock::default(),
             last_frame: 0.0,
             editor: Editor::new(cc.storage),
@@ -556,6 +565,18 @@ impl Studio {
             Ok(outcome) => {
                 match outcome {
                     Some(Outcome::Notice(message)) => self.announce(message, false, now),
+                    Some(Outcome::Recoverable(copy)) => {
+                        self.toast = Some(Toast {
+                            message: format!(
+                                "hitsounds-rs closed with unsaved changes to {}. Restore them?",
+                                copy.name
+                            ),
+                            error: false,
+                            since: now,
+                            action: Some(ToastAction::Recover),
+                        });
+                        self.recovery = Some(copy);
+                    }
                     Some(Outcome::SelectChannel(id)) => self.editor.select_channel(id),
                     Some(Outcome::SelectHits(hits)) => self.editor.select_hits(hits),
                     Some(Outcome::PickPreset { path, target }) => {
@@ -707,6 +728,17 @@ impl Studio {
             Intent::RestartToUpdate => {
                 update::set_relaunch(true);
                 self.request_exit(ctx, now);
+            }
+            Intent::Recover { restore } => {
+                if let Some(copy) = self.recovery.take() {
+                    if restore {
+                        // It opens a project, so unsaved changes get the usual prompt.
+                        let job = Job::Recover(copy.path);
+                        self.request_departure(Departure::Job(Box::new(job)), ctx, now);
+                    } else {
+                        self.start(Job::DiscardRecovery(copy.path), now);
+                    }
+                }
             }
             Intent::UpdateNotes => {
                 if let Some(ready) = update::status().ready() {

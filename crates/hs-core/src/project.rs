@@ -322,7 +322,13 @@ impl Project {
 
     pub fn load(path: &Path) -> Result<Self, ProjectError> {
         let text = std::fs::read_to_string(path)?;
-        let mut project: Self = serde_json::from_str(&text)?;
+        Self::from_value(serde_json::from_str(&text)?)
+    }
+
+    /// A project read from JSON in any form, such as a recovery copy (D-131), with the
+    /// same checks and upgrade as [`Project::load`].
+    pub fn from_value(value: serde_json::Value) -> Result<Self, ProjectError> {
+        let mut project: Self = serde_json::from_value(value)?;
         if project.format_version > FORMAT_VERSION {
             return Err(ProjectError::TooNew { found: project.format_version });
         }
