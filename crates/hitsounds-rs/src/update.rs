@@ -28,6 +28,15 @@ const EXE: &str = "hitsounds-rs.exe";
 const STAGING: &str = ".hitsounds-rs-update";
 /// A release asset larger than this is not an update of this app.
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+/// The portable archive never unpacks to more than this.
+const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
+/// `SHA256SUMS.txt` and its signature are a few hundred bytes.
+const MAX_SUMS: u64 = 64 * 1024;
+const SUMS: &str = "SHA256SUMS.txt";
+const SUMS_SIGNATURE: &str = "SHA256SUMS.txt.minisig";
+/// The minisign public key whose secret signs every release's `SHA256SUMS.txt` (D-128).
+/// The release workflow signs with it, from the `UPDATE_SIGNING_KEY` secret.
+const UPDATE_KEY: &str = include_str!("../update-key.pub");
 
 /// How this copy of the app was installed, which decides the asset it downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +71,8 @@ pub struct Ready {
     /// The release page, for its notes.
     pub notes: String,
     file: PathBuf,
+    /// The signed SHA-256 of `file`, checked again just before it is used (D-128).
+    sha256: String,
     install: Install,
 }
 
@@ -142,9 +153,9 @@ pub fn check(ctx: &Context, delay: Duration) {
         ));
         return;
     }
-    let Some(cache) = crate::worker::config_folder().map(|d| d.join("updates")) else {
+    let Some(cache) = cache_folder() else {
         set(Status::Unavailable(
-            "No app config folder is available for downloads.",
+            "No local app data folder is available for downloads.",
         ));
         return;
     };
@@ -266,14 +277,16 @@ fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Opti
     if asset.size > MAX_DOWNLOAD {
         return Err("The release file is unexpectedly large.".into());
     }
-    let expected = match asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
+    // D-128: the checksum comes from the signed list, never from GitHub alone. GitHub's
+    // own digest, when there is one, must agree with it.
+    let sums = signed_sums(&agent, release, &prefix, &version)?;
+    let expected = parse_sums(&sums, &asset.name)
+        .ok_or("The release's signed checksum list doesn't name its file.")?;
+    if let Some(digest) = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:"))
+        && !digest.eq_ignore_ascii_case(&expected)
     {
-        Some(hex) => hex.to_ascii_lowercase(),
-        None => listed_sha256(&agent, release, &asset.name, &prefix)?,
-    };
+        return Err("GitHub's checksum of the release file doesn't match the signed one.".into());
+    }
     let dir = cache.join(version.to_string());
     remove_others(cache, &dir);
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create the download folder: {e}"))?;
@@ -286,32 +299,52 @@ fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Opti
         version: version.to_string(),
         notes: release.html_url.clone(),
         file,
+        sha256: expected,
         install,
     }))
 }
 
-/// For assets without a GitHub digest: the line for `name` in the release's
-/// `SHA256SUMS.txt`, which the release workflow uploads (D-85).
-fn listed_sha256(
+/// The release's `SHA256SUMS.txt`, once its minisign signature checks out against
+/// [`UPDATE_KEY`] with the trusted comment `hitsounds-rs <version>` (D-128). The
+/// release workflow uploads both (D-85). A release without them is not installed.
+fn signed_sums(
     agent: &ureq::Agent,
     release: &Release,
-    name: &str,
     prefix: &str,
+    version: &Version,
 ) -> Result<String, String> {
-    let missing = || "The release has no checksum for its files.".to_string();
-    let sums = release
-        .assets
-        .iter()
-        .find(|a| a.name == "SHA256SUMS.txt" && a.browser_download_url.starts_with(prefix))
-        .ok_or_else(missing)?;
-    let text = agent
-        .get(&sums.browser_download_url)
-        .call()
-        .map_err(net)?
-        .body_mut()
-        .read_to_string()
-        .map_err(net)?;
-    parse_sums(&text, name).ok_or_else(missing)
+    let fetch = |name: &str| -> Result<String, String> {
+        let asset = release
+            .assets
+            .iter()
+            .find(|a| a.name == name && a.browser_download_url.starts_with(prefix))
+            .ok_or("The release isn't signed, so it wasn't downloaded.")?;
+        agent
+            .get(&asset.browser_download_url)
+            .call()
+            .map_err(net)?
+            .body_mut()
+            .with_config()
+            .limit(MAX_SUMS)
+            .read_to_string()
+            .map_err(net)
+    };
+    let sums = fetch(SUMS)?;
+    let signature = fetch(SUMS_SIGNATURE)?;
+    verify_sums(&sums, &signature, version, UPDATE_KEY)?;
+    Ok(sums)
+}
+
+fn verify_sums(sums: &str, signature: &str, version: &Version, key: &str) -> Result<(), String> {
+    let bad = "The release's signature doesn't match, so it wasn't downloaded.";
+    let key = minisign_verify::PublicKey::decode(key).map_err(|_| "The update key is unreadable.")?;
+    let signature = minisign_verify::Signature::decode(signature).map_err(|_| bad)?;
+    key.verify(sums.as_bytes(), &signature, false).map_err(|_| bad)?;
+    // The comment is signed too: a signed list from another release can't pass.
+    if signature.trusted_comment() != format!("hitsounds-rs {version}") {
+        return Err(bad.into());
+    }
+    Ok(())
 }
 
 /// `sha256sum` format: `<hex>  <name>` (or `<hex> *<name>`).
@@ -398,6 +431,12 @@ fn remove_others(cache: &Path, keep: &Path) {
     }
 }
 
+/// Downloads go to the local app data folder (D-128): a roaming profile would copy
+/// a setup exe to other machines, and nothing there needs to roam.
+fn cache_folder() -> Option<PathBuf> {
+    crate::worker::local_folder().map(|d| d.join("updates"))
+}
+
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()?
@@ -419,6 +458,12 @@ fn writable(dir: &Path) -> bool {
 /// Removes what a portable update left behind: the old files it renamed and its
 /// staging folder. Runs at startup, when the old exe is no longer running.
 pub fn tidy() {
+    // Before D-128 downloads went to the roaming config folder.
+    if let Some(old) = crate::worker::config_folder().map(|d| d.join("updates"))
+        && Some(&old) != cache_folder().as_ref()
+    {
+        let _ = fs::remove_dir_all(old);
+    }
     let Some(dir) = exe_dir() else { return };
     let _ = fs::remove_dir_all(dir.join(STAGING));
     if let Ok(entries) = fs::read_dir(&dir) {
@@ -450,10 +495,10 @@ pub fn apply_on_exit() {
         }
         return;
     }
-    let result = match ready.install {
-        Install::Installed => run_installer(&ready.file, relaunch).map_err(|e| e.to_string()),
-        Install::Portable => swap_portable(&ready.file, relaunch),
-    };
+    let result = open_verified(&ready.file, &ready.sha256).and_then(|file| match ready.install {
+        Install::Installed => run_installer(&ready.file, file, relaunch).map_err(|e| e.to_string()),
+        Install::Portable => swap_portable(file, relaunch),
+    });
     if let Err(error) = result {
         message(&format!(
             "hitsounds-rs {} could not be installed: {error}\n\nhitsounds-rs will try again the next time it closes.",
@@ -470,9 +515,32 @@ fn message(text: &str) {
         .show();
 }
 
+/// Opens the downloaded update so no other program can change, replace or delete it,
+/// and checks it is still the file whose signed checksum was verified (D-128). Hours
+/// can pass between the download and the app closing. Keep the file open until the
+/// update has been used.
+fn open_verified(path: &Path, sha256: &str) -> Result<fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+        .map_err(|e| format!("the downloaded update can't be opened ({e})."))?;
+    let mut hasher = Sha256::new();
+    io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
+    if hex(&hasher.finalize()) != sha256 {
+        // Its own handle shares no delete access, so close it first.
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err("the downloaded update changed since it was checked, so it was discarded.".into());
+    }
+    Ok(file)
+}
+
 /// The installer is per user (no UAC prompt) and closes this process if it is still
-/// exiting (D-85).
-fn run_installer(setup: &Path, relaunch: bool) -> io::Result<()> {
+/// exiting (D-85). `verified` is held open until the installer has started.
+fn run_installer(setup: &Path, verified: fs::File, relaunch: bool) -> io::Result<()> {
     let mut command = Command::new(setup);
     command.args([
         "/VERYSILENT",
@@ -485,13 +553,15 @@ fn run_installer(setup: &Path, relaunch: bool) -> io::Result<()> {
     if relaunch {
         command.arg("/relaunch=1");
     }
-    command.spawn().map(drop)
+    let spawned = command.spawn().map(drop);
+    drop(verified);
+    spawned
 }
 
 /// Unpacks the portable archive next to the exe and swaps each file in by renaming
 /// the current one to `.old` (Windows allows renaming a running exe or loaded DLL).
 /// Any failure puts back the files already swapped.
-fn swap_portable(archive: &Path, relaunch: bool) -> Result<(), String> {
+fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), String> {
     let dir = exe_dir().ok_or("hitsounds-rs could not find its own folder.")?;
     let staging = dir.join(STAGING);
     let _ = fs::remove_dir_all(&staging);
@@ -537,14 +607,15 @@ fn swap_portable(archive: &Path, relaunch: bool) -> Result<(), String> {
 }
 
 /// Extracts the archive's files into `into`. The portable archive is flat, so any
-/// entry in a folder (or with an unsafe path) is refused.
-fn unpack(archive: &Path, into: &Path) -> Result<Vec<String>, String> {
+/// entry in a folder, with a name the release never uses, twice, or unpacking past
+/// [`MAX_UNPACKED`] is refused (D-128).
+fn unpack(archive: impl Read + io::Seek, into: &Path) -> Result<Vec<String>, String> {
     let bad = |e: zip::result::ZipError| format!("the archive is unreadable ({e}).");
-    let file = fs::File::open(archive).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipArchive::new(file).map_err(bad)?;
-    let mut names = Vec::new();
+    let mut zip = zip::ZipArchive::new(archive).map_err(bad)?;
+    let mut names: Vec<String> = Vec::new();
+    let mut left = MAX_UNPACKED;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(bad)?;
+        let entry = zip.by_index(i).map_err(bad)?;
         if entry.is_dir() {
             return Err("the archive has folders, which the portable build never has.".into());
         }
@@ -552,16 +623,41 @@ fn unpack(archive: &Path, into: &Path) -> Result<Vec<String>, String> {
             .enclosed_name()
             .filter(|p| p.components().count() == 1)
             .and_then(|p| p.to_str().map(str::to_owned))
-            .ok_or("the archive has a file with an unsafe path.")?;
-        let mut out = fs::File::create(into.join(&name)).map_err(|e| e.to_string())?;
-        io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            .filter(|name| release_file_name(name))
+            .ok_or("the archive has a file with an unsafe name.")?;
+        if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            return Err("the archive has the same file twice.".into());
+        }
+        let mut out = fs::File::create_new(into.join(&name)).map_err(|e| e.to_string())?;
+        // The size in the header can lie, so the copy itself is capped.
+        let written = io::copy(&mut entry.take(left + 1), &mut out).map_err(|e| e.to_string())?;
+        if written > left {
+            return Err("the archive unpacks to more than any release does.".into());
+        }
+        left -= written;
         names.push(name);
     }
     Ok(names)
 }
 
-/// Other running copies of hitsounds-rs.exe. The installer would close them, which
-/// could lose their unsaved work, so the update waits for them.
+/// A name the release workflow could give a file (D-85): letters, digits, `.`, `_`
+/// and `-`, not starting with a dot, and not a Windows device name such as `NUL`.
+fn release_file_name(name: &str) -> bool {
+    const DEVICES: [&str; 22] = [
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+        "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && !DEVICES.contains(&stem.as_str())
+}
+
+/// Other running copies of this hitsounds-rs.exe. The installer would close them,
+/// which could lose their unsaved work, so the update waits for them. Only a process
+/// running this very file counts, so another program of the same name can't hold an
+/// update back (D-128).
 fn other_instances() -> usize {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
@@ -569,6 +665,9 @@ fn other_instances() -> usize {
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
             TH32CS_SNAPPROCESS,
         },
+    };
+    let Some(own) = std::env::current_exe().ok().map(|p| same_file_key(&p)) else {
+        return 0;
     };
     let me = std::process::id();
     let mut count = 0;
@@ -588,7 +687,10 @@ fn other_instances() -> usize {
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-            if entry.th32ProcessID != me && name.eq_ignore_ascii_case(EXE) {
+            if entry.th32ProcessID != me
+                && name.eq_ignore_ascii_case(EXE)
+                && image_path(entry.th32ProcessID).is_some_and(|p| same_file_key(&p) == own)
+            {
                 count += 1;
             }
             more = Process32NextW(snapshot, &mut entry) != 0;
@@ -596,6 +698,37 @@ fn other_instances() -> usize {
         CloseHandle(snapshot);
     }
     count
+}
+
+/// The full path of the exe process `pid` runs, if this user may ask.
+fn image_path(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        },
+    };
+    let mut buffer = vec![0u16; 32_768];
+    let mut len = buffer.len() as u32;
+    // SAFETY: the handle is checked and closed; `len` holds the buffer's length in
+    // characters and is set to the written length on success.
+    let written = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        ok != 0
+    };
+    written.then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
+}
+
+/// Paths compared as Windows does: without case and with either slash.
+fn same_file_key(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
 /// Opens a release page in the default browser.
@@ -801,8 +934,74 @@ mod tests {
         zip.finish().unwrap();
         let into = dir.path().join("out");
         fs::create_dir(&into).unwrap();
-        assert!(unpack(&archive, &into).is_err());
+        assert!(unpack(fs::File::open(&archive).unwrap(), &into).is_err());
         assert!(!dir.path().join("evil.dll").exists());
+    }
+
+    #[test]
+    fn archive_names_the_release_never_uses_are_refused() {
+        // D-128: a stream colon, a device name, a hidden file or a repeat.
+        for names in [
+            &["hitsounds-rs.exe", "onnxruntime.dll:payload"][..],
+            &["hitsounds-rs.exe", "NUL.txt"],
+            &["hitsounds-rs.exe", ".hidden"],
+            &["hitsounds-rs.exe", "HITSOUNDS-RS.EXE"],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let archive = dir.path().join("a.zip");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            for name in names {
+                zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(b"x").unwrap();
+            }
+            zip.finish().unwrap();
+            let into = dir.path().join("out");
+            fs::create_dir(&into).unwrap();
+            assert!(unpack(fs::File::open(&archive).unwrap(), &into).is_err(), "{names:?}");
+        }
+        assert!(release_file_name("hitsounds-rs-0.1.0.pdb"));
+        assert!(release_file_name("onnxruntime-ThirdPartyNotices.txt"));
+        assert!(!release_file_name("com1"));
+    }
+
+    /// A throwaway key pair made with rsign for this test, and a list it signed with
+    /// the trusted comment `hitsounds-rs 0.2.0`.
+    const TEST_KEY: &str = "untrusted comment: minisign public key: E0887EDA9DE83B70\nRWRwO+id2n6I4NKgpgu3Wh6N+Y53d0/bRQa9nFd/8sW2Uy+4a4UnteCV\n";
+    const TEST_SUMS: &str = "abababababababababababababababababababababababababababababababab  hitsounds-rs-0.2.0-setup.exe\ncdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd  hitsounds-rs-0.2.0-portable.zip\n";
+    const TEST_SIGNATURE: &str = "untrusted comment: signature from rsign secret key\nRURwO+id2n6I4DKnXI3gTG50eQ7kWFo6BmIeWfu0+v7rac9TMTaVu7DVu39dkqB58YJr+/6QdXswejWxzsUn6CRKMD37IvEzQw4=\ntrusted comment: hitsounds-rs 0.2.0\nxP1cmHtd0/fgkv9oylRaJLu/E2slAzg7F7GiH9wK0ZfB+DwXFGn5bBeCAUEIXvHGaSkY3GLkCqjSggG7SNsgBg==\n";
+
+    #[test]
+    fn only_a_list_signed_for_this_version_is_trusted() {
+        // D-128.
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert!(verify_sums(TEST_SUMS, TEST_SIGNATURE, &v("0.2.0"), TEST_KEY).is_ok());
+        // The same signature on another release, a changed list, or another key.
+        assert!(verify_sums(TEST_SUMS, TEST_SIGNATURE, &v("0.2.1"), TEST_KEY).is_err());
+        let tampered = TEST_SUMS.replacen("abab", "0000", 1);
+        assert!(verify_sums(&tampered, TEST_SIGNATURE, &v("0.2.0"), TEST_KEY).is_err());
+        assert!(verify_sums(TEST_SUMS, TEST_SIGNATURE, &v("0.2.0"), UPDATE_KEY).is_err());
+        assert!(verify_sums(TEST_SUMS, "", &v("0.2.0"), TEST_KEY).is_err());
+        // The real key reads.
+        assert!(minisign_verify::PublicKey::decode(UPDATE_KEY).is_ok());
+    }
+
+    #[test]
+    fn a_verified_update_is_locked_until_used_and_a_changed_one_is_dropped() {
+        // D-128: a copy of a small system exe stands in for the setup.
+        let dir = tempfile::tempdir().unwrap();
+        let setup = dir.path().join("setup.exe");
+        fs::copy(r"C:\Windows\System32\where.exe", &setup).unwrap();
+        let sha = sha256_file(&setup).unwrap();
+        let held = open_verified(&setup, &sha).unwrap();
+        assert!(fs::OpenOptions::new().write(true).open(&setup).is_err(), "nothing else may write it");
+        assert!(fs::remove_file(&setup).is_err(), "nor delete it");
+        let ran = Command::new(&setup).arg("/?").output().unwrap();
+        assert!(ran.status.success(), "it still runs while held");
+        drop(held);
+
+        fs::write(&setup, b"changed").unwrap();
+        assert!(open_verified(&setup, &sha).is_err());
+        assert!(!setup.exists(), "a changed download is discarded");
     }
 
     #[test]
@@ -819,7 +1018,7 @@ mod tests {
         let into = dir.path().join("out");
         fs::create_dir(&into).unwrap();
         assert_eq!(
-            unpack(&archive, &into).unwrap(),
+            unpack(fs::File::open(&archive).unwrap(), &into).unwrap(),
             ["hitsounds-rs.exe", "onnxruntime.dll"]
         );
         assert_eq!(

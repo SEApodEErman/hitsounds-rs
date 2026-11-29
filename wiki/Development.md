@@ -94,15 +94,29 @@ These are compiled out of release builds. The README screenshots were taken with
    `cargo update -w`, and commit.
 2. Push `main`, then tag and push the tag: `git tag -a v0.1.0-beta.2 -m "hitsounds-rs
    0.1.0-beta.2"` then `git push origin v0.1.0-beta.2`.
-3. The **CI** workflow runs clippy and the tests, then builds and packages, and opens
-   a **draft** release with generated notes, the setup, the portable zip and
-   `SHA256SUMS.txt`.
+3. The **CI** workflow runs clippy and the tests, then builds and packages, signs
+   `SHA256SUMS.txt`, and opens a **draft** release with generated notes, the setup,
+   the portable zip, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig`. Signing needs the
+   `UPDATE_SIGNING_KEY` repository secret. The updater refuses a release without a
+   valid signature, so never delete the signature from a release.
 4. Edit the notes and press **Publish**. Only published releases reach the updater.
    A version with a `-` suffix is marked as a prerelease.
 
 To package locally after a release build, run `tools/package.ps1`. It needs Inno
 Setup 6, or pass `-SkipInstaller` for the zip only. Local builds never update
 themselves: only the release workflow sets the repository the updater checks.
+
+### The update signing key
+
+Releases are signed with a [minisign](https://jedisct1.github.io/minisign/) key. The
+public half is `crates/hitsounds-rs/update-key.pub`, built into the app. The secret
+half is the `UPDATE_SIGNING_KEY` repository secret (Settings > Secrets and variables >
+Actions), and a backup of it is kept offline by the maintainer. To replace the key, run
+`cargo install rsign2 --locked`, then
+`rsign generate -W -p crates/hitsounds-rs/update-key.pub -s <a path outside the repo>`.
+Store the new secret, and commit the new public key. Installed copies only trust the key
+they were built with, so a copy built before the change can't update past it. Its
+users need to install the next version by hand.
 
 ## Editing this wiki
 

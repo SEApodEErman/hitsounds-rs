@@ -88,6 +88,31 @@ jobs:
         shell: pwsh
         run: ./tools/package.ps1 -Version '${{ steps.version.outputs.version }}'
 
+      # D-128: the updater installs only a release whose SHA256SUMS.txt is signed by the
+      # key in crates/hitsounds-rs/update-key.pub, with the trusted comment
+      # "hitsounds-rs <version>". The secret key is the UPDATE_SIGNING_KEY secret.
+      - name: Install rsign2
+        run: cargo install rsign2 --locked --version 0.6.7
+
+      - name: Sign the checksums
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'The UPDATE_SIGNING_KEY secret is not set, so the release cannot be signed.' }
+          $key = Join-Path $env:RUNNER_TEMP 'update.key'
+          try {
+            [System.IO.File]::WriteAllText($key, $env:UPDATE_SIGNING_KEY)
+            rsign sign -W -s $key -t "hitsounds-rs $env:VERSION" -x dist/SHA256SUMS.txt.minisig dist/SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "rsign sign failed with exit code $LASTEXITCODE" }
+          }
+          finally {
+            Remove-Item -Force $key -ErrorAction SilentlyContinue
+          }
+          rsign verify -p crates/hitsounds-rs/update-key.pub -x dist/SHA256SUMS.txt.minisig dist/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw 'The signature does not match the update key the app checks.' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: hitsounds-rs-${{ steps.version.outputs.version }}
@@ -95,6 +120,7 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.minisig
             target/release/hitsounds_rs.pdb
 
       - name: Draft the release
@@ -109,4 +135,5 @@ jobs:
           gh release create $env:GITHUB_REF_NAME @flags `
             "dist/hitsounds-rs-$version-setup.exe" `
             "dist/hitsounds-rs-$version-portable.zip" `
-            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt `
+            dist/SHA256SUMS.txt.minisig

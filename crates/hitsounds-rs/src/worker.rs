@@ -795,10 +795,15 @@ pub const MADE_MODEL: &str = "htdemucs_ft_drums.onnx";
 /// Where the model scripts are written: local app data, since the model is 185 MB
 /// and shouldn't roam with the profile (D-121).
 pub fn model_script_folder() -> Option<PathBuf> {
+    local_folder().map(|d| d.join("drums-model"))
+}
+
+/// The app's folder in local (not roaming) app data, for large or machine-bound files:
+/// the drums model (D-121) and downloaded updates (D-128).
+pub fn local_folder() -> Option<PathBuf> {
     std::env::var_os("HITSOUNDS_RS_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::data_local_dir().map(|d| d.join("dev.hitsounds-rs.app")))
-        .map(|d| d.join("drums-model"))
 }
 
 /// The model the script made, once it exists (D-121).

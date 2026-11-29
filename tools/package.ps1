@@ -2,7 +2,7 @@
 #
 #     hitsounds-rs-<version>-setup.exe      per-user installer (Inno Setup 6)
 #     hitsounds-rs-<version>-portable.zip   flat archive, unzip and run
-#     SHA256SUMS.txt                        checksums the updater falls back to (D-84)
+#     SHA256SUMS.txt                        checksums; the release workflow signs it (D-128)
 #
 # Run after `cargo build --release -p hitsounds-rs` and tools/fetch-onnxruntime.ps1:
 #
@@ -69,7 +69,7 @@ if (-not $SkipInstaller) {
 }
 Remove-Item -Recurse -Force $Stage
 
-$Sums = Get-ChildItem $OutputDir -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+$Sums = Get-ChildItem $OutputDir -File | Where-Object Name -notlike 'SHA256SUMS.txt*' | Sort-Object Name | ForEach-Object {
     "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
 }
 [System.IO.File]::WriteAllLines((Join-Path $OutputDir 'SHA256SUMS.txt'), [string[]]$Sums)
