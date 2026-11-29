@@ -176,7 +176,13 @@ Separate the drum stem inside the app instead of importing one from a website.
   workflow, decoder panics as errors, recovery copies of unsaved changes, DLL search
   limited to System32, and a hash-locked drums model script. A `beta.3` install picks
   it up (unit test in `update.rs`).
-- [ ] Push `main` and tag `v0.1.0-beta.4`; review the drafted notes and publish.
+- [x] Push `main` and tag `v0.1.0-beta.4`; review the drafted notes and publish.
+
+## Fifth beta (D-85)
+- [x] Version `0.1.0-beta.5`: sample set merges marked on the channel and its hits
+  (D-134), not only in the Difficulty review. A `beta.4` install picks it up (unit
+  test in `update.rs`).
+- [ ] Push `main` and tag `v0.1.0-beta.5`; review the drafted notes and publish.
 
 ## Keysounds, piano roll and MIDI import ✅ (D-96 to D-110)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
