@@ -89,8 +89,9 @@ if (-not (Test-Path $Python)) {
 }
 
 Step 'Installing PyTorch (CPU) and Demucs, about 1 GB'
-Run $uv @('pip', 'install', '--python', $Python, 'torch', 'torchaudio', '--index-url', 'https://download.pytorch.org/whl/cpu') 'Installing PyTorch'
-Run $uv @('pip', 'install', '--python', $Python, 'demucs==4.1.0', 'onnx', 'onnxruntime', 'soundfile', 'numpy') 'Installing Demucs'
+# D-133: every package is pinned to a version and checked against its SHA-256, so the
+# packages installed are the ones requirements.txt was locked with.
+Run $uv @('pip', 'install', '--python', $Python, '--require-hashes', '-r', (Join-Path $Here 'requirements.txt')) 'Installing PyTorch and Demucs'
 
 Step 'Downloading the official weights (80 MB) and exporting the model'
 Run $Python @((Join-Path $Here 'export_drums_onnx.py'), '--out', $Out) 'The export'

@@ -847,7 +847,7 @@ pub fn runtime_path() -> PathBuf {
 
 /// The scripts that make the drums model, embedded so a release can write them out
 /// (D-121). The portable archive must stay flat (D-84), so they don't ship as files.
-const MODEL_SCRIPTS: [(&str, &str); 3] = [
+const MODEL_SCRIPTS: [(&str, &str); 4] = [
     (
         "make-drums-model.ps1",
         include_str!("../../../tools/demucs-export/make-drums-model.ps1"),
@@ -859,6 +859,11 @@ const MODEL_SCRIPTS: [(&str, &str); 3] = [
     (
         "reference.py",
         include_str!("../../../tools/demucs-export/reference.py"),
+    ),
+    // D-133: the packages the script installs, each pinned with its hash.
+    (
+        "requirements.txt",
+        include_str!("../../../tools/demucs-export/requirements.txt"),
     ),
 ];
 

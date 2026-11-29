@@ -1,0 +1,14 @@
+# What make-drums-model.ps1 installs (D-121, D-133). Edit this file, then lock it again
+# for Windows and Python 3.12, with hashes:
+#
+#     uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-pc-windows-msvc --generate-hashes -o requirements.txt
+#
+# PyPI's Windows builds of PyTorch are CPU-only, which is all the export needs.
+demucs==4.1.0
+torch
+torchaudio
+huggingface_hub
+onnx
+onnxruntime
+soundfile
+numpy

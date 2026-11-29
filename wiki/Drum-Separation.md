@@ -28,13 +28,13 @@ repository:
 ```sh
 cd tools/demucs-export
 uv venv --python 3.12 .venv
-uv pip install --python .venv/Scripts/python.exe torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-uv pip install --python .venv/Scripts/python.exe demucs==4.1.0 onnx onnxruntime soundfile numpy
+uv pip install --python .venv/Scripts/python.exe --require-hashes -r requirements.txt
 .venv/Scripts/python.exe export_drums_onnx.py --out htdemucs_ft_drums.onnx
 ```
 
-This downloads the official weights (80 MB) and writes `htdemucs_ft_drums.onnx`
-(185 MB). Keep the file somewhere permanent. The
+Every package is pinned to a version and checked against its hash. The script
+downloads the official weights (80 MB) from a pinned commit, checks their SHA-256 and
+writes `htdemucs_ft_drums.onnx` (185 MB). Keep the file somewhere permanent. The
 [export README](https://github.com/SEApodEErman/hitsounds-rs/tree/main/tools/demucs-export)
 has the details and a check you can run.
 

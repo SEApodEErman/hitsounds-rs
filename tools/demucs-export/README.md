@@ -14,23 +14,26 @@ install it with winget:
 powershell -ExecutionPolicy Bypass -File make-drums-model.ps1
 ```
 
-It sets up Python 3.12, installs the packages below, exports, runs `reference.py
-verify`, and removes its environment (pass `-KeepEnvironment` to keep it). The app
-embeds these three scripts and writes them out from **App settings → Drum separation
-model → Make the model script…**, since releases don't include this folder.
+It sets up Python 3.12, installs the packages in `requirements.txt`, exports, runs
+`reference.py verify`, and removes its environment (pass `-KeepEnvironment` to keep
+it). The app embeds these scripts and `requirements.txt`, and writes them out from
+**App settings → Drum separation model → Make the model script…**, since releases
+don't include this folder.
 
-By hand, tested with Python 3.12, PyTorch 2.15 (CPU) and ONNX Runtime 1.24:
+By hand, with Python 3.12:
 
 ```sh
 uv venv --python 3.12 .venv
-uv pip install --python .venv/Scripts/python.exe torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-uv pip install --python .venv/Scripts/python.exe demucs==4.1.0 onnx onnxruntime soundfile numpy
+uv pip install --python .venv/Scripts/python.exe --require-hashes -r requirements.txt
 .venv/Scripts/python.exe export_drums_onnx.py --out htdemucs_ft_drums.onnx
 ```
 
+`requirements.txt` pins every package to a version and its SHA-256 (D-133). To change
+a package, edit `requirements.in` and lock it again with the command at its top.
+
 This downloads `f7e0c4bc.safetensors` (80 MB) from the Hugging Face repo
-`adefossez/HTDemucs-ft` and writes a 185 MB ONNX file. The file's metadata records
-the source and the weights' SHA-256.
+`adefossez/HTDemucs-ft` at a pinned commit, checks its SHA-256, and writes a 185 MB
+ONNX file. The file's metadata records the source and the weights' SHA-256.
 
 ## Check it
 

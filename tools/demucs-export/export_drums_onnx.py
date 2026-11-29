@@ -35,13 +35,23 @@ from torch import nn
 REPO = "adefossez/HTDemucs-ft"
 DRUMS_SIG = "f7e0c4bc"  # first model of the bag; bag weights row 0 = drums only
 OPSET = 17
+# D-133: the weights come from one commit of the repo and must match this SHA-256 (the
+# file's Git LFS id), so a changed repo can't change what is converted.
+REVISION = "d74ac89c3a1e874fc78f152555cf4d8533f06cd4"
+WEIGHTS_SHA256 = "2c85ab3c62dd6edd8e0b965e38b16fd1cdde357cc25de6b6bc9ce7c83f60925f"
 
 
 def load_drums_model():
     from huggingface_hub import hf_hub_download
     from demucs.hf import load_safetensors_model
 
-    path = hf_hub_download(REPO, f"{DRUMS_SIG}.safetensors")
+    path = hf_hub_download(REPO, f"{DRUMS_SIG}.safetensors", revision=REVISION)
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    if digest != WEIGHTS_SHA256:
+        raise SystemExit(
+            f"The downloaded weights {path} don't match the expected SHA-256 "
+            f"({digest}, expected {WEIGHTS_SHA256}). Delete the file and run again."
+        )
     model = load_safetensors_model(path)
     model.eval()
     assert model.sources[0] == "drums", model.sources
