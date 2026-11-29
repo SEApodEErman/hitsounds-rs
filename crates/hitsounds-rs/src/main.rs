@@ -27,10 +27,26 @@ mod widgets;
 #[cfg(windows)]
 mod worker;
 
+/// D-132: a DLL the app loads by name later, such as a graphics or audio driver's, is
+/// looked for in the exe's folder and System32 only, never in the current folder or
+/// on PATH. ONNX Runtime is always loaded by full path. The exe's own imports are
+/// limited to System32 when it is linked (`build.rs`).
+#[cfg(windows)]
+fn harden_dll_search() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories,
+    };
+    // SAFETY: takes flags only and changes nothing but the process's DLL search.
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    }
+}
+
 #[cfg(windows)]
 fn main() {
     use eframe::egui::{ViewportBuilder, vec2};
 
+    harden_dll_search();
     crash::install();
     update::tidy();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
@@ -76,4 +92,27 @@ fn main() {
 #[cfg(not(windows))]
 fn main() {
     eprintln!("hitsounds-rs requires Windows 10 or 11.");
+}
+
+#[cfg(all(test, windows))]
+mod dll_tests {
+    #[test]
+    fn onnx_runtime_still_loads_with_the_restricted_dll_search() {
+        // D-132. build.rs copies the runtime next to the exe, one folder above tests.
+        super::harden_dll_search();
+        let exe = std::env::current_exe().unwrap();
+        let dll = exe.parent().unwrap().parent().unwrap().join("onnxruntime.dll");
+        if !dll.is_file() {
+            eprintln!("skipped: run tools/fetch-onnxruntime.ps1 for ONNX Runtime");
+            return;
+        }
+        // The runtime loads before the model is read, so a model that isn't one fails
+        // on the model, not the runtime.
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("not-a-model.onnx");
+        std::fs::write(&model, b"not a model").unwrap();
+        let error = hs_session::separation::check_model(&model, &dll).unwrap_err();
+        assert!(!error.contains("cannot load ONNX Runtime"), "{error}");
+        assert!(error.contains("not a drums model"), "{error}");
+    }
 }

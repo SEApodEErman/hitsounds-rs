@@ -17,6 +17,12 @@ fn main() -> std::io::Result<()> {
             .set_icon("assets/icon.ico")
             .compile()?;
         bundle_runtime()?;
+        // D-132: the DLLs the exe imports are looked up in System32 only, never next to
+        // it, so a DLL planted beside a portable copy (say in Downloads) isn't loaded.
+        // 0x800 is LOAD_LIBRARY_SEARCH_SYSTEM32.
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        }
     }
     Ok(())
 }

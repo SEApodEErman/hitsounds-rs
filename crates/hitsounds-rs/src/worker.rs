@@ -831,15 +831,18 @@ pub fn songs_cache() -> Option<PathBuf> {
 }
 
 /// The ONNX Runtime the app ships next to its exe (D-72). `HS_ORT_DYLIB` overrides it
-/// for development.
+/// in dev builds only, so an environment variable can't make a release load another
+/// DLL (D-132). Always a full path: a bare name would be searched for. With no exe
+/// folder the path is empty, and separation reports the runtime as missing.
 pub fn runtime_path() -> PathBuf {
-    std::env::var_os("HS_ORT_DYLIB")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let exe = std::env::current_exe().ok()?;
-            Some(exe.parent()?.join("onnxruntime.dll"))
-        })
-        .unwrap_or_else(|| PathBuf::from("onnxruntime.dll"))
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("HS_ORT_DYLIB") {
+        return PathBuf::from(path);
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("onnxruntime.dll")))
+        .unwrap_or_default()
 }
 
 /// The scripts that make the drums model, embedded so a release can write them out
