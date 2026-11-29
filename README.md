@@ -28,7 +28,9 @@ Follow along with the [hitsounds-rs video tutorial](https://youtu.be/Sqws6Muv4F4
    your osu! Songs folder is usually found for you.
 3. **New project from mapset**: choose a mapset from your Songs folder.
 4. **Place hits.** Add channels, give each one a sample or skin sound, and click the
-   grid. **Space** plays, **T** switches between the song and the drum stem.
+   grid. **Space** plays, **T** switches between the song and the drum stem. You can
+   drop a sample from Explorer on a channel row, or several on **Add channel** to make
+   a channel for each.
 5. **Check each difficulty.** Open its tab to see how the hits land on its objects and
    fix what's missing. Those fixes apply to that difficulty only.
 6. **Export** (**Ctrl+E**). Review the changes, then write them into the mapset.
@@ -40,10 +42,10 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 
 | | |
 |---|---|
-| **One score, every difficulty** | Hits live on a base layer. Each difficulty gets the hits that land on its objects, plus its own overrides and a fallback sound for the objects with none. |
+| **One score, every difficulty** | Hits live on a base layer. Each difficulty gets the hits that land on its objects, plus its own overrides and a fallback sound for the objects with none. Its review lists empty and orphaned objects, and can also list where sample sets merge. |
 | **Unlimited channels** | Each channel is a sample in an osu! slot (for example `drum-hitclap`), with its own volume, mute and solo. Channel order sets priority. |
 | **Keysounds and MIDI** | Instrument channels play a keysound kit from your sample library or a SoundFont preset, and their notes are drawn in a piano roll (**F10**). Import a MIDI file from your DAW: drums become channels, instruments become notes, and the file stays linked so a re-export reloads only what changed. |
-| **Song or drum stem** | Switch the waveform and playback between the song and its drum stem. hitsounds-rs can separate the stem itself ([optional](../../wiki/Drum-Separation)) or use one you import. |
+| **Song or drum stem** | Switch the waveform and playback between the song and its drum stem. hitsounds-rs can separate the stem itself or use one you import. Separation is [optional](../../wiki/Drum-Separation) and needs a model you build once with a script the app saves for you. |
 | **Preview that matches the game** | Playback resolves every hit the way osu!stable will: sample sets, additions, custom indices and greenline volume. |
 | **Mapping Tools-style export** | Merged samples, custom indices and greenlines are generated for you. The result is read back and checked before anything is written. |
 | **Safe writes** | Direct export backs up every changed `.osu` file first. Hitsound-only export leaves the mapset alone. |
