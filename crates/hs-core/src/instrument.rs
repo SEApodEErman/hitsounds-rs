@@ -335,6 +335,35 @@ pub enum InstrumentSource {
 }
 
 impl InstrumentSource {
+    /// What makes this source unsafe to write files for, or `None` (D-126). Every name
+    /// that ends up in a project-relative path must be one plain name: the kit's folder,
+    /// its variants' folders and its key files, and the SoundFont digest that names the
+    /// render folder.
+    pub fn unsafe_name(&self) -> Option<String> {
+        use crate::paths::{is_plain_name, is_sha256};
+        match self {
+            Self::Kit(kit) => {
+                if !is_plain_name(&kit.name) {
+                    return Some(format!("a kit folder name that isn't a plain name ({:?})", kit.name));
+                }
+                for variant in &kit.variants {
+                    if !variant.name.is_empty() && !is_plain_name(&variant.name) {
+                        return Some(format!("a kit variant name that isn't a plain name ({:?})", variant.name));
+                    }
+                    if let Some(file) = variant.keys.values().find(|f| !is_plain_name(f)) {
+                        return Some(format!("a key file name that isn't a plain name ({file:?})"));
+                    }
+                }
+                None
+            }
+            Self::SoundFont(sf) => {
+                (!is_sha256(&sf.sha256)).then(|| format!("a SoundFont digest that isn't SHA-256 ({:?})", sf.sha256))
+            }
+        }
+    }
+}
+
+impl InstrumentSource {
     /// The project-relative file a note plays, or `None` when the source has no sample
     /// for its key (a missing key makes no sound, D-99).
     pub fn note_file(&self, note: &Note) -> Option<PathBuf> {

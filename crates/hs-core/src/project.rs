@@ -18,6 +18,9 @@ pub enum ProjectError {
     Json(#[from] serde_json::Error),
     #[error("project format version {found} is newer than supported ({FORMAT_VERSION})")]
     TooNew { found: u32 },
+    /// A name that would put a file outside the project folder (D-126).
+    #[error("the project file is damaged or unsafe: channel \"{channel}\" has {problem}")]
+    Unsafe { channel: String, problem: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -323,8 +326,21 @@ impl Project {
         if project.format_version > FORMAT_VERSION {
             return Err(ProjectError::TooNew { found: project.format_version });
         }
+        project.check_names()?;
         project.upgrade();
         Ok(project)
+    }
+
+    /// Refuses names that would put a copied or rendered key outside the project folder
+    /// (D-126). The app only ever writes plain names, so a file with anything else was
+    /// edited by hand or made to do harm.
+    pub fn check_names(&self) -> Result<(), ProjectError> {
+        for channel in &self.channels {
+            if let Some(problem) = channel.instrument.as_ref().and_then(crate::InstrumentSource::unsafe_name) {
+                return Err(ProjectError::Unsafe { channel: channel.name.clone(), problem });
+            }
+        }
+        Ok(())
     }
 
     /// Brings a just-read project up to the current format: format 1 had only sample
@@ -448,6 +464,46 @@ mod tests {
         let merged = repaired.channels[0].note((1500, 60)).unwrap();
         assert_eq!((merged.length, merged.volume), (900, 1.0));
         assert!(repaired.channels.iter().all(Channel::moments_in_sync));
+    }
+
+    #[test]
+    fn names_that_leave_the_project_folder_are_refused() {
+        // D-126: kit, variant and key names become paths under `samples/`, and a
+        // SoundFont's digest names its render folder.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        let kit = |name: &str, variant: &str, file: &str| {
+            serde_json::json!({"kind": "kit", "library_path": "lib/Piano", "name": name,
+                "variants": [{"name": variant, "length_ms": 500, "keys": [[60, file]]}]})
+        };
+        let soundfont = |sha: &str| serde_json::json!({"kind": "soundfont", "path": "a.sf2", "sha256": sha});
+        let project = |source: serde_json::Value| {
+            serde_json::json!({"format_version": 2, "name": "t", "mapset_dir": "m", "channels": [
+                {"id": 1, "name": "Piano", "kind": "instrument", "color": "#fff", "sample_set": "soft",
+                 "hitsound": "whistle", "sample": {"kind": "skin_default"}, "volume": 1.0,
+                 "instrument": source}]})
+        };
+        let sha = "0a".repeat(32);
+        let good = [kit("Piano", "", "C4.wav"), kit("Piano (2)", "Short", "C4.wav"), soundfont(&sha)];
+        for source in good {
+            std::fs::write(&path, project(source.clone()).to_string()).unwrap();
+            assert!(Project::load(&path).is_ok(), "{source}");
+        }
+        let startup = r"C:\Users\x\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup";
+        let bad = [
+            kit(r"..\..\..", "", "C4.wav"),
+            kit(startup, "", "run.bat"),
+            kit("Piano", "..", "C4.wav"),
+            kit("Piano", "", r"..\..\x.bat"),
+            kit("Piano", "", "C4.wav:stream"),
+            kit("", "", "C4.wav"),
+            soundfont(r"..\..\..\..\..\.."),
+            soundfont("short"),
+        ];
+        for source in bad {
+            std::fs::write(&path, project(source.clone()).to_string()).unwrap();
+            assert!(matches!(Project::load(&path), Err(ProjectError::Unsafe { .. })), "{source}");
+        }
     }
 
     #[test]

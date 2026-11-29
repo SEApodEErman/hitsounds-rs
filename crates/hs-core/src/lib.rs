@@ -18,6 +18,7 @@ pub mod kit;
 pub mod midi;
 pub mod mute;
 pub mod packing;
+pub mod paths;
 pub mod project;
 pub mod projection;
 pub mod resolve;

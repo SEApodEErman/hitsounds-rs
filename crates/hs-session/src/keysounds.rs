@@ -464,6 +464,12 @@ impl Keysounds {
             }
         }
         for (file, (channel, need)) in needed {
+            // D-126: a project that loaded is already checked; this keeps any other
+            // way in from writing outside the project folder.
+            if !hs_core::paths::is_inside(&file) {
+                status.errors.push(format!("{}: not a file inside the project folder", file.display()));
+                continue;
+            }
             let target = root.join(&file);
             let result = match need {
                 Need::Copy(_) | Need::Cut { .. } => {
@@ -504,6 +510,9 @@ impl Keysounds {
     pub fn file_for(&mut self, root: &Path, source: &InstrumentSource, key: u8, length: hs_core::Ms) -> Result<PathBuf, String> {
         let note = hs_core::Note { time: 0, key, length, volume: 1.0 };
         let file = source.note_file(&note).filter(|_| source.has_key(key)).ok_or("This key has no sample in the kit.")?;
+        if !hs_core::paths::is_inside(&file) {
+            return Err(format!("{}: not a file inside the project folder", file.display()));
+        }
         let target = root.join(&file);
         if !self.present.contains(&file) && !target.is_file() {
             match source {
