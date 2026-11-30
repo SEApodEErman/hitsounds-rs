@@ -10,6 +10,7 @@
 //! * [`peaks`]: waveform overview for the timeline.
 //! * [`soundfont`]: SoundFont notes rendered to samples (D-100).
 //! * [`guard`]: a decoder panic on a bad file becomes an error (D-130).
+//! * [`unmix`]: finding the parts merged hitsound files were mixed from (D-136).
 
 pub mod buffer;
 pub mod decode;
@@ -22,6 +23,7 @@ pub mod resample;
 pub mod soundfont;
 pub mod stretch;
 pub mod transport;
+pub mod unmix;
 
 pub use buffer::AudioBuffer;
 pub use decode::{DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim, duration_ms};
