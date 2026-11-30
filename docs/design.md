@@ -1246,7 +1246,8 @@ raises a new question, add it to decisions.md as OQ-14 onwards and ask the user.
 
 ## 13. Importing hitsounds, with merges taken apart (D-135 to D-139)
 
-Status: **planned 2026-11-30, not built.** This section is the spec. §13.11 lists what
+Status: **planned and built 2026-11-30** (the roadmap tracks the phases; the calls
+made while building are D-140, summed up in §13.12). This section is the spec. §13.11 lists what
 the user already decided, so an implementing session doesn't ask again. As in §12,
 *Claude's call* marks a default the user didn't discuss; changing it is fine if
 building shows a better way, but record the change in decisions.md.
@@ -1505,3 +1506,28 @@ None. New questions go into decisions.md as OQ-14 onwards.
 | A part heard at several volumes | **One channel at the most common volume**; mappers set volume with greenlines, which become the volume curve |
 | A part that never plays alone | **Its set is guessed from where it occurs most** |
 | Into which project | **The open project as well as a new one**, and mania layer diffs can go into the open project too |
+
+### 13.12 Built (2026-11-30)
+
+What building changed or settled (D-140):
+
+- **Finding the parts.** "The others can't fit it" is symmetric for one sound
+  against one other, so it can't tell a part from a mix dominated by that part. The
+  parts are the smallest set that explains every sound: sounds nothing else fits,
+  then, one at a time, the unexplained sound that leaves the rest best explained.
+- **Unresolved mixes** stay whole as a part, and a bigger mix can be split into one
+  and other parts.
+- **Cost.** Files are compared as mono at 22.05 kHz over their first 6 s, with the
+  lag of no shift or of lined-up onsets. On the planning mapset, 44 files gave 16
+  sounds and 4 mixes in 0.13 s, and the whole plan of [HYMN] took 0.15 s.
+- **Result on the planning mapset:** [HYMN] imports as 12 channels, and all 572
+  sounding edges rebuild exactly. One order constraint is broken; it is stronger
+  than the hierarchy needs, and its moment still rebuilds.
+- **The tab** is called *Import*. Rows move with up and down arrows. New channels
+  go below the open project's channels.
+- **A dropped `.osu`** opens the import, or starts a new project from it when no
+  project is open.
+- **Code:** `hs_audio::unmix` (the split and `same_sound`), `hs_core::import::{source,
+  plan}` (the mania reader moved to `import/mania.rs`, and `edge_sounds` to
+  `hs_core::resolve`), `hs_session::hs_import` (the pending import), and
+  `editor/hs_import.rs` (the tab).

@@ -443,7 +443,9 @@ stable plays them; stable's rules are §1 and §2.
   a drum clap or drum finish.
 - **Mixes are sums of their parts.** A non-negative least squares fit of each file
   over the others left 3 % and 6 % of the energy over for the two real mixes (Ogg
-  noise), and at least 29 % for files that weren't mixes. One mix had both parts at
+  noise), and at least 29 % for files that weren't mixes. The importer's split
+  (D-140) found four mixes among the 16 sounds, each two whistles at about equal
+  gain, with 3 to 4 % left over. One mix had both parts at
   0.93, which is peak normalisation of a mix that would clip (`hs_audio::mix` does the
   same). The other had parts at 1.31 and 0.90, so a part can sit louder in a mix than
   in its solo file.

@@ -236,5 +236,7 @@ For the game controls, see the [osu! editor menu](https://osu.ppy.sh/wiki/en/Cli
   a keysound kit or a SoundFont, or import the notes from a MIDI file. See [[Keysounds]].
 - **You are working with an already hitsounded map.** Use a copy or open **Hitsound-only
   copies** first. Read the warning about Empty edges and the `.osu` comparison before
-  writing any original difficulty. If you have a separate mania hitsound difficulty,
-  **File** > **New project from mania hitsound diff…** can import its hits as channels.
+  writing any original difficulty. To start from a map's existing hitsounds,
+  **File** > **Import hitsounds from a difficulty…** imports them as one channel per
+  sound, with merged samples taken apart. It reads standard, catch and mania hitsound
+  difficulties.

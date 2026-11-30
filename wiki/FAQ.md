@@ -3,7 +3,19 @@
 ### Which osu! versions and modes does it support?
 
 osu!stable, standard and catch. osu!lazer, taiko and mania maps aren't supported. You
-can still import hitsounds from a mania hitsound diff into a new project.
+can still import the hitsounds of a standard, catch or mania hitsound difficulty, into
+a new project or the open one: see the next question.
+
+### Can I start from a map that already has hitsounds?
+
+Yes. **File** > **Import hitsounds from a difficulty…** (or drop the `.osu` on the
+window) reads a hitsounded difficulty into the open project. **File** > **New project
+from a hitsounded difficulty…** starts a project from one. Custom samples there are
+often mixes: several sounds baked into one file, sometimes moved to another sample
+set. The import takes them apart, so each sound becomes one channel on the slot where
+it plays alone. The **Import** tab shows why each sound got its slot, lets you change
+it, and checks that the channels rebuild every hit. Keysounds you add afterwards merge
+with them at export, as any channel does.
 
 ### Is it safe to use on my mapset?
 
