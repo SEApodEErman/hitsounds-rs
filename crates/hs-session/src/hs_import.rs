@@ -8,11 +8,14 @@
 
 use crate::midi_import::ColourFor;
 use hs_audio::{AudioBuffer, decode_file, unmix};
-use hs_core::import::plan::{self, Choices, Composition, PartKey, PartSound, Plan, Row, RowKey};
+use hs_core::import::overrides::{self, OverridesPlan};
+use hs_core::import::plan::{
+    self, CheckContext, Choices, Composition, PartKey, PartSound, Plan, Row, RowKey,
+};
 use hs_core::import::source::{self, Folder, SlotSample, SourceDiff};
 use hs_core::{ChannelId, ChannelKind, ChannelProps, Edit, Ms, Project, SampleSource};
 use osu_format::{OsuDocument, SampleSet};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Where a row's hits go (design.md §13.4).
@@ -40,7 +43,7 @@ pub enum HsChange {
         row: RowKey,
         skip: bool,
     },
-    /// Drag a row to this place in the rack order.
+    /// Move a row to this place in the rack order.
     Move {
         row: RowKey,
         to: usize,
@@ -48,6 +51,24 @@ pub enum HsChange {
     Target {
         row: RowKey,
         target: Target,
+    },
+    /// Rename a row before importing.
+    Rename {
+        row: RowKey,
+        name: String,
+    },
+    /// Set a row's channel volume before importing (linear 0.05..=1.0).
+    Volume {
+        row: RowKey,
+        volume: f32,
+    },
+    /// Reorder reused existing channels alongside new channels to match the planned
+    /// rack priority.
+    ReorderExisting(bool),
+    /// Include or exclude another difficulty of the mapset as per-diff overrides.
+    OverrideDiff {
+        file: String,
+        include: bool,
     },
     /// Replace the project's hit volume curve with the difficulty's greenlines.
     ReplaceVolume(bool),
@@ -59,7 +80,7 @@ pub enum HsChange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MixInfo {
     pub file: String,
-    /// (audio part, gain relative to the loudest part).
+    /// (audio part, gain against the part's reference).
     pub parts: Vec<(usize, f32)>,
     /// The share of its energy the parts left over.
     pub residual: f32,
@@ -67,7 +88,7 @@ pub struct MixInfo {
 
 #[derive(Debug, Clone)]
 pub struct PendingHitsounds {
-    /// The `.osu` imported from.
+    /// The `.osu` imported from (canonicalized when possible).
     pub path: PathBuf,
     /// Its folder, where the sample files are read from.
     pub dir: PathBuf,
@@ -75,6 +96,7 @@ pub struct PendingHitsounds {
     /// Each readable file name and its decoded buffer's index; byte-identical files
     /// share one.
     file_index: BTreeMap<String, usize>,
+    by_bytes: HashMap<Vec<u8>, usize>,
     buffers: Vec<AudioBuffer>,
     /// Files that couldn't be read: they play nothing in the import.
     pub unreadable: Vec<String>,
@@ -85,9 +107,22 @@ pub struct PendingHitsounds {
     pub targets: BTreeMap<RowKey, Target>,
     /// The open project's channels each part sounds like (design.md §13.4).
     matches: BTreeMap<PartSound, Vec<ChannelId>>,
+    /// Baseline display names of parts (kept even after a part is merged away).
+    part_labels: BTreeMap<PartKey, String>,
     pub replace_volume: bool,
+    /// Reorder reused existing channels to follow the planned rack order.
+    pub reorder_existing: bool,
+    /// True when reused existing channels sit out of planned priority order.
+    pub existing_order_conflict: bool,
+    /// Extra difficulties decoded for per-diff overrides, keyed by `.osu` filename.
+    extra_sources: BTreeMap<String, SourceDiff>,
+    /// Extra difficulties currently selected to import as per-diff overrides.
+    pub override_diffs: BTreeSet<String>,
+    /// Planned per-diff overrides and diff-only channels.
+    pub overrides: OverridesPlan,
     pub plan: Plan,
     /// Where each mapset file was copied into the project's `samples/` (D-45).
+    /// Populated only at commit time so Cancel leaves no orphan files on disk.
     pub copies: BTreeMap<String, PathBuf>,
     /// Files whose copy failed; their channels play the skin's sound.
     pub copy_failed: Vec<String>,
@@ -129,6 +164,21 @@ pub fn read_source(path: &Path) -> Result<(SourceDiff, PathBuf), String> {
     Ok((source, dir))
 }
 
+fn source_file_names(source: &SourceDiff) -> Vec<String> {
+    let mut names: Vec<String> = source
+        .edges
+        .iter()
+        .flat_map(|e| &e.slots)
+        .filter_map(|s| match &s.sample {
+            SlotSample::File(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 impl PendingHitsounds {
     /// Reads `path`, splits its files and plans the import into `project`. `readable`
     /// says whether a project path may be opened (D-127).
@@ -138,57 +188,32 @@ impl PendingHitsounds {
         root: &Path,
         readable: &dyn Fn(&Path) -> bool,
     ) -> Result<Self, String> {
-        let (source, dir) = read_source(path)?;
-        let mut names: Vec<String> = source
-            .edges
-            .iter()
-            .flat_map(|e| &e.slots)
-            .filter_map(|s| match &s.sample {
-                SlotSample::File(name) => Some(name.clone()),
-                _ => None,
-            })
-            .collect();
-        names.sort();
-        names.dedup();
-        let mut file_index = BTreeMap::new();
-        let mut buffers = Vec::new();
-        let mut unreadable = Vec::new();
-        let mut by_bytes: HashMap<Vec<u8>, usize> = HashMap::new();
-        for name in names {
-            let file = dir.join(&name);
-            let Ok(bytes) = std::fs::read(&file) else {
-                unreadable.push(name);
-                continue;
-            };
-            if let Some(&i) = by_bytes.get(&bytes) {
-                file_index.insert(name, i);
-                continue;
-            }
-            match decode_file(&file) {
-                Ok(audio) => {
-                    by_bytes.insert(bytes, buffers.len());
-                    file_index.insert(name, buffers.len());
-                    buffers.push(audio);
-                }
-                Err(_) => unreadable.push(name),
-            }
-        }
-        let settings = unmix::Settings::default();
-        let analysis = unmix::analyse(&buffers, &settings).map_err(|e| e.to_string())?;
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let (source, dir) = read_source(&canonical)?;
         let mut pending = Self {
-            path: path.to_path_buf(),
+            path: canonical,
             dir,
             source,
-            file_index,
-            buffers,
-            unreadable,
+            file_index: BTreeMap::new(),
+            by_bytes: HashMap::new(),
+            buffers: Vec::new(),
+            unreadable: Vec::new(),
             comp: Composition::default(),
-            analysis,
-            settings,
+            analysis: unmix::Analysis {
+                files: Vec::new(),
+                sounds: Vec::new(),
+            },
+            settings: unmix::Settings::default(),
             choices: Choices::default(),
             targets: BTreeMap::new(),
             matches: BTreeMap::new(),
+            part_labels: BTreeMap::new(),
             replace_volume: project.volume.is_empty(),
+            reorder_existing: false,
+            existing_order_conflict: false,
+            extra_sources: BTreeMap::new(),
+            override_diffs: BTreeSet::new(),
+            overrides: OverridesPlan::default(),
             plan: Plan {
                 rows: Vec::new(),
                 broken: Vec::new(),
@@ -197,14 +222,79 @@ impl PendingHitsounds {
             copies: BTreeMap::new(),
             copy_failed: Vec::new(),
         };
+        let names = source_file_names(&pending.source);
+        pending.decode_names(names);
+        pending.analysis =
+            unmix::analyse(&pending.buffers, &pending.settings).map_err(|e| e.to_string())?;
         pending.split();
         pending.match_channels(project, root, readable);
-        pending.run();
+        pending.run(project);
         Ok(pending)
     }
 
     pub fn file_name(&self) -> String {
         file_name(&self.path)
+    }
+
+    /// Decodes any files in `names` not yet decoded; returns true if any new buffer was
+    /// added (requiring re-analysis).
+    fn decode_names(&mut self, names: Vec<String>) -> bool {
+        let mut added = false;
+        for name in names {
+            if self.file_index.contains_key(&name) || self.unreadable.contains(&name) {
+                continue;
+            }
+            let file = self.dir.join(&name);
+            let Ok(bytes) = std::fs::read(&file) else {
+                self.unreadable.push(name);
+                continue;
+            };
+            if let Some(&i) = self.by_bytes.get(&bytes) {
+                self.file_index.insert(name, i);
+                continue;
+            }
+            match decode_file(&file) {
+                Ok(audio) => {
+                    self.by_bytes.insert(bytes, self.buffers.len());
+                    self.file_index.insert(name, self.buffers.len());
+                    self.buffers.push(audio);
+                    added = true;
+                }
+                Err(_) => self.unreadable.push(name),
+            }
+        }
+        added
+    }
+
+    /// Display name for a part, even after it was merged into another part.
+    pub fn part_label(&self, part: PartKey) -> String {
+        if let Some(row) = self.plan.rows.iter().find(|r| r.key.part == part) {
+            return row.name.clone();
+        }
+        if let Some(label) = self.part_labels.get(&part) {
+            return label.clone();
+        }
+        match part.sound {
+            PartSound::Audio(p) => self
+                .part_file(p)
+                .map(|f| f.rsplit_once('.').map_or(f, |(s, _)| s).to_owned())
+                .unwrap_or_else(|| format!("part {}", p + 1)),
+            PartSound::Skin(set) => format!(
+                "{} (skin)",
+                osu_format::sample::sample_file_stem(set, part.hitsound, 1).unwrap_or_default()
+            ),
+        }
+    }
+
+    /// Display name of the final active row a merged part resolves to.
+    pub fn merge_target_label(&self, mut target: PartKey) -> String {
+        for _ in 0..8 {
+            match self.choices.merged.get(&target) {
+                Some(&next) if next != target => target = next,
+                _ => break,
+            }
+        }
+        self.part_label(target)
     }
 
     /// The composition of every file from the analysis.
@@ -274,9 +364,82 @@ impl PendingHitsounds {
         }
     }
 
-    /// Plans again with the current choices.
-    pub fn run(&mut self) {
-        self.plan = plan::plan(&self.source, &self.comp, &self.choices);
+    /// Plans again with the current choices against `project` (for honest open-project
+    /// checking and per-diff overrides).
+    pub fn run(&mut self, project: &Project) {
+        let initial = plan::plan(&self.source, &self.comp, &self.choices);
+        let mut existing: BTreeMap<RowKey, ChannelId> = BTreeMap::new();
+        let mut channel_parts: BTreeMap<ChannelId, PartKey> = BTreeMap::new();
+        for row in initial.rows.iter().filter(|r| !r.skipped) {
+            if let Target::Existing(id) = self.target(row, project) {
+                existing.insert(row.key, id);
+                channel_parts.entry(id).or_insert(row.key.part);
+            }
+        }
+        for (&sound, ids) in &self.matches {
+            for &id in ids {
+                if let Some(ch) = project.channel(id) {
+                    channel_parts.entry(id).or_insert(PartKey {
+                        sound,
+                        hitsound: ch.hitsound,
+                    });
+                }
+            }
+        }
+        let ctx = CheckContext {
+            project,
+            existing,
+            reorder_existing: self.reorder_existing,
+            channel_parts,
+        };
+        self.plan = plan::plan_with_context(&self.source, &self.comp, &self.choices, Some(&ctx));
+        for row in &self.plan.rows {
+            self.part_labels
+                .entry(row.key.part)
+                .or_insert_with(|| row.name.clone());
+        }
+
+        // Detect whether keeping reused existing channels in place inverts planned priority.
+        let mut post_ids: Vec<ChannelId> = project.channels.iter().map(|c| c.id).collect();
+        let landing = self.landing(project);
+        for &(_, id, new) in &landing {
+            if new {
+                post_ids.push(id);
+            }
+        }
+        let mut has_reused = false;
+        let planned_ids: Vec<ChannelId> = landing
+            .iter()
+            .map(|&(_, id, new)| {
+                if !new {
+                    has_reused = true;
+                }
+                id
+            })
+            .collect();
+        let pos_of = |id: ChannelId| post_ids.iter().position(|&c| c == id).unwrap_or(usize::MAX);
+        self.existing_order_conflict =
+            has_reused && planned_ids.windows(2).any(|w| pos_of(w[0]) > pos_of(w[1]));
+
+        // Compute minimal per-diff overrides for checked extra difficulties.
+        let base_volume = if self.replace_volume {
+            &self.source.volume
+        } else {
+            &project.volume
+        };
+        let extras: Vec<(String, &SourceDiff)> = self
+            .override_diffs
+            .iter()
+            .filter_map(|file| self.extra_sources.get(file).map(|s| (file.clone(), s)))
+            .collect();
+        self.overrides = overrides::plan_overrides(
+            &self.plan.rows,
+            base_volume,
+            &extras,
+            &self.comp,
+            &self.choices,
+            |file| project.diff(file).map_or(5.0, |d| d.match_leniency_ms),
+        );
     }
 
     /// Where a row's hits go: the user's choice, else the first existing channel on
@@ -306,7 +469,13 @@ impl PendingHitsounds {
         }
     }
 
-    pub fn change(&mut self, change: HsChange) -> Result<(), String> {
+    pub fn change(
+        &mut self,
+        change: HsChange,
+        project: &Project,
+        root: &Path,
+        readable: &dyn Fn(&Path) -> bool,
+    ) -> Result<(), String> {
         match change {
             HsChange::Home { part, set } => {
                 if set == SampleSet::Auto {
@@ -343,33 +512,101 @@ impl PendingHitsounds {
             HsChange::Target { row, target } => {
                 self.targets.insert(row, target);
             }
+            HsChange::Rename { row, name } => {
+                if name.trim().is_empty() {
+                    self.choices.names.remove(&row);
+                } else {
+                    self.choices.names.insert(row, name);
+                }
+            }
+            HsChange::Volume { row, volume } => {
+                self.choices.volumes.insert(row, volume.clamp(0.05, 1.0));
+            }
+            HsChange::ReorderExisting(on) => self.reorder_existing = on,
+            HsChange::OverrideDiff { file, include } => {
+                if include {
+                    if !self.extra_sources.contains_key(&file) {
+                        let candidate = project.mapset_dir.join(&file);
+                        let path = if candidate.exists() {
+                            candidate
+                        } else {
+                            self.dir.join(&file)
+                        };
+                        let (extra, _) = read_source(&path)?;
+                        let names = source_file_names(&extra);
+                        self.extra_sources.insert(file.clone(), extra);
+                        if self.decode_names(names) {
+                            self.analysis = unmix::analyse(&self.buffers, &self.settings)
+                                .map_err(|e| e.to_string())?;
+                            self.choices = Choices::default();
+                            self.targets.clear();
+                            self.part_labels.clear();
+                            self.split();
+                            self.match_channels(project, root, readable);
+                        }
+                    }
+                    self.override_diffs.insert(file);
+                } else {
+                    self.override_diffs.remove(&file);
+                }
+            }
             HsChange::ReplaceVolume(on) => self.replace_volume = on,
             HsChange::Settings(settings) => {
                 self.settings = settings;
                 self.analysis =
                     unmix::analyse(&self.buffers, &settings).map_err(|e| e.to_string())?;
-                // Part numbers change with the split, so choices about parts go.
+                // Part numbers change with the split, so choices, labels and matches refresh.
                 self.choices = Choices::default();
                 self.targets.clear();
+                self.part_labels.clear();
                 self.split();
+                self.match_channels(project, root, readable);
             }
         }
-        self.run();
+        self.run(project);
         Ok(())
     }
 
-    /// The mapset files the planned channels play that aren't in the project yet.
+    /// The mapset files the planned channels (including diff-only override channels)
+    /// play that aren't copied into the project yet.
     pub fn samples_to_copy(&self) -> Vec<String> {
-        self.plan
+        let mut out: Vec<String> = self
+            .plan
             .rows
             .iter()
             .filter(|r| !r.skipped)
+            .chain(self.overrides.extra_rows.iter())
             .filter_map(|r| r.sample.clone())
             .filter(|f| !self.copies.contains_key(f) && !self.copy_failed.contains(f))
-            .collect()
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
-    /// The channel each row lands in, and whether it's new.
+    /// Decoded buffers keyed by their original mapset paths, so preview playback reads
+    /// directly from memory without copying files into `samples/` before commit.
+    pub fn preview_buffers(&self) -> Vec<(PathBuf, AudioBuffer)> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for row in self
+            .plan
+            .rows
+            .iter()
+            .filter(|r| !r.skipped)
+            .chain(self.overrides.extra_rows.iter())
+        {
+            if let Some(file) = &row.sample
+                && seen.insert(file.clone())
+                && let Some(buf) = self.buffer(file)
+            {
+                out.push((self.dir.join(file), buf.clone()));
+            }
+        }
+        out
+    }
+
+    /// The channel each Base row lands in, and whether it's new.
     fn landing(&self, project: &Project) -> Vec<(usize, ChannelId, bool)> {
         let mut next = project.next_channel_id;
         let mut out = Vec::new();
@@ -391,16 +628,43 @@ impl PendingHitsounds {
         out
     }
 
+    /// Landing for diff-only override channels (`overrides.extra_rows`).
+    fn extra_landing(
+        &self,
+        project: &Project,
+        mut next: ChannelId,
+    ) -> Vec<(usize, ChannelId, bool)> {
+        let mut out = Vec::new();
+        for (i, row) in self.overrides.extra_rows.iter().enumerate() {
+            match self.target(row, project) {
+                Target::Existing(id) => out.push((i, id, false)),
+                Target::New => {
+                    out.push((i, next, true));
+                    next += 1;
+                }
+            }
+        }
+        out
+    }
+
     /// The channels that exist only once the import is done.
     pub fn new_ids(&self, project: &Project) -> Vec<ChannelId> {
-        self.landing(project)
-            .into_iter()
+        let base = self.landing(project);
+        let next = base
+            .iter()
+            .filter(|l| l.2)
+            .map(|l| l.1 + 1)
+            .max()
+            .unwrap_or(project.next_channel_id);
+        let extra = self.extra_landing(project, next);
+        base.into_iter()
+            .chain(extra)
             .filter(|l| l.2)
             .map(|l| l.1)
             .collect()
     }
 
-    /// The hits the import adds, as (channel, time), for ghosts and selection.
+    /// The hits the import adds to the base layer, as (channel, time), for ghosts and selection.
     pub fn placed(&self, project: &Project) -> Vec<(ChannelId, Ms)> {
         let mut out = Vec::new();
         for (i, id, new) in self.landing(project) {
@@ -414,26 +678,58 @@ impl PendingHitsounds {
         out
     }
 
-    /// The import as one edit, or `None` when it adds nothing.
+    /// Whether committing the import makes any change (channels, hits, overrides,
+    /// volume curve, reorder, or slider mute flags).
+    pub fn has_changes(&self, project: &Project) -> bool {
+        self.preview_edit(project, |_| "#000000").is_some()
+    }
+
+    /// The import as an edit for in-memory preview (referencing source files directly).
+    pub fn preview_edit(&self, project: &Project, colour: ColourFor) -> Option<Edit> {
+        self.build_edit(project, colour, true)
+    }
+
+    /// The import as one commit edit (referencing copied `samples/` files), or `None`
+    /// when it changes nothing.
     pub fn edit(&self, project: &Project, colour: ColourFor) -> Option<Edit> {
+        self.build_edit(project, colour, false)
+    }
+
+    fn build_edit(&self, project: &Project, colour: ColourFor, preview: bool) -> Option<Edit> {
         let mut edits = Vec::new();
-        for (i, id, new) in self.landing(project) {
+        let base_landing = self.landing(project);
+        let mut part_to_channel: BTreeMap<PartKey, ChannelId> = BTreeMap::new();
+        let mut post_ids: Vec<ChannelId> = project.channels.iter().map(|c| c.id).collect();
+        let mut participating: Vec<ChannelId> = Vec::new();
+        let sample_for = |row: &Row| -> SampleSource {
+            row.sample
+                .as_ref()
+                .and_then(|f| {
+                    if preview {
+                        Some(self.dir.join(f))
+                    } else {
+                        self.copies.get(f).cloned()
+                    }
+                })
+                .map_or(SampleSource::SkinDefault, |path| SampleSource::File {
+                    path,
+                })
+        };
+        for &(i, id, new) in &base_landing {
             let row = &self.plan.rows[i];
+            part_to_channel.entry(row.key.part).or_insert(id);
+            if !participating.contains(&id) {
+                participating.push(id);
+            }
             if new {
-                let sample = row
-                    .sample
-                    .as_ref()
-                    .and_then(|f| self.copies.get(f))
-                    .map_or(SampleSource::SkinDefault, |path| SampleSource::File {
-                        path: path.clone(),
-                    });
+                post_ids.push(id);
                 edits.push(Edit::AddChannel {
                     props: ChannelProps {
                         name: row.name.clone(),
                         color: colour(id).into(),
                         sample_set: row.set,
                         hitsound: row.key.part.hitsound,
-                        sample,
+                        sample: sample_for(row),
                         volume: row.volume,
                         kind: ChannelKind::Sample,
                         instrument: None,
@@ -455,8 +751,84 @@ impl PendingHitsounds {
                 }
             }
         }
-        if edits.is_empty() {
-            return None;
+        let next = base_landing
+            .iter()
+            .filter(|l| l.2)
+            .map(|l| l.1 + 1)
+            .max()
+            .unwrap_or(project.next_channel_id);
+        for (i, id, new) in self.extra_landing(project, next) {
+            let row = &self.overrides.extra_rows[i];
+            part_to_channel.entry(row.key.part).or_insert(id);
+            if new {
+                post_ids.push(id);
+                edits.push(Edit::AddChannel {
+                    props: ChannelProps {
+                        name: row.name.clone(),
+                        color: colour(id).into(),
+                        sample_set: row.set,
+                        hitsound: row.key.part.hitsound,
+                        sample: sample_for(row),
+                        volume: row.volume,
+                        kind: ChannelKind::Sample,
+                        instrument: None,
+                    },
+                    index: None,
+                    events: Vec::new(),
+                    notes: Vec::new(),
+                });
+            }
+        }
+        if self.reorder_existing {
+            let desired = plan::reorder_participating_ids(&post_ids, &participating);
+            if desired != post_ids {
+                let mut cur = post_ids;
+                for (to, &id) in desired.iter().enumerate() {
+                    if let Some(from) = cur.iter().position(|&c| c == id)
+                        && from != to
+                    {
+                        cur.remove(from);
+                        cur.insert(to, id);
+                        edits.push(Edit::MoveChannel { id, to });
+                    }
+                }
+            }
+        }
+        for diff in &self.overrides.diffs {
+            if project.diff(&diff.file).is_none() {
+                continue;
+            }
+            let add: Vec<(ChannelId, Ms)> = diff
+                .add
+                .iter()
+                .filter_map(|&(part, t)| part_to_channel.get(&part).map(|&id| (id, t)))
+                .collect();
+            if !add.is_empty() {
+                edits.push(Edit::AddEvents {
+                    diff: Some(diff.file.clone()),
+                    events: add,
+                });
+            }
+            let remove: Vec<(ChannelId, Ms)> = diff
+                .remove
+                .iter()
+                .filter_map(|&(part, t)| part_to_channel.get(&part).map(|&id| (id, t)))
+                .collect();
+            if !remove.is_empty() {
+                edits.push(Edit::RemoveEvents {
+                    diff: Some(diff.file.clone()),
+                    events: remove,
+                });
+            }
+            if let Some(vol) = &diff.volume {
+                let current_vol = project.diff(&diff.file).and_then(|d| d.volume.as_ref());
+                if current_vol != Some(vol) {
+                    edits.push(Edit::SetVolume {
+                        diff: Some(diff.file.clone()),
+                        points: (!vol.is_empty()).then(|| vol.points.clone()),
+                    });
+                }
+            }
         }
         if self.replace_volume && project.volume != self.source.volume {
             edits.push(Edit::SetVolume {
@@ -470,6 +842,9 @@ impl PendingHitsounds {
         export.mute_slider_ticks |= bodies.mute_ticks;
         if export != project.export {
             edits.push(Edit::SetExport { export });
+        }
+        if edits.is_empty() {
+            return None;
         }
         Some(Edit::Batch { edits })
     }
@@ -494,11 +869,19 @@ impl PendingHitsounds {
     }
 
     fn plan_uses(&self, file: &str) -> bool {
-        self.source
-            .edges
-            .iter()
-            .flat_map(|e| &e.slots)
-            .any(|s| matches!(&s.sample, SlotSample::File(n) if n == file))
+        let uses = |source: &SourceDiff| {
+            source
+                .edges
+                .iter()
+                .flat_map(|e| &e.slots)
+                .any(|s| matches!(&s.sample, SlotSample::File(n) if n == file))
+        };
+        uses(&self.source)
+            || self
+                .override_diffs
+                .iter()
+                .filter_map(|f| self.extra_sources.get(f))
+                .any(uses)
     }
 
     /// A part's reference file name, for the tab.
@@ -888,12 +1271,144 @@ mod tests {
         let dir = mapset(root.path());
         let mut s = session(root.path(), &dir);
         let file = s.project.diffs[0].file.clone();
-        s.select_diff(Some(file)).unwrap();
+        s.select_diff(Some(file.clone())).unwrap();
         let osu = dir.join("Artist - Song (me) [Hitsounds].osu");
         assert!(
             s.begin_hitsound_import(&osu, colour)
                 .unwrap_err()
                 .contains("base layer")
         );
+        // Switching to a difficulty while an import is open is also refused.
+        s.select_diff(None).unwrap();
+        s.begin_hitsound_import(&osu, colour).unwrap();
+        assert!(s.select_diff(Some(file)).is_err());
+    }
+
+    #[test]
+    fn cancel_leaves_no_copied_samples_and_settings_re_matches_existing_channels() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path());
+        let mut s = session(root.path(), &dir);
+        let osu = dir.join("Artist - Song (me) [Hitsounds].osu");
+        s.begin_hitsound_import(&osu, colour).unwrap();
+        let samples_dir = root.path().join("p").join("samples");
+        assert!(
+            !samples_dir.exists() || std::fs::read_dir(&samples_dir).unwrap().next().is_none(),
+            "preview must not copy files into samples/ before commit"
+        );
+        s.cancel_hitsound_import();
+        assert!(!samples_dir.exists() || std::fs::read_dir(&samples_dir).unwrap().next().is_none());
+
+        // Add an existing snare channel, open import, tweak settings -> still matches snare.
+        let snare = s
+            .import_audio(&dir.join("soft-hitclap.wav"), false)
+            .unwrap();
+        s.edit(&Edit::AddChannel {
+            props: ChannelProps {
+                name: "My snare".into(),
+                color: "#000000".into(),
+                sample_set: SampleSet::Soft,
+                hitsound: Hitsound::Clap,
+                sample: SampleSource::File { path: snare },
+                volume: 1.0,
+                kind: ChannelKind::Sample,
+                instrument: None,
+            },
+            index: None,
+            events: vec![1000],
+            notes: Vec::new(),
+        })
+        .unwrap();
+        s.begin_hitsound_import(&osu, colour).unwrap();
+        let mut settings = s.hs_import.as_ref().unwrap().settings;
+        settings.max_residual = 0.2;
+        s.change_hitsound_import(HsChange::Settings(settings))
+            .unwrap();
+        let pending = s.hs_import.as_ref().unwrap();
+        let snare_row = pending
+            .plan
+            .rows
+            .iter()
+            .find(|r| r.name == "soft-hitclap")
+            .unwrap();
+        assert_eq!(pending.target(snare_row, &s.project), Target::Existing(1));
+        // Because existing snare (id 1) sits above new tom, existing_order_conflict is true.
+        assert!(pending.existing_order_conflict);
+        s.change_hitsound_import(HsChange::ReorderExisting(true))
+            .unwrap();
+        assert!(
+            s.hs_import
+                .as_ref()
+                .unwrap()
+                .plan
+                .check
+                .as_ref()
+                .unwrap()
+                .different
+                .is_empty()
+        );
+        s.commit_hitsound_import().unwrap();
+        // Tom is now ranked above existing My snare.
+        let tom_pos = s
+            .project
+            .channels
+            .iter()
+            .position(|c| c.name == "drum-hitclap2")
+            .unwrap();
+        let snare_pos = s
+            .project
+            .channels
+            .iter()
+            .position(|c| c.name == "My snare")
+            .unwrap();
+        assert!(tom_pos < snare_pos);
+    }
+
+    #[test]
+    fn extra_diff_imports_minimal_overrides_and_diff_only_channel() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path());
+        // Add a second gimmicky difficulty with an extra clap at 1250 and a diff-only bell at 6000.
+        let gimmick_objects = [
+            "256,192,1000,1,8,0:0:0:0:", // same snare as Base
+            "256,192,1250,1,8,0:0:0:0:", // extra snare -> AddEvent
+            "256,192,1500,1,0,0:0:0:0:", // plain normal where Base has snare -> RemoveEvent
+            "256,192,6000,1,4,0:3:4:0:", // diff-only finish bell -> extra channel + AddEvent
+        ]
+        .join("\n");
+        let gimmick_osu = format!(
+            "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nTitle:Song\nArtist:Artist\nVersion:Gimmick\n\n{TIMING}\n[HitObjects]\n{gimmick_objects}\n"
+        );
+        let gimmick_file = "Artist - Song (me) [Gimmick].osu";
+        std::fs::write(dir.join(gimmick_file), gimmick_osu).unwrap();
+        write_wav(&dir.join("drum-hitfinish4.wav"), &hit(7, 300, 1400.0, 0.4));
+
+        let mut s = session(root.path(), &dir);
+        let osu = dir.join("Artist - Song (me) [Hitsounds].osu");
+        s.begin_hitsound_import(&osu, colour).unwrap();
+        s.change_hitsound_import(HsChange::OverrideDiff {
+            file: gimmick_file.into(),
+            include: true,
+        })
+        .unwrap();
+        let pending = s.hs_import.as_ref().unwrap();
+        assert_eq!(pending.overrides.extra_rows.len(), 1);
+        assert_eq!(pending.overrides.diffs.len(), 1);
+        assert_eq!(pending.overrides.diffs[0].add.len(), 2);
+        assert_eq!(pending.overrides.diffs[0].remove.len(), 1);
+        s.commit_hitsound_import().unwrap();
+        // Diff-only bell channel exists with 0 base events, and Gimmick has its overrides.
+        let bell = s
+            .project
+            .channels
+            .iter()
+            .find(|c| c.name == "drum-hitfinish4")
+            .unwrap();
+        assert!(bell.events.is_empty());
+        let diff = s.project.diff(gimmick_file).unwrap();
+        assert!(diff.overrides.contains(&hs_core::Override::AddEvent {
+            channel: bell.id,
+            time: 6000
+        }));
     }
 }

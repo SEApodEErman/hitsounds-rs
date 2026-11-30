@@ -588,6 +588,7 @@ impl Session {
         self.history = History::default();
         self.pending_export = None;
         self.import = None;
+        self.hs_import = None;
         self.shown = None;
         if self.active.as_deref().is_some_and(|f| self.project.diff(f).is_none()) {
             self.active = None;
@@ -597,6 +598,11 @@ impl Session {
     }
 
     pub fn select_diff(&mut self, file: Option<String>) -> Result<(), String> {
+        if self.hs_import.is_some() && file.is_some() {
+            return Err(
+                "Finish or cancel the hitsound import before switching to a difficulty.".into(),
+            );
+        }
         if file
             .as_deref()
             .is_some_and(|f| self.project.diff(f).is_none())
@@ -1131,6 +1137,9 @@ impl Session {
         let root = self.root().to_path_buf();
         let trust = self.trust.clone();
         let pending = crate::hs_import::PendingHitsounds::new(path, &self.project, &root, &|p| trust.allows(p))?;
+        if self.hs_import.is_some() {
+            self.library.clear();
+        }
         self.hs_import = Some(pending);
         self.import_colour = colour;
         self.sync_playback();
@@ -1139,21 +1148,47 @@ impl Session {
 
     /// Applies a change made in the hitsound import tab and plans again.
     pub fn change_hitsound_import(&mut self, change: crate::hs_import::HsChange) -> Result<(), String> {
+        let root = self.root().to_path_buf();
+        let trust = self.trust.clone();
+        let project = &self.project;
         let pending = self.hs_import.as_mut().ok_or("There's no hitsound import open.")?;
-        let result = pending.change(change);
+        let result = pending.change(change, project, &root, &|p| trust.allows(p));
         self.sync_playback();
         result
     }
 
-    /// Imports as one undo step and returns the hits it added, to select.
+    /// Copies the needed samples into `samples/` (D-45), imports as one undo step and
+    /// returns the base hits it added, to select.
     pub fn commit_hitsound_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
-        let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+        let (dir, files, has_changes) = {
+            let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+            (
+                pending.dir.clone(),
+                pending.samples_to_copy(),
+                pending.has_changes(&self.project),
+            )
+        };
+        if !has_changes {
+            return Err("Nothing to import: every sound is skipped or already there.".into());
+        }
+        for file in files {
+            let copied = self.import_audio(&dir.join(&file), false);
+            let pending = self.hs_import.as_mut().expect("checked above");
+            match copied {
+                Ok(path) => {
+                    pending.copies.insert(file, path);
+                }
+                Err(_) => pending.copy_failed.push(file),
+            }
+        }
+        let pending = self.hs_import.as_ref().expect("checked above");
         let placed = pending.placed(&self.project);
         let edit = pending
             .edit(&self.project, self.import_colour)
             .ok_or("Nothing to import: every sound is skipped or already there.")?;
         self.hs_import = None;
         self.shown = None;
+        self.library.clear();
         if let Err(e) = self.edit(&edit) {
             self.sync_playback();
             return Err(e);
@@ -1164,6 +1199,7 @@ impl Session {
     pub fn cancel_hitsound_import(&mut self) {
         if self.hs_import.take().is_some() {
             self.shown = None;
+            self.library.clear();
             self.sync_playback();
         }
     }
@@ -1191,27 +1227,20 @@ impl Session {
         self.playback.audition(&audio, 1.0)
     }
 
-    /// Copies the files the pending hitsound import's channels play into `samples/`
-    /// (D-45), so the preview can play them before Import, and builds the project as
-    /// shown with it.
+    /// Seeds preview playback directly from the decoded in-memory buffers (leaving
+    /// `samples/` untouched on disk until Import) and builds the project as shown.
     fn sync_hitsound_import(&mut self) {
-        let Some(pending) = self.hs_import.as_ref() else {
+        let Some(pending) = self.hs_import.as_mut() else {
             return;
         };
-        let dir = pending.dir.clone();
-        for file in pending.samples_to_copy() {
-            let copied = self.import_audio(&dir.join(&file), false);
-            let pending = self.hs_import.as_mut().expect("checked above");
-            match copied {
-                Ok(path) => {
-                    pending.copies.insert(file, path);
-                }
-                Err(_) => pending.copy_failed.push(file),
-            }
+        pending.run(&self.project);
+        let preview = pending.preview_buffers();
+        for (path, buf) in preview {
+            self.library.insert(Source::File { path }, Arc::new(buf));
         }
         let pending = self.hs_import.as_ref().expect("checked above");
         let mut shown = self.project.clone();
-        if let Some(edit) = pending.edit(&self.project, self.import_colour)
+        if let Some(edit) = pending.preview_edit(&self.project, self.import_colour)
             && shown.apply(&edit).is_err()
         {
             shown = self.project.clone();

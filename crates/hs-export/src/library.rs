@@ -80,6 +80,12 @@ impl SampleLibrary {
         self.cache.clear();
     }
 
+    /// Seeds the cache with an already-decoded buffer so a pending import can preview
+    /// its samples in memory without writing files into `samples/` before commit.
+    pub fn insert(&mut self, source: Source, audio: Arc<AudioBuffer>) {
+        self.cache.insert(source, Ok(audio));
+    }
+
     /// A project-relative (or absolute) sample path as a real path.
     pub fn resolve_path(&self, path: &Path) -> PathBuf {
         if path.is_absolute() { path.to_path_buf() } else { self.project_dir.join(path) }
