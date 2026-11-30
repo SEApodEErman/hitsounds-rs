@@ -48,6 +48,9 @@ pub struct Session {
     pub instruments: InstrumentStatus,
     /// A MIDI import waiting in the import tab (D-101).
     pub import: Option<PendingImport>,
+    /// A hitsound import waiting in its tab (D-139). Only one import is pending at a
+    /// time, since both are shown through `shown`.
+    pub hs_import: Option<crate::hs_import::PendingHitsounds>,
     /// The project as if the pending import were done: what the editor shows and the
     /// preview plays, so its notes can be heard while the offset is nudged (§12.9).
     shown: Option<Project>,
@@ -352,6 +355,7 @@ impl Session {
             keysounds,
             instruments: InstrumentStatus::default(),
             import: None,
+            hs_import: None,
             shown: None,
             import_status: ImportStatus::default(),
             import_colour: |_| "#4dd6c8",
@@ -609,10 +613,14 @@ impl Session {
         if let Err(e) = self.project.apply(edit) {
             // The import's new channels exist only in the shown project until Import.
             if let hs_core::EditError::NoChannel(id) = e
-                && self.import.is_some()
                 && id >= self.project.next_channel_id
             {
-                return Err("That channel comes with the MIDI import. Import it first, or cancel the import.".into());
+                if self.import.is_some() {
+                    return Err("That channel comes with the MIDI import. Import it first, or cancel the import.".into());
+                }
+                if self.hs_import.is_some() {
+                    return Err("That channel comes with the hitsound import. Import it first, or cancel the import.".into());
+                }
             }
             return Err(err(e));
         }
@@ -942,6 +950,9 @@ impl Session {
     /// Reads a MIDI file into the import tab (D-101). It lands on the open layer; in a
     /// difficulty only drums import, as that difficulty's hits (§12.13).
     pub fn begin_import(&mut self, path: &Path, colour: ColourFor) -> Result<(), String> {
+        if self.hs_import.is_some() {
+            return Err("Finish or cancel the hitsound import first.".into());
+        }
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let sha256 = separation::sha256_bytes(&bytes);
         let mut pending = PendingImport::new(path, &bytes, sha256, &self.project, self.active.clone())?;
@@ -1106,6 +1117,107 @@ impl Session {
             self.shown = None;
             self.sync_playback();
         }
+    }
+
+    /// Reads a hitsounded difficulty into the hitsound import tab (D-139). It lands on
+    /// the base layer, which the difficulties project from.
+    pub fn begin_hitsound_import(&mut self, path: &Path, colour: ColourFor) -> Result<(), String> {
+        if self.import.is_some() {
+            return Err("Finish or cancel the MIDI import first.".into());
+        }
+        if self.active.is_some() {
+            return Err("Hitsounds import into the base layer. Switch to Base first.".into());
+        }
+        let root = self.root().to_path_buf();
+        let trust = self.trust.clone();
+        let pending = crate::hs_import::PendingHitsounds::new(path, &self.project, &root, &|p| trust.allows(p))?;
+        self.hs_import = Some(pending);
+        self.import_colour = colour;
+        self.sync_playback();
+        Ok(())
+    }
+
+    /// Applies a change made in the hitsound import tab and plans again.
+    pub fn change_hitsound_import(&mut self, change: crate::hs_import::HsChange) -> Result<(), String> {
+        let pending = self.hs_import.as_mut().ok_or("There's no hitsound import open.")?;
+        let result = pending.change(change);
+        self.sync_playback();
+        result
+    }
+
+    /// Imports as one undo step and returns the hits it added, to select.
+    pub fn commit_hitsound_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
+        let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+        let placed = pending.placed(&self.project);
+        let edit = pending
+            .edit(&self.project, self.import_colour)
+            .ok_or("Nothing to import: every sound is skipped or already there.")?;
+        self.hs_import = None;
+        self.shown = None;
+        if let Err(e) = self.edit(&edit) {
+            self.sync_playback();
+            return Err(e);
+        }
+        Ok(placed)
+    }
+
+    pub fn cancel_hitsound_import(&mut self) {
+        if self.hs_import.take().is_some() {
+            self.shown = None;
+            self.sync_playback();
+        }
+    }
+
+    /// Plays a row's sound as its channel will.
+    pub fn audition_import_row(&mut self, row: hs_core::import::plan::RowKey) -> Result<(), String> {
+        let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+        let planned = pending.plan.rows.iter().find(|r| r.key == row).ok_or("That row is gone.")?;
+        let (volume, set, sound) = (planned.volume, planned.set, planned.key.part.hitsound);
+        let audio = match &planned.sample {
+            Some(file) => pending.buffer(file).cloned().ok_or("That file couldn't be read.")?,
+            None => self.library.load(&Source::Skin { set, sound }).map_err(err)?.as_ref().clone(),
+        };
+        self.playback.audition(&audio, volume)
+    }
+
+    /// Plays a mixed file of the import, or its rebuild from the parts.
+    pub fn audition_import_mix(&self, file: &str, rebuilt: bool) -> Result<(), String> {
+        let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+        let audio = if rebuilt {
+            pending.rebuilt(file).ok_or("That mix couldn't be rebuilt.")?
+        } else {
+            pending.buffer(file).cloned().ok_or("That file couldn't be read.")?
+        };
+        self.playback.audition(&audio, 1.0)
+    }
+
+    /// Copies the files the pending hitsound import's channels play into `samples/`
+    /// (D-45), so the preview can play them before Import, and builds the project as
+    /// shown with it.
+    fn sync_hitsound_import(&mut self) {
+        let Some(pending) = self.hs_import.as_ref() else {
+            return;
+        };
+        let dir = pending.dir.clone();
+        for file in pending.samples_to_copy() {
+            let copied = self.import_audio(&dir.join(&file), false);
+            let pending = self.hs_import.as_mut().expect("checked above");
+            match copied {
+                Ok(path) => {
+                    pending.copies.insert(file, path);
+                }
+                Err(_) => pending.copy_failed.push(file),
+            }
+        }
+        let pending = self.hs_import.as_ref().expect("checked above");
+        let mut shown = self.project.clone();
+        if let Some(edit) = pending.edit(&self.project, self.import_colour)
+            && shown.apply(&edit).is_err()
+        {
+            shown = self.project.clone();
+        }
+        self.import_status = ImportStatus::default();
+        self.shown = Some(shown);
     }
 
     /// Where a link's file is: its stored path, under the project folder when relative.
@@ -1335,6 +1447,10 @@ impl Session {
     /// Runs the pending import against the project as it is now, and builds the
     /// project as shown with it and the summary's extra counts.
     fn sync_import(&mut self) {
+        if self.hs_import.is_some() {
+            self.sync_hitsound_import();
+            return;
+        }
         let lines = self.base_redlines();
         let length = self.playback.length_ms();
         let song = if length > 0.0 { length } else { f64::MAX };

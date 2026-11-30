@@ -352,6 +352,26 @@ fn fit(
     (x, residual)
 }
 
+/// Whether `file` is the sound `reference` is, by the test [`analyse`] groups copies
+/// with, and if so its gain against it. Matching an import's parts with the open
+/// project's channels uses it (design.md §13.4).
+pub fn same_sound(
+    file: &AudioBuffer,
+    reference: &AudioBuffer,
+    settings: &Settings,
+) -> Result<Option<f32>, resample::ResampleError> {
+    let (Some(x), Some(r)) = (prepare(file)?, prepare(reference)?) else {
+        return Ok(None);
+    };
+    let max_lag = (settings.max_lag_ms * f64::from(ANALYSIS_RATE) / 1000.0).round() as isize;
+    let (lx, lr) = ((x.end - x.onset) as f64, (r.end - r.onset) as f64);
+    if (lx - lr).abs() > 0.2 * lx.max(lr) + max_lag as f64 {
+        return Ok(None);
+    }
+    let (lag, correlation) = best_lag(&x, &r, max_lag);
+    Ok((correlation >= settings.same_sound).then(|| (dot(&x.x, &r.x, lag, None) / r.energy.max(1e-30)) as f32))
+}
+
 /// Finds the sounds, parts and mixes among `inputs` (design.md §13.3).
 pub fn analyse(
     inputs: &[AudioBuffer],
@@ -639,6 +659,10 @@ mod tests {
         let gain = a.files[2].unwrap().gain / a.files[0].unwrap().gain;
         assert!((gain - 0.5).abs() < 0.01, "{gain}");
         assert!(a.sounds.iter().all(Sound::is_part));
+        let s = Settings::default();
+        let half = same_sound(&scaled(&snare, 0.5), &snare, &s).unwrap().unwrap();
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        assert_eq!(same_sound(&hit(2, 300, 900.0, 0.5), &snare, &s).unwrap(), None);
     }
 
     #[test]
