@@ -221,6 +221,23 @@ release; the phases are build order.
   Import, and a linked file changed on disk, its toast and Reload.
 - [ ] The user's hands-on pass with real kits, a SoundFont and a real DAW export.
 
+## Hitsound import with merges taken apart (D-135 to D-139, planned)
+
+Spec: design.md §13. Import one hitsounded difficulty (standard, catch or mania) into
+the open project or a new one, splitting merged samples into their parts so keysounds
+can be added on top.
+
+- [ ] **Phase 1, the split.** Sound identity and the NNLS split in `hs-audio::unmix`
+  (D-136).
+- [ ] **Phase 2, the model.** Resolving edges, home slots, the rebuilt order, channels
+  at their most common volume, and the check, in `hs-core` (D-135, D-137, D-138).
+- [ ] **Phase 3, the session.** The worker job, the pending import, matching existing
+  channels, the commit, for all three modes (D-139).
+- [ ] **Phase 4, the tab.** *Hitsound import* in the right dock, the entry points and the
+  New project choice, with kittest.
+- [ ] **Phase 5, docs and QA.** On-screen pass on a synthetic mapset; the user's pass
+  on a real hitsounded set.
+
 ## Later (post-MVP)
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).
 - Opt-in storyboard-sample fallback (D-06).

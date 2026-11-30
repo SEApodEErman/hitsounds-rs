@@ -424,3 +424,30 @@ layout cited elsewhere in this file). It uses NAudio's `MidiFile`.
   never writes them anyway: export writes 16-bit by default (D-69), and *Same as
   source* writes kit keys and renders as 16-bit PCM WAV (OQ-12, answered). So no
   hitsounds-rs output depends on the answer.
+
+## 14. Merged hitsound files in published maps (D-135 to D-139)
+
+Observed in one ranked set (beatmapset 1953106, [HYMN], osu!standard) while planning
+the hitsound import (design.md §13). These describe how mappers' files look, not how
+stable plays them; stable's rules are §1 and §2.
+
+- **Most indexed files are copies.** About 60 indexed files held 19 distinct sounds.
+  A new index needs a file for every slot it customises, so a slot that didn't change
+  is copied to the new number.
+- **Copies can differ in bytes.** Two pairs had different hashes but decoded to the
+  same audio (a fit left nothing over), so they were re-encoded. Identity has to be
+  judged on decoded audio.
+- **Sounds move between sets.** One addition set covers all of an object's additions
+  (§1), so a soft whistle that plays with a drum clap must sound as `drum-hitwhistle`.
+  The set had the soft whistle's audio as `drum-hitwhistle2`, used only on objects with
+  a drum clap or drum finish.
+- **Mixes are sums of their parts.** A non-negative least squares fit of each file
+  over the others left 3 % and 6 % of the energy over for the two real mixes (Ogg
+  noise), and at least 29 % for files that weren't mixes. One mix had both parts at
+  0.93, which is peak normalisation of a mix that would clip (`hs_audio::mix` does the
+  same). The other had parts at 1.31 and 0.90, so a part can sit louder in a mix than
+  in its solo file.
+- **The plain hitnormal is mostly the skin's.** 255 edges played the skin's
+  `soft-hitnormal` (no file for their index), the sound every object makes. Five played
+  the skin's `drum-hitnormal`, a deliberate choice.
+- **Muted slides** were 44-byte blank `soft-sliderslide` files on every index (D-39).
