@@ -8,6 +8,7 @@
 //!   (D-136 to D-138, design.md §13).
 
 pub mod mania;
+pub mod overrides;
 pub mod plan;
 pub mod source;
 

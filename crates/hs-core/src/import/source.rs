@@ -10,9 +10,10 @@ use super::mania::{self, LayerSample};
 use crate::Ms;
 use crate::projection::{DiffTimeline, EdgeKind};
 use crate::volume::{Curve, VolumeEnvelope, VolumePoint};
-use osu_format::sample::sample_file_stem;
-use osu_format::{Hitsound, OsuDocument, SampleSet};
-use std::collections::BTreeMap;
+use osu_format::sample::{sample_file_stem, slider_file_stem};
+use osu_format::timing::HITSOUND_LOOKAHEAD_MS;
+use osu_format::{Hitsound, OsuDocument, SampleSet, TimingPoint};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Files under this size load as silence (findings §2).
 pub const SILENT_BYTES: u64 = 1024;
@@ -198,6 +199,15 @@ pub fn read(doc: &OsuDocument, folder: &Folder) -> Result<SourceDiff, SourceErro
     // Catch also loads a circle's `filename` (findings §3); the import reads its index
     // sounds, as standard plays them.
     let sounds = crate::resolve::edge_sounds(&timeline, &objects, &points, general);
+    let mut slider_slots: BTreeSet<(SampleSet, u32)> = BTreeSet::new();
+    for (edge, playing) in timeline.edges.iter().zip(&sounds) {
+        if edge.kind == EdgeKind::SliderHead
+            && let Some(normal) = playing.first()
+            && normal.index > 0
+        {
+            slider_slots.insert((normal.set, normal.index));
+        }
+    }
     let edges: Vec<SourceEdge> = timeline
         .edges
         .iter()
@@ -224,12 +234,13 @@ pub fn read(doc: &OsuDocument, folder: &Folder) -> Result<SourceDiff, SourceErro
         .edges
         .iter()
         .any(|e| e.kind == EdgeKind::SliderHead);
+    let volume = timing_envelope(&points, &timeline);
     Ok(SourceDiff {
         mode,
         label,
-        volume: hit_envelope(&edges),
+        volume,
         bodies: if sliders {
-            slider_bodies(folder)
+            slider_bodies(folder, &slider_slots)
         } else {
             SliderBodies::default()
         },
@@ -254,30 +265,87 @@ fn index_sample(set: SampleSet, sound: Hitsound, index: u32, folder: &Folder) ->
         .map_or(SlotSample::Skin, |name| folder.sample(&name))
 }
 
-/// Each hit's volume as a step point where it changes, so every hit keeps the volume
-/// it had, whether a greenline or the object gave it (D-138).
-fn hit_envelope(edges: &[SourceEdge]) -> VolumeEnvelope {
-    if edges.iter().all(|e| e.volume >= 100) {
-        return VolumeEnvelope::default();
-    }
-    let mut points: Vec<VolumePoint> = Vec::new();
-    for e in edges {
-        let changed = points
-            .last()
-            .is_none_or(|p| p.volume != e.volume && p.time < e.time);
-        if changed {
-            points.push(VolumePoint {
-                time: e.time,
-                volume: e.volume,
-                curve: Curve::Step,
-            });
+/// Turns the difficulty's timing points into step points of the base volume envelope
+/// (D-44, D-138), skipping isolated 5 % slider-tail mutes so muted ends in the source
+/// difficulty don't drag down keysounds or other difficulties between objects.
+fn timing_envelope(points: &[TimingPoint], timeline: &DiffTimeline) -> VolumeEnvelope {
+    let mut sorted: Vec<&TimingPoint> = points.iter().collect();
+    sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
+    // At one instant the last point in file order wins (`active_point`).
+    let mut by_time: Vec<(f64, u32)> = Vec::new();
+    for p in sorted {
+        match by_time.last_mut() {
+            Some(last) if last.0 == p.time => last.1 = p.volume.min(100),
+            _ => by_time.push((p.time, p.volume.min(100))),
         }
     }
-    VolumeEnvelope::new(points)
+    if by_time.is_empty() {
+        return VolumeEnvelope::default();
+    }
+    // Check which edges hear each timing point (at `time + 5 ms`). A <= 5 % point heard
+    // exclusively by slider tails is a slider-end mute, not a song volume section.
+    let mut saw_tail = vec![false; by_time.len()];
+    let mut saw_other = vec![false; by_time.len()];
+    for edge in &timeline.edges {
+        let t = f64::from(edge.time) + HITSOUND_LOOKAHEAD_MS;
+        let idx = by_time
+            .partition_point(|&(at, _)| at <= t)
+            .saturating_sub(1);
+        if edge.kind == EdgeKind::SliderTail {
+            saw_tail[idx] = true;
+        } else {
+            saw_other[idx] = true;
+        }
+    }
+    let mut changes: Vec<(f64, u32)> = Vec::new();
+    for (i, &(time, volume)) in by_time.iter().enumerate() {
+        if volume <= 5 && saw_tail[i] && !saw_other[i] {
+            continue;
+        }
+        if changes.last().is_none_or(|&(_, v)| v != volume) {
+            changes.push((time, volume));
+        }
+    }
+    if changes.iter().all(|&(_, v)| v >= 100) {
+        return VolumeEnvelope::default();
+    }
+    let edge_times: Vec<Ms> = timeline.edges.iter().map(|e| e.time).collect();
+    let mut out: Vec<VolumePoint> = Vec::with_capacity(changes.len());
+    for (time, volume) in changes {
+        let mut at = time.floor() as Ms;
+        let first_hearing =
+            edge_times.partition_point(|&e| f64::from(e) + HITSOUND_LOOKAHEAD_MS < time);
+        if let Some(&edge_time) = edge_times.get(first_hearing)
+            && f64::from(edge_time) < time
+        {
+            at = edge_time;
+        }
+        if let Some(previous) = out.last() {
+            at = at.max(previous.time + 1);
+        }
+        out.push(VolumePoint {
+            time: at,
+            volume,
+            curve: Curve::Step,
+        });
+    }
+    VolumeEnvelope::new(out)
 }
 
-/// Whether the mapset's slider body files are all blanks, and how many hold a sound.
-fn slider_bodies(folder: &Folder) -> SliderBodies {
+fn has_blank_slider(folder: &Folder, set: SampleSet, kind: &str, index: u32) -> bool {
+    let Some(stem) = slider_file_stem(set, kind, index) else {
+        return false;
+    };
+    ["wav", "mp3", "ogg"]
+        .into_iter()
+        .map(|ext| format!("{stem}.{ext}"))
+        .find(|name| folder.find(name).is_some())
+        .is_some_and(|name| folder.size(&name).is_some_and(|s| s < SILENT_BYTES))
+}
+
+/// Whether every slider-used index in the mapset has blank slider body files (D-135),
+/// and how many non-blank slider body/tick files exist (not imported).
+fn slider_bodies(folder: &Folder, slider_slots: &BTreeSet<(SampleSet, u32)>) -> SliderBodies {
     let mut out = SliderBodies::default();
     let (mut slides, mut ticks) = ((0, 0), (0, 0));
     for name in folder.names() {
@@ -305,8 +373,18 @@ fn slider_bodies(folder: &Folder) -> SliderBodies {
             out.not_imported += 1;
         }
     }
-    out.mute_slides = slides.0 > 0 && slides.1 == 0;
-    out.mute_ticks = ticks.0 > 0 && ticks.1 == 0;
+    out.mute_slides = slides.0 > 0
+        && slides.1 == 0
+        && !slider_slots.is_empty()
+        && slider_slots
+            .iter()
+            .all(|&(set, idx)| has_blank_slider(folder, set, "sliderslide", idx));
+    out.mute_ticks = ticks.0 > 0
+        && ticks.1 == 0
+        && !slider_slots.is_empty()
+        && slider_slots
+            .iter()
+            .all(|&(set, idx)| has_blank_slider(folder, set, "slidertick", idx));
     out
 }
 
@@ -400,5 +478,36 @@ mod tests {
             read(&OsuDocument::parse(empty), &Folder::default()),
             Err(SourceError::Empty)
         ));
+    }
+
+    #[test]
+    fn isolated_five_percent_slider_tail_mutes_do_not_pollute_volume_curve() {
+        // Slider 1000..1250 has a 5 % greenline at its tail (1250) and restores 80 % at
+        // 2000; another slider at the end (3000..3250) ends with a 5 % mute at 3250.
+        let text = "osu file format v14\n\n[General]\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,1,80,1,0\n1250,-100,4,2,1,5,0,0\n2000,-100,4,2,1,80,0,0\n3250,-100,4,2,1,5,0,0\n\n[HitObjects]\n0,0,1000,2,0,L|50:0,1,50\n256,192,2000,1,0,0:0:0:0:\n0,0,3000,2,0,L|50:0,1,50\n";
+        let s = read(&OsuDocument::parse(text), &Folder::default()).unwrap();
+        // Neither muted tail drops the base envelope to 5 % in the gaps or at the end.
+        assert_eq!(s.volume.scale(100, 1000), 80);
+        assert_eq!(s.volume.scale(100, 1500), 80);
+        assert_eq!(s.volume.scale(100, 3500), 80);
+    }
+
+    #[test]
+    fn mute_slides_requires_blanks_on_every_slider_used_index() {
+        // Two sliders: one on index 1, one on index 2. Only index 1 has a blank slide.
+        let text = "osu file format v14\n\n[General]\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n2000,-100,4,2,2,100,0,0\n\n[HitObjects]\n0,0,1000,2,0,L|50:0,1,50\n0,0,2000,2,0,L|50:0,1,50\n";
+        let partial = read(
+            &OsuDocument::parse(text),
+            &folder(&[("soft-sliderslide.wav", 44)]),
+        )
+        .unwrap();
+        assert!(!partial.bodies.mute_slides);
+
+        let full = read(
+            &OsuDocument::parse(text),
+            &folder(&[("soft-sliderslide.wav", 44), ("soft-sliderslide2.wav", 44)]),
+        )
+        .unwrap();
+        assert!(full.bodies.mute_slides);
     }
 }

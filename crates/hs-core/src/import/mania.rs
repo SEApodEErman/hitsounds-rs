@@ -97,7 +97,7 @@ fn find_index_sample(set: SampleSet, sound: Hitsound, index: u32, exists: &impl 
         return None;
     }
     let stem = osu_format::sample::sample_file_stem(set, sound, index)?;
-    ["wav", "ogg"].into_iter().find_map(|ext| exists(&format!("{stem}.{ext}")))
+    ["wav", "mp3", "ogg"].into_iter().find_map(|ext| exists(&format!("{stem}.{ext}")))
 }
 
 /// What one mania note plays, as stable plays it (findings 10), and its own volume

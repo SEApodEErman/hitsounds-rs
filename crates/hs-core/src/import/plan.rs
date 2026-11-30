@@ -15,7 +15,7 @@
 use super::source::{Mode, SlotSample, SourceDiff, SourceEdge};
 use crate::packing::{Source, packages_for, resolve};
 use crate::projection::{Target, project};
-use crate::{Channel, DiffProfile, Ms, Project, SampleSource};
+use crate::{Channel, ChannelId, ChannelKind, DiffProfile, Ms, Project, SampleSource};
 use osu_format::sample::sample_file_stem;
 use osu_format::{Hitsound, SampleSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,9 +62,13 @@ pub struct Choices {
     /// Parts merged into another (two parts that are really one sound).
     pub merged: BTreeMap<PartKey, PartKey>,
     pub skipped: BTreeSet<RowKey>,
-    /// The rack order rows were dragged into. Rows it doesn't name follow in the
+    /// The rack order rows were moved into. Rows it doesn't name follow in the
     /// planned order.
     pub order: Option<Vec<RowKey>>,
+    /// Channel names edited by hand.
+    pub names: BTreeMap<RowKey, String>,
+    /// Channel volumes edited by hand (linear 0.05..=1.0).
+    pub volumes: BTreeMap<RowKey, f32>,
 }
 
 /// Why a part's home slot is what it is.
@@ -116,6 +120,68 @@ pub struct Broken {
     pub times: Vec<Ms>,
 }
 
+/// Why an edge in [`Check::different`] didn't match the source difficulty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffReason {
+    /// A slot played in another sample set (usually from priority order or home choice).
+    WrongSet {
+        expected: SampleSet,
+        got: SampleSet,
+        sound: Hitsound,
+    },
+    /// A part from the source is missing in the rebuild.
+    MissingPart,
+    /// An extra part sounded in the rebuild (e.g. from an existing channel in the project).
+    ExtraPart,
+    /// A blank-file silent hitnormal in the source rebuilds as a skin hitnormal.
+    UnmutedHitnormal,
+}
+
+impl DiffReason {
+    pub fn describe(&self) -> String {
+        let set_label = |s: SampleSet| match s {
+            SampleSet::Normal => "Normal",
+            SampleSet::Soft => "Soft",
+            SampleSet::Drum => "Drum",
+            SampleSet::Auto => "Auto",
+        };
+        let sound_label = |h: Hitsound| match h {
+            Hitsound::Normal => "hitnormal",
+            Hitsound::Whistle => "hitwhistle",
+            Hitsound::Finish => "hitfinish",
+            Hitsound::Clap => "hitclap",
+        };
+        match *self {
+            Self::WrongSet {
+                expected,
+                got,
+                sound,
+            } => format!(
+                "{} {} rebuilt in {}",
+                set_label(expected),
+                sound_label(sound),
+                set_label(got)
+            ),
+            Self::MissingPart => "a sound is missing here".into(),
+            Self::ExtraPart => "an extra sound plays here".into(),
+            Self::UnmutedHitnormal => "blank hitnormal rebuilds as skin hitnormal".into(),
+        }
+    }
+}
+
+/// Open-project context so [`plan_with_context`] checks the actual post-commit project
+/// (existing channels, their real slots/volumes/order, and `ExportSettings`).
+pub struct CheckContext<'a> {
+    pub project: &'a Project,
+    /// Existing channel each non-skipped row targets (`None` = new channel).
+    pub existing: BTreeMap<RowKey, ChannelId>,
+    /// Whether reused existing channels are reordered with new channels to follow the
+    /// planned rack order.
+    pub reorder_existing: bool,
+    /// Existing sample channels recognized as an imported part.
+    pub channel_parts: BTreeMap<ChannelId, PartKey>,
+}
+
 /// How well the rows rebuild the source difficulty (§13.3).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Check {
@@ -124,8 +190,11 @@ pub struct Check {
     pub matched: usize,
     /// The same parts in the same slots, with gains further off.
     pub close: Vec<Ms>,
-    /// A part missing or extra, or a slot in another set.
-    pub different: Vec<Ms>,
+    /// A part missing or extra, a slot in another set, or an unmuted blank hitnormal.
+    pub different: Vec<(Ms, DiffReason)>,
+    /// Edges where the source had a blank-file silent hitnormal that now plays a skin
+    /// hitnormal.
+    pub silent_normals: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,11 +218,13 @@ impl Plan {
 
 /// One slot of one edge: what it played, in parts.
 #[derive(Debug, Clone)]
-struct Slot {
-    set: SampleSet,
-    sound: Hitsound,
-    parts: Vec<(PartKey, f32)>,
-    file: Option<String>,
+pub(super) struct Slot {
+    pub(super) set: SampleSet,
+    pub(super) sound: Hitsound,
+    pub(super) parts: Vec<(PartKey, f32)>,
+    pub(super) file: Option<String>,
+    /// True when the slot played a file under `SILENT_BYTES` (44-byte blank).
+    pub(super) silent: bool,
 }
 
 fn sound_rank(h: Hitsound) -> u8 {
@@ -166,7 +237,11 @@ fn sound_rank(h: Hitsound) -> u8 {
 }
 
 /// The slots of every edge in parts, with merged parts mapped onto their target.
-fn edge_slots(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Vec<Vec<Slot>> {
+pub(super) fn edge_slots(
+    source: &SourceDiff,
+    comp: &Composition,
+    choices: &Choices,
+) -> Vec<Vec<Slot>> {
     let remap = |key: PartKey| {
         let mut key = key;
         // A chain of merges ends somewhere; a cycle (impossible from the tab) stops.
@@ -185,6 +260,7 @@ fn edge_slots(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Vec
             edge.slots
                 .iter()
                 .map(|play| {
+                    let silent = play.sample == SlotSample::Silent;
                     let (parts, file): (Vec<(PartKey, f32)>, Option<String>) = match &play.sample {
                         SlotSample::Silent => (Vec::new(), None),
                         // The plain hitnormal every object plays isn't a hitsound (D-91).
@@ -236,6 +312,7 @@ fn edge_slots(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Vec
                         sound: play.sound,
                         parts: merged,
                         file,
+                        silent,
                     }
                 })
                 .collect()
@@ -285,15 +362,30 @@ fn homes(
     preferred: &[SampleSet],
 ) -> BTreeMap<PartKey, (SampleSet, Home)> {
     // Solo plays: (edge, set) where a slot held only this part.
+    // Pure solo plays: solo plays where no other addition sounded on the edge, so no
+    // other addition could have moved this part's set.
     let mut solo: BTreeMap<PartKey, Vec<(usize, SampleSet)>> = BTreeMap::new();
+    let mut pure_solo: BTreeMap<PartKey, BTreeMap<SampleSet, usize>> = BTreeMap::new();
     let mut occurs: BTreeMap<PartKey, BTreeMap<SampleSet, usize>> = BTreeMap::new();
     for (e, edge) in slots.iter().enumerate() {
+        let addition_parts: usize = edge
+            .iter()
+            .filter(|s| s.sound.is_addition())
+            .map(|s| s.parts.len())
+            .sum();
         for slot in edge {
             for &(key, _) in &slot.parts {
                 *occurs.entry(key).or_default().entry(slot.set).or_default() += 1;
             }
             if let [(key, _)] = slot.parts[..] {
                 solo.entry(key).or_default().push((e, slot.set));
+                if key.hitsound == Hitsound::Normal || addition_parts == 1 {
+                    *pure_solo
+                        .entry(key)
+                        .or_default()
+                        .entry(slot.set)
+                        .or_default() += 1;
+                }
             }
         }
     }
@@ -309,43 +401,68 @@ fn homes(
         let set = match key.sound {
             PartSound::Skin(set) => set,
             PartSound::Audio(_) => choices.homes.get(&key).copied().unwrap_or_else(|| {
+                let pure = pure_solo.get(&key).and_then(|m| argmax(m, preferred));
                 let all = count(&mut solo.get(&key).into_iter().flatten().map(|&(_, s)| s));
-                argmax(&all, preferred)
+                pure.or_else(|| argmax(&all, preferred))
                     .or_else(|| occurs.get(&key).and_then(|o| argmax(o, preferred)))
                     .map_or(preferred[0], |(s, _)| s)
             }),
         };
         home.insert(key, set);
     }
-    // An addition alone in set S says nothing when another addition of the edge has
-    // its home in S: that one may have chosen the set. Homes settle in a few rounds.
-    let informative =
-        |home: &BTreeMap<PartKey, SampleSet>, key: PartKey| -> BTreeMap<SampleSet, usize> {
+    // Parts with no pure-solo edges only ever co-occur with other additions. Drop edges
+    // where another addition anchored in `s` (has pure-solo evidence there, or occurs
+    // strictly more often in `s`) could have moved this part. Synchronous updates keep
+    // the result independent of part numbering and prevent two equal same-home additions
+    // from cancelling each other out.
+    let anchored_in = |q: PartKey, s: SampleSet, against: PartKey| -> bool {
+        if pure_solo
+            .get(&q)
+            .and_then(|m| m.get(&s))
+            .copied()
+            .unwrap_or(0)
+            > 0
+        {
+            return true;
+        }
+        let q_occ = occurs.get(&q).and_then(|m| m.get(&s)).copied().unwrap_or(0);
+        let k_occ = occurs
+            .get(&against)
+            .and_then(|m| m.get(&s))
+            .copied()
+            .unwrap_or(0);
+        q_occ > k_occ
+    };
+    for _ in 0..6 {
+        let mut next = home.clone();
+        let mut changed = false;
+        for &key in keys {
+            if matches!(key.sound, PartSound::Skin(_))
+                || choices.homes.contains_key(&key)
+                || pure_solo.get(&key).is_some_and(|m| !m.is_empty())
+            {
+                continue;
+            }
             let plays = solo.get(&key).into_iter().flatten().filter(|&&(e, s)| {
                 key.hitsound == Hitsound::Normal
                     || !slots[e]
                         .iter()
                         .filter(|slot| slot.sound.is_addition())
                         .flat_map(|slot| &slot.parts)
-                        .any(|&(q, _)| q != key && home.get(&q) == Some(&s))
+                        .any(|&(q, _)| {
+                            q != key && home.get(&q) == Some(&s) && anchored_in(q, s, key)
+                        })
             });
-            count(&mut plays.map(|&(_, s)| s))
-        };
-    for _ in 0..6 {
-        let mut changed = false;
-        for &key in keys {
-            if matches!(key.sound, PartSound::Skin(_)) || choices.homes.contains_key(&key) {
-                continue;
-            }
-            let counts = informative(&home, key);
+            let counts = count(&mut plays.map(|&(_, s)| s));
             let all = count(&mut solo.get(&key).into_iter().flatten().map(|&(_, s)| s));
             if let Some((set, _)) = argmax(&counts, preferred).or_else(|| argmax(&all, preferred))
                 && home[&key] != set
             {
-                home.insert(key, set);
+                next.insert(key, set);
                 changed = true;
             }
         }
+        home = next;
         if !changed {
             break;
         }
@@ -382,13 +499,23 @@ fn homes(
         .collect()
 }
 
-/// Order constraints: (above, below) → the times they come from.
+/// One hierarchy requirement (D-09): at least one part in `at_home` must rank above
+/// every part in `moved` so the slot plays in `at_home`'s set.
+#[derive(Debug, Clone)]
+struct GroupRule {
+    at_home: Vec<PartKey>,
+    moved: Vec<PartKey>,
+    times: Vec<Ms>,
+}
+
+/// Exact hierarchy constraints across non-skipped parts.
 fn constraints(
     slots: &[Vec<Slot>],
     times: &[Ms],
     home: &BTreeMap<PartKey, (SampleSet, Home)>,
-) -> BTreeMap<(PartKey, PartKey), Vec<Ms>> {
-    let mut out: BTreeMap<(PartKey, PartKey), Vec<Ms>> = BTreeMap::new();
+    skipped: &BTreeSet<PartKey>,
+) -> Vec<GroupRule> {
+    let mut grouped: BTreeMap<(Vec<PartKey>, Vec<PartKey>), Vec<Ms>> = BTreeMap::new();
     for (edge, &time) in slots.iter().zip(times) {
         for additions in [false, true] {
             let group: Vec<&Slot> = edge
@@ -401,81 +528,96 @@ fn constraints(
             let parts: BTreeSet<PartKey> = group
                 .iter()
                 .flat_map(|s| s.parts.iter().map(|&(k, _)| k))
+                .filter(|k| !skipped.contains(k))
                 .collect();
             let (at_home, moved): (Vec<PartKey>, Vec<PartKey>) =
-                parts.iter().partition(|k| home[k].0 == set);
-            for &h in &at_home {
-                for &m in &moved {
-                    out.entry((h, m)).or_default().push(time);
-                }
+                parts.into_iter().partition(|k| home[k].0 == set);
+            if !at_home.is_empty() && !moved.is_empty() {
+                grouped.entry((at_home, moved)).or_default().push(time);
             }
         }
     }
-    out
+    grouped
+        .into_iter()
+        .map(|((at_home, moved), times)| GroupRule {
+            at_home,
+            moved,
+            times,
+        })
+        .collect()
 }
 
-/// Sorts `nodes` so every constraint's `above` comes first where it can. A cycle is
-/// broken at its weakest constraint (the fewest moments). Unconstrained nodes keep
-/// `rank` order.
-fn order<K: Ord + Copy, R: Ord>(
-    nodes: &[K],
-    constraints: &BTreeMap<(K, K), Vec<Ms>>,
-    rank: impl Fn(&K) -> R,
-) -> Vec<K> {
-    let mut live: BTreeMap<(K, K), usize> = constraints
+/// Sorts `nodes` so every [`GroupRule`] has at least one `at_home` part placed before
+/// every `moved` part (exact D-09 hierarchy). A true cycle drops the unsatisfied rule
+/// affecting the fewest moments. Unconstrained nodes keep `rank` order.
+fn order<R: Ord>(
+    nodes: &[PartKey],
+    rules: &[GroupRule],
+    rank: impl Fn(&PartKey) -> R,
+) -> Vec<PartKey> {
+    let mut left: BTreeSet<PartKey> = nodes.iter().copied().collect();
+    let mut active: Vec<GroupRule> = rules
         .iter()
-        .filter(|((a, b), _)| a != b && nodes.contains(a) && nodes.contains(b))
-        .map(|(&k, t)| (k, t.len()))
+        .filter(|g| {
+            g.at_home.iter().any(|h| left.contains(h)) && g.moved.iter().any(|m| left.contains(m))
+        })
+        .cloned()
         .collect();
-    let mut left: BTreeSet<K> = nodes.iter().copied().collect();
     let mut out = Vec::with_capacity(nodes.len());
     while !left.is_empty() {
-        let free: Vec<K> = left
+        // Drop rules already satisfied (some `at_home` was placed) or with no `moved` left.
+        active.retain(|g| {
+            g.at_home.iter().all(|h| left.contains(h)) && g.moved.iter().any(|m| left.contains(m))
+        });
+        let free: Vec<PartKey> = left
             .iter()
             .copied()
-            .filter(|n| !live.keys().any(|(a, b)| b == n && left.contains(a)))
+            .filter(|n| !active.iter().any(|g| g.moved.contains(n)))
             .collect();
         if let Some(&next) = free.iter().min_by_key(|n| rank(n)) {
             left.remove(&next);
             out.push(next);
             continue;
         }
-        // Every node left is below another: drop the weakest constraint on a cycle.
-        let reaches = |from: K, to: K| {
-            let mut seen = BTreeSet::new();
-            let mut stack = vec![from];
-            while let Some(n) = stack.pop() {
-                if n == to {
-                    return true;
-                }
-                if seen.insert(n) {
-                    stack.extend(
-                        live.keys()
-                            .filter(|(a, b)| *a == n && left.contains(b))
-                            .map(|&(_, b)| b),
-                    );
-                }
-            }
-            false
-        };
-        let weakest = live
-            .iter()
-            .filter(|((a, b), _)| left.contains(a) && left.contains(b) && reaches(*b, *a))
-            .min_by_key(|&(k, &w)| (w, *k))
-            .map(|(&k, _)| k);
-        match weakest {
-            Some(k) => {
-                live.remove(&k);
-            }
-            None => {
-                // Unreachable for a finite graph, but never loop forever.
-                let first = *left.iter().next().expect("left is not empty");
-                left.remove(&first);
-                out.push(first);
-            }
+        // Every remaining node is blocked: break the cycle at the weakest unsatisfied rule.
+        if let Some((idx, _)) = active.iter().enumerate().min_by(|(_, a), (_, b)| {
+            a.times
+                .len()
+                .cmp(&b.times.len())
+                .then_with(|| a.at_home.cmp(&b.at_home))
+                .then_with(|| a.moved.cmp(&b.moved))
+        }) {
+            active.swap_remove(idx);
+        } else {
+            let first = *left.iter().next().expect("left is not empty");
+            left.remove(&first);
+            out.push(first);
         }
     }
     out
+}
+
+/// Reorders only the channels in `participating` so their relative order matches
+/// `participating`, leaving untouched channels in their original positions.
+pub fn reorder_participating_ids(
+    current: &[ChannelId],
+    participating: &[ChannelId],
+) -> Vec<ChannelId> {
+    let set: BTreeSet<ChannelId> = participating.iter().copied().collect();
+    let mut ordered = participating
+        .iter()
+        .copied()
+        .filter(|id| current.contains(id));
+    current
+        .iter()
+        .map(|id| {
+            if set.contains(id) {
+                ordered.next().unwrap_or(*id)
+            } else {
+                *id
+            }
+        })
+        .collect()
 }
 
 fn stem(name: &str) -> &str {
@@ -507,6 +649,18 @@ fn common_gain(gains: &[f32]) -> f32 {
 
 /// Plans the import of `source`, whose files hold the parts `comp` says.
 pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan {
+    plan_with_context(source, comp, choices, None)
+}
+
+/// Plans the import of `source`, verifying against `ctx` (the real open project) when
+/// provided so priority inversions, existing channels and export settings are checked
+/// honestly.
+pub fn plan_with_context(
+    source: &SourceDiff,
+    comp: &Composition,
+    choices: &Choices,
+    ctx: Option<&CheckContext<'_>>,
+) -> Plan {
     let slots = edge_slots(source, comp, choices);
     let times: Vec<Ms> = source.edges.iter().map(|e| e.time).collect();
     let keys: BTreeSet<PartKey> = slots
@@ -516,7 +670,6 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
         .collect();
     let preferred = preferred_sets(source, &slots);
     let home = homes(&slots, &keys, choices, &preferred);
-    let rules = constraints(&slots, &times, &home);
 
     // Where each part was heard, at what gain, in which file.
     let mania = source.mode == Mode::Mania;
@@ -552,8 +705,21 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
         }
     }
 
+    // A part is skipped for ordering/broken checks when every row for it is skipped.
+    let skipped_parts: BTreeSet<PartKey> = keys
+        .iter()
+        .copied()
+        .filter(|&p| {
+            heard
+                .keys()
+                .filter(|rk| rk.part == p)
+                .all(|rk| choices.skipped.contains(rk))
+        })
+        .collect();
+    let rules = constraints(&slots, &times, &home, &skipped_parts);
+
     // The sample each audio part plays: a file holding it alone, preferring one heard
-    // in its home slot, then WAV, then the most used.
+    // in its home slot (or used in this diff), then WAV, then the most used.
     let mut sample_of: BTreeMap<PartKey, (String, f32)> = BTreeMap::new();
     for &key in &keys {
         let PartSound::Audio(part) = key.sound else {
@@ -563,8 +729,7 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
         let solo_files = comp
             .files
             .iter()
-            .filter(|(_, c)| matches!(c[..], [(p, _)] if p == part))
-            .filter(|(name, _)| file_uses.contains_key(*name) || !file_uses.is_empty());
+            .filter(|(_, c)| matches!(c[..], [(p, _)] if p == part));
         let best = solo_files.max_by(|(a, _), (b, _)| {
             let score = |name: &str| {
                 (
@@ -574,6 +739,7 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
                     file_slot
                         .get(name)
                         .is_some_and(|s| s.iter().any(|&(_, h)| h == key.hitsound)),
+                    file_uses.contains_key(name),
                     name.to_ascii_lowercase().ends_with(".wav"),
                     file_uses.get(name).copied().unwrap_or(0),
                 )
@@ -603,14 +769,18 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
                 .map(|&(_, g, _)| (g / reference).min(1.0))
                 .collect();
             let gain = common_gain(&gains);
-            let off_volume = gains
-                .iter()
-                .filter(|&&g| (g.max(0.05) - gain).abs() > 0.051)
-                .count();
-            let volume = match key.layer_volume {
+            let default_volume = match key.layer_volume {
                 Some(v) => (gain * v as f32 / 100.0).clamp(0.05, 1.0),
                 None => gain,
             };
+            let volume = choices
+                .volumes
+                .get(&key)
+                .map_or(default_volume, |&v| v.clamp(0.05, 1.0));
+            let off_volume = gains
+                .iter()
+                .filter(|&&g| (g.max(0.05) - volume).abs() > 0.051)
+                .count();
             let mut events: Vec<Ms> = hits.iter().map(|&(t, ..)| t).collect();
             events.sort_unstable();
             events.dedup();
@@ -657,6 +827,14 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
                 ),
             };
         }
+        if let Some(custom) = choices
+            .names
+            .get(&row.key)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            row.name = custom.to_owned();
+        }
     }
 
     // The order: by part, then a part's rows by volume, loudest first.
@@ -676,32 +854,84 @@ pub fn plan(source: &SourceDiff, comp: &Composition, choices: &Choices) -> Plan 
         rows.sort_by_key(|r| at(&r.key));
     }
 
-    // Constraints the final order breaks.
+    // Constraints the final order actually breaks: a rule is broken only when EVERY
+    // at-home part of the edge ranks below a moved part (D-09). Skipped rows are
+    // excluded.
     let rank: BTreeMap<PartKey, usize> = rows
         .iter()
         .enumerate()
+        .filter(|(_, r)| !r.skipped)
         .rev()
         .map(|(i, r)| (r.key.part, i))
         .collect();
-    let broken = rules
-        .iter()
-        .filter(|((a, b), _)| a != b && rank.get(a) > rank.get(b))
-        .map(|(&(above, below), times)| Broken {
-            above,
-            below,
-            times: times.clone(),
+    let mut broken_map: BTreeMap<(PartKey, PartKey), Vec<Ms>> = BTreeMap::new();
+    for rule in &rules {
+        let Some((&best_home, best_rank)) = rule
+            .at_home
+            .iter()
+            .filter_map(|h| rank.get(h).map(|&r| (h, r)))
+            .min_by_key(|&(_, r)| r)
+        else {
+            continue;
+        };
+        for &m in &rule.moved {
+            if let Some(&m_rank) = rank.get(&m)
+                && best_rank > m_rank
+            {
+                broken_map
+                    .entry((best_home, m))
+                    .or_default()
+                    .extend(&rule.times);
+            }
+        }
+    }
+    let broken = broken_map
+        .into_iter()
+        .map(|((above, below), mut times)| {
+            times.sort_unstable();
+            times.dedup();
+            Broken {
+                above,
+                below,
+                times,
+            }
         })
         .collect();
 
     let check = source
         .timeline
         .as_ref()
-        .map(|timeline| check(source, &slots, &rows, timeline, choices));
+        .map(|timeline| check(source, &slots, &rows, timeline, choices, ctx));
     Plan {
         rows,
         broken,
         check,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RebuiltPart {
+    Imported(PartKey),
+    Existing(ChannelId),
+}
+
+fn slot_of_stem(stem: &str) -> Option<(SampleSet, Hitsound)> {
+    let (set, rest) = if let Some(r) = stem.strip_prefix("normal-") {
+        (SampleSet::Normal, r)
+    } else if let Some(r) = stem.strip_prefix("soft-") {
+        (SampleSet::Soft, r)
+    } else {
+        let r = stem.strip_prefix("drum-")?;
+        (SampleSet::Drum, r)
+    };
+    let sound = match rest {
+        "hitnormal" => Hitsound::Normal,
+        "hitwhistle" => Hitsound::Whistle,
+        "hitfinish" => Hitsound::Finish,
+        "hitclap" => Hitsound::Clap,
+        _ => return None,
+    };
+    Some((set, sound))
 }
 
 /// Projects the rows onto the source difficulty and compares every edge (§13.3).
@@ -711,19 +941,76 @@ fn check(
     rows: &[Row],
     timeline: &crate::DiffTimeline,
     choices: &Choices,
+    ctx: Option<&CheckContext<'_>>,
 ) -> Check {
-    let mut scratch = Project::new("check", PathBuf::new());
-    let mut part_of: BTreeMap<PathBuf, PartKey> = BTreeMap::new();
+    let mut scratch = match ctx {
+        Some(ctx) => ctx.project.clone(),
+        None => Project::new("check", PathBuf::new()),
+    };
+    let mut part_of: BTreeMap<PathBuf, RebuiltPart> = BTreeMap::new();
+    // Give each existing sample channel a unique synthetic path in `scratch` so `check`
+    // can distinguish matched parts from unrelated existing channels.
+    if let Some(ctx) = ctx {
+        let mut target_part: BTreeMap<ChannelId, PartKey> = ctx.channel_parts.clone();
+        for row in rows.iter().filter(|r| !r.skipped) {
+            if let Some(&id) = ctx.existing.get(&row.key) {
+                target_part.entry(id).or_insert(row.key.part);
+            }
+        }
+        for ch in &mut scratch.channels {
+            if ch.kind != ChannelKind::Sample {
+                continue;
+            }
+            if matches!(ch.sample, SampleSource::File { .. }) {
+                let path = PathBuf::from(format!("existing-{}", ch.id));
+                let rp = target_part
+                    .get(&ch.id)
+                    .copied()
+                    .map_or(RebuiltPart::Existing(ch.id), RebuiltPart::Imported);
+                part_of.insert(path.clone(), rp);
+                ch.sample = SampleSource::File { path };
+            }
+        }
+    }
+    let mut participating: Vec<ChannelId> = Vec::new();
     for (i, row) in rows.iter().enumerate().filter(|(_, r)| !r.skipped) {
+        if let Some(ctx) = ctx
+            && let Some(&id) = ctx.existing.get(&row.key)
+            && let Some(ch) = scratch.channel_mut(id)
+        {
+            for &t in &row.events {
+                if let Err(pos) = ch.events.binary_search(&t) {
+                    ch.events.insert(pos, t);
+                }
+            }
+            if !participating.contains(&id) {
+                participating.push(id);
+            }
+            continue;
+        }
         let mut channel = Channel::new(0, row.name.clone(), row.set, row.key.part.hitsound);
         channel.volume = row.volume;
         channel.events = row.events.clone();
         if row.sample.is_some() {
             let path = PathBuf::from(format!("row-{i}"));
-            part_of.insert(path.clone(), row.key.part);
+            part_of.insert(path.clone(), RebuiltPart::Imported(row.key.part));
             channel.sample = SampleSource::File { path };
         }
-        scratch.add_channel(channel);
+        let id = scratch.add_channel(channel);
+        participating.push(id);
+    }
+    if let Some(ctx) = ctx
+        && ctx.reorder_existing
+    {
+        let current: Vec<ChannelId> = scratch.channels.iter().map(|c| c.id).collect();
+        let new_order = reorder_participating_ids(&current, &participating);
+        let mut by_id: BTreeMap<ChannelId, Channel> =
+            scratch.channels.drain(..).map(|c| (c.id, c)).collect();
+        for id in new_order {
+            if let Some(c) = by_id.remove(&id) {
+                scratch.channels.push(c);
+            }
+        }
     }
     let skipped: BTreeSet<PartKey> = rows
         .iter()
@@ -732,76 +1019,106 @@ fn check(
         .collect();
     let diff = DiffProfile::new("source", "source");
     let projection = project(&scratch, &diff, timeline);
-    let mut rebuilt: BTreeMap<usize, BTreeMap<String, BTreeMap<PartKey, u8>>> = BTreeMap::new();
+    type RebuiltSlots = BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, u8>>;
+    // Rebuilt slots per edge, plus whether the edge's hitnormal is non-silent.
+    let mut rebuilt: BTreeMap<usize, (RebuiltSlots, bool)> = BTreeMap::new();
     for package in packages_for(&scratch, &projection) {
         let Target::Edge(i) = package.target else {
             continue;
         };
         let point_set = timeline.edges[i].point_set;
         let resolved = resolve(&package, scratch.export.addition_only_normal, point_set);
-        let mut out: BTreeMap<String, BTreeMap<PartKey, u8>> = BTreeMap::new();
+        let mut out: BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, u8>> = BTreeMap::new();
+        let mut non_silent_normal = false;
         for (stem, mixes) in resolved.requirement.slots {
+            let Some((slot_set, slot_sound)) = slot_of_stem(&stem) else {
+                continue;
+            };
             for mix in mixes {
+                if slot_sound == Hitsound::Normal && !matches!(mix.source, Source::Silent) {
+                    non_silent_normal = true;
+                }
                 let key = match &mix.source {
                     Source::File { path } => part_of.get(path).copied(),
                     Source::Skin { set, sound }
                         if !(*sound == Hitsound::Normal && *set == point_set) =>
                     {
-                        Some(PartKey {
+                        Some(RebuiltPart::Imported(PartKey {
                             sound: PartSound::Skin(*set),
                             hitsound: *sound,
-                        })
+                        }))
                     }
                     _ => None,
                 };
                 if let Some(key) = key {
-                    out.entry(stem.clone())
+                    out.entry((slot_set, slot_sound))
                         .or_default()
                         .insert(key, mix.gain_pct);
                 }
             }
         }
-        rebuilt.insert(i, out);
+        rebuilt.insert(i, (out, non_silent_normal));
     }
     let mut result = Check::default();
     for (edge, edge_slots) in source.edges.iter().zip(slots) {
         let Some(i) = edge.edge else {
             continue;
         };
-        let mut want: BTreeMap<String, BTreeMap<PartKey, f32>> = BTreeMap::new();
+        let had_silent_normal = edge_slots
+            .iter()
+            .any(|s| s.sound == Hitsound::Normal && s.silent);
+        let mut want: BTreeMap<(SampleSet, Hitsound), BTreeMap<PartKey, f32>> = BTreeMap::new();
         for slot in edge_slots {
-            let Some(stem) = sample_file_stem(slot.set, slot.sound, 1) else {
-                continue;
-            };
             for &(key, gain) in &slot.parts {
                 if !skipped.contains(&key) && !choices.merged.contains_key(&key) {
                     *want
-                        .entry(stem.clone())
+                        .entry((slot.set, slot.sound))
                         .or_default()
                         .entry(key)
                         .or_default() += gain;
                 }
             }
         }
-        let got = rebuilt.remove(&i).unwrap_or_default();
-        if want.is_empty() && got.is_empty() {
+        // An edge not in `rebuilt` is Empty, which export resets to a plain skin hitnormal.
+        let (got, non_silent_normal) = rebuilt
+            .remove(&i)
+            .unwrap_or_else(|| (BTreeMap::new(), true));
+        if want.is_empty() && got.is_empty() && !had_silent_normal {
             continue;
         }
         result.total += 1;
-        let same_parts = want.len() == got.len()
-            && want
-                .iter()
-                .all(|(stem, parts)| got.get(stem).is_some_and(|g| g.keys().eq(parts.keys())));
-        if !same_parts {
-            result.different.push(edge.time);
+        if had_silent_normal && non_silent_normal {
+            result.silent_normals += 1;
+            result
+                .different
+                .push((edge.time, DiffReason::UnmutedHitnormal));
             continue;
         }
-        // Gains relative to the loudest part of the slot, in percent, as packed.
-        let close = want.iter().any(|(stem, parts)| {
-            let loudest = parts.values().copied().fold(0.0f32, f32::max).max(1e-6);
+        let same_parts = want.len() == got.len()
+            && want.iter().all(|(slot_key, parts)| {
+                got.get(slot_key).is_some_and(|g| {
+                    g.len() == parts.len()
+                        && parts
+                            .keys()
+                            .all(|k| g.contains_key(&RebuiltPart::Imported(*k)))
+                })
+            });
+        if !same_parts {
+            let reason = classify_difference(&want, &got);
+            result.different.push((edge.time, reason));
+            continue;
+        }
+        // Gains relative to the loudest part of the whole edge (matching `packing::resolve`).
+        let edge_loudest = want
+            .values()
+            .flat_map(|parts| parts.values())
+            .copied()
+            .fold(0.0f32, f32::max)
+            .max(1e-6);
+        let close = want.iter().any(|(slot_key, parts)| {
             parts.iter().any(|(key, &g)| {
-                let want_pct = g / loudest * 100.0;
-                let got_pct = f32::from(got[stem][key]);
+                let want_pct = g / edge_loudest * 100.0;
+                let got_pct = f32::from(got[slot_key][&RebuiltPart::Imported(*key)]);
                 (want_pct - got_pct).abs() > 5.5
             })
         });
@@ -812,6 +1129,48 @@ fn check(
         }
     }
     result
+}
+
+fn classify_difference(
+    want: &BTreeMap<(SampleSet, Hitsound), BTreeMap<PartKey, f32>>,
+    got: &BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, u8>>,
+) -> DiffReason {
+    let want_parts: BTreeSet<PartKey> = want.values().flat_map(|m| m.keys().copied()).collect();
+    let mut got_imported: BTreeSet<PartKey> = BTreeSet::new();
+    for parts in got.values() {
+        for &rp in parts.keys() {
+            match rp {
+                RebuiltPart::Existing(_) => return DiffReason::ExtraPart,
+                RebuiltPart::Imported(k) => {
+                    if !want_parts.contains(&k) {
+                        return DiffReason::ExtraPart;
+                    }
+                    got_imported.insert(k);
+                }
+            }
+        }
+    }
+    if want_parts.iter().any(|k| !got_imported.contains(k)) {
+        return DiffReason::MissingPart;
+    }
+    // Same parts, moved to a different sample set.
+    for (&(expected, sound), parts) in want {
+        for &k in parts.keys() {
+            if let Some(&(got_set, _)) = got
+                .iter()
+                .find(|&(_, m)| m.contains_key(&RebuiltPart::Imported(k)))
+                .map(|(sk, _)| sk)
+                && got_set != expected
+            {
+                return DiffReason::WrongSet {
+                    expected,
+                    got: got_set,
+                    sound,
+                };
+            }
+        }
+    }
+    DiffReason::MissingPart
 }
 
 #[cfg(test)]
@@ -944,7 +1303,7 @@ mod tests {
         );
         // Rebuilt, every object plays what it did: the snare merges into drum again.
         let check = p.check.unwrap();
-        assert_eq!(check.different, Vec::<Ms>::new());
+        assert!(check.different.is_empty(), "{:?}", check.different);
         assert_eq!(check.total, 8);
     }
 
@@ -1045,7 +1404,17 @@ mod tests {
         );
         assert_eq!(p.broken.len(), 1);
         assert_eq!(p.broken[0].times, vec![2000]);
-        assert_eq!(p.check.unwrap().different, vec![2000]);
+        let check = p.check.unwrap();
+        assert_eq!(check.different.len(), 1);
+        assert_eq!(check.different[0].0, 2000);
+        assert!(matches!(
+            check.different[0].1,
+            DiffReason::WrongSet {
+                expected: SampleSet::Soft,
+                got: SampleSet::Drum,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1111,9 +1480,8 @@ mod tests {
         choices.order = Some(vec![snare_row]);
         let p = plan(&s, &c, &choices);
         assert!(p.rows[0].skipped && p.rows[0].key == snare_row);
-        assert_eq!(
-            p.check.unwrap().different,
-            Vec::<Ms>::new(),
+        assert!(
+            p.check.unwrap().different.is_empty(),
             "a skipped part isn't expected"
         );
     }
@@ -1134,5 +1502,179 @@ mod tests {
         );
         assert_eq!(p.rows[2].set, SampleSet::Soft);
         assert!(p.check.is_none());
+    }
+
+    #[test]
+    fn disjunctive_constraints_avoid_spurious_priority_cycles() {
+        // D1 (Drum whistle) + D2 (Drum finish) + S (Soft clap) play together on Drum
+        // twice; S + D2 play together on Soft once. Order D1 > S > D2 satisfies BOTH
+        // edges with zero broken constraints.
+        let objects = [
+            "256,192,100,1,2,0:3:2:0:",   // D1 alone on Drum whistle
+            "256,192,200,1,4,0:3:2:0:",   // D2 alone on Drum finish
+            "256,192,300,1,8,0:2:1:0:",   // S alone on Soft clap
+            "256,192,1000,1,14,0:3:2:0:", // D1 + D2 + S on Drum
+            "256,192,1500,1,14,0:3:2:0:", // D1 + D2 + S on Drum
+            "256,192,2000,1,12,0:2:3:0:", // S + D2 on Soft
+        ]
+        .join("\n");
+        let s = read(
+            &doc(&objects),
+            &[
+                "drum-hitwhistle2.wav",
+                "drum-hitfinish2.wav",
+                "drum-hitclap2.wav",
+                "soft-hitclap.wav",
+                "soft-hitfinish3.wav",
+                "soft-hitclap3.wav",
+            ],
+        );
+        let c = comp(
+            &[
+                ("drum-hitwhistle2.wav", &[(0, 1.0)]),
+                ("drum-hitfinish2.wav", &[(1, 1.0)]),
+                ("drum-hitclap2.wav", &[(2, 1.0)]),
+                ("soft-hitclap.wav", &[(2, 1.0)]),
+                ("soft-hitfinish3.wav", &[(1, 1.0)]),
+                ("soft-hitclap3.wav", &[(2, 1.0)]),
+            ],
+            &[],
+        );
+        let p = plan(&s, &c, &Choices::default());
+        assert!(p.broken.is_empty(), "valid order exists: {:?}", p.broken);
+        let pos = |audio: usize| {
+            p.rows
+                .iter()
+                .position(|r| r.key.part.sound == PartSound::Audio(audio))
+                .unwrap()
+        };
+        assert!(pos(0) < pos(2) && pos(2) < pos(1), "{:?}", p.rows);
+        assert!(p.check.unwrap().different.is_empty());
+    }
+
+    #[test]
+    fn same_home_additions_do_not_cancel_each_other_out() {
+        // Soft clap plays 4x with Soft whistle on Soft, and 1x with Drum finish on Drum.
+        // Whistle is anchored on Soft, finish is anchored on Drum. Clap's home stays Soft.
+        let objects = [
+            "256,192,100,1,2,0:2:1:0:",   // whistle alone Soft
+            "256,192,200,1,4,0:3:2:0:",   // finish alone Drum
+            "256,192,1000,1,10,0:2:1:0:", // whistle + clap on Soft
+            "256,192,1500,1,10,0:2:1:0:",
+            "256,192,2000,1,10,0:2:1:0:",
+            "256,192,2500,1,10,0:2:1:0:",
+            "256,192,3000,1,12,0:3:2:0:", // finish + clap on Drum
+        ]
+        .join("\n");
+        let s = read(
+            &doc(&objects),
+            &[
+                "soft-hitwhistle.wav",
+                "soft-hitclap.wav",
+                "drum-hitfinish2.wav",
+                "drum-hitclap2.wav",
+            ],
+        );
+        let c = comp(
+            &[
+                ("soft-hitwhistle.wav", &[(0, 1.0)]),
+                ("soft-hitclap.wav", &[(1, 1.0)]),
+                ("drum-hitfinish2.wav", &[(2, 1.0)]),
+                ("drum-hitclap2.wav", &[(1, 1.0)]),
+            ],
+            &[],
+        );
+        let p = plan(&s, &c, &Choices::default());
+        let clap = p
+            .rows
+            .iter()
+            .find(|r| r.key.part.sound == PartSound::Audio(1))
+            .unwrap();
+        assert_eq!(clap.set, SampleSet::Soft);
+    }
+
+    #[test]
+    fn check_reports_silent_hitnormals_and_uses_per_edge_gains() {
+        // Edge 1000: 44-byte blank soft-hitnormal2 + soft-hitclap2.
+        // Edge 2000: 100 % finish + 50 % clap on the same edge (exact match, not Close).
+        let objects = [
+            "256,192,1000,1,8,0:0:2:0:",
+            "256,192,2000,1,12,0:0:3:0:",
+            "256,192,2500,1,8,0:0:3:0:",
+        ]
+        .join("\n");
+        let f = Folder::new([
+            ("soft-hitnormal2.wav".into(), 44),
+            ("soft-hitclap2.wav".into(), 5000),
+            ("soft-hitfinish3.wav".into(), 5000),
+            ("soft-hitclap3.wav".into(), 5000),
+        ]);
+        let s = source::read(&OsuDocument::parse(&doc(&objects)), &f).unwrap();
+        let c = comp(
+            &[
+                ("soft-hitclap2.wav", &[(0, 0.5)]),
+                ("soft-hitclap3.wav", &[(0, 0.5)]),
+                ("soft-hitfinish3.wav", &[(1, 1.0)]),
+            ],
+            &[],
+        );
+        let p = plan(&s, &c, &Choices::default());
+        let check = p.check.unwrap();
+        assert_eq!(check.silent_normals, 1);
+        assert_eq!(check.different, vec![(1000, DiffReason::UnmutedHitnormal)]);
+        // Edge 2000 has finish 100 % and clap 50 % (its channel volume is 100 % against
+        // its own 0.5 reference, wait: both copies are 0.5 so channel vol = 1.0; test
+        // explicit volume choice 0.5 below).
+        let clap_row = p
+            .rows
+            .iter()
+            .find(|r| r.key.part.sound == PartSound::Audio(0))
+            .unwrap()
+            .key;
+        let mut choices = Choices::default();
+        choices.volumes.insert(clap_row, 0.5);
+        let p2 = plan(&s, &c, &choices);
+        let check2 = p2.check.unwrap();
+        assert!(
+            !check2.close.contains(&2000),
+            "50 % clap next to 100 % finish matches per-edge gain: {check2:?}"
+        );
+    }
+
+    #[test]
+    fn check_with_context_catches_existing_channel_order_inversion_and_reorders() {
+        let (s, c) = snare_and_tom();
+        let mut project = Project::new("open", PathBuf::new());
+        let mut existing_snare = Channel::new(0, "My Snare", SampleSet::Soft, Hitsound::Clap);
+        existing_snare.sample = SampleSource::File {
+            path: PathBuf::from("samples/snare.wav"),
+        };
+        let snare_id = project.add_channel(existing_snare);
+        let snare_part = PartKey {
+            sound: PartSound::Audio(SNARE),
+            hitsound: Hitsound::Clap,
+        };
+        let snare_row = RowKey {
+            part: snare_part,
+            layer_volume: None,
+        };
+        let mut ctx = CheckContext {
+            project: &project,
+            existing: BTreeMap::from([(snare_row, snare_id)]),
+            reorder_existing: false,
+            channel_parts: BTreeMap::from([(snare_id, snare_part)]),
+        };
+        // Without reordering, existing snare stays above the new Drum tom -> 2500 & 4500 break?
+        // At 2500, snare (Soft) beats tom (Drum), so drum-hitclap3 rebuilds as soft-hitclap!
+        let p = plan_with_context(&s, &c, &Choices::default(), Some(&ctx));
+        let check = p.check.unwrap();
+        assert!(
+            check.different.iter().any(|(t, _)| *t == 2500),
+            "check catches snare above tom: {check:?}"
+        );
+        // With reorder_existing = true, tom moves above snare and 2500 rebuilds cleanly!
+        ctx.reorder_existing = true;
+        let p2 = plan_with_context(&s, &c, &Choices::default(), Some(&ctx));
+        assert!(p2.check.unwrap().different.is_empty());
     }
 }
