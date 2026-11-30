@@ -10,8 +10,8 @@
 //! * how each **mix** is made of parts, by a non-negative least squares fit.
 //!
 //! It is pure DSP on buffers. Reading and decoding the files is the caller's job.
-//! Signals are compared as mono at [`ANALYSIS_RATE`] and cut to [`MAX_SECONDS`], which
-//! keeps a mapset of a few dozen sounds well under a second.
+//! Signals are compared in stereo at [`ANALYSIS_RATE`] and cut to [`MAX_SECONDS`],
+//! keeping left/right panning and out-of-phase stereo intact while staying fast.
 
 use crate::{AudioBuffer, resample};
 
@@ -58,9 +58,10 @@ pub enum SoundKind {
     /// No other sounds add up to it. `residual` is what the best fit from all the
     /// others left over (1.0 when nothing resembles it).
     Part { residual: f32 },
-    /// Made of parts: the index of each part's sound, and its gain relative to the
-    /// mix's loudest part, which is 1. A uniform scale of every part is the clip
-    /// normalisation of the mix, not a volume choice, so it is divided out.
+    /// Made of parts: the index of each part's sound, and its gain against that part's
+    /// reference. Uniform scaling is divided out only when the mix was clip-normalised
+    /// (near full scale) or a part sits louder than its solo reference; quiet unclipped
+    /// mixes keep their real gains so volume relative to other slots is preserved.
     Mix {
         parts: Vec<(usize, f32)>,
         residual: f32,
@@ -95,68 +96,107 @@ pub struct Analysis {
 
 impl Analysis {
     /// The parts input `file` holds, as (sound index, gain against that part's
-    /// reference). A part's own file holds itself at its copy gain; a mix holds its
-    /// parts with the loudest at 1. Empty for a silent file.
+    /// reference). A part's own file holds itself at its copy gain; a mix scales its
+    /// parts by `file`'s copy gain against the mix reference. Empty for a silent file.
     pub fn composition(&self, file: usize) -> Vec<(usize, f32)> {
         let Some(Some(fs)) = self.files.get(file) else {
             return Vec::new();
         };
         match &self.sounds[fs.sound].kind {
-            SoundKind::Mix { parts, .. } => parts.clone(),
+            SoundKind::Mix { parts, .. } => parts.iter().map(|&(p, g)| (p, g * fs.gain)).collect(),
             _ => vec![(fs.sound, fs.gain)],
         }
     }
 }
 
-/// One input prepared for comparison.
+/// One input prepared for comparison (interleaved stereo at [`ANALYSIS_RATE`]).
 struct Signal {
+    /// Interleaved stereo samples `[L0, R0, L1, R1, ...]`.
     x: Vec<f32>,
     energy: f64,
-    /// First sample at a tenth of the peak.
+    /// Peak of the original buffer before resampling, to tell clip normalisation from
+    /// an intentionally quiet mix.
+    orig_peak: f32,
+    /// First frame at a tenth of the peak.
     onset: usize,
-    /// Last sample above a thousandth of the peak.
+    /// Last frame above a thousandth of the peak.
     end: usize,
-    /// The source file holds full-scale samples, as a 16-bit mix that clipped does.
+    /// The source file has consecutive full-scale flat-topped samples (hard clipping).
     clipped: bool,
 }
 
+fn has_hard_clipping(buf: &AudioBuffer) -> bool {
+    let ch = buf.channels.max(1) as usize;
+    let frames = buf.frames();
+    let mut consecutive_pairs = 0usize;
+    let mut flat_full = 0usize;
+    for c in 0..ch {
+        let mut prev_full = false;
+        for f in 0..frames {
+            let v = buf.samples[f * ch + c].abs();
+            let full = v >= 0.999;
+            if v >= 0.9995 {
+                flat_full += 1;
+            }
+            if full && prev_full {
+                consecutive_pairs += 1;
+            }
+            prev_full = full;
+        }
+    }
+    consecutive_pairs >= 8 || flat_full >= 32
+}
+
 fn prepare(buf: &AudioBuffer) -> Result<Option<Signal>, resample::ResampleError> {
-    let full_scale = buf.samples.iter().filter(|s| s.abs() >= 0.999).count();
-    let mut x = resample::resample(&buf.with_channels(1), ANALYSIS_RATE)?.samples;
-    x.truncate(MAX_SECONDS * ANALYSIS_RATE as usize);
+    let orig_peak = buf.peak();
+    let clipped = has_hard_clipping(buf);
+    let mut x = resample::resample(&buf.with_channels(2), ANALYSIS_RATE)?.samples;
+    x.truncate(MAX_SECONDS * ANALYSIS_RATE as usize * 2);
     let energy: f64 = x.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
     let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     if energy < 1e-9 || peak <= 0.0 {
         return Ok(None);
     }
-    let onset = x.iter().position(|s| s.abs() >= peak * 0.1).unwrap_or(0);
-    let end = x.iter().rposition(|s| s.abs() >= peak * 1e-3).unwrap_or(0);
+    let frames = x.len() / 2;
+    let frame_abs = |f: usize| x[f * 2].abs().max(x[f * 2 + 1].abs());
+    let onset = (0..frames)
+        .position(|f| frame_abs(f) >= peak * 0.1)
+        .unwrap_or(0);
+    let end = (0..frames)
+        .rposition(|f| frame_abs(f) >= peak * 1e-3)
+        .unwrap_or(0);
     Ok(Some(Signal {
         x,
         energy,
+        orig_peak,
         onset,
         end,
-        clipped: full_scale >= 16,
+        clipped,
     }))
 }
 
-/// Σ a[i] · b[i − lag] over the samples both have, skipping `mask`ed indices of `a`.
+/// Σ a[f] · b[f − lag] over stereo frames both have, skipping `mask`ed frames of `a`.
 fn dot(a: &[f32], b: &[f32], lag: isize, mask: Option<&[bool]>) -> f64 {
+    let a_frames = a.len() / 2;
+    let b_frames = b.len() / 2;
     let start = lag.max(0) as usize;
-    let end = (a.len() as isize).min(b.len() as isize + lag).max(0) as usize;
+    let end = (a_frames as isize).min(b_frames as isize + lag).max(0) as usize;
     let mut sum = 0.0f64;
-    for i in start..end {
-        if mask.is_some_and(|m| m[i]) {
+    for f in start..end {
+        if mask.is_some_and(|m| m[f]) {
             continue;
         }
-        sum += f64::from(a[i]) * f64::from(b[(i as isize - lag) as usize]);
+        let bf = (f as isize - lag) as usize;
+        let ai = f * 2;
+        let bi = bf * 2;
+        sum += f64::from(a[ai]) * f64::from(b[bi]) + f64::from(a[ai + 1]) * f64::from(b[bi + 1]);
     }
     sum
 }
 
-/// The lag at which `b` best lines up with `a`, and the normalised correlation there.
+/// The frame lag at which `b` best lines up with `a`, and the normalised correlation there.
 /// The candidates are no shift and the shift that lines up their onsets, refined by
-/// two samples either way: mixes are built from frame 0 and Ogg decodes sample
+/// two frames either way: mixes are built from frame 0 and Ogg decodes sample
 /// accurately, so a search over every lag would cost far more and find the same.
 fn best_lag(a: &Signal, b: &Signal, max_lag: isize) -> (isize, f64) {
     let norm = (a.energy * b.energy).sqrt().max(1e-30);
@@ -186,17 +226,21 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
     let scale = (0..n).map(|i| g[i][i]).fold(0.0f64, f64::max).max(1e-30);
     let tol = 1e-10 * scale;
     let mut passive = vec![false; n];
+    // Variables whose addition made the passive submatrix singular; cleared whenever
+    // the passive set changes so the outer loop never spins on the same index.
+    let mut blocked = vec![false; n];
     for _ in 0..3 * n + 10 {
         let w: Vec<f64> = (0..n)
             .map(|i| b[i] - (0..n).map(|j| g[i][j] * x[j]).sum::<f64>())
             .collect();
         let Some(j) = (0..n)
-            .filter(|&i| !passive[i] && w[i] > tol)
+            .filter(|&i| !passive[i] && !blocked[i] && w[i] > tol)
             .max_by(|&p, &q| w[p].total_cmp(&w[q]))
         else {
             break;
         };
         passive[j] = true;
+        let mut solved_any = false;
         for _ in 0..=n {
             let p: Vec<usize> = (0..n).filter(|&i| passive[i]).collect();
             let sub: Vec<Vec<f64>> = p
@@ -206,8 +250,10 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
             let rhs: Vec<f64> = p.iter().map(|&r| b[r]).collect();
             let Some(zp) = solve(sub, rhs) else {
                 passive[j] = false;
+                blocked[j] = true;
                 break;
             };
+            solved_any = true;
             let mut z = vec![0.0; n];
             for (k, &i) in p.iter().enumerate() {
                 z[i] = zp[k];
@@ -230,6 +276,9 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
                     x[i] = 0.0;
                 }
             }
+        }
+        if solved_any {
+            blocked.fill(false);
         }
     }
     x
@@ -269,57 +318,120 @@ fn solve(mut m: Vec<Vec<f64>>, mut r: Vec<f64>) -> Option<Vec<f64>> {
     Some(z)
 }
 
+/// Precomputed pairwise lag/dot tables for [`fit`], so the greedy part-selection loop
+/// doesn't recompute lag searches or zero-lag dot products.
+struct FitCache {
+    /// Zero-lag Gram matrix `gram0[i][j] = dot(signals[i], signals[j], 0)`.
+    gram0: Vec<Vec<f64>>,
+    /// Best frame lag aligning `signals[s]` to `signals[t]`.
+    pair_lag: Vec<Vec<isize>>,
+    /// Unmasked dot product `dot(signals[t], signals[s], pair_lag[t][s])`.
+    pair_dot: Vec<Vec<f64>>,
+    /// Per-signal clipped frame indices (only when hard-clipped and masking drops < 25 %
+    /// of energy, so brickwall-limited solo drums keep their attacks).
+    masked_frames: Vec<Option<(Vec<usize>, f64)>>,
+}
+
+impl FitCache {
+    fn new(signals: &[&Signal], max_lag: isize) -> Self {
+        let n = signals.len();
+        let mut gram0 = vec![vec![0.0; n]; n];
+        for i in 0..n {
+            for j in i..n {
+                let v = dot(&signals[i].x, &signals[j].x, 0, None);
+                gram0[i][j] = v;
+                gram0[j][i] = v;
+            }
+        }
+        let mut pair_lag = vec![vec![0isize; n]; n];
+        let mut pair_dot = vec![vec![0.0; n]; n];
+        // `best_lag(a, b)` is antisymmetric: shifting `b` by `lag` equals shifting `a` by
+        // `-lag`, so only the upper triangle needs computing.
+        for t in 0..n {
+            pair_dot[t][t] = gram0[t][t];
+            for s in t + 1..n {
+                let lag = best_lag(signals[t], signals[s], max_lag).0;
+                let d = if lag == 0 {
+                    gram0[t][s]
+                } else {
+                    dot(&signals[t].x, &signals[s].x, lag, None)
+                };
+                pair_lag[t][s] = lag;
+                pair_dot[t][s] = d;
+                pair_lag[s][t] = -lag;
+                pair_dot[s][t] = d;
+            }
+        }
+        let masked_frames = signals
+            .iter()
+            .map(|y| {
+                if !y.clipped {
+                    return None;
+                }
+                let peak = y.x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                let thresh = peak * 0.99;
+                let frames = y.x.len() / 2;
+                let mut masked = Vec::new();
+                let mut masked_energy = 0.0f64;
+                for f in 0..frames {
+                    let (l, r) = (y.x[f * 2], y.x[f * 2 + 1]);
+                    if l.abs().max(r.abs()) >= thresh {
+                        masked.push(f);
+                        masked_energy += f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r);
+                    }
+                }
+                let kept_energy = (y.energy - masked_energy).max(0.0);
+                (!masked.is_empty() && kept_energy >= y.energy * 0.75)
+                    .then_some((masked, kept_energy))
+            })
+            .collect();
+        Self {
+            gram0,
+            pair_lag,
+            pair_dot,
+            masked_frames,
+        }
+    }
+}
+
 /// Fits `target` from `sources` (indices into `signals`). Returns each source's gain
 /// and the share of the target's energy left over.
-fn fit(
-    signals: &[&Signal],
-    target: usize,
-    sources: &[usize],
-    max_lag: isize,
-    gram0: &[Vec<f64>],
-) -> (Vec<f64>, f64) {
+fn fit(signals: &[&Signal], target: usize, sources: &[usize], cache: &FitCache) -> (Vec<f64>, f64) {
     let y = signals[target];
     if sources.is_empty() {
         return (Vec::new(), 1.0);
     }
-    // A clipped mix lost its peaks; fitting them would blame the parts.
-    let mask: Option<Vec<bool>> = y.clipped.then(|| {
-        let peak = y.x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        y.x.iter().map(|s| s.abs() >= peak * 0.95).collect()
-    });
-    let lags: Vec<isize> = sources
-        .iter()
-        .map(|&s| best_lag(y, signals[s], max_lag).0)
-        .collect();
+    // A hard-clipped mix lost its peaks; fitting them would blame the parts.
+    let mask_entry = cache.masked_frames[target].as_ref();
+    let masked = mask_entry.map(|(m, _)| m.as_slice());
+    let lags: Vec<isize> = sources.iter().map(|&s| cache.pair_lag[target][s]).collect();
     let b: Vec<f64> = sources
         .iter()
         .zip(&lags)
-        .map(|(&s, &lag)| dot(&y.x, &signals[s].x, lag, mask.as_deref()))
+        .map(|(&s, &lag)| {
+            let mut d = cache.pair_dot[target][s];
+            if let Some(frames) = masked {
+                let sx = &signals[s].x;
+                let s_frames = sx.len() / 2;
+                for &f in frames {
+                    let sf = f as isize - lag;
+                    if sf >= 0 && (sf as usize) < s_frames {
+                        let yi = f * 2;
+                        let si = sf as usize * 2;
+                        d -= f64::from(y.x[yi]) * f64::from(sx[si])
+                            + f64::from(y.x[yi + 1]) * f64::from(sx[si + 1]);
+                    }
+                }
+            }
+            d
+        })
         .collect();
-    let simple = mask.is_none() && lags.iter().all(|&l| l == 0);
     let n = sources.len();
     let mut g = vec![vec![0.0; n]; n];
     for i in 0..n {
         for j in i..n {
-            let v = if simple {
-                gram0[sources[i]][sources[j]]
-            } else if let Some(mask) = &mask {
-                // Masked in target coordinates: sum over the samples the target kept.
-                let (si, sj) = (&signals[sources[i]].x, &signals[sources[j]].x);
-                (0..y.x.len())
-                    .filter(|&k| !mask[k])
-                    .map(|k| {
-                        let at = |s: &[f32], lag: isize| {
-                            let idx = k as isize - lag;
-                            if idx >= 0 && (idx as usize) < s.len() {
-                                f64::from(s[idx as usize])
-                            } else {
-                                0.0
-                            }
-                        };
-                        at(si, lags[i]) * at(sj, lags[j])
-                    })
-                    .sum()
+            let mut v = if lags[i] == lags[j] {
+                cache.gram0[sources[i]][sources[j]]
             } else {
                 dot(
                     &signals[sources[i]].x,
@@ -328,28 +440,60 @@ fn fit(
                     None,
                 )
             };
+            if let Some(frames) = masked {
+                let (si, sj) = (&signals[sources[i]].x, &signals[sources[j]].x);
+                let (fi_len, fj_len) = (si.len() / 2, sj.len() / 2);
+                for &f in frames {
+                    let ii = f as isize - lags[i];
+                    let jj = f as isize - lags[j];
+                    if ii >= 0 && (ii as usize) < fi_len && jj >= 0 && (jj as usize) < fj_len {
+                        let a = ii as usize * 2;
+                        let b = jj as usize * 2;
+                        v -= f64::from(si[a]) * f64::from(sj[b])
+                            + f64::from(si[a + 1]) * f64::from(sj[b + 1]);
+                    }
+                }
+            }
             g[i][j] = v;
             g[j][i] = v;
         }
     }
     let x = nnls(&g, &b);
-    let yy = match &mask {
-        Some(mask) => {
-            y.x.iter()
-                .zip(mask)
-                .filter(|(_, m)| !**m)
-                .map(|(&s, _)| f64::from(s) * f64::from(s))
-                .sum()
-        }
-        None => y.energy,
-    }
-    .max(1e-30);
+    let yy = mask_entry.map_or(y.energy, |&(_, e)| e).max(1e-30);
     let xb: f64 = x.iter().zip(&b).map(|(a, b)| a * b).sum();
     let xgx: f64 = (0..n)
         .map(|i| (0..n).map(|j| x[i] * g[i][j] * x[j]).sum::<f64>())
         .sum();
     let residual = ((yy - 2.0 * xb + xgx) / yy).clamp(0.0, 1.0);
     (x, residual)
+}
+
+/// Fits `target` from `sources`, dropping components below `min_gain` of the loudest and
+/// refitting on the kept ones. This prevents dozens of tiny unrelated gains from
+/// overfitting a real part in a large sound set.
+fn fit_pruned(
+    signals: &[&Signal],
+    target: usize,
+    sources: &[usize],
+    min_gain: f64,
+    cache: &FitCache,
+) -> (Vec<usize>, Vec<f64>, f64) {
+    let (gains, residual) = fit(signals, target, sources, cache);
+    let loudest = gains.iter().copied().fold(0.0f64, f64::max);
+    let kept: Vec<usize> = sources
+        .iter()
+        .zip(&gains)
+        .filter(|&(_, &g)| loudest > 0.0 && g >= min_gain * loudest)
+        .map(|(&p, _)| p)
+        .collect();
+    if kept.len() == sources.len() {
+        return (kept, gains, residual);
+    }
+    if kept.is_empty() {
+        return (Vec::new(), Vec::new(), 1.0);
+    }
+    let (gains, residual) = fit(signals, target, &kept, cache);
+    (kept, gains, residual)
 }
 
 /// Whether `file` is the sound `reference` is, by the test [`analyse`] groups copies
@@ -369,7 +513,8 @@ pub fn same_sound(
         return Ok(None);
     }
     let (lag, correlation) = best_lag(&x, &r, max_lag);
-    Ok((correlation >= settings.same_sound).then(|| (dot(&x.x, &r.x, lag, None) / r.energy.max(1e-30)) as f32))
+    Ok((correlation >= settings.same_sound)
+        .then(|| (dot(&x.x, &r.x, lag, None) / r.energy.max(1e-30)) as f32))
 }
 
 /// Finds the sounds, parts and mixes among `inputs` (design.md §13.3).
@@ -450,14 +595,7 @@ pub fn analyse(
         .map(|&r| prepared[r].as_ref().unwrap())
         .collect();
     let n = signals.len();
-    let mut gram0 = vec![vec![0.0; n]; n];
-    for i in 0..n {
-        for j in i..n {
-            let v = dot(&signals[i].x, &signals[j].x, 0, None);
-            gram0[i][j] = v;
-            gram0[j][i] = v;
-        }
-    }
+    let cache = FitCache::new(&signals, max_lag);
 
     // The parts are the smallest set of sounds every other sound is a fit of. A fit
     // is symmetric for one sound against one other: a kick fits a mix of itself and a
@@ -469,7 +607,7 @@ pub fn analyse(
     let first: Vec<f64> = (0..n)
         .map(|t| {
             let others: Vec<usize> = (0..n).filter(|&s| s != t).collect();
-            fit(&signals, t, &others, max_lag, &gram0).1
+            fit_pruned(&signals, t, &others, settings.min_gain, &cache).2
         })
         .collect();
     let mut is_part: Vec<bool> = first.iter().map(|&r| r > tau).collect();
@@ -478,7 +616,7 @@ pub fn analyse(
     let mut joined: Vec<Option<f64>> = vec![None; n];
     let residual_from = |t: usize, parts: &[usize]| {
         let parts: Vec<usize> = parts.iter().copied().filter(|&p| p != t).collect();
-        fit(&signals, t, &parts, max_lag, &gram0).1
+        fit_pruned(&signals, t, &parts, settings.min_gain, &cache).2
     };
     loop {
         let parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();
@@ -530,15 +668,8 @@ pub fn analyse(
             }
             // A mix is fitted again from the parts, without the faint ones.
             let parts: Vec<usize> = parts.iter().copied().filter(|&p| p != t).collect();
-            let (gains, _) = fit(&signals, t, &parts, max_lag, &gram0);
-            let loudest = gains.iter().copied().fold(0.0f64, f64::max);
-            let kept: Vec<usize> = parts
-                .iter()
-                .zip(&gains)
-                .filter(|&(_, &g)| loudest > 0.0 && g >= settings.min_gain * loudest)
-                .map(|(&p, _)| p)
-                .collect();
-            let (gains, residual) = fit(&signals, t, &kept, max_lag, &gram0);
+            let (kept, gains, residual) =
+                fit_pruned(&signals, t, &parts, settings.min_gain, &cache);
             if residual > settings.max_residual {
                 return SoundKind::Unresolved {
                     residual: residual as f32,
@@ -551,11 +682,19 @@ pub fn analyse(
                 };
             }
             let loudest = gains.iter().copied().fold(0.0f64, f64::max).max(1e-30);
+            // Only divide out uniform scaling when the mix was clip-normalised (near full
+            // scale) or a part sits louder than its solo file; quiet unclipped mixes keep
+            // their real gains so volume relative to other slots isn't lost.
+            let divisor = if loudest > 1.0 || signals[t].orig_peak >= 0.95 {
+                loudest
+            } else {
+                1.0
+            };
             SoundKind::Mix {
                 parts: kept
                     .iter()
                     .zip(&gains)
-                    .map(|(&p, &g)| (p, (g / loudest) as f32))
+                    .map(|(&p, &g)| (p, (g / divisor) as f32))
                     .collect(),
                 residual: residual as f32,
             }
@@ -660,9 +799,14 @@ mod tests {
         assert!((gain - 0.5).abs() < 0.01, "{gain}");
         assert!(a.sounds.iter().all(Sound::is_part));
         let s = Settings::default();
-        let half = same_sound(&scaled(&snare, 0.5), &snare, &s).unwrap().unwrap();
+        let half = same_sound(&scaled(&snare, 0.5), &snare, &s)
+            .unwrap()
+            .unwrap();
         assert!((half - 0.5).abs() < 0.01, "{half}");
-        assert_eq!(same_sound(&hit(2, 300, 900.0, 0.5), &snare, &s).unwrap(), None);
+        assert_eq!(
+            same_sound(&hit(2, 300, 900.0, 0.5), &snare, &s).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -813,5 +957,93 @@ mod tests {
         let b = vec![0.5, -0.5 + 0.25];
         let x = nnls(&g, &b);
         assert!(x.iter().all(|&v| v >= 0.0), "{x:?}");
+    }
+
+    #[test]
+    fn stereo_panned_and_out_of_phase_sounds_stay_distinct_and_alive() {
+        let base = hit(10, 250, 320.0, 0.5);
+        let frames = base.frames();
+        let left = AudioBuffer {
+            sample_rate: RATE,
+            channels: 2,
+            samples: (0..frames)
+                .flat_map(|i| [base.samples[i * 2], 0.0])
+                .collect(),
+        };
+        let right = AudioBuffer {
+            sample_rate: RATE,
+            channels: 2,
+            samples: (0..frames)
+                .flat_map(|i| [0.0, base.samples[i * 2]])
+                .collect(),
+        };
+        let out_of_phase = AudioBuffer {
+            sample_rate: RATE,
+            channels: 2,
+            samples: (0..frames)
+                .flat_map(|i| [base.samples[i * 2], -base.samples[i * 2]])
+                .collect(),
+        };
+        let a = analysis(&[left, right, out_of_phase]);
+        assert_eq!(
+            a.sounds.len(),
+            3,
+            "panned L/R and out-of-phase stay distinct"
+        );
+        assert!(a.files.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn quiet_unclipped_mix_and_quiet_mix_copy_preserve_gains() {
+        let (snare, hat) = (hit(11, 250, 220.0, 0.3), hit(12, 180, 2600.0, 0.2));
+        // Neither mix clips (peak well below 0.95), so 0.5 / 0.4 are real gains.
+        let quiet = mix(&[(&snare, 0.5), (&hat, 0.4)]).unwrap();
+        let louder = mix(&[(&snare, 1.0), (&hat, 0.8)]).unwrap();
+        let a = analysis(&[snare, hat, quiet, louder]);
+        let got_quiet = mix_gains(&a, 2);
+        let got_louder = mix_gains(&a, 3);
+        let part = |i: usize| a.files[i].unwrap().sound;
+        let gain_of =
+            |list: &[(usize, f32)], p: usize| list.iter().find(|&&(q, _)| q == p).unwrap().1;
+        assert!(
+            (gain_of(&got_louder, part(0)) - 1.0).abs() < 0.03,
+            "{got_louder:?}"
+        );
+        assert!(
+            (gain_of(&got_louder, part(1)) - 0.8).abs() < 0.03,
+            "{got_louder:?}"
+        );
+        assert!(
+            (gain_of(&got_quiet, part(0)) - 0.5).abs() < 0.03,
+            "{got_quiet:?}"
+        );
+        assert!(
+            (gain_of(&got_quiet, part(1)) - 0.4).abs() < 0.03,
+            "{got_quiet:?}"
+        );
+
+        // A standalone quiet unclipped mix (with no louder copy) also keeps its real gains.
+        let (a1, b1) = (hit(13, 250, 310.0, 0.25), hit(14, 180, 1900.0, 0.25));
+        let solo_quiet = mix(&[(&a1, 0.5), (&b1, 0.3)]).unwrap();
+        let a2 = analysis(&[a1, b1, solo_quiet]);
+        let got = mix_gains(&a2, 2);
+        let p0 = a2.files[0].unwrap().sound;
+        let p1 = a2.files[1].unwrap().sound;
+        assert!((gain_of(&got, p0) - 0.5).abs() < 0.03, "{got:?}");
+        assert!((gain_of(&got, p1) - 0.3).abs() < 0.03, "{got:?}");
+    }
+
+    #[test]
+    fn nnls_handles_singular_gram_without_spinning() {
+        // Two identical basis vectors plus one independent one.
+        let g = vec![
+            vec![1.0, 1.0, 0.0],
+            vec![1.0, 1.0, 0.0],
+            vec![0.0, 0.0, 1.0],
+        ];
+        let b = vec![0.6, 0.6, 0.4];
+        let x = nnls(&g, &b);
+        assert!(((x[0] + x[1]) - 0.6).abs() < 1e-6, "{x:?}");
+        assert!((x[2] - 0.4).abs() < 1e-6, "{x:?}");
     }
 }
