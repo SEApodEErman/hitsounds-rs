@@ -3,6 +3,7 @@
 
 mod canvas;
 pub(crate) mod grid;
+mod hs_import;
 mod inspector;
 mod library;
 mod midi;
@@ -335,6 +336,23 @@ impl Editor {
     pub fn show_import(&mut self) {
         self.inspector_open = true;
         self.inspector.tab = Tab::Midi;
+    }
+
+    /// A hitsound import started: its tab opens in the right dock (§13.5).
+    pub fn show_hs_import(&mut self) {
+        self.inspector_open = true;
+        self.inspector.tab = Tab::Hitsounds;
+    }
+
+    /// The hitsound import was done or cancelled, so its tab is gone.
+    pub fn hs_import_closed(&mut self) {
+        if self.inspector.tab == Tab::Hitsounds {
+            self.inspector.tab = if self.difficulty {
+                Tab::Review
+            } else {
+                Tab::Channel
+            };
+        }
     }
 
     /// The import was done or cancelled, so its tab is gone.

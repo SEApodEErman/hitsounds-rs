@@ -87,6 +87,7 @@ impl Fixture {
             guides: Default::default(),
             missing_keys: Default::default(),
             import: None,
+            hs_import: None,
             midi_changed: Arc::default(),
             links: Vec::new(),
         };
@@ -2673,6 +2674,214 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
         .iter()
         .filter(|i| matches!(i, Intent::Job(Job::CommitMidi | Job::CancelMidi)))
         .map(|i| matches!(i, Intent::Job(Job::CommitMidi)))
+        .collect();
+    assert_eq!(jobs, [true, false]);
+}
+
+/// §13.5: the hitsound import tab sends each change to the session, lists why each
+/// sound has its slot, and keeps Import in view; its hits draw as ghosts.
+#[test]
+fn the_hitsound_import_tab_changes_rows_and_imports() {
+    use hs_core::import::plan::{Check, Home, PartKey, PartSound, Row, RowKey};
+    use hs_core::import::source::{Mode, SliderBodies};
+    use hs_session::hs_import::{HsChange, Target};
+    let key = |part: usize, hitsound| RowKey {
+        part: PartKey {
+            sound: PartSound::Audio(part),
+            hitsound,
+        },
+        layer_volume: None,
+    };
+    let (tom, hat) = (key(0, Hitsound::Clap), key(1, Hitsound::Whistle));
+    let row = |key: RowKey, name: &str, set, home| crate::worker::HsRowView {
+        row: Row {
+            key,
+            set,
+            home,
+            sample: Some(format!("{name}.wav")),
+            name: name.into(),
+            volume: 1.0,
+            events: vec![500, 1000],
+            mixes: 1,
+            unresolved: false,
+            off_volume: 0,
+            skipped: false,
+        },
+        target: Target::New,
+    };
+    let import = crate::worker::HsImportView {
+        file_name: "map [Hitsounds].osu".into(),
+        path: "map [Hitsounds].osu".into(),
+        label: "Hitsounds".into(),
+        mode: Mode::Standard,
+        rows: vec![
+            row(
+                tom,
+                "drum-hitclap2",
+                SampleSet::Drum,
+                Home::Alone {
+                    count: 3,
+                    moved: vec![],
+                },
+            ),
+            row(
+                hat,
+                "soft-hitwhistle",
+                SampleSet::Soft,
+                Home::Alone {
+                    count: 113,
+                    moved: vec![(SampleSet::Drum, 8)],
+                },
+            ),
+        ],
+        broken: Vec::new(),
+        check: Some(Check {
+            total: 4,
+            matched: 3,
+            close: Vec::new(),
+            different: vec![1000],
+        }),
+        mixes: vec![(
+            "drum-hitwhistle3.wav".into(),
+            vec![
+                ("drum-hitclap2".into(), 1.0),
+                ("soft-hitwhistle".into(), 0.8),
+            ],
+            0.03,
+        )],
+        replace_volume: true,
+        volume_points: 2,
+        project_has_volume: false,
+        bodies: SliderBodies::default(),
+        unreadable: Vec::new(),
+        copy_failed: Vec::new(),
+        settings: Default::default(),
+        merged: Vec::new(),
+        sources: Vec::new(),
+        new_ids: [3, 4].into(),
+        ghosts: [(1, 500)].into(),
+        hits: 4,
+    };
+    let mut fixture = with_piano();
+    fixture.view.hs_import = Some(Arc::new(import));
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let fixture = std::mem::replace(h.state_mut(), with_piano());
+    assert_eq!(fixture.view.ghost(&(1, 500)), Some(false));
+    assert!(fixture.view.pending_channel(3));
+
+    struct Dock {
+        inspector: super::inspector::Inspector,
+        fixture: Fixture,
+        intents: Vec<Intent>,
+    }
+    let mut inspector = super::inspector::Inspector::default();
+    inspector.tab = super::inspector::Tab::Hitsounds;
+    let dock = Dock {
+        inspector,
+        fixture,
+        intents: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(360.0, 1400.0))
+        .build_ui_state(
+            move |ui, d: &mut Dock| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                d.inspector.show(
+                    ui,
+                    &d.fixture.view,
+                    &Arc::new(Vec::new()),
+                    &mut d.fixture.timeline,
+                    &d.fixture.clock,
+                    true,
+                    &mut |i| intents.push(i),
+                );
+                d.intents.extend(intents);
+            },
+            dock,
+        );
+    h.run_steps(3);
+    let changes = |h: &Harness<'_, Dock>| -> Vec<HsChange> {
+        h.state()
+            .intents
+            .iter()
+            .filter_map(|i| match i {
+                Intent::Job(Job::HsImport(change)) => Some(change.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Why the hat is on Soft whistle, and the check's headline.
+    let _ = h.get_by_label_contains("alone 113× on Soft whistle; moved to Drum 8×");
+    // In the pinned headline and in the summary.
+    assert_eq!(
+        h.get_all_by_label_contains("3 of 4 hits rebuild exactly")
+            .count(),
+        2
+    );
+    // Raise the hat above the tom.
+    h.get_all_by_label("Higher priority")
+        .nth(1)
+        .expect("the hat's arrow")
+        .click();
+    h.run_steps(2);
+    assert_eq!(changes(&h), [HsChange::Move { row: hat, to: 0 }]);
+    // Put the tom on Soft clap.
+    h.get(egui_kittest::kittest::By::new().value("Drum Clap"))
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Soft Clap").click();
+    h.run_steps(2);
+    assert_eq!(
+        changes(&h).last(),
+        Some(&HsChange::Home {
+            part: tom.part,
+            set: SampleSet::Soft
+        })
+    );
+    // Skip the hat.
+    h.get_all(egui_kittest::kittest::By::new().value("New channel"))
+        .nth(1)
+        .expect("the hat's target")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Skip").click();
+    h.run_steps(2);
+    assert_eq!(
+        changes(&h).last(),
+        Some(&HsChange::Skip {
+            row: hat,
+            skip: true
+        })
+    );
+    // Import stays pinned in view below the scrolling rows. The tab is called Import
+    // too; the button comes after it.
+    let import_button = h
+        .get_all_by_role(egui::accesskit::Role::Button)
+        .rfind(|node| {
+            use egui_kittest::kittest::NodeT;
+            node.accesskit_node()
+                .label()
+                .is_some_and(|l| l.ends_with("Import"))
+        })
+        .expect("the Import button");
+    assert!(import_button.rect().bottom() <= 1400.0);
+    import_button.click();
+    h.run_steps(2);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    let jobs: Vec<_> = h
+        .state()
+        .intents
+        .iter()
+        .filter(|i| matches!(i, Intent::Job(Job::CommitHs | Job::CancelHs)))
+        .map(|i| matches!(i, Intent::Job(Job::CommitHs)))
         .collect();
     assert_eq!(jobs, [true, false]);
 }

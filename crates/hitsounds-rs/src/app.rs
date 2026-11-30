@@ -557,6 +557,13 @@ impl Studio {
                 (true, false) => self.editor.import_closed(),
                 _ => {}
             }
+            // So does the hitsound import tab (§13.5).
+            let was = old.is_some_and(|old| old.hs_import.is_some());
+            match (was, view.hs_import.is_some()) {
+                (false, true) => self.editor.show_hs_import(),
+                (true, false) => self.editor.hs_import_closed(),
+                _ => {}
+            }
         }
         self.state = Some(reply.snapshot);
         let job = self.busy.take();
@@ -832,7 +839,7 @@ impl Studio {
             }
             Intent::Job(job) if self.ready() => match job {
                 Job::Create
-                | Job::ImportHitsounds
+                | Job::ImportHitsounds(_)
                 | Job::Open
                 | Job::OpenRecent(_)
                 | Job::Close => {
@@ -1155,6 +1162,25 @@ impl eframe::App for Studio {
                 .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
         };
         let (midi, others): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| is_midi(p));
+        // §13.4: a dropped .osu imports its hitsounds into the open project, or starts
+        // a new project from it when none is open.
+        let is_osu = |path: &std::path::Path| {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+        };
+        let (osu, others): (Vec<_>, Vec<_>) = others.into_iter().partition(|p| is_osu(p));
+        if let Some(path) = osu.into_iter().next()
+            && self.ready()
+            && self.export.is_none()
+        {
+            let job = if self.active().is_some() {
+                Job::HitsoundImport(Some(path))
+            } else {
+                Job::ImportHitsounds(Some(path))
+            };
+            self.start(job, now);
+        }
         self.take_files(ctx, hovering, others, now);
         if let Some(path) = midi.into_iter().next() {
             if self.active().is_some() && self.ready() && self.export.is_none() {

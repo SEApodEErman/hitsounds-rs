@@ -262,8 +262,8 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) {
             emit(Intent::Job(Job::Create));
         }
-        if item(ui, "New project from mania hitsound diff…", "", ok) {
-            emit(Intent::Job(Job::ImportHitsounds));
+        if item(ui, "New project from a hitsounded difficulty…", "", ok) {
+            emit(Intent::Job(Job::ImportHitsounds(None)));
         }
         if item(ui, "Open project…", keys::label(Action::OpenProject), ok) {
             emit(Intent::Job(Job::Open));
@@ -309,6 +309,10 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         // §12.9: a MIDI file imports into the open project, on the open layer.
         if item(ui, "Import MIDI…", "", editing) {
             emit(Intent::Job(Job::ImportMidi(None)));
+        }
+        // §13.4: a hitsounded difficulty imports into the open project's base layer.
+        if item(ui, "Import hitsounds from a difficulty…", "", editing) {
+            emit(Intent::Job(Job::HitsoundImport(None)));
         }
         // §12.12: reload, edit and unlink linked MIDI files.
         let links = project.map(|p| p.links.as_slice()).unwrap_or_default();
@@ -819,13 +823,13 @@ fn hero(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             }
             if state.skin_ready
                 && ui
-                    .button((t::icon(icons::FILE_ARROW_DOWN), "Import hitsound diff…"))
+                    .button((t::icon(icons::FILE_ARROW_DOWN), "Start from hitsounds…"))
                     .on_hover_text(
-                        "Start a project from a mania hitsound layer difficulty: one channel per sample, greenline volume, and its samples copied in",
+                        "Start a project from a hitsounded difficulty (standard, catch or a mania layer diff): merged samples are taken apart into one channel per sound",
                     )
                     .clicked()
             {
-                emit(Intent::Job(Job::ImportHitsounds));
+                emit(Intent::Job(Job::ImportHitsounds(None)));
             }
         });
     });
@@ -989,7 +993,7 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
                 if has_project {
                     "A project is in your recent list"
                 } else {
-                    "Create from a mapset or a mania hitsound diff"
+                    "Create from a mapset or a hitsounded difficulty"
                 },
                 has_project,
                 "Create…",

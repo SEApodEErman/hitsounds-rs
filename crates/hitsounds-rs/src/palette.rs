@@ -131,10 +131,10 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Job(Job::Open),
         ));
         list.push(Command::new(
-            "New project from mania hitsound diff",
+            "New project from a hitsounded difficulty",
             "",
             icons::FILE_ARROW_DOWN,
-            Intent::Job(Job::ImportHitsounds),
+            Intent::Job(Job::ImportHitsounds(None)),
         ));
         list.push(Command::new(
             "Choose skin folder",
@@ -388,6 +388,12 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         icons::FILE_AUDIO,
         Intent::Job(Job::ImportMidi(None)),
     ));
+    list.push(Command::new(
+        "Import hitsounds from a difficulty",
+        "",
+        icons::FILE_ARROW_DOWN,
+        Intent::Job(Job::HitsoundImport(None)),
+    ));
     if !project.links.is_empty() {
         list.push(Command::new(
             "Reload MIDI",
@@ -445,10 +451,10 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         Intent::Job(Job::Create),
     ));
     list.push(Command::new(
-        "New project from mania hitsound diff",
+        "New project from a hitsounded difficulty",
         "",
         icons::FILE_ARROW_DOWN,
-        Intent::Job(Job::ImportHitsounds),
+        Intent::Job(Job::ImportHitsounds(None)),
     ));
     list.push(Command::new(
         "Open project",

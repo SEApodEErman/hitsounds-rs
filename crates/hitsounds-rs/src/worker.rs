@@ -40,8 +40,24 @@ pub enum Job {
     Create,
     /// A new project for this mapset folder, chosen in the mapset picker (D-82).
     CreateFrom(PathBuf),
-    /// A new project from a mania hitsound layer difficulty (D-66).
-    ImportHitsounds,
+    /// A new project from a hitsounded difficulty (D-139): this `.osu`, or one asked
+    /// for, its mapset found as D-66 does, and the hitsound import tab open on it.
+    ImportHitsounds(Option<PathBuf>),
+    /// Read a hitsounded difficulty into the open project's hitsound import tab
+    /// (D-139); `None` asks for it.
+    HitsoundImport(Option<PathBuf>),
+    /// A change made in the hitsound import tab.
+    HsImport(hs_session::hs_import::HsChange),
+    /// Play a row of the hitsound import.
+    HsAudition(hs_core::import::plan::RowKey),
+    /// Play a mixed file of the hitsound import, or its rebuild from the parts.
+    HsAuditionMix {
+        file: String,
+        rebuilt: bool,
+    },
+    /// Import the pending hitsounds as one undo step.
+    CommitHs,
+    CancelHs,
     /// Point the open project at another mapset folder (D-67); asks for the folder.
     ChangeMapset,
     /// Point the open project at this mapset folder, chosen in the picker (D-67, D-82).
@@ -210,6 +226,8 @@ impl Job {
             | Self::UseKit { path: Some(path), .. }
             | Self::UseSoundFont { path, .. }
             | Self::ImportMidi(Some(path))
+            | Self::HitsoundImport(Some(path))
+            | Self::ImportHitsounds(Some(path))
             | Self::MidiSample { path, .. }
             | Self::MidiKit { path, .. }
             | Self::MidiSoundFont { path, .. }
@@ -222,7 +240,12 @@ impl Job {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Create | Self::CreateFrom(_) => "Creating project",
-            Self::ImportHitsounds => "Importing hitsound diff",
+            Self::ImportHitsounds(_) => "Reading hitsounds",
+            Self::HitsoundImport(_) => "Taking merged hitsounds apart",
+            Self::HsImport(hs_session::hs_import::HsChange::Settings(_)) => "Taking merged hitsounds apart",
+            Self::HsImport(_) | Self::CancelHs => "Updating hitsound import",
+            Self::HsAudition(_) | Self::HsAuditionMix { .. } => "Auditioning sample",
+            Self::CommitHs => "Importing hitsounds",
             Self::ChangeMapset | Self::SetMapset(_) => "Changing mapset",
             Self::Open | Self::OpenRecent(_) | Self::OpenRelocated { .. } => "Opening project",
             Self::Close => "Closing project",
@@ -310,6 +333,8 @@ impl Job {
                 | Self::AuditionKit(_)
                 | Self::AuditionChannel(_)
                 | Self::AuditionNote { .. }
+                | Self::HsAudition(_)
+                | Self::HsAuditionMix { .. }
                 | Self::AddSoundFont(_)
                 | Self::RemoveSoundFont(_)
                 | Self::ScanLibrary
@@ -409,6 +434,8 @@ pub struct ProjectView {
     pub missing_keys: BTreeMap<ChannelId, Vec<NoteKey>>,
     /// A MIDI import waiting in the import tab (D-101). `project` already shows it.
     pub import: Option<Arc<ImportView>>,
+    /// A hitsound import waiting in its tab (D-139). `project` already shows it.
+    pub hs_import: Option<Arc<HsImportView>>,
     /// Set when a linked MIDI file changes on disk (D-104).
     pub midi_changed: Arc<AtomicBool>,
     /// The linked MIDI files' names, by link index, for the menus (§12.12).
@@ -495,7 +522,166 @@ impl ImportView {
     }
 }
 
+/// One row of the hitsound import tab (design.md §13.5).
+#[derive(Debug, Clone)]
+pub struct HsRowView {
+    pub row: hs_core::import::plan::Row,
+    pub target: hs_session::hs_import::Target,
+}
+
+/// A mixed file: its name, its parts' names and gains, and what they left over.
+pub type MixView = (String, Vec<(String, f32)>, f32);
+
+/// What the hitsound import tab shows (design.md §13.5).
+pub struct HsImportView {
+    pub file_name: String,
+    pub path: PathBuf,
+    /// `[Metadata] Version`.
+    pub label: String,
+    pub mode: hs_core::import::source::Mode,
+    /// In planned rack order.
+    pub rows: Vec<HsRowView>,
+    /// Order constraints the order breaks, as (above, below, moments).
+    pub broken: Vec<(String, String, Vec<hs_core::Ms>)>,
+    pub check: Option<hs_core::import::plan::Check>,
+    /// Each mixed file with its parts' names and gains, and what they left over.
+    pub mixes: Vec<MixView>,
+    pub replace_volume: bool,
+    /// Volume points the difficulty's greenlines make.
+    pub volume_points: usize,
+    pub project_has_volume: bool,
+    pub bodies: hs_core::import::source::SliderBodies,
+    pub unreadable: Vec<String>,
+    pub copy_failed: Vec<String>,
+    pub settings: hs_session::unmix::Settings,
+    /// Parts the user merged into another, with the other's row name.
+    pub merged: Vec<(hs_core::import::plan::PartKey, String)>,
+    /// The `.osu` files of the open mapset, as (label, path), for the source picker.
+    pub sources: Vec<(String, PathBuf)>,
+    /// Channels that exist only once the import is done.
+    pub new_ids: BTreeSet<ChannelId>,
+    /// The hits it adds, drawn as ghosts.
+    pub ghosts: BTreeSet<(ChannelId, hs_core::Ms)>,
+    /// The hits it adds: those the target channels don't have yet.
+    pub hits: usize,
+}
+
+impl HsImportView {
+    fn new(pending: &hs_session::hs_import::PendingHitsounds, session: &Session) -> Self {
+        use hs_core::import::plan::PartSound;
+        let project = &session.project;
+        let name_of = |key: &hs_core::import::plan::PartKey| {
+            pending
+                .plan
+                .rows
+                .iter()
+                .find(|r| r.key.part == *key)
+                .map_or_else(|| "a skipped sound".to_owned(), |r| r.name.clone())
+        };
+        let part_name = |p: usize| {
+            pending
+                .plan
+                .rows
+                .iter()
+                .find(|r| r.key.part.sound == PartSound::Audio(p))
+                .map(|r| r.name.clone())
+                .or_else(|| pending.part_file(p).map(str::to_owned))
+                .unwrap_or_else(|| format!("part {}", p + 1))
+        };
+        Self {
+            file_name: pending.file_name(),
+            path: pending.path.clone(),
+            label: pending.source.label.clone(),
+            mode: pending.source.mode,
+            rows: pending
+                .plan
+                .rows
+                .iter()
+                .map(|row| HsRowView {
+                    row: row.clone(),
+                    target: pending.target(row, project),
+                })
+                .collect(),
+            broken: pending
+                .plan
+                .broken
+                .iter()
+                .map(|b| (name_of(&b.above), name_of(&b.below), b.times.clone()))
+                .collect(),
+            check: pending.plan.check.clone(),
+            mixes: pending
+                .mixes()
+                .into_iter()
+                .map(|m| {
+                    (
+                        m.file,
+                        m.parts.iter().map(|&(p, g)| (part_name(p), g)).collect(),
+                        m.residual,
+                    )
+                })
+                .collect(),
+            replace_volume: pending.replace_volume,
+            volume_points: pending.source.volume.points.len(),
+            project_has_volume: !project.volume.is_empty(),
+            bodies: pending.source.bodies.clone(),
+            unreadable: pending.unreadable.clone(),
+            copy_failed: pending.copy_failed.clone(),
+            settings: pending.settings,
+            merged: pending
+                .choices
+                .merged
+                .iter()
+                .map(|(from, into)| (*from, name_of(into)))
+                .collect(),
+            sources: mapset_difficulties(&project.mapset_dir),
+            new_ids: pending.new_ids(project).into_iter().collect(),
+            ghosts: pending.placed(project).into_iter().collect(),
+            hits: pending.placed(project).len(),
+        }
+    }
+}
+
+/// The `.osu` files of a mapset folder, named by their `[Version]` in the file name.
+fn mapset_difficulties(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
+        .map(|p| {
+            let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let label = match (name.rfind('['), name.rfind(']')) {
+                (Some(a), Some(b)) if a < b => name[a + 1..b].to_owned(),
+                _ => name,
+            };
+            (label, p)
+        })
+        .collect();
+    out.sort_by_key(|a| a.0.to_lowercase());
+    out
+}
+
 impl ProjectView {
+    /// Whether a hit is a ghost of a pending import, and whether grouping moved it.
+    pub fn ghost(&self, key: &(ChannelId, hs_core::Ms)) -> Option<bool> {
+        if let Some(import) = &self.import
+            && import.ghosts.contains(key)
+        {
+            return Some(import.grouped.contains(key));
+        }
+        self.hs_import
+            .as_ref()
+            .is_some_and(|i| i.ghosts.contains(key))
+            .then_some(false)
+    }
+
+    /// Whether a channel exists only once a pending import is done.
+    pub fn pending_channel(&self, id: ChannelId) -> bool {
+        self.import.as_ref().is_some_and(|i| i.new_ids.contains(&id))
+            || self.hs_import.as_ref().is_some_and(|i| i.new_ids.contains(&id))
+    }
+
     fn new(
         session: &Session,
         set_clashes: bool,
@@ -529,6 +715,10 @@ impl ProjectView {
                 .import
                 .as_ref()
                 .map(|pending| Arc::new(ImportView::new(pending, session))),
+            hs_import: session
+                .hs_import
+                .as_ref()
+                .map(|pending| Arc::new(HsImportView::new(pending, session))),
             midi_changed,
             links: session
                 .project
@@ -1275,25 +1465,33 @@ impl State {
                 return self.create(slot, &mapset);
             }
             Job::CreateFrom(mapset) => return self.create(slot, &mapset),
-            Job::ImportHitsounds => {
-                let mut dialog = self
-                    .dialog("Choose the mania hitsound difficulty to import")
-                    .add_filter("osu! difficulty", &["osu"]);
-                if let Some(songs) = self.songs_dir().0 {
-                    dialog = dialog.set_directory(songs);
-                }
-                let Some(osu) = dialog.pick_file() else {
-                    return Ok(None);
+            Job::ImportHitsounds(path) => {
+                let osu = match path {
+                    Some(path) => path,
+                    None => {
+                        let mut dialog = self
+                            .dialog("Choose the hitsounded difficulty to start from")
+                            .add_filter("osu! difficulty", &["osu"]);
+                        if let Some(songs) = self.songs_dir().0 {
+                            dialog = dialog.set_directory(songs);
+                        }
+                        let Some(osu) = dialog.pick_file() else {
+                            return Ok(None);
+                        };
+                        osu
+                    }
                 };
-                let diff = import::read(&osu)?;
+                // Read it before making a project, so a file that can't be imported
+                // leaves nothing behind.
+                let (source, dir) = hs_session::hs_import::read_source(&osu)?;
                 // D-66: the .osu's own folder, or its one sibling copy of the same set.
-                let mapset = match import::find_mapset(&diff.dir) {
+                let mapset = match import::find_mapset(&dir) {
                     Some(dir) => dir,
                     None => {
                         let mut dialog = self.dialog(
                             "No standard or catch difficulties next to it. Choose the mapset these hitsounds are for",
                         );
-                        if let Some(songs) = diff.dir.parent() {
+                        if let Some(songs) = dir.parent() {
                             dialog = dialog.set_directory(songs);
                         }
                         let Some(dir) = dialog.pick_folder() else {
@@ -1302,18 +1500,14 @@ impl State {
                         dir
                     }
                 };
-                let Some((mut session, changed)) = self.new_session(&mapset)? else {
+                let Some((session, changed)) = self.new_session(&mapset)? else {
                     return Ok(None);
                 };
-                let imported =
-                    session.import_hitsound_diff(&diff, |id| theme::channel_default(id).into());
-                let saved = session.save();
-                let target = session.project.mapset_dir.clone();
                 self.set_project(slot, session, changed);
-                let summary = imported?;
-                saved?;
-                return Ok(Some(Outcome::Created(import_notice(
-                    &diff, &summary, &target,
+                active(slot)?.begin_hitsound_import(&osu, theme::channel_default)?;
+                return Ok(Some(Outcome::Created(format!(
+                    "Read the hitsounds of {}. Check the sounds in the Hitsound import tab, then Import.",
+                    source.label
                 ))));
             }
             Job::ChangeMapset => {
@@ -1883,6 +2077,41 @@ impl State {
                 active(slot)?.cancel_import();
                 return Ok(None);
             }
+            Job::HitsoundImport(path) => {
+                let session = active(slot)?;
+                let Some(path) = path.or_else(|| {
+                    self.dialog("Import hitsounds from a difficulty")
+                        .add_filter("osu! difficulty", &["osu"])
+                        .set_directory(&session.project.mapset_dir)
+                        .pick_file()
+                }) else {
+                    return Ok(None);
+                };
+                // A new source replaces the pending one.
+                session.cancel_hitsound_import();
+                session.begin_hitsound_import(&path, theme::channel_default)?;
+                return Ok(None);
+            }
+            Job::HsImport(change) => {
+                active(slot)?.change_hitsound_import(change)?;
+                return Ok(None);
+            }
+            Job::HsAudition(row) => {
+                active(slot)?.audition_import_row(row)?;
+                return Ok(None);
+            }
+            Job::HsAuditionMix { file, rebuilt } => {
+                active(slot)?.audition_import_mix(&file, rebuilt)?;
+                return Ok(None);
+            }
+            Job::CommitHs => {
+                let added = active(slot)?.commit_hitsound_import()?;
+                return Ok(Some(Outcome::SelectHits(added)));
+            }
+            Job::CancelHs => {
+                active(slot)?.cancel_hitsound_import();
+                return Ok(None);
+            }
             Job::UseSoundFont {
                 channel,
                 path,
@@ -2013,37 +2242,6 @@ impl State {
 fn read_presets(path: &Path) -> Result<Vec<PresetInfo>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     Ok(Font::read(&bytes).map_err(|e| e.to_string())?.presets())
-}
-
-fn import_notice(
-    diff: &import::HitsoundDiff,
-    summary: &import::ImportSummary,
-    mapset: &Path,
-) -> String {
-    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
-    let mut text = format!(
-        "Imported {} and {} from {}",
-        plural(summary.channels, "channel"),
-        plural(summary.hits, "hit"),
-        diff.label
-    );
-    if mapset != diff.dir {
-        let name = mapset
-            .file_name()
-            .map_or_else(|| mapset.to_string_lossy(), |n| n.to_string_lossy());
-        text.push_str(&format!(" for {name}"));
-    }
-    text.push('.');
-    if summary.volume_points > 0 {
-        text.push_str(" Greenline volume is on the Volume lane.");
-    }
-    if !summary.failed.is_empty() {
-        text.push_str(&format!(
-            " Could not read {}, so those channels play the skin sound.",
-            summary.failed.join(", ")
-        ));
-    }
-    text
 }
 
 fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Result<(), String> {

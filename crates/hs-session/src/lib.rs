@@ -27,3 +27,4 @@ pub use session::{
 pub use settings::{Levels, Settings};
 /// For the app's panic hook and its own file readers (D-130).
 pub use hs_audio::guard;
+pub use hs_audio::unmix;

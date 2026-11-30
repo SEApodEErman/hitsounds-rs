@@ -289,11 +289,11 @@ impl Rail {
                 );
             }
         }
-        // §12.9: channels a pending MIDI import would create are dimmed and marked new.
-        if let Some(import) = &view.import {
+        // §12.9, §13.5: channels a pending import would create are dimmed and marked new.
+        if view.import.is_some() || view.hs_import.is_some() {
             let p = ui.painter().with_clip_rect(bounds);
             for row in g.rows(view.project.channels.len(), state.scroll) {
-                if !import.new_ids.contains(&view.project.channels[row].id) {
+                if !view.pending_channel(view.project.channels[row].id) {
                     continue;
                 }
                 let rect = g.row(row, state.scroll);

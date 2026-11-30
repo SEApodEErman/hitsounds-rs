@@ -38,6 +38,8 @@ pub enum Tab {
     Review,
     /// The MIDI import, only while one is pending (§12.9).
     Midi,
+    /// The hitsound import, only while one is pending (§13.5).
+    Hitsounds,
 }
 
 #[derive(Default)]
@@ -67,7 +69,9 @@ impl Inspector {
         emit: Emit<'_>,
     ) -> bool {
         let mut close = false;
-        if self.tab == Tab::Midi && view.import.is_none() {
+        if (self.tab == Tab::Midi && view.import.is_none())
+            || (self.tab == Tab::Hitsounds && view.hs_import.is_none())
+        {
             self.tab = Tab::Channel;
         }
         ui.horizontal(|ui| {
@@ -99,6 +103,16 @@ impl Inspector {
                     enabled: true,
                 });
             }
+            if view.hs_import.is_some() {
+                tabs.push(Segment {
+                    value: Tab::Hitsounds,
+                    icon: icons::FILE_ARROW_DOWN,
+                    label: "Import",
+                    hint: "Hitsound import: check each sound's slot and order, then import",
+                    shortcut: "",
+                    enabled: true,
+                });
+            }
             let picked = widgets::segmented(ui, self.tab, &tabs, true);
             if let Some(tab) = picked {
                 self.tab = tab;
@@ -122,6 +136,12 @@ impl Inspector {
                     ready,
                     emit,
                 );
+            }
+            return close;
+        }
+        if self.tab == Tab::Hitsounds {
+            if let Some(import) = &view.hs_import {
+                super::hs_import::show(ui, view, import, ready, emit);
             }
             return close;
         }
@@ -160,7 +180,7 @@ impl Inspector {
                         pick_difficulty(ui, view, ready, emit);
                     }
                 }
-                Tab::Midi => {}
+                Tab::Midi | Tab::Hitsounds => {}
             });
         close
     }

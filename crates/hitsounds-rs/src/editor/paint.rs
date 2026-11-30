@@ -716,14 +716,13 @@ fn hit_row(
         if view.layer.merged.contains_key(&key) {
             merge_mark(painter, pos2(x, y + 12.5));
         }
-        if let Some(import) = &view.import
-            && import.ghosts.contains(&key)
-        {
+        // A pending MIDI or hitsound import's hits (§12.9, §13.5).
+        if let Some(grouped) = view.ghost(&key) {
             let rect = Rect::from_center_size(
                 pos2(x, y),
                 vec2(width(time).max(3.0), t::ROW_HEIGHT - t::PAD_INSET * 2.0),
             );
-            ghost(painter, rect, color, import.grouped.contains(&key));
+            ghost(painter, rect, color, grouped);
         }
         last_x = x;
     }
@@ -875,10 +874,8 @@ fn note_row(
         if view.layer.merged.contains_key(&key) {
             merge_mark(painter, pos2(bounds.left(), area.bottom() - 2.5));
         }
-        if let Some(import) = &view.import
-            && import.ghosts.contains(&key)
-        {
-            ghost(painter, frame, color, import.grouped.contains(&key));
+        if let Some(grouped) = view.ghost(&key) {
+            ghost(painter, frame, color, grouped);
         }
     }
     if !mesh.is_empty() {
