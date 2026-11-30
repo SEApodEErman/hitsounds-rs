@@ -550,34 +550,41 @@ pub struct HsImportView {
     /// Volume points the difficulty's greenlines make.
     pub volume_points: usize,
     pub project_has_volume: bool,
+    /// Reorder reused existing channels to match the planned priority.
+    pub reorder_existing: bool,
+    /// True when reused existing channels sit out of planned priority order.
+    pub existing_order_conflict: bool,
+    /// Other standard/catch difficulties of the open mapset available for per-diff
+    /// overrides, as `(file, label)`.
+    pub override_candidates: Vec<(String, String)>,
+    /// Extra difficulties checked for per-diff overrides.
+    pub override_diffs: BTreeSet<String>,
+    /// Summary of each checked extra difficulty: `(file, label, add, remove, custom_vol)`.
+    pub override_summary: Vec<(String, String, usize, usize, bool)>,
+    /// Number of diff-only channels created exclusively for override diffs.
+    pub extra_channels: usize,
     pub bodies: hs_core::import::source::SliderBodies,
     pub unreadable: Vec<String>,
     pub copy_failed: Vec<String>,
     pub settings: hs_session::unmix::Settings,
-    /// Parts the user merged into another, with the other's row name.
-    pub merged: Vec<(hs_core::import::plan::PartKey, String)>,
+    /// Parts the user merged into another, as `(from_part, from_name, into_name)`.
+    pub merged: Vec<(hs_core::import::plan::PartKey, String, String)>,
     /// The `.osu` files of the open mapset, as (label, path), for the source picker.
     pub sources: Vec<(String, PathBuf)>,
     /// Channels that exist only once the import is done.
     pub new_ids: BTreeSet<ChannelId>,
     /// The hits it adds, drawn as ghosts.
     pub ghosts: BTreeSet<(ChannelId, hs_core::Ms)>,
-    /// The hits it adds: those the target channels don't have yet.
+    /// The base hits it adds: those the target channels don't have yet.
     pub hits: usize,
+    /// Whether committing makes any change (hits, channels, overrides, volume, mute, reorder).
+    pub has_changes: bool,
 }
 
 impl HsImportView {
     fn new(pending: &hs_session::hs_import::PendingHitsounds, session: &Session) -> Self {
         use hs_core::import::plan::PartSound;
         let project = &session.project;
-        let name_of = |key: &hs_core::import::plan::PartKey| {
-            pending
-                .plan
-                .rows
-                .iter()
-                .find(|r| r.key.part == *key)
-                .map_or_else(|| "a skipped sound".to_owned(), |r| r.name.clone())
-        };
         let part_name = |p: usize| {
             pending
                 .plan
@@ -588,8 +595,30 @@ impl HsImportView {
                 .or_else(|| pending.part_file(p).map(str::to_owned))
                 .unwrap_or_else(|| format!("part {}", p + 1))
         };
+        let base_file = pending.file_name();
+        let override_candidates: Vec<(String, String)> = project
+            .diffs
+            .iter()
+            .filter(|d| !d.file.eq_ignore_ascii_case(&base_file))
+            .map(|d| (d.file.clone(), d.label.clone()))
+            .collect();
+        let override_summary = pending
+            .overrides
+            .diffs
+            .iter()
+            .map(|d| {
+                (
+                    d.file.clone(),
+                    d.label.clone(),
+                    d.add.len(),
+                    d.remove.len(),
+                    d.volume.is_some(),
+                )
+            })
+            .collect();
+        let placed = pending.placed(project);
         Self {
-            file_name: pending.file_name(),
+            file_name: base_file,
             path: pending.path.clone(),
             label: pending.source.label.clone(),
             mode: pending.source.mode,
@@ -606,7 +635,13 @@ impl HsImportView {
                 .plan
                 .broken
                 .iter()
-                .map(|b| (name_of(&b.above), name_of(&b.below), b.times.clone()))
+                .map(|b| {
+                    (
+                        pending.part_label(b.above),
+                        pending.part_label(b.below),
+                        b.times.clone(),
+                    )
+                })
                 .collect(),
             check: pending.plan.check.clone(),
             mixes: pending
@@ -623,6 +658,12 @@ impl HsImportView {
             replace_volume: pending.replace_volume,
             volume_points: pending.source.volume.points.len(),
             project_has_volume: !project.volume.is_empty(),
+            reorder_existing: pending.reorder_existing,
+            existing_order_conflict: pending.existing_order_conflict,
+            override_candidates,
+            override_diffs: pending.override_diffs.clone(),
+            override_summary,
+            extra_channels: pending.overrides.extra_rows.len(),
             bodies: pending.source.bodies.clone(),
             unreadable: pending.unreadable.clone(),
             copy_failed: pending.copy_failed.clone(),
@@ -631,12 +672,19 @@ impl HsImportView {
                 .choices
                 .merged
                 .iter()
-                .map(|(from, into)| (*from, name_of(into)))
+                .map(|(from, into)| {
+                    (
+                        *from,
+                        pending.part_label(*from),
+                        pending.merge_target_label(*into),
+                    )
+                })
                 .collect(),
             sources: mapset_difficulties(&project.mapset_dir),
             new_ids: pending.new_ids(project).into_iter().collect(),
-            ghosts: pending.placed(project).into_iter().collect(),
-            hits: pending.placed(project).len(),
+            hits: placed.len(),
+            ghosts: placed.into_iter().collect(),
+            has_changes: pending.has_changes(project),
         }
     }
 }
@@ -650,12 +698,16 @@ fn mapset_difficulties(dir: &Path) -> Vec<(String, PathBuf)> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
         .map(|p| {
-            let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let canonical = p.canonicalize().unwrap_or(p);
+            let name = canonical
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let label = match (name.rfind('['), name.rfind(']')) {
                 (Some(a), Some(b)) if a < b => name[a + 1..b].to_owned(),
                 _ => name,
             };
-            (label, p)
+            (label, canonical)
         })
         .collect();
     out.sort_by_key(|a| a.0.to_lowercase());
@@ -1506,7 +1558,7 @@ impl State {
                 self.set_project(slot, session, changed);
                 active(slot)?.begin_hitsound_import(&osu, theme::channel_default)?;
                 return Ok(Some(Outcome::Created(format!(
-                    "Read the hitsounds of {}. Check the sounds in the Hitsound import tab, then Import.",
+                    "Read the hitsounds of {}. Check the sounds in the Import tab, then Import.",
                     source.label
                 ))));
             }
@@ -2087,8 +2139,7 @@ impl State {
                 }) else {
                     return Ok(None);
                 };
-                // A new source replaces the pending one.
-                session.cancel_hitsound_import();
+                // Validate and replace in one step so a bad .osu keeps any open import.
                 session.begin_hitsound_import(&path, theme::channel_default)?;
                 return Ok(None);
             }

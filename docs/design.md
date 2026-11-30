@@ -1440,7 +1440,6 @@ play with the song. Top to bottom:
 
 ### 13.6 Not in v1
 
-- Importing several difficulties and turning their differences into overrides (D-17).
 - Recognising imported parts as notes of a keysound kit and folding them into an
   instrument channel.
 - Splitting a sound that never plays alone with source separation.
@@ -1527,7 +1526,14 @@ What building changed or settled (D-140):
   go below the open project's channels.
 - **A dropped `.osu`** opens the import, or starts a new project from it when no
   project is open.
-- **Code:** `hs_audio::unmix` (the split and `same_sound`), `hs_core::import::{source,
-  plan}` (the mania reader moved to `import/mania.rs`, and `edge_sounds` to
-  `hs_core::resolve`), `hs_session::hs_import` (the pending import), and
-  `editor/hs_import.rs` (the tab).
+- **Code:** `hs_audio::unmix` (the stereo-aware split and `same_sound`),
+  `hs_core::import::{source, plan, overrides}` (the mania reader moved to
+  `import/mania.rs`, and `edge_sounds` to `hs_core::resolve`),
+  `hs_session::hs_import` (the pending import), and `editor/hs_import.rs` (the tab).
+- **Refinements (D-141, 2026-12-01):** timing-point volume curve skipping isolated
+  ≤ 5 % slider-tail mutes; stereo comparison, cached lags and real mix gain
+  preservation; exact disjunctive priority constraints; open-project `check()` with
+  per-edge gains, silent-hitnormal reporting and `DiffReason` tooltips; optional
+  reordering of reused existing channels; opt-in per-diff override import in the same
+  pass (`import/overrides.rs`); in-memory preview without eager `samples/` copies;
+  inline row rename/volume and clickable `broken`/`close` seek buttons.

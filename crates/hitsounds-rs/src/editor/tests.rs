@@ -2682,7 +2682,7 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
 /// sound has its slot, and keeps Import in view; its hits draw as ghosts.
 #[test]
 fn the_hitsound_import_tab_changes_rows_and_imports() {
-    use hs_core::import::plan::{Check, Home, PartKey, PartSound, Row, RowKey};
+    use hs_core::import::plan::{Check, DiffReason, Home, PartKey, PartSound, Row, RowKey};
     use hs_core::import::source::{Mode, SliderBodies};
     use hs_session::hs_import::{HsChange, Target};
     let key = |part: usize, hitsound| RowKey {
@@ -2739,7 +2739,15 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
             total: 4,
             matched: 3,
             close: Vec::new(),
-            different: vec![1000],
+            different: vec![(
+                1000,
+                DiffReason::WrongSet {
+                    expected: SampleSet::Drum,
+                    got: SampleSet::Soft,
+                    sound: Hitsound::Clap,
+                },
+            )],
+            silent_normals: 0,
         }),
         mixes: vec![(
             "drum-hitwhistle3.wav".into(),
@@ -2752,6 +2760,12 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
         replace_volume: true,
         volume_points: 2,
         project_has_volume: false,
+        reorder_existing: false,
+        existing_order_conflict: true,
+        override_candidates: vec![("map [Gimmick].osu".into(), "Gimmick".into())],
+        override_diffs: Default::default(),
+        override_summary: Vec::new(),
+        extra_channels: 0,
         bodies: SliderBodies::default(),
         unreadable: Vec::new(),
         copy_failed: Vec::new(),
@@ -2761,6 +2775,7 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
         new_ids: [3, 4].into(),
         ghosts: [(1, 500)].into(),
         hits: 4,
+        has_changes: true,
     };
     let mut fixture = with_piano();
     fixture.view.hs_import = Some(Arc::new(import));
@@ -2860,6 +2875,11 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
             skip: true
         })
     );
+    // Reorder existing channels checkbox sends ReorderExisting(true).
+    h.get_by_label("Reorder existing channels to match imported priority")
+        .click();
+    h.run_steps(2);
+    assert_eq!(changes(&h).last(), Some(&HsChange::ReorderExisting(true)));
     // Import stays pinned in view below the scrolling rows. The tab is called Import
     // too; the button comes after it.
     let import_button = h

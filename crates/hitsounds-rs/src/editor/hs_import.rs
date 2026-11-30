@@ -89,6 +89,17 @@ fn headline(ui: &mut Ui, import: &HsImportView) {
         text.push_str(&format!(" · {reused} reused"));
     }
     text.push_str(&format!(" · {}", plural(import.hits, "hit", "hits")));
+    let overrides: usize = import
+        .override_summary
+        .iter()
+        .map(|(_, _, add, rem, _)| add + rem)
+        .sum();
+    if overrides > 0 {
+        text.push_str(&format!(
+            " · {}",
+            plural(overrides, "override", "overrides")
+        ));
+    }
     ui.label(RichText::new(text).color(t::TEXT));
     if let Some((line, colour)) = check_line(import) {
         ui.label(t::meta(line, colour));
@@ -98,7 +109,7 @@ fn headline(ui: &mut Ui, import: &HsImportView) {
 fn footer(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
     ui.add_space(t::SMALL);
     ui.horizontal(|ui| {
-        let ok = import.hits > 0;
+        let ok = import.has_changes;
         let button = ui
             .add_enabled_ui(ok, |ui| {
                 t::primary(ui, (t::icon(icons::DOWNLOAD_SIMPLE), "Import"))
@@ -145,6 +156,71 @@ fn source(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
             ui,
             "Merged samples are taken apart: each sound that was ever mixed in becomes one channel on its own slot, and export merges them again, with any keysounds you add.",
         );
+        if import.mode != Mode::Mania && !import.override_candidates.is_empty() {
+            ui.add_space(t::SMALL);
+            let title = if import.override_diffs.is_empty() {
+                "Overrides from other difficulties".to_owned()
+            } else {
+                format!(
+                    "Overrides from other difficulties ({})",
+                    import.override_diffs.len()
+                )
+            };
+            egui::CollapsingHeader::new(t::muted(title))
+                .id_salt("hs-override-diffs")
+                .default_open(!import.override_diffs.is_empty())
+                .show(ui, |ui| {
+                    widgets::help(
+                        ui,
+                        "Check already-hitsounded difficulties whose differences from the base difficulty should import as per-diff overrides. Leave unhitsounded difficulties unchecked.",
+                    );
+                    for (file, label) in &import.override_candidates {
+                        let mut on = import.override_diffs.contains(file);
+                        if ui.checkbox(&mut on, label).changed() {
+                            change(
+                                emit,
+                                HsChange::OverrideDiff {
+                                    file: file.clone(),
+                                    include: on,
+                                },
+                            );
+                        }
+                        if let Some((_, _, add, rem, vol)) =
+                            import.override_summary.iter().find(|(f, ..)| f == file)
+                        {
+                            let mut parts = Vec::new();
+                            if *add > 0 {
+                                parts.push(format!("+{add} added"));
+                            }
+                            if *rem > 0 {
+                                parts.push(format!("−{rem} removed"));
+                            }
+                            if *vol {
+                                parts.push("custom volume".to_owned());
+                            }
+                            let detail = if parts.is_empty() {
+                                "matches base".to_owned()
+                            } else {
+                                parts.join(" · ")
+                            };
+                            ui.label(t::meta(format!("    {detail}"), t::DIM));
+                        }
+                    }
+                    if import.extra_channels > 0 {
+                        ui.label(t::meta(
+                            format!(
+                                "{} added with no base hits (override-only)",
+                                plural(
+                                    import.extra_channels,
+                                    "diff-only channel",
+                                    "diff-only channels"
+                                )
+                            ),
+                            t::DIM,
+                        ));
+                    }
+                });
+        }
     });
 }
 
@@ -186,9 +262,12 @@ fn sounds(ui: &mut Ui, view: &ProjectView, import: &HsImportView, emit: Emit<'_>
         for (index, row) in import.rows.iter().enumerate() {
             sound_row(ui, view, import, index, row, emit);
         }
-        for (part, into) in &import.merged {
+        for (part, from_name, into_name) in &import.merged {
             ui.horizontal(|ui| {
-                ui.label(t::meta(format!("A sound is merged into {into}"), t::DIM));
+                ui.label(t::meta(
+                    format!("{from_name} is merged into {into_name}"),
+                    t::DIM,
+                ));
                 if ui.small_button("Undo").clicked() {
                     change(
                         emit,
@@ -213,6 +292,8 @@ fn sound_row(
 ) {
     let key = row.row.key;
     let skipped = row.row.skipped;
+    let is_existing = matches!(row.target, Target::Existing(_));
+    let can_reorder = !is_existing || import.reorder_existing;
     Frame::new()
         .fill(t::INSET)
         .stroke(t::stroke(t::EDGE))
@@ -224,14 +305,14 @@ fn sound_row(
                 if t::icon_button(ui, icons::PLAY, "Play this sound").clicked() {
                     emit(Intent::Job(Job::HsAudition(key)));
                 }
-                let colour = if skipped { t::DIM } else { t::TEXT };
-                ui.add(egui::Label::new(RichText::new(&row.row.name).color(colour)).truncate());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let last = index + 1 == import.rows.len();
-                    let down = ui.add_enabled_ui(!last, |ui| {
-                        t::icon_button(ui, icons::ARROW_DOWN, "Lower priority")
-                    });
-                    if down.inner.clicked() {
+                    let down = ui
+                        .add_enabled_ui(!last && can_reorder, |ui| {
+                            t::icon_button(ui, icons::ARROW_DOWN, "Lower priority")
+                        })
+                        .inner;
+                    if down.clicked() {
                         change(
                             emit,
                             HsChange::Move {
@@ -239,11 +320,17 @@ fn sound_row(
                                 to: index + 1,
                             },
                         );
+                    } else if is_existing && !import.reorder_existing {
+                        down.on_disabled_hover_text(
+                            "Existing channels keep their place unless Reorder existing channels is on",
+                        );
                     }
-                    let up = ui.add_enabled_ui(index > 0, |ui| {
-                        t::icon_button(ui, icons::ARROW_UP, "Higher priority")
-                    });
-                    if up.inner.clicked() {
+                    let up = ui
+                        .add_enabled_ui(index > 0 && can_reorder, |ui| {
+                            t::icon_button(ui, icons::ARROW_UP, "Higher priority")
+                        })
+                        .inner;
+                    if up.clicked() {
                         change(
                             emit,
                             HsChange::Move {
@@ -251,8 +338,72 @@ fn sound_row(
                                 to: index - 1,
                             },
                         );
+                    } else if is_existing && !import.reorder_existing {
+                        up.on_disabled_hover_text(
+                            "Existing channels keep their place unless Reorder existing channels is on",
+                        );
                     }
                     ui.label(t::meta(plural(row.row.events.len(), "hit", "hits"), t::DIM));
+                    if !is_existing && !skipped {
+                        let mut vol_pct = (row.row.volume * 100.0).round() as u32;
+                        let r = ui
+                            .add(
+                                DragValue::new(&mut vol_pct)
+                                    .range(5..=100)
+                                    .speed(1.0)
+                                    .suffix("%"),
+                            )
+                            .on_hover_text("Channel volume");
+                        if (r.drag_stopped() || r.lost_focus())
+                            && (vol_pct as f32 / 100.0 - row.row.volume).abs() > 0.005
+                        {
+                            change(
+                                emit,
+                                HsChange::Volume {
+                                    row: key,
+                                    volume: vol_pct as f32 / 100.0,
+                                },
+                            );
+                        }
+                    } else if let Target::Existing(id) = row.target
+                        && let Some(ch) = view.project.channel(id)
+                    {
+                        ui.label(t::meta(format!("{:.0}%", ch.volume * 100.0), t::DIM));
+                    }
+                    // Channel name: editable inline for new channels, label for existing/skipped.
+                    let colour = if skipped { t::DIM } else { t::TEXT };
+                    if !is_existing && !skipped {
+                        let edit_id = ui.make_persistent_id(("hs-name", key));
+                        let mut buf: String = ui
+                            .ctx()
+                            .data_mut(|d| d.get_temp::<String>(edit_id))
+                            .unwrap_or_else(|| row.row.name.clone());
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut buf)
+                                .id(edit_id)
+                                .desired_width(ui.available_width().max(60.0))
+                                .frame(false)
+                                .text_color(colour),
+                        );
+                        if response.has_focus() {
+                            ui.ctx().data_mut(|d| d.insert_temp(edit_id, buf.clone()));
+                        } else {
+                            if response.lost_focus() && buf.trim() != row.row.name {
+                                change(
+                                    emit,
+                                    HsChange::Rename {
+                                        row: key,
+                                        name: buf.trim().to_owned(),
+                                    },
+                                );
+                            }
+                            ui.ctx().data_mut(|d| d.remove::<String>(edit_id));
+                        }
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(&row.row.name).color(colour)).truncate(),
+                        );
+                    }
                 });
             });
             let (home, colour) = home_text(row);
@@ -278,7 +429,7 @@ fn sound_row(
                 ));
             }
             ui.horizontal(|ui| {
-                slot_combo(ui, row, emit);
+                slot_combo(ui, row, !is_existing, emit);
                 target_combo(ui, view, import, row, emit);
             });
             merge_menu(ui, import, row, emit);
@@ -287,10 +438,11 @@ fn sound_row(
 }
 
 /// The home set; the sound type is fixed, since a merge never changes it.
-fn slot_combo(ui: &mut Ui, row: &HsRowView, emit: Emit<'_>) {
+fn slot_combo(ui: &mut Ui, row: &HsRowView, editable: bool, emit: Emit<'_>) {
     let part = row.row.key.part;
     let sound = sound_name(part.hitsound);
-    let enabled = matches!(part.sound, PartSound::Audio(_));
+    let skin = !matches!(part.sound, PartSound::Audio(_));
+    let enabled = !skin && editable;
     ui.add_enabled_ui(enabled, |ui| {
         ComboBox::from_id_salt(("hs-slot", row.row.key))
             .selected_text(format!("{} {sound}", set_name(row.row.set)))
@@ -309,7 +461,11 @@ fn slot_combo(ui: &mut Ui, row: &HsRowView, emit: Emit<'_>) {
             });
     })
     .response
-    .on_disabled_hover_text("A skin sound belongs to its own set");
+    .on_disabled_hover_text(if skin {
+        "A skin sound belongs to its own set"
+    } else {
+        "Reused channels keep their own slot"
+    });
 }
 
 fn target_combo(
@@ -469,6 +625,24 @@ fn mixes(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
 }
 
 fn options(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
+    if import.existing_order_conflict || import.reorder_existing {
+        widgets::section(ui, "Channel order", |ui| {
+            let mut reorder = import.reorder_existing;
+            if ui
+                .checkbox(
+                    &mut reorder,
+                    "Reorder existing channels to match imported priority",
+                )
+                .changed()
+            {
+                change(emit, HsChange::ReorderExisting(reorder));
+            }
+            widgets::help(
+                ui,
+                "A reused channel currently sits out of order for the imported merges. Turn this on to move reused and new channels into the planned priority order while leaving other channels in place.",
+            );
+        });
+    }
     widgets::section(ui, "Volume", |ui| {
         let mut replace = import.replace_volume;
         if ui
@@ -570,18 +744,28 @@ fn summary(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
                 ),
                 t::WARNING,
             );
+            ui.horizontal_wrapped(|ui| {
+                for &time in times.iter().take(20) {
+                    if ui.small_button(timecode(f64::from(time))).clicked() {
+                        seek(emit, f64::from(time));
+                    }
+                }
+                if times.len() > 20 {
+                    ui.label(t::muted(format!("and {} more", times.len() - 20)));
+                }
+            });
         }
         if import.bodies.mute_slides {
             line(
                 ui,
-                "Slider slides are blanks in this mapset, so export mutes them".into(),
+                "Slider slides are blanks on every slider index, so export mutes them".into(),
                 t::MUTED,
             );
         }
         if import.bodies.mute_ticks {
             line(
                 ui,
-                "Slider ticks are blanks in this mapset, so export mutes them".into(),
+                "Slider ticks are blanks on every slider index, so export mutes them".into(),
                 t::MUTED,
             );
         }
@@ -589,14 +773,14 @@ fn summary(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
             line(
                 ui,
                 format!(
-                    "{} not imported",
+                    "{} not imported (Take over export will not keep them)",
                     plural(
                         import.bodies.not_imported,
                         "slider body or tick sound",
                         "slider body and tick sounds"
                     )
                 ),
-                t::MUTED,
+                t::WARNING,
             );
         }
         if !import.unreadable.is_empty() {
@@ -622,22 +806,49 @@ fn summary(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
         match (&import.check, check_line(import)) {
             (Some(check), Some((text, colour))) => {
                 line(ui, text, colour);
-                if !check.close.is_empty() {
+                if check.silent_normals > 0 {
                     line(
                         ui,
                         format!(
-                            "{} with a sound at another volume",
-                            plural(check.close.len(), "hit", "hits")
+                            "{} used a blank hitnormal file and rebuild with a skin hitnormal",
+                            plural(check.silent_normals, "hit", "hits")
                         ),
-                        t::MUTED,
+                        t::WARNING,
                     );
                 }
+                if !check.close.is_empty() {
+                    egui::CollapsingHeader::new(t::muted(format!(
+                        "{} with a sound at another volume",
+                        plural(check.close.len(), "hit", "hits")
+                    )))
+                    .id_salt("hs-close")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for &time in check.close.iter().take(40) {
+                                if ui.small_button(timecode(f64::from(time))).clicked() {
+                                    seek(emit, f64::from(time));
+                                }
+                            }
+                            if check.close.len() > 40 {
+                                ui.label(t::muted(format!("and {} more", check.close.len() - 40)));
+                            }
+                        });
+                    });
+                }
                 if !check.different.is_empty() {
-                    widgets::help(ui, "These hits rebuild differently. Click one to go there:");
+                    widgets::help(
+                        ui,
+                        "These hits rebuild differently. Hover for why; click one to go there:",
+                    );
                     ui.horizontal_wrapped(|ui| {
-                        for &time in check.different.iter().take(40) {
-                            if ui.small_button(timecode(f64::from(time))).clicked() {
-                                seek(emit, f64::from(time));
+                        for (time, reason) in check.different.iter().take(40) {
+                            if ui
+                                .small_button(timecode(f64::from(*time)))
+                                .on_hover_text(reason.describe())
+                                .clicked()
+                            {
+                                seek(emit, f64::from(*time));
                             }
                         }
                         if check.different.len() > 40 {
