@@ -3,57 +3,15 @@
 //! Export verification reads the written `.osu` back through this, and preview plays
 //! its result, so "what you hear" and "what was written" cannot drift apart (D-26).
 
-use hs_core::projection::{DiffTimeline, EdgeKind};
-use hs_core::resolve::{Playing, playing};
-use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
-use osu_format::{HitObject, HitSample, HitsoundFlags, SampleSet, TimingPoint};
-
-/// The sounds of each edge of `timeline`, in edge order.
-///
-/// As osu!stable plays it (findings 1): the control point is the one active at `time + 5 ms`;
-/// circles and spinners may carry their own index and volume; slider edges take sound
-/// and sets from `edgeSounds`/`edgeSets` and always take index and volume from the
-/// control point.
-pub fn edge_sounds(
-    timeline: &DiffTimeline,
-    objects: &[HitObject],
-    points: &[TimingPoint],
-    general_set: SampleSet,
-) -> Vec<Vec<Playing>> {
-    let none = HitSample::default();
-    timeline
-        .edges
-        .iter()
-        .map(|edge| {
-            let Some(obj) = objects.get(edge.object) else {
-                return Vec::new();
-            };
-            let Some(point) = active_point(points, f64::from(edge.time) + HITSOUND_LOOKAHEAD_MS) else {
-                return Vec::new();
-            };
-            let (flags, normal, addition, sample): (HitsoundFlags, SampleSet, SampleSet, &HitSample) = match edge.kind {
-                EdgeKind::Circle | EdgeKind::SpinnerEnd => {
-                    (obj.hitsound, obj.hit_sample.normal_set, obj.hit_sample.addition_set, &obj.hit_sample)
-                }
-                EdgeKind::SliderHead | EdgeKind::SliderRepeat | EdgeKind::SliderTail => {
-                    let flags = obj.edge_sounds.get(edge.edge).copied().unwrap_or(obj.hitsound);
-                    let (n, a) = obj
-                        .edge_sets
-                        .get(edge.edge)
-                        .copied()
-                        .unwrap_or((obj.hit_sample.normal_set, obj.hit_sample.addition_set));
-                    (flags, n, a, &none)
-                }
-            };
-            playing(flags, normal, addition, sample, point, general_set)
-        })
-        .collect()
-}
+/// The sounds of each edge, as osu!stable plays them. It lives in `hs-core` so the
+/// hitsound import (D-135) reads a difficulty the way export verification does.
+pub use hs_core::resolve::edge_sounds;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use osu_format::{Hitsound, OsuDocument};
+    use hs_core::projection::DiffTimeline;
+    use osu_format::{Hitsound, OsuDocument, SampleSet};
 
     #[test]
     fn slider_edges_use_edge_fields_and_the_greenline_at_plus_five() {

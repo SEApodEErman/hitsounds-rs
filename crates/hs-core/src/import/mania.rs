@@ -15,7 +15,7 @@
 use crate::volume::{Curve, VolumeEnvelope, VolumePoint};
 use crate::Ms;
 use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
-use osu_format::{Hitsound, OsuDocument, SampleSet, TimingPoint};
+use osu_format::{HitObject, Hitsound, OsuDocument, SampleSet, TimingPoint};
 use std::collections::BTreeMap;
 
 /// Where a layer's sound comes from.
@@ -100,6 +100,53 @@ fn find_index_sample(set: SampleSet, sound: Hitsound, index: u32, exists: &impl 
     ["wav", "ogg"].into_iter().find_map(|ext| exists(&format!("{stem}.{ext}")))
 }
 
+/// What one mania note plays, as stable plays it (findings 10), and its own volume
+/// (0 "use the timing point" counts as 100, so the greenline alone sets the volume).
+pub fn note_sounds(
+    o: &HitObject,
+    points: &[TimingPoint],
+    general: SampleSet,
+    exists: &impl Fn(&str) -> Option<String>,
+) -> (Vec<(SampleSet, Hitsound, LayerSample)>, u32) {
+    let point = active_point(points, f64::from(o.time) + HITSOUND_LOOKAHEAD_MS);
+    let point_set = point.map(|p| p.sample_set).filter(|s| *s != SampleSet::Auto).unwrap_or(general);
+    let normal = if o.hit_sample.normal_set == SampleSet::Auto { point_set } else { o.hit_sample.normal_set };
+    let addition = if o.hit_sample.addition_set == SampleSet::Auto { normal } else { o.hit_sample.addition_set };
+    let index = if o.hit_sample.index != 0 { o.hit_sample.index } else { point.map_or(0, |p| p.sample_index) };
+    let additions: Vec<Hitsound> = o.hitsound.additions().collect();
+    // Mania has no LayeredHitSounds: the hitnormal plays only for its own bit or
+    // when no bit is set (findings 10).
+    let plays_normal = o.hitsound.has(Hitsound::Normal) || additions.is_empty();
+
+    let named = Some(o.hit_sample.filename.as_str())
+        .filter(|name| !name.is_empty())
+        .and_then(|name| find_named_sample(name, exists));
+    let sounds: Vec<(SampleSet, Hitsound, LayerSample)> = if let Some(file) = named {
+        // A filename that loads plays alone (findings 10). Its slot
+        // comes from the bits, which the Preview Helper writes per lane.
+        let (set, sound) = if plays_normal { (normal, Hitsound::Normal) } else { (addition, additions[0]) };
+        vec![(set, sound, LayerSample::File(file))]
+    } else {
+        let mut sounds = Vec::new();
+        if plays_normal {
+            sounds.push((normal, Hitsound::Normal));
+        }
+        sounds.extend(additions.into_iter().map(|h| (addition, h)));
+        sounds
+            .into_iter()
+            .map(|(set, sound)| {
+                let sample = find_index_sample(set, sound, index, exists).map_or(LayerSample::Skin, LayerSample::File);
+                (set, sound, sample)
+            })
+            .collect()
+    };
+    let volume = match o.hit_sample.volume {
+        0 => 100,
+        v => v.min(100),
+    };
+    (sounds, volume)
+}
+
 /// Reads the layers and volume changes of a mania hitsound layer difficulty.
 pub fn import_hitsound_diff(
     doc: &OsuDocument,
@@ -118,42 +165,7 @@ pub fn import_hitsound_diff(
     type Key = (SampleSet, Hitsound, LayerSample, u32);
     let mut layers: BTreeMap<Key, ImportedLayer> = BTreeMap::new();
     for o in &objects {
-        let point = active_point(&points, f64::from(o.time) + HITSOUND_LOOKAHEAD_MS);
-        let point_set = point.map(|p| p.sample_set).filter(|s| *s != SampleSet::Auto).unwrap_or(general);
-        let normal = if o.hit_sample.normal_set == SampleSet::Auto { point_set } else { o.hit_sample.normal_set };
-        let addition = if o.hit_sample.addition_set == SampleSet::Auto { normal } else { o.hit_sample.addition_set };
-        let index = if o.hit_sample.index != 0 { o.hit_sample.index } else { point.map_or(0, |p| p.sample_index) };
-        let additions: Vec<Hitsound> = o.hitsound.additions().collect();
-        // Mania has no LayeredHitSounds: the hitnormal plays only for its own bit or
-        // when no bit is set (findings 10).
-        let plays_normal = o.hitsound.has(Hitsound::Normal) || additions.is_empty();
-
-        let named = Some(o.hit_sample.filename.as_str())
-            .filter(|name| !name.is_empty())
-            .and_then(|name| find_named_sample(name, &exists));
-        let sounds: Vec<(SampleSet, Hitsound, LayerSample)> = if let Some(file) = named {
-            // A filename that loads plays alone (findings 10). Its slot
-            // comes from the bits, which the Preview Helper writes per lane.
-            let (set, sound) = if plays_normal { (normal, Hitsound::Normal) } else { (addition, additions[0]) };
-            vec![(set, sound, LayerSample::File(file))]
-        } else {
-            let mut sounds = Vec::new();
-            if plays_normal {
-                sounds.push((normal, Hitsound::Normal));
-            }
-            sounds.extend(additions.into_iter().map(|h| (addition, h)));
-            sounds
-                .into_iter()
-                .map(|(set, sound)| {
-                    let sample = find_index_sample(set, sound, index, &exists).map_or(LayerSample::Skin, LayerSample::File);
-                    (set, sound, sample)
-                })
-                .collect()
-        };
-        let volume = match o.hit_sample.volume {
-            0 => 100,
-            v => v.min(100),
-        };
+        let (sounds, volume) = note_sounds(o, &points, general, &exists);
         for (set, sound, sample) in sounds {
             let layer = layers.entry((set, sound, sample.clone(), volume)).or_insert_with(|| ImportedLayer {
                 sample_set: set,
@@ -184,7 +196,7 @@ pub fn import_hitsound_diff(
 /// osu! reads the greenline at `note + 5 ms`, while the envelope applies from a point's
 /// own time. A point is therefore moved back to the first note that already hears it,
 /// so every note gets the volume it had in the mania map.
-fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnvelope {
+pub(crate) fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnvelope {
     // At one instant the last point in file order wins (`active_point`).
     let mut by_time: Vec<(f64, u32)> = Vec::new();
     for p in points {

@@ -3,8 +3,52 @@
 //! Used by preview (so what you hear is what osu! plays) and by export verification
 //! (re-read the written `.osu` and check every hit resolves to the intended files).
 
+use crate::projection::{DiffTimeline, EdgeKind};
 use osu_format::sample::sample_file_stem;
-use osu_format::{HitSample, Hitsound, HitsoundFlags, SampleSet, TimingPoint};
+use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
+use osu_format::{HitObject, HitSample, Hitsound, HitsoundFlags, SampleSet, TimingPoint};
+
+/// The sounds of each edge of `timeline`, in edge order.
+///
+/// As osu!stable plays it (findings 1): the control point is the one active at `time + 5 ms`;
+/// circles and spinners may carry their own index and volume; slider edges take sound
+/// and sets from `edgeSounds`/`edgeSets` and always take index and volume from the
+/// control point.
+pub fn edge_sounds(
+    timeline: &DiffTimeline,
+    objects: &[HitObject],
+    points: &[TimingPoint],
+    general_set: SampleSet,
+) -> Vec<Vec<Playing>> {
+    let none = HitSample::default();
+    timeline
+        .edges
+        .iter()
+        .map(|edge| {
+            let Some(obj) = objects.get(edge.object) else {
+                return Vec::new();
+            };
+            let Some(point) = active_point(points, f64::from(edge.time) + HITSOUND_LOOKAHEAD_MS) else {
+                return Vec::new();
+            };
+            let (flags, normal, addition, sample): (HitsoundFlags, SampleSet, SampleSet, &HitSample) = match edge.kind {
+                EdgeKind::Circle | EdgeKind::SpinnerEnd => {
+                    (obj.hitsound, obj.hit_sample.normal_set, obj.hit_sample.addition_set, &obj.hit_sample)
+                }
+                EdgeKind::SliderHead | EdgeKind::SliderRepeat | EdgeKind::SliderTail => {
+                    let flags = obj.edge_sounds.get(edge.edge).copied().unwrap_or(obj.hitsound);
+                    let (n, a) = obj
+                        .edge_sets
+                        .get(edge.edge)
+                        .copied()
+                        .unwrap_or((obj.hit_sample.normal_set, obj.hit_sample.addition_set));
+                    (flags, n, a, &none)
+                }
+            };
+            playing(flags, normal, addition, sample, point, general_set)
+        })
+        .collect()
+}
 
 /// Where osu! finds a sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
