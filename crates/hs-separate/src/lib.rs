@@ -58,7 +58,9 @@ pub fn separate(
     let input = hs_audio::conform(song, apply::SAMPLE_RATE, 2)?;
     let planar: [Vec<f32>; 2] =
         [0, 1].map(|c| input.samples.iter().skip(c).step_by(2).copied().collect());
+    drop(input);
     let drums = apply::separate_planar([&planar[0], &planar[1]], model, cancel, progress)?;
+    drop(planar);
     let interleaved = AudioBuffer {
         sample_rate: apply::SAMPLE_RATE,
         channels: 2,
@@ -68,7 +70,9 @@ pub fn separate(
             .flat_map(|(&l, &r)| [l, r])
             .collect(),
     };
+    drop(drums);
     let mut out = hs_audio::resample(&interleaved, song.sample_rate)?;
+    drop(interleaved);
     // Resampling keeps the duration only to within a frame; the stem must match exactly.
     out.samples.resize(song.frames() * 2, 0.0);
     Ok(out)

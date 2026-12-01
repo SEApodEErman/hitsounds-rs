@@ -11,7 +11,9 @@
 //! purpose (it drops the Nyquist bin and the outer frames), so only the plain pair
 //! round-trips.
 
-use realfft::RealFftPlanner;
+use std::sync::{Arc, OnceLock};
+
+use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use realfft::num_complex::Complex32;
 
 pub const NFFT: usize = 4096;
@@ -23,11 +25,24 @@ pub const BINS: usize = NFFT / 2;
 /// `HTDemucs._spec` pads by 1.5 hops on each side before the STFT.
 const DEMUCS_PAD: usize = HOP / 2 * 3;
 
-fn hann() -> Vec<f32> {
+fn hann() -> &'static [f32] {
+    static HANN: OnceLock<Vec<f32>> = OnceLock::new();
     // torch.hann_window is periodic by default.
-    (0..NFFT)
-        .map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / NFFT as f64).cos()) as f32)
-        .collect()
+    HANN.get_or_init(|| {
+        (0..NFFT)
+            .map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / NFFT as f64).cos()) as f32)
+            .collect()
+    })
+}
+
+fn forward_fft() -> &'static Arc<dyn RealToComplex<f32>> {
+    static PLAN: OnceLock<Arc<dyn RealToComplex<f32>>> = OnceLock::new();
+    PLAN.get_or_init(|| RealFftPlanner::<f32>::new().plan_fft_forward(NFFT))
+}
+
+fn inverse_fft() -> &'static Arc<dyn ComplexToReal<f32>> {
+    static PLAN: OnceLock<Arc<dyn ComplexToReal<f32>>> = OnceLock::new();
+    PLAN.get_or_init(|| RealFftPlanner::<f32>::new().plan_fft_inverse(NFFT))
 }
 
 /// numpy/torch "reflect" padding (the edge sample is not repeated). Needs `left` and
@@ -55,7 +70,7 @@ pub struct Spectrum {
 pub fn stft(x: &[f32]) -> Spectrum {
     let padded = reflect_pad(x, NFFT / 2, NFFT / 2);
     let frames = 1 + (padded.len() - NFFT) / HOP;
-    let fft = RealFftPlanner::<f32>::new().plan_fft_forward(NFFT);
+    let fft = forward_fft();
     let window = hann();
     let scale = 1.0 / (NFFT as f32).sqrt();
     let mut input = fft.make_input_vec();
@@ -64,7 +79,7 @@ pub fn stft(x: &[f32]) -> Spectrum {
     let mut data = Vec::with_capacity(frames * FULL_BINS);
     for t in 0..frames {
         let frame = &padded[t * HOP..t * HOP + NFFT];
-        for ((slot, &s), &w) in input.iter_mut().zip(frame).zip(&window) {
+        for ((slot, &s), &w) in input.iter_mut().zip(frame).zip(window) {
             *slot = s * w;
         }
         fft.process_with_scratch(&mut input, &mut output, &mut scratch)
@@ -78,7 +93,7 @@ pub fn stft(x: &[f32]) -> Spectrum {
 /// inverse of [`stft`]. Frames may be `None` for an all-zero frame; it still counts
 /// toward the window envelope, as in torch.
 pub fn istft(frames: &[Option<&[Complex32]>], length: usize) -> Vec<f32> {
-    let ifft = RealFftPlanner::<f32>::new().plan_fft_inverse(NFFT);
+    let ifft = inverse_fft();
     let window = hann();
     // realfft's inverse is unnormalised; torch divides by NFFT and `normalized`
     // multiplies by sqrt(NFFT).
@@ -91,7 +106,7 @@ pub fn istft(frames: &[Option<&[Complex32]>], length: usize) -> Vec<f32> {
     let mut scratch = ifft.make_scratch_vec();
     for (t, frame) in frames.iter().enumerate() {
         let at = t * HOP;
-        for (e, &w) in env[at..at + NFFT].iter_mut().zip(&window) {
+        for (e, &w) in env[at..at + NFFT].iter_mut().zip(window) {
             *e += w * w;
         }
         let Some(frame) = frame else { continue };
@@ -101,7 +116,7 @@ pub fn istft(frames: &[Option<&[Complex32]>], length: usize) -> Vec<f32> {
         spectrum[FULL_BINS - 1].im = 0.0;
         ifft.process_with_scratch(&mut spectrum, &mut signal, &mut scratch)
             .expect("DC and Nyquist are real and sizes come from the planner");
-        for ((o, &s), &w) in out[at..at + NFFT].iter_mut().zip(&signal).zip(&window) {
+        for ((o, &s), &w) in out[at..at + NFFT].iter_mut().zip(&signal).zip(window) {
             *o += s * w * scale;
         }
     }
@@ -169,7 +184,7 @@ pub fn demucs_ispec(z: &DemucsSpec, length: usize) -> Vec<f32> {
 /// `HTDemucs._magnitude` with `cac`: two channels' spectra as four real planes, in the
 /// order re0, im0, re1, im1, each `BINS × frames`.
 pub fn to_cac(left: &DemucsSpec, right: &DemucsSpec) -> Vec<f32> {
-    debug_assert_eq!(left.frames, right.frames);
+    assert_eq!(left.frames, right.frames, "left and right spectra differ in frame count");
     let plane = left.data.len();
     let mut out = vec![0.0f32; 4 * plane];
     for (c, spec) in [left, right].into_iter().enumerate() {

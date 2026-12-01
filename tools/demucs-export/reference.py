@@ -307,7 +307,7 @@ def main():
     f.add_argument("--seconds", type=float, default=20.0)
     s = sub.add_parser("separate")
     s.add_argument("--model", required=True)
-    s.add_argument("--provider", default="DmlExecutionProvider")
+    s.add_argument("--provider", default="CPUExecutionProvider")
     s.add_argument("input")
     s.add_argument("output")
     args = parser.parse_args()

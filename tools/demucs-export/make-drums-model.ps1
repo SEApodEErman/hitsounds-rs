@@ -73,6 +73,9 @@ if (-not $uv) {
     if (-not $winget) {
         Fail 'Install uv from https://docs.astral.sh/uv/getting-started/installation/ and run this script again.'
     }
+    if ($NoPause) {
+        Fail 'Install uv from https://docs.astral.sh/uv/getting-started/installation/ and run this script again.'
+    }
     $answer = Read-Host 'Install uv now with winget? [Y/n]'
     if ($answer -and $answer -notmatch '^(y|yes)$') {
         Fail 'Install uv from https://docs.astral.sh/uv/getting-started/installation/ and run this script again.'
@@ -84,7 +87,9 @@ if (-not $uv) {
 }
 
 Step 'Setting up Python 3.12 (uv downloads it if needed)'
+$CreatedVenv = $false
 if (-not (Test-Path $Python)) {
+    $CreatedVenv = -not (Test-Path $Venv)
     Run $uv @('venv', '--python', '3.12', $Venv) 'Creating the Python environment'
 }
 
@@ -99,7 +104,7 @@ Run $Python @((Join-Path $Here 'export_drums_onnx.py'), '--out', $Out) 'The expo
 Step 'Checking the model against PyTorch Demucs'
 Run $Python @((Join-Path $Here 'reference.py'), 'verify', '--model', $Out) 'The check'
 
-if (-not $KeepEnvironment) {
+if (-not $KeepEnvironment -and $CreatedVenv) {
     Step 'Removing the Python environment'
     Remove-Item -Recurse -Force $Venv
     Write-Host 'uv keeps downloaded packages in its cache. Run "uv cache clean" to free that space too.'
