@@ -46,6 +46,11 @@ pub struct GridTick {
 impl BeatGrid {
     /// A grid over `lines` (sorted by time); 120 BPM in 4/4 from 0 ms when empty.
     pub fn new(mut lines: Vec<Redline>) -> Self {
+        lines.retain(|l| l.time.is_finite() && l.beat_length.is_finite() && l.beat_length > 0.0);
+        for l in &mut lines {
+            l.meter = l.meter.max(1);
+        }
+        lines.sort_by(|a, b| a.time.total_cmp(&b.time));
         if lines.is_empty() {
             lines.push(DEFAULT_LINE);
         }
@@ -124,6 +129,7 @@ impl BeatGrid {
     /// its own right. The 1 ms tolerance prevents rounded integer hit times from
     /// stalling the wheel at the same tick (D-42).
     pub fn step(&self, mut time: f64, divisor: u32, steps: i32) -> f64 {
+        let divisor = divisor.max(1);
         for _ in 0..steps.unsigned_abs() {
             let forward = steps > 0;
             let i = self.active(if forward { time } else { time - 1.0 });
@@ -155,6 +161,10 @@ impl BeatGrid {
         divisor: u32,
         mut draw: impl FnMut(GridTick),
     ) {
+        if !scale.is_finite() || scale <= 0.0 || !from.is_finite() || !until.is_finite() {
+            return;
+        }
+        let divisor = divisor.max(1);
         let first = self.active(from);
         for i in first..self.lines.len() {
             let line = self.lines[i];
@@ -195,7 +205,10 @@ impl BeatGrid {
                     alternate: tick.div_euclid(i64::from(divisor)).rem_euclid(2) == 1,
                     bar,
                 });
-                index += 1;
+                let Some(next) = index.checked_add(1) else {
+                    break;
+                };
+                index = next;
                 limit -= 1;
             }
         }

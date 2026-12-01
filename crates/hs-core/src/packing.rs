@@ -377,7 +377,7 @@ pub fn build_schema(
             let all: Vec<CustomIndex> = prev.iter().cloned().map(unreserve).chain(requirements.iter().cloned()).collect();
             give_indices(optimize(&all), first_index, reserved)
         }
-        Some(prev) => prev.to_vec(),
+        Some(prev) => give_indices(prev.iter().cloned().map(unreserve).collect(), first_index, reserved),
     }
 }
 
@@ -395,15 +395,20 @@ fn optimize(indices: &[CustomIndex]) -> Vec<CustomIndex> {
             None => out.push(ci.clone()),
         }
     }
-    // Drop indices that no requirement exclusively needs.
-    let keep: Vec<bool> = (0..out.len())
-        .map(|i| {
-            indices
-                .iter()
-                .any(|req| out[i].fits(req) && out.iter().enumerate().all(|(j, o)| j == i || !o.fits(req)))
-        })
-        .collect();
-    out.into_iter().zip(keep).filter_map(|(c, k)| k.then_some(c)).collect()
+    // Drop indices one at a time so two indices sharing a requirement aren't both
+    // removed simultaneously.
+    let mut i = 0;
+    while i < out.len() {
+        let needed = indices
+            .iter()
+            .any(|req| out[i].fits(req) && out.iter().enumerate().all(|(j, o)| j == i || !o.fits(req)));
+        if needed {
+            i += 1;
+        } else {
+            out.remove(i);
+        }
+    }
+    out
 }
 
 fn give_indices(mut indices: Vec<CustomIndex>, first: u32, reserved: &BTreeSet<u32>) -> Vec<CustomIndex> {
@@ -446,6 +451,8 @@ pub fn assign(packages: &[ResolvedPackage], schema: &[CustomIndex]) -> Result<Ve
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn set_clashes_name_the_top_channel_and_the_ones_merged_into_its_set() {
         use crate::{Channel, ProjectedHit};
@@ -493,8 +500,6 @@ mod tests {
         let events: Vec<_> = clashes.iter().map(|c| c.events.clone()).collect();
         assert_eq!(events, [vec![(ids[1], 9)], vec![(ids[3], 19)], vec![(ids[4], 49)], vec![(ids[3], 49)]]);
     }
-
-    use super::*;
 
     fn sample(priority: usize, set: SampleSet, sound: Hitsound, file: &str) -> PackedSample {
         PackedSample {
@@ -754,5 +759,46 @@ mod tests {
         assert_eq!(r.volume, 80);
         let clap = r.requirement.slots["soft-hitclap"].iter().next().unwrap();
         assert_eq!(clap.gain_pct, 50);
+    }
+
+    #[test]
+    fn optimize_does_not_drop_both_indices_covering_a_shared_requirement() {
+        let req = |slots: &[(&str, &str)]| -> CustomIndex {
+            let mut ci = CustomIndex::default();
+            for &(slot, file) in slots {
+                let mut set = BTreeSet::new();
+                set.insert(SourceMix {
+                    source: Source::File { path: file.into() },
+                    gain_pct: 100,
+                });
+                ci.slots.insert(slot.into(), set);
+            }
+            ci
+        };
+        let reqs = vec![
+            req(&[("a", "1")]),
+            req(&[("b", "1")]),
+            req(&[("c", "1")]),
+            req(&[("b", "1"), ("c", "1")]),
+            req(&[("a", "2"), ("b", "1")]),
+            req(&[("a", "2"), ("c", "1")]),
+            req(&[("a", "1"), ("b", "2"), ("c", "2")]),
+            req(&[("a", "2"), ("b", "1"), ("c", "2")]),
+            req(&[("a", "2"), ("b", "2"), ("c", "1")]),
+        ];
+        let schema = build_schema(&reqs, None, true, 1, &BTreeSet::new());
+        for r in &reqs {
+            assert!(schema.iter().any(|c| c.fits(r)), "uncovered requirement: {r:?}");
+        }
+    }
+
+    #[test]
+    fn build_schema_without_growth_still_renumbers_reserved_and_unassigned() {
+        let prev = CustomIndex { index: Some(2), ..CustomIndex::default() };
+        let unassigned = CustomIndex { index: None, ..CustomIndex::default() };
+        let reserved: BTreeSet<u32> = [2].into_iter().collect();
+        let schema = build_schema(&[], Some(&[prev, unassigned]), false, 1, &reserved);
+        assert!(schema.iter().all(|c| c.index.is_some()));
+        assert!(schema.iter().all(|c| c.index != Some(2)));
     }
 }

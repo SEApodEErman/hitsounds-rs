@@ -78,6 +78,9 @@ impl VolumeEnvelope {
             Curve::Step => f64::from(a.volume),
             Curve::Linear => {
                 let span = f64::from(b.time) - f64::from(a.time);
+                if span <= 0.0 {
+                    return f64::from(a.volume);
+                }
                 let k = (time - f64::from(a.time)) / span;
                 f64::from(a.volume) + (f64::from(b.volume) - f64::from(a.volume)) * k
             }
@@ -87,7 +90,7 @@ impl VolumeEnvelope {
     /// Scales a greenline volume by the envelope at `time`, staying in 5..=100.
     pub fn scale(&self, volume: u32, time: Ms) -> u32 {
         if self.is_empty() {
-            return volume;
+            return volume.clamp(MIN_VOLUME, MAX_VOLUME);
         }
         let scaled = f64::from(volume) * self.at(f64::from(time)) / 100.0;
         (scaled.round() as u32).clamp(MIN_VOLUME, MAX_VOLUME)

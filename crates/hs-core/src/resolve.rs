@@ -20,6 +20,17 @@ pub fn edge_sounds(
     points: &[TimingPoint],
     general_set: SampleSet,
 ) -> Vec<Vec<Playing>> {
+    let sorted;
+    let points = if points.windows(2).all(|w| w[0].time <= w[1].time) {
+        points
+    } else {
+        sorted = {
+            let mut v = points.to_vec();
+            v.sort_by(|a, b| a.time.total_cmp(&b.time));
+            v
+        };
+        &sorted
+    };
     let none = HitSample::default();
     timeline
         .edges
@@ -102,7 +113,7 @@ impl Playing {
             Hitsound::Whistle | Hitsound::Clap => 0.85,
             Hitsound::Finish => 1.0,
         };
-        self.volume.max(8) as f32 / 100.0 * factor
+        self.volume.clamp(8, 100) as f32 / 100.0 * factor
     }
 }
 
@@ -157,5 +168,20 @@ mod tests {
         assert_eq!(locate(&p, |_| false), Some(Location::Skin("soft-hitclap".into())));
         let zero = Playing { index: 0, ..p };
         assert_eq!(locate(&zero, |_| true), Some(Location::Skin("soft-hitclap".into())));
+    }
+
+    #[test]
+    fn edge_sounds_handles_unsorted_timing_points_and_caps_gain() {
+        let doc = osu_format::OsuDocument::parse(
+            "[TimingPoints]\n2000,-100,4,3,7,500,0,0\n0,500,4,1,0,100,1,0\n1000,-100,4,2,3,80,0,0\n\
+             [HitObjects]\n256,192,2500,1,0,0:0:0:0:\n",
+        );
+        let tl = crate::DiffTimeline::from_document(&doc).unwrap();
+        let objects = doc.hit_objects().unwrap();
+        let points = doc.timing_points().unwrap();
+        let sounds = edge_sounds(&tl, &objects, &points, SampleSet::Normal);
+        assert_eq!(sounds[0][0].set, SampleSet::Drum);
+        assert_eq!(sounds[0][0].index, 7);
+        assert!((sounds[0][0].gain() - 0.8).abs() < 1e-6, "volume > 100 is capped at 100 %");
     }
 }

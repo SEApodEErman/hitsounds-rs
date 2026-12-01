@@ -80,7 +80,8 @@ impl DiffTimeline {
     /// * on later spans ticks mirror the previous span, unless the last tick of a span
     ///   was skipped - then each span restarts its ticks from its own start.
     pub fn from_document(doc: &OsuDocument) -> osu_format::Result<Self> {
-        let points = doc.timing_points()?;
+        let mut points = doc.timing_points()?;
+        points.sort_by(|a, b| a.time.total_cmp(&b.time));
         let objects = doc.hit_objects()?;
         let multiplier: f64 = doc.value("Difficulty", "SliderMultiplier").and_then(|v| v.parse().ok()).unwrap_or(1.4);
         let tick_rate: f64 = doc.value("Difficulty", "SliderTickRate").and_then(|v| v.parse().ok()).unwrap_or(1.0);

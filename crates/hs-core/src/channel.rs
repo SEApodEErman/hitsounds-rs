@@ -85,8 +85,8 @@ impl Channel {
         self.kind == ChannelKind::Instrument
     }
 
-    /// Adds or replaces notes, merging any that share a time and key (the larger
-    /// volume and longer length win), and updates the moments.
+    /// Adds or replaces notes (a note landing on an existing time and key replaces it;
+    /// see [`Channel::merge_notes`] to merge instead) and updates the moments.
     pub fn add_notes(&mut self, notes: impl IntoIterator<Item = Note>) {
         for note in notes {
             let note = note.normalized();

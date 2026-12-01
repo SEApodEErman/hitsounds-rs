@@ -7,16 +7,39 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, Prefix};
 
 /// Whether `name` is one plain file or folder name, as Windows allows it: not empty, not
-/// `.` or `..`, no separators, drive colons or other reserved characters, and not ending
-/// in a dot or space, which Windows strips. Joined to a folder, it stays in that folder.
+/// `.` or `..`, no separators, drive colons or other reserved characters, not a Windows
+/// reserved device name (`CON`, `NUL`, `COM1`, ...), and not ending in a dot or space,
+/// which Windows strips. Joined to a folder, it stays in that folder.
 pub fn is_plain_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.ends_with(['.', ' '])
-        && !name
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.ends_with(['.', ' '])
+        || name
             .chars()
             .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    !is_windows_device_name(stem)
+}
+
+fn is_windows_device_name(stem: &str) -> bool {
+    let bytes = stem.as_bytes();
+    match bytes.len() {
+        3 => stem.eq_ignore_ascii_case("con")
+            || stem.eq_ignore_ascii_case("prn")
+            || stem.eq_ignore_ascii_case("aux")
+            || stem.eq_ignore_ascii_case("nul"),
+        4 => {
+            let prefix = &stem[..3];
+            let digit = bytes[3];
+            (prefix.eq_ignore_ascii_case("com") || prefix.eq_ignore_ascii_case("lpt"))
+                && matches!(digit, b'1'..=b'9')
+        }
+        _ => false,
+    }
 }
 
 /// Whether `path` is relative and made of plain names only, so joining it to a folder
@@ -150,6 +173,10 @@ mod tests {
             "trailing ",
             "nul\0",
             "tab\t",
+            "CON",
+            "nul",
+            "COM1.wav",
+            "lpt9.ogg",
         ] {
             assert!(!is_plain_name(name), "{name:?}");
         }

@@ -110,26 +110,45 @@ impl DiffProfile {
         }
     }
 
-    /// Adds a diff-only event. If this diff had removed that base event, the removal
-    /// is cancelled instead, so add and remove never pile up for one event.
+    /// Adds a diff-only event. If this diff had removed that base event after any later
+    /// channel-wide mute/replace, the removal is cancelled instead; otherwise a new
+    /// `AddEvent` is pushed if none is already active after the last channel-wide override.
     pub fn add_event(&mut self, channel: ChannelId, time: Ms) {
         let removal = Override::RemoveEvent { channel, time };
         let addition = Override::AddEvent { channel, time };
-        if let Some(i) = self.overrides.iter().position(|o| *o == removal) {
-            self.overrides.remove(i);
-        } else if !self.overrides.contains(&addition) {
+        let tail_start = self
+            .overrides
+            .iter()
+            .rposition(|o| match o {
+                Override::MuteChannel { channel: c, range } => *c == channel && in_range(range, time),
+                Override::ReplaceChannel { from, to, range } => (*from == channel || *to == channel) && in_range(range, time),
+                _ => false,
+            })
+            .map_or(0, |i| i + 1);
+        if let Some(rel) = self.overrides[tail_start..].iter().position(|o| *o == removal) {
+            self.overrides.remove(tail_start + rel);
+        } else if !self.overrides[tail_start..].contains(&addition) {
             self.overrides.push(addition);
         }
     }
 
-    /// Removes an event in this diff only: drops the diff-only event if there is one,
-    /// else hides the base event.
+    /// Removes an event in this diff only: drops a trailing diff-only event if there is one,
+    /// else pushes a removal so it hides the base or replaced event.
     pub fn remove_event(&mut self, channel: ChannelId, time: Ms) {
         let removal = Override::RemoveEvent { channel, time };
         let addition = Override::AddEvent { channel, time };
-        if let Some(i) = self.overrides.iter().position(|o| *o == addition) {
-            self.overrides.remove(i);
-        } else if !self.overrides.contains(&removal) {
+        let tail_start = self
+            .overrides
+            .iter()
+            .rposition(|o| match o {
+                Override::MuteChannel { channel: c, range } => *c == channel && in_range(range, time),
+                Override::ReplaceChannel { from, to, range } => (*from == channel || *to == channel) && in_range(range, time),
+                _ => false,
+            })
+            .map_or(0, |i| i + 1);
+        if let Some(rel) = self.overrides[tail_start..].iter().position(|o| *o == addition) {
+            self.overrides.remove(tail_start + rel);
+        } else if !self.overrides[tail_start..].contains(&removal) {
             self.overrides.push(removal);
         }
     }

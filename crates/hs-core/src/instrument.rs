@@ -69,17 +69,15 @@ pub fn group_notes(notes: &[Note], leniency: Ms) -> (Vec<Note>, usize) {
             moved.insert(t, *time);
         }
     }
-    let mut out: Vec<Note> = Vec::with_capacity(sorted.len());
+    let mut out: std::collections::BTreeMap<NoteKey, Note> = std::collections::BTreeMap::new();
     for note in sorted {
         let time = moved.get(&note.time).copied().unwrap_or(note.time);
-        let grouped = Note { time, length: (note.end() - time).max(1), ..note };
-        match out.iter_mut().find(|n| n.id() == grouped.id()) {
-            Some(existing) => existing.merge(&grouped),
-            None => out.push(grouped),
-        }
+        let grouped = Note { time, length: note.end().saturating_sub(time).max(1), ..note };
+        out.entry(grouped.id())
+            .and_modify(|existing| existing.merge(&grouped))
+            .or_insert(grouped);
     }
-    out.sort_by_key(Note::id);
-    (out, moments.len())
+    (out.into_values().collect(), moments.len())
 }
 
 /// What a channel holds (D-96).
@@ -361,9 +359,7 @@ impl InstrumentSource {
             }
         }
     }
-}
 
-impl InstrumentSource {
     /// The project-relative file a note plays, or `None` when the source has no sample
     /// for its key (a missing key makes no sound, D-99).
     pub fn note_file(&self, note: &Note) -> Option<PathBuf> {

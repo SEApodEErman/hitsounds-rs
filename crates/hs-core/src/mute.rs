@@ -95,7 +95,13 @@ impl SliderEndMute {
     /// The first divisor (priority order) the time lies on, after resnapping to the
     /// nearest grid point of any considered divisor.
     pub fn classify(&self, offset_ms: f64, beat_ms: f64) -> Option<u32> {
-        let all: Vec<u32> = self.divisors.iter().chain(&self.muted).copied().filter(|&d| d > 0).collect();
+        let mut all: Vec<u32> = self.divisors.iter().copied().filter(|&d| d > 0).collect();
+        for &m in &self.muted {
+            if m > 0 && !all.contains(&m) {
+                let pos = all.iter().position(|&d| d % m == 0).unwrap_or(all.len());
+                all.insert(pos, m);
+            }
+        }
         let grid = |d: u32| {
             let step = beat_ms / f64::from(d);
             (offset_ms / step).round() * step
@@ -141,5 +147,16 @@ mod tests {
         let m = SliderEndMute::default();
         assert!(!m.should_mute(&tail(1125, 125.0, 1), &tl()), "shorter than 1/2 beat");
         assert!(!m.should_mute(&tail(1750, 750.0, 3), &tl()), "repeating slider");
+    }
+
+    #[test]
+    fn muted_divisor_is_not_shadowed_by_finer_divisor() {
+        let m = SliderEndMute {
+            divisors: vec![1, 4],
+            muted: vec![2],
+            ..SliderEndMute::default()
+        };
+        assert_eq!(m.classify(1250.0, 500.0), Some(2));
+        assert!(m.should_mute(&tail(1250, 250.0, 1), &tl()));
     }
 }

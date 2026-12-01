@@ -249,7 +249,11 @@ fn apply_props(channel: &mut Channel, props: &ChannelProps) -> Result<(), EditEr
     channel.sample_set = props.sample_set;
     channel.hitsound = props.hitsound;
     channel.sample = props.sample.clone();
-    channel.volume = props.volume.clamp(0.0, 1.0);
+    channel.volume = if props.volume.is_finite() {
+        props.volume.clamp(0.0, 1.0)
+    } else {
+        channel.volume
+    };
     if channel.is_instrument() {
         channel.instrument = props.instrument.clone();
     }
@@ -453,19 +457,18 @@ impl Project {
                 // Take everything first, so a moment moving onto another moved one
                 // doesn't carry it along.
                 let mut carried: Vec<(ChannelId, Vec<crate::Note>)> = Vec::new();
-                for (&(id, t), &(to, _)) in events.iter().zip(&moved) {
+                let mut moved_samples: Vec<(ChannelId, Ms)> = Vec::new();
+                for (&(id, t), &(to, dst)) in events.iter().zip(&moved) {
                     let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
                     if channel.is_instrument() {
                         carried.push((to, channel.take_moments(&[t])));
-                    } else {
-                        channel.remove_event(t);
+                    } else if channel.remove_event(t) {
+                        moved_samples.push((to, dst));
                     }
                 }
-                for &(id, t) in &moved {
+                for (id, t) in moved_samples {
                     let channel = self.channel_mut(id).ok_or(EditError::NoChannel(id))?;
-                    if !channel.is_instrument() {
-                        channel.add_event(t);
-                    }
+                    channel.add_event(t);
                 }
                 for (to, notes) in carried {
                     let mut shifted = Vec::with_capacity(notes.len());
@@ -492,6 +495,11 @@ impl Project {
                 }
             }
             Edit::RemoveEvents { diff: Some(file), events } => {
+                for &(id, _) in events {
+                    if self.channel(id).is_none() {
+                        return Err(EditError::NoChannel(id));
+                    }
+                }
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 for &(id, t) in events {
                     d.remove_event(id, t);
@@ -520,7 +528,9 @@ impl Project {
                 self.check_fallback(props.fallback)?;
                 let d = self.diff_mut(file).ok_or_else(|| EditError::NoDiff(file.clone()))?;
                 d.enabled = props.enabled;
-                d.match_leniency_ms = props.match_leniency_ms.clamp(0.0, 50.0);
+                if props.match_leniency_ms.is_finite() {
+                    d.match_leniency_ms = props.match_leniency_ms.clamp(0.0, 50.0);
+                }
                 d.fallback = props.fallback;
                 d.tick_policy = props.tick_policy;
                 d.slider_end_mute = props.slider_end_mute.clone();
@@ -529,10 +539,14 @@ impl Project {
                 // §12.13: no pitchless moments into or out of an instrument channel.
                 let refused = match value {
                     Override::AddEvent { channel, .. } => self.is_instrument(*channel)?,
+                    Override::RemoveEvent { channel, .. } | Override::MuteChannel { channel, .. } => {
+                        self.channel(*channel).ok_or(EditError::NoChannel(*channel))?;
+                        false
+                    }
                     Override::ReplaceChannel { from, to, .. } => {
                         self.is_instrument(*from)? || self.is_instrument(*to)?
                     }
-                    _ => false,
+                    Override::SliderBody { .. } => false,
                 };
                 if refused {
                     return Err(EditError::InstrumentOverride);
@@ -678,7 +692,7 @@ impl Project {
 /// snapshots are cheaper than getting inverse edits right.
 #[derive(Debug, Clone, Default)]
 pub struct History {
-    undo: Vec<Project>,
+    undo: std::collections::VecDeque<Project>,
     redo: Vec<Project>,
 }
 
@@ -687,15 +701,15 @@ const HISTORY_LIMIT: usize = 200;
 impl History {
     /// Records the state from before an undoable edit.
     pub fn record(&mut self, before: Project) {
-        self.undo.push(before);
+        self.undo.push_back(before);
         if self.undo.len() > HISTORY_LIMIT {
-            self.undo.remove(0);
+            self.undo.pop_front();
         }
         self.redo.clear();
     }
 
     pub fn undo(&mut self, current: &mut Project) -> bool {
-        let Some(previous) = self.undo.pop() else {
+        let Some(previous) = self.undo.pop_back() else {
             return false;
         };
         self.redo.push(std::mem::replace(current, previous));
@@ -706,7 +720,7 @@ impl History {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(current, next));
+        self.undo.push_back(std::mem::replace(current, next));
         true
     }
 

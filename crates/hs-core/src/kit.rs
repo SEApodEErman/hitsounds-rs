@@ -41,11 +41,11 @@ fn note_at(s: &str) -> Option<(i32, usize)> {
     let mut pitch = *semitone;
     if let Some(&(_, c)) = chars.peek() {
         match c {
-            '#' | 's' => {
+            '#' | 's' | 'S' => {
                 pitch += 1;
                 chars.next();
             }
-            'b' => {
+            'b' | 'B' => {
                 pitch -= 1;
                 chars.next();
             }

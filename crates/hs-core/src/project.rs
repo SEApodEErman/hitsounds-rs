@@ -337,13 +337,21 @@ impl Project {
         Ok(project)
     }
 
-    /// Refuses names that would put a copied or rendered key outside the project folder
+    /// Refuses names that would put a copied, rendered or exported file outside its folder
     /// (D-126). The app only ever writes plain names, so a file with anything else was
     /// edited by hand or made to do harm.
     pub fn check_names(&self) -> Result<(), ProjectError> {
         for channel in &self.channels {
             if let Some(problem) = channel.instrument.as_ref().and_then(crate::InstrumentSource::unsafe_name) {
                 return Err(ProjectError::Unsafe { channel: channel.name.clone(), problem });
+            }
+        }
+        for diff in &self.diffs {
+            if !crate::paths::is_plain_name(&diff.file) {
+                return Err(ProjectError::Unsafe {
+                    channel: diff.label.clone(),
+                    problem: format!("a difficulty file name that isn't a plain name ({:?})", diff.file),
+                });
             }
         }
         Ok(())
@@ -354,7 +362,23 @@ impl Project {
     /// from its notes so a hand-edited file can't break the events invariant (D-96).
     pub fn upgrade(&mut self) {
         self.format_version = FORMAT_VERSION;
+        self.volume = crate::VolumeEnvelope::new(std::mem::take(&mut self.volume.points));
+        for diff in &mut self.diffs {
+            if !diff.match_leniency_ms.is_finite() {
+                diff.match_leniency_ms = 5.0;
+            } else {
+                diff.match_leniency_ms = diff.match_leniency_ms.clamp(0.0, 50.0);
+            }
+            if let Some(vol) = diff.volume.take() {
+                diff.volume = Some(crate::VolumeEnvelope::new(vol.points));
+            }
+        }
         for channel in &mut self.channels {
+            if !channel.volume.is_finite() {
+                channel.volume = 1.0;
+            } else {
+                channel.volume = channel.volume.clamp(0.0, 1.0);
+            }
             if channel.is_instrument() {
                 channel.notes = channel.notes.iter().map(|n| n.normalized()).collect();
                 channel.notes.sort_by_key(crate::Note::id);
@@ -368,6 +392,8 @@ impl Project {
                 channel.sync_moments();
             } else {
                 channel.notes.clear();
+                channel.events.sort_unstable();
+                channel.events.dedup();
             }
         }
         let last_id = self.channels.iter().map(|c| c.id).max().unwrap_or_default();
@@ -564,5 +590,28 @@ mod tests {
             serde_json::json!({"kind": "separated", "model_sha256": "aa", "song_sha256": "bb"})
         );
         assert_eq!(serde_json::from_value::<Project>(json).unwrap(), p);
+    }
+
+    #[test]
+    fn check_names_rejects_unsafe_diff_filenames_and_upgrade_normalizes_events_and_volume() {
+        let mut bad = Project::new("t", "m");
+        bad.diffs.push(DiffProfile::new(r"..\..\evil.osu", "Evil"));
+        let val = serde_json::to_value(&bad).unwrap();
+        assert!(matches!(Project::from_value(val), Err(ProjectError::Unsafe { .. })));
+
+        let mut p = Project::new("t", "m");
+        let mut c = Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal);
+        c.events = vec![3000, 1000, 1000, 2000];
+        p.add_channel(c);
+        p.volume.points = vec![
+            crate::VolumePoint { time: 2000, volume: 200, curve: crate::Curve::Linear },
+            crate::VolumePoint { time: 1000, volume: 0, curve: crate::Curve::Linear },
+            crate::VolumePoint { time: 1000, volume: 80, curve: crate::Curve::Linear },
+        ];
+        let loaded = Project::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        assert_eq!(loaded.channels[0].events, vec![1000, 2000, 3000]);
+        assert_eq!(loaded.volume.points.len(), 2);
+        assert_eq!(loaded.volume.at(1000.0), 80.0);
+        assert_eq!(loaded.volume.at(2000.0), 100.0);
     }
 }
