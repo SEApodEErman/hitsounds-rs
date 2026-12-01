@@ -152,6 +152,7 @@ fn decode_unguarded(
 
     let mut out = AudioBuffer { sample_rate: 0, channels: 0, samples: Vec::new() };
     let mut chunk: Vec<f32> = Vec::new();
+    let mut decode_errors = 0usize;
     loop {
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
@@ -165,27 +166,44 @@ fn decode_unguarded(
         }
         match decoder.decode(&packet) {
             Ok(buf) => {
+                let rate = buf.spec().rate();
+                let channels = buf.spec().channels().count();
                 if out.sample_rate == 0 {
-                    let channels = buf.spec().channels().count();
-                    if channels > MAX_CHANNELS {
+                    if channels == 0 || channels > MAX_CHANNELS {
                         return Err(fail(format!("{channels} channels is more than an audio file for osu! has")));
                     }
-                    out.sample_rate = buf.spec().rate();
+                    if !(crate::resample::MIN_SAMPLE_RATE..=crate::resample::MAX_SAMPLE_RATE).contains(&rate) {
+                        return Err(fail(format!("{rate} Hz is outside the supported sample-rate range")));
+                    }
+                    out.sample_rate = rate;
                     out.channels = channels as u16;
+                } else if rate != out.sample_rate || channels != usize::from(out.channels) {
+                    return Err(fail("audio format changed mid-stream".into()));
                 }
-                if out.samples.len() + buf.samples_interleaved() > max_samples {
+                if out.samples.len().saturating_add(buf.samples_interleaved()) > max_samples {
                     return Err(fail("it is longer than an hour of stereo audio, which hitsounds-rs doesn't load".into()));
                 }
                 chunk.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut chunk);
+                for s in &mut chunk {
+                    if !s.is_finite() {
+                        *s = 0.0;
+                    }
+                }
                 out.samples.extend_from_slice(&chunk);
             }
-            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::DecodeError(_)) => {
+                decode_errors += 1;
+                continue;
+            }
             Err(SymphoniaError::IoError(_)) => break,
             Err(e) => return Err(fail(e.to_string())),
         }
     }
     if out.sample_rate == 0 || out.channels == 0 {
+        if decode_errors > 0 {
+            return Err(fail("every audio packet failed to decode".into()));
+        }
         // A header with no audio data, e.g. the 44-byte blank WAV.
         return Ok((AudioBuffer::silent(44_100, 2, 0), None));
     }

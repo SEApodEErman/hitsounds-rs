@@ -5,7 +5,7 @@
 //! blocking, and the callback publishes a clock snapshot the UI reads. The mixer
 //! survives stream replacement when Windows invalidates the output endpoint.
 
-use crate::mixer::{Command, Mixer};
+use crate::mixer::{Command, Mixer, Retired};
 use crate::{MonitorSource, TransportState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -107,16 +107,16 @@ impl Engine {
 
     pub fn send(&self, command: Command) {
         if let Command::Seek(ms) = command {
+            let ms = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
             // Show the new position at once instead of after the next callback. It is
             // heard one output latency from now, which is also what the callback will
             // report, so a seek during playback doesn't jump back a moment later.
-            if let Ok(mut c) = self.clock.lock() {
-                c.position_ms = ms.max(0.0);
-                c.at = Instant::now() + c.latency;
-                // Counted before sending, so the render thread never sees more seeks
-                // than the clock has.
-                c.seeks += 1;
-            }
+            let mut c = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+            c.position_ms = ms;
+            c.at = Instant::now() + c.latency;
+            // Counted before sending, so the render thread never sees more seeks
+            // than the clock has.
+            c.seeks += 1;
         }
         let _ = self.tx.send(command);
     }
@@ -145,7 +145,7 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
             t.thread().unpark();
             let _ = t.join();
@@ -165,13 +165,14 @@ fn run_output(
     stop: Arc<AtomicBool>,
     ready: Sender<Result<u32, EngineError>>,
 ) {
+    let (retire_tx, retire_rx) = mpsc::channel::<Retired>();
     let initial = default_output().and_then(|(device, supported)| {
         let rate = supported.sample_rate();
         let output = Output {
             render: Arc::new(Mutex::new(RenderState {
                 rx,
-                mixer: Mixer::new(rate),
-                block: Vec::new(),
+                mixer: Mixer::with_retire(rate, retire_tx),
+                block: Vec::with_capacity(8192),
                 seeks: 0,
             })),
             clock,
@@ -191,18 +192,39 @@ fn run_output(
     let _ = ready.send(Ok(rate));
 
     let mut stream = Some(stream);
-    while !stop.load(Ordering::Relaxed) {
-        if output.restart.swap(false, Ordering::Relaxed) {
+    while !stop.load(Ordering::Acquire) {
+        // Free replaced song/schedule buffers off the real-time audio callback thread.
+        while let Ok(item) = retire_rx.try_recv() {
+            item.discard();
+        }
+        if output.restart.swap(false, Ordering::AcqRel) {
             drop(stream.take());
             // The old endpoint can keep rendering after invalidation, but its
             // timestamps can no longer drive the playhead. Freeze it until the
             // replacement publishes its own clock. The mixer keeps its state.
             let render = output.render.lock().unwrap_or_else(|e| e.into_inner());
             let mut clock = output.clock.lock().unwrap_or_else(|e| e.into_inner());
-            clock.position_ms = render.mixer.position_ms();
+            if clock.seeks == render.seeks {
+                clock.position_ms = render.mixer.position_ms();
+            }
             clock.playing = false;
         }
         if stream.is_none() {
+            // Drain queued commands while disconnected so replaced audio buffers don't
+            // pile up in the channel waiting for a device to return.
+            {
+                let mut state = output.render.lock().unwrap_or_else(|e| e.into_inner());
+                let RenderState { rx, mixer, seeks, .. } = &mut *state;
+                while let Ok(command) = rx.try_recv() {
+                    if matches!(command, Command::Seek(_)) {
+                        *seeks += 1;
+                    }
+                    mixer.handle(command);
+                }
+            }
+            while let Ok(item) = retire_rx.try_recv() {
+                item.discard();
+            }
             // WASAPI shared mode converts to the endpoint's rate. Keep the
             // mixer rate so the already-conformed project buffers stay valid.
             stream = default_output()
@@ -210,6 +232,10 @@ fn run_output(
                 .ok();
         }
         std::thread::park_timeout(RETRY_INTERVAL);
+    }
+    drop(stream.take());
+    while let Ok(item) = retire_rx.try_recv() {
+        item.discard();
     }
 }
 
@@ -257,6 +283,7 @@ where
                 // Only the current stream renders. The worker drops that
                 // stream before inspecting the mixer or opening a replacement.
                 let Ok(mut state) = render.try_lock() else {
+                    data.fill(T::EQUILIBRIUM);
                     return;
                 };
                 let RenderState { rx, mixer, block, seeks } = &mut *state;
@@ -300,14 +327,13 @@ where
                 }
             },
             move |err| {
-                eprintln!("hs-audio: stream error: {err}");
                 if cfg!(windows)
                     && matches!(
                         err.kind(),
                         ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable
                     )
                 {
-                    restart.store(true, Ordering::Relaxed);
+                    restart.store(true, Ordering::Release);
                     worker.unpark();
                 }
             },

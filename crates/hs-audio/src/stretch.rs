@@ -79,6 +79,9 @@ impl Stretcher {
     /// advancing one output frame. `buf` must be stereo. `stretch` = keep the pitch
     /// when `rate` is not 1.
     pub fn frame(&mut self, buf: &AudioBuffer, at: f64, rate: f64, stretch: bool) -> [f32; 2] {
+        if !at.is_finite() || !rate.is_finite() {
+            return [0.0; 2];
+        }
         let wanted = stretch && rate > 0.0 && (rate - 1.0).abs() > 1e-9;
         if let State::Direct = self.state {
             if !wanted {
@@ -146,16 +149,31 @@ impl Stretcher {
         // Weight the middle of the crossfade most, where both grains are loudest.
         self.reference.clear();
         let mut reference_energy = 0.0f64;
+        let max_w = ((overlap as f64 / 2.0).powi(2)).max(1.0);
         for i in 0..overlap {
-            let w = (i * (overlap - i)) as f32;
+            let w = if overlap <= 1 {
+                1.0
+            } else {
+                (((i + 1) * (overlap - i)) as f64 / max_w) as f32
+            };
             let [l, r] = read(buf, cont + i as isize);
             self.reference.extend([l * w, r * w]);
             reference_energy += f64::from(l * l + r * r);
         }
-        if reference_energy < 1e-12 {
+        if !reference_energy.is_finite() || reference_energy < 1e-12 {
             // Silence has nothing to line up; keep to the clock.
             return nearest;
         }
+
+        // Prevent sticky lock-on to `cont` itself when `rate != 1` (the candidate at
+        // `pos == cont` is the exact same waveform as `reference` and would otherwise
+        // stick playback at 1x for several grains before snapping back).
+        let avoid_cont = target >= 0.0 && (rate - 1.0).abs() > 0.01;
+        let skip = |pos: isize| {
+            avoid_cont
+                && ((rate < 1.0 && target < cont as f64 && pos >= cont)
+                    || (rate > 1.0 && target > cont as f64 && pos <= cont))
+        };
 
         self.region.clear();
         for i in 0..seek + 1 + overlap {
@@ -164,11 +182,14 @@ impl Stretcher {
         let mut energy: f64 = self.region[..overlap * 2].iter().map(|s| f64::from(s * s)).sum();
         let mut best = (nearest, f64::NEG_INFINITY);
         for k in 0..=seek {
-            let window = &self.region[k * 2..(k + overlap) * 2];
-            let dot: f32 = dot(&self.reference, window);
-            let score = f64::from(dot) / (energy.max(0.0) + 1e-9).sqrt();
-            if score > best.1 {
-                best = (lo + k as isize, score);
+            let pos = lo + k as isize;
+            if !skip(pos) {
+                let window = &self.region[k * 2..(k + overlap) * 2];
+                let dot: f32 = dot(&self.reference, window);
+                let score = f64::from(dot) / (energy.max(0.0) + 1e-9).sqrt();
+                if score.is_finite() && score > best.1 {
+                    best = (pos, score);
+                }
             }
             if k < seek {
                 let (out, inc) = (k * 2, (k + overlap) * 2);
@@ -195,8 +216,15 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 
 fn read(buf: &AudioBuffer, frame: isize) -> [f32; 2] {
+    if buf.channels != 2 {
+        return [0.0; 2];
+    }
     match usize::try_from(frame) {
-        Ok(i) if i < buf.frames() => [buf.samples[i * 2], buf.samples[i * 2 + 1]],
+        Ok(i) if i * 2 + 1 < buf.samples.len() => {
+            let l = buf.samples[i * 2];
+            let r = buf.samples[i * 2 + 1];
+            [if l.is_finite() { l } else { 0.0 }, if r.is_finite() { r } else { 0.0 }]
+        }
         _ => [0.0; 2],
     }
 }
@@ -204,19 +232,24 @@ fn read(buf: &AudioBuffer, frame: isize) -> [f32; 2] {
 /// Linear interpolation at a fractional frame; silent before the start.
 fn direct(buf: &AudioBuffer, at: f64) -> [f32; 2] {
     let total = buf.frames();
-    if at < 0.0 || total == 0 {
+    if buf.channels != 2 || !at.is_finite() || at < 0.0 || total == 0 {
         return [0.0; 2];
     }
     let i0 = at as usize;
-    if i0 >= total {
+    if i0 >= total || i0 * 2 + 1 >= buf.samples.len() {
         return [0.0; 2];
     }
     let frac = (at - i0 as f64) as f32;
     let i1 = (i0 + 1).min(total - 1);
+    if i1 * 2 + 1 >= buf.samples.len() {
+        return [0.0; 2];
+    }
     let mut out = [0.0; 2];
     for (c, o) in out.iter_mut().enumerate() {
         let a = buf.samples[i0 * 2 + c];
         let b = buf.samples[i1 * 2 + c];
+        let a = if a.is_finite() { a } else { 0.0 };
+        let b = if b.is_finite() { b } else { 0.0 };
         *o = a + (b - a) * frac;
     }
     out

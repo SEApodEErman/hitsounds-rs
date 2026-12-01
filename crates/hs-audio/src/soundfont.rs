@@ -127,7 +127,10 @@ impl Font {
             i32::from(velocity.clamp(1, 127)),
         );
 
-        let held = (u64::from(length_ms.max(1)) * u64::from(RENDER_RATE) / 1000) as usize;
+        /// Cap rendered note length so a hostile MIDI or hand-edited project cannot
+        /// request gigabytes of PCM (D-130).
+        const MAX_NOTE_MS: u32 = 60_000;
+        let held = (u64::from(length_ms.clamp(1, MAX_NOTE_MS)) * u64::from(RENDER_RATE) / 1000) as usize;
         let tail_max = (MAX_TAIL_MS as usize) * (RENDER_RATE as usize) / 1000;
         let mut samples = Vec::with_capacity((held + tail_max / 4) * 2);
         let (mut left, mut right) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
@@ -166,8 +169,9 @@ impl Font {
 }
 
 /// Checks that every RIFF chunk of a SoundFont fits in the file (D-130), so a header
-/// can't make the reader allocate more than the file holds. Walks the `RIFF sfbk` form
-/// and its `LIST` chunks; chunk bodies are padded to an even length.
+/// can't make `rustysynth` allocate more than the file holds. Walks the `RIFF sfbk` form
+/// and its `LIST` chunks matching `rustysynth`'s exact cursor rules: no odd-size pad
+/// skip and fixed 4-byte `ifil`/`iver` version chunks, so the two parsers can't desync.
 fn chunks_fit(bytes: &[u8]) -> Result<(), String> {
     fn walk(body: &[u8], depth: u32) -> Result<(), String> {
         let mut at = 0;
@@ -176,19 +180,23 @@ fn chunks_fit(bytes: &[u8]) -> Result<(), String> {
             let Some(header) = body.get(at..at + 8) else {
                 break;
             };
+            let id = &header[..4];
             let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
             let start = at + 8;
             let end = start
                 .checked_add(size)
                 .filter(|&end| end <= body.len())
                 .ok_or("a chunk claims more data than the file has")?;
-            if &header[..4] == b"LIST" {
+            if (id == b"ifil" || id == b"iver") && size != 4 {
+                return Err("a version chunk has an unexpected size".into());
+            }
+            if id == b"LIST" {
                 if depth >= 4 || size < 4 {
                     return Err("its chunks are nested wrongly".into());
                 }
                 walk(&body[start + 4..end], depth + 1)?;
             }
-            at = end + (size % 2);
+            at = end;
         }
         Ok(())
     }
@@ -419,5 +427,11 @@ mod tests {
             Font::read(b"RIFF\0\0\0\0WAVE"),
             Err(SoundFontError::Read(_))
         ));
+        // A spoofed 12-byte `ifil` hiding a 4 GiB `INAM` header must be rejected before
+        // `rustysynth` reads it (D-130 parser differential).
+        let mut crafted = b"RIFF\x20\x00\x00\x00sfbkLIST\x18\x00\x00\x00INFOifil\x0c\x00\x00\x00".to_vec();
+        crafted.extend_from_slice(&[2, 0, 1, 0]);
+        crafted.extend_from_slice(b"INAM\xff\xff\xff\xff");
+        assert!(matches!(Font::read(&crafted), Err(SoundFontError::Read(_))));
     }
 }

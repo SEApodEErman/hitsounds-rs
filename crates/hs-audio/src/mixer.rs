@@ -7,6 +7,23 @@
 use crate::stretch::Stretcher;
 use crate::{AudioBuffer, MonitorSource};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+/// Audio allocations retired from the mixer so the output control thread can drop
+/// them off the real-time audio callback thread.
+pub(crate) enum Retired {
+    Buffer(Arc<AudioBuffer>),
+    Schedule(Vec<Scheduled>),
+}
+
+impl Retired {
+    pub(crate) fn discard(self) {
+        match self {
+            Self::Buffer(buf) => drop(buf),
+            Self::Schedule(schedule) => drop(schedule),
+        }
+    }
+}
 
 /// A hitsound voice that starts when the song reaches `time_ms`.
 #[derive(Debug, Clone)]
@@ -106,10 +123,12 @@ pub struct Mixer {
     cursor: usize,
     voices: Vec<Voice>,
     scratch: Vec<f32>,
+    retire: Option<Sender<Retired>>,
 }
 
 impl Mixer {
     pub fn new(sample_rate: u32) -> Self {
+        let sample_rate = sample_rate.max(1);
         Self {
             sample_rate,
             original: None,
@@ -126,8 +145,29 @@ impl Mixer {
             music_offset_frames: 0.0,
             schedule: Vec::new(),
             cursor: 0,
-            voices: Vec::with_capacity(64),
-            scratch: Vec::new(),
+            voices: Vec::with_capacity(256),
+            scratch: Vec::with_capacity(8192),
+            retire: None,
+        }
+    }
+
+    pub(crate) fn with_retire(sample_rate: u32, retire: Sender<Retired>) -> Self {
+        let mut mixer = Self::new(sample_rate);
+        mixer.retire = Some(retire);
+        mixer
+    }
+
+    fn retire_buffer(&self, buffer: Option<Arc<AudioBuffer>>) {
+        if let (Some(tx), Some(buf)) = (&self.retire, buffer) {
+            let _ = tx.send(Retired::Buffer(buf));
+        }
+    }
+
+    fn retire_schedule(&self, schedule: Vec<Scheduled>) {
+        if let Some(tx) = &self.retire
+            && !schedule.is_empty()
+        {
+            let _ = tx.send(Retired::Schedule(schedule));
         }
     }
 
@@ -202,35 +242,57 @@ impl Mixer {
             }
             Command::Pause => self.playing = false,
             Command::Seek(ms) => {
-                self.pos = self.frame_of(ms.clamp(0.0, self.length_ms().max(0.0)));
+                let ms = if ms.is_finite() { ms.clamp(0.0, self.length_ms().max(0.0)) } else { 0.0 };
+                self.pos = self.frame_of(ms);
                 self.voices.clear();
                 self.stretcher.reset();
                 self.reset_cursor();
             }
-            Command::SetRate(rate) => self.rate = rate.clamp(0.1, 2.0),
+            Command::SetRate(rate) => {
+                if rate.is_finite() {
+                    self.rate = rate.clamp(0.1, 2.0);
+                }
+            }
             Command::SetKeepPitch(on) => self.keep_pitch = on,
             Command::SetMonitor(monitor) => self.monitor = monitor,
             Command::SetMusic { original, stem } => {
-                self.original = original;
-                self.stem = stem;
+                let old_orig = std::mem::replace(&mut self.original, original.filter(is_stereo));
+                let old_stem = std::mem::replace(&mut self.stem, stem.filter(is_stereo));
+                self.retire_buffer(old_orig);
+                self.retire_buffer(old_stem);
                 self.stretcher.reset();
             }
             Command::SetSchedule(schedule) => {
-                self.schedule = schedule;
+                let old = std::mem::replace(&mut self.schedule, schedule);
+                self.retire_schedule(old);
                 self.reset_cursor();
             }
             Command::SetVolumes { music, hitsounds, auditions } => {
-                self.music_volume = music.clamp(0.0, 2.0);
-                self.hitsound_volume = hitsounds.clamp(0.0, 2.0);
-                self.audition_volume = auditions.clamp(0.0, 2.0);
+                if music.is_finite() {
+                    self.music_volume = music.clamp(0.0, 2.0);
+                }
+                if hitsounds.is_finite() {
+                    self.hitsound_volume = hitsounds.clamp(0.0, 2.0);
+                }
+                if auditions.is_finite() {
+                    self.audition_volume = auditions.clamp(0.0, 2.0);
+                }
             }
             Command::SetMusicOffset(ms) => {
-                self.music_offset_frames = self.frame_of(ms);
-                self.stretcher.reset();
+                if ms.is_finite() {
+                    self.music_offset_frames = self.frame_of(ms);
+                    self.stretcher.reset();
+                }
             }
-            Command::OneShot { buffer, gain } => self.voices.push(Voice {
-                buffer, pos: 0, gain, hit: false, start: 0, stop: None, end_frame: None,
-            }),
+            Command::OneShot { buffer, gain } => {
+                if is_stereo(&buffer) && gain.is_finite() {
+                    self.voices.push(Voice {
+                        buffer, pos: 0, gain, hit: false, start: 0, stop: None, end_frame: None,
+                    });
+                } else {
+                    self.retire_buffer(Some(buffer));
+                }
+            }
         }
     }
 
@@ -252,6 +314,7 @@ impl Mixer {
 
         let block_start = self.pos;
         let was_playing = self.playing;
+        let mut played_frames = 0usize;
         if self.playing {
             let music = self.music();
             let per_ms = f64::from(self.sample_rate) / 1000.0;
@@ -259,13 +322,15 @@ impl Mixer {
             for i in 0..frames {
                 while self.cursor < self.schedule.len() && self.schedule[self.cursor].time_ms * per_ms <= self.pos {
                     let s = &self.schedule[self.cursor];
-                    if s.max_voices > 0 && s.end_ms.is_none() {
-                        take_over_oldest(&mut self.voices, &s.buffer, s.max_voices, i);
+                    if is_stereo(&s.buffer) && s.gain.is_finite() {
+                        if s.max_voices > 0 && s.end_ms.is_none() {
+                            take_over_oldest(&mut self.voices, &s.buffer, s.max_voices, i);
+                        }
+                        self.voices.push(Voice {
+                            buffer: s.buffer.clone(), pos: 0, gain: s.gain, hit: true, start: i,
+                            stop: None, end_frame: s.end_ms.map(|t| t * per_ms),
+                        });
                     }
-                    self.voices.push(Voice {
-                        buffer: s.buffer.clone(), pos: 0, gain: s.gain, hit: true, start: i,
-                        stop: None, end_frame: s.end_ms.map(|t| t * per_ms),
-                    });
                     self.cursor += 1;
                 }
                 if let Some(m) = &music {
@@ -275,6 +340,7 @@ impl Mixer {
                         self.scratch[i * 2 + c] += v * self.music_volume;
                     }
                 }
+                played_frames = i + 1;
                 self.pos += self.rate;
                 if self.pos >= end {
                     self.playing = false;
@@ -284,11 +350,16 @@ impl Mixer {
         }
 
         for v in &mut self.voices {
+            if !is_stereo(&v.buffer) {
+                v.pos = v.buffer.frames();
+                v.start = 0;
+                continue;
+            }
             let total = v.buffer.frames();
             let gain = v.gain * if v.hit { self.hitsound_volume } else { self.audition_volume };
             if let Some(end) = v.end_frame {
                 if was_playing && total != 0 {
-                    let stop = (((end - block_start) / self.rate).ceil() as usize).min(frames);
+                    let stop = (((end - block_start) / self.rate).ceil().max(0.0) as usize).min(played_frames);
                     for i in v.start..stop {
                         self.scratch[i * 2] += v.buffer.samples[v.pos * 2] * gain;
                         self.scratch[i * 2 + 1] += v.buffer.samples[v.pos * 2 + 1] * gain;
@@ -309,12 +380,19 @@ impl Mixer {
             v.pos += n;
             v.start = 0;
         }
+        let pos = self.pos;
+        let retire = &self.retire;
         self.voices.retain(|v| {
-            v.stop.is_none() && v.end_frame.map_or(v.pos < v.buffer.frames(), |end| self.pos < end)
+            let keep = v.stop.is_none() && v.end_frame.map_or(v.pos < v.buffer.frames(), |end| pos < end);
+            if !keep && let Some(tx) = retire {
+                let _ = tx.send(Retired::Buffer(v.buffer.clone()));
+            }
+            keep
         });
 
         for (frame, lr) in out.chunks_exact_mut(channels).zip(self.scratch.as_chunks::<2>().0) {
-            let (l, r) = (lr[0].clamp(-1.0, 1.0), lr[1].clamp(-1.0, 1.0));
+            let clean = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+            let (l, r) = (clean(lr[0]), clean(lr[1]));
             match frame {
                 [mono] => *mono = (l + r) * 0.5,
                 [a, b, rest @ ..] => {
@@ -328,9 +406,10 @@ impl Mixer {
     }
 }
 
-/// Stops the longest-running playback of `buffer` at output frame `at` when `limit`
-/// of them are still ringing, so a new one can start (OQ-11). Only scheduled one-shot
-/// hits count: auditions, loops and the song don't.
+fn is_stereo(buf: &Arc<AudioBuffer>) -> bool {
+    buf.channels == 2 && buf.samples.len() >= buf.frames().saturating_mul(2)
+}
+
 /// The song times at which a scheduled playback takes over a ringing one of the same
 /// buffer, because `max_voices` of it already ring (OQ-11): the moments a listener
 /// hears something cut short. The schedule must be sorted by time. It follows the
@@ -364,6 +443,9 @@ pub fn cut_short(schedule: &[Scheduled]) -> Vec<f64> {
     cut
 }
 
+/// Stops the longest-running playback of `buffer` at output frame `at` when `limit`
+/// of them are still ringing, so a new one can start (OQ-11). Only scheduled one-shot
+/// hits count: auditions, loops and the song don't.
 fn take_over_oldest(voices: &mut [Voice], buffer: &Arc<AudioBuffer>, limit: u8, at: usize) {
     let mut count = 0;
     let mut oldest: Option<&mut Voice> = None;

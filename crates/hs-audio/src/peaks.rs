@@ -12,8 +12,8 @@ pub fn peaks(buf: &AudioBuffer, bucket_ms: f64) -> Vec<i8> {
     let buckets = (frames as f64 / per_bucket).ceil() as usize;
     let mut out = Vec::with_capacity(buckets * 2);
     for b in 0..buckets {
-        let start = (b as f64 * per_bucket) as usize;
-        let end = (((b + 1) as f64 * per_bucket) as usize).min(frames).max(start + 1).min(frames);
+        let start = ((b as f64 * per_bucket) as usize).min(frames);
+        let end = (((b + 1) as f64 * per_bucket) as usize).max(start + 1).min(frames);
         let (mut lo, mut hi) = (0.0f32, 0.0f32);
         for s in &buf.samples[start * channels..end * channels] {
             lo = lo.min(*s);

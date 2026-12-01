@@ -4,6 +4,22 @@ use crate::AudioBuffer;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 
+/// Supported sample-rate bounds (D-130): guards against crafted headers making the FFT
+/// resampler allocate gigabytes of scratch memory or output samples.
+pub const MIN_SAMPLE_RATE: u32 = 1_000;
+pub const MAX_SAMPLE_RATE: u32 = 384_000;
+const MAX_FFT_RATIO: u32 = 65_536;
+const MAX_OUTPUT_SAMPLES: usize = 3600 * 48_000 * 2 * 4;
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a.max(1)
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("resampling {from} Hz to {to} Hz failed: {message}")]
 pub struct ResampleError {
@@ -15,23 +31,41 @@ pub struct ResampleError {
 /// Converts `buf` to `rate` Hz. The result starts at the same instant as the input
 /// (the resampler's delay is trimmed) and has the same duration to within a frame.
 pub fn resample(buf: &AudioBuffer, rate: u32) -> Result<AudioBuffer, ResampleError> {
+    let fail = |message: String| ResampleError { from: buf.sample_rate, to: rate, message };
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate) {
+        return Err(fail("target sample rate is out of range".into()));
+    }
     if buf.sample_rate == rate || buf.frames() == 0 {
         return Ok(AudioBuffer { sample_rate: rate, ..buf.clone() });
     }
-    let fail = |message: String| ResampleError { from: buf.sample_rate, to: rate, message };
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&buf.sample_rate) {
+        return Err(fail("source sample rate is out of range".into()));
+    }
+    let g = gcd(buf.sample_rate, rate);
+    if (buf.sample_rate / g) > MAX_FFT_RATIO || (rate / g) > MAX_FFT_RATIO {
+        return Err(fail("sample-rate ratio is too fine for FFT resampling".into()));
+    }
     let channels = buf.channels.max(1) as usize;
     let frames = buf.frames();
+    let expected = (frames as f64 * f64::from(rate) / f64::from(buf.sample_rate)).round();
+    if !expected.is_finite() || expected as usize > MAX_OUTPUT_SAMPLES / channels {
+        return Err(fail("resampled output exceeds size limit".into()));
+    }
     let mut resampler = Fft::<f32>::new(buf.sample_rate as usize, rate as usize, 1024, channels, FixedSync::Input)
         .map_err(|e| fail(e.to_string()))?;
     let capacity = resampler.process_all_needed_output_len(frames);
-    let mut out = vec![0.0f32; capacity * channels];
+    let total_samples = capacity
+        .checked_mul(channels)
+        .filter(|&n| n <= MAX_OUTPUT_SAMPLES)
+        .ok_or_else(|| fail("resampled output exceeds size limit".into()))?;
+    let mut out = vec![0.0f32; total_samples];
     let input = InterleavedSlice::new(&buf.samples, channels, frames).map_err(|e| fail(e.to_string()))?;
     let mut output = InterleavedSlice::new_mut(&mut out, channels, capacity).map_err(|e| fail(e.to_string()))?;
     let (_, written) = resampler
         .process_all_into_buffer(&input, &mut output, frames, None)
         .map_err(|e| fail(e.to_string()))?;
     // `process_all` may flush a little past the true end; cut to the exact duration.
-    let expected = (frames as f64 * f64::from(rate) / f64::from(buf.sample_rate)).round() as usize;
+    let expected = expected as usize;
     out.truncate(written.min(expected) * channels);
     Ok(AudioBuffer { sample_rate: rate, channels: buf.channels, samples: out })
 }
@@ -78,5 +112,13 @@ mod tests {
     fn same_rate_is_a_copy() {
         let src = sine(48_000, 100.0, 100);
         assert_eq!(resample(&src, 48_000).unwrap(), src);
+    }
+
+    #[test]
+    fn hostile_sample_rates_are_rejected_without_allocating() {
+        let huge = AudioBuffer { sample_rate: 1_000_000_007, channels: 2, samples: vec![0.0; 2] };
+        assert!(resample(&huge, 48_000).is_err());
+        let tiny = AudioBuffer { sample_rate: 1, channels: 2, samples: vec![0.0; 200] };
+        assert!(resample(&tiny, 48_000).is_err());
     }
 }

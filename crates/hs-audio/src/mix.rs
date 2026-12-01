@@ -28,12 +28,22 @@ pub fn mix(inputs: &[(&AudioBuffer, f32)]) -> Result<AudioBuffer, MixError> {
         samples: vec![0.0; len],
     };
     for (buf, gain) in inputs {
+        if !gain.is_finite() {
+            continue;
+        }
         for (o, s) in out.samples.iter_mut().zip(&buf.samples) {
-            *o += s * gain;
+            if s.is_finite() {
+                *o += s * gain;
+            }
+        }
+    }
+    for s in &mut out.samples {
+        if !s.is_finite() {
+            *s = 0.0;
         }
     }
     let peak = out.peak();
-    if peak > 1.0 {
+    if peak.is_finite() && peak > 1.0 {
         for s in &mut out.samples {
             *s /= peak;
         }

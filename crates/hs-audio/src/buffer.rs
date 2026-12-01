@@ -53,9 +53,9 @@ impl AudioBuffer {
         let from = self.channels.max(1) as usize;
         let to = channels.max(1) as usize;
         if from == to {
-            return self.clone();
+            return AudioBuffer { channels: to as u16, ..self.clone() };
         }
-        let mut samples = Vec::with_capacity(self.frames() * to);
+        let mut samples = Vec::with_capacity(self.frames().saturating_mul(to));
         for frame in self.samples.chunks_exact(from) {
             match (from, to) {
                 (1, _) => samples.extend(std::iter::repeat_n(frame[0], to)),
@@ -63,12 +63,12 @@ impl AudioBuffer {
                 _ => samples.extend((0..to).map(|c| frame.get(c).copied().unwrap_or(0.0))),
             }
         }
-        AudioBuffer { sample_rate: self.sample_rate, channels, samples }
+        AudioBuffer { sample_rate: self.sample_rate, channels: to as u16, samples }
     }
 
     /// Drops the first `frames` frames.
     pub fn trim_start(&mut self, frames: usize) {
-        let n = (frames * self.channels.max(1) as usize).min(self.samples.len());
+        let n = frames.saturating_mul(self.channels.max(1) as usize).min(self.samples.len());
         self.samples.drain(..n);
     }
 
