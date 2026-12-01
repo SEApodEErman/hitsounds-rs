@@ -1,4 +1,8 @@
 //! Timing points (red/green lines) and the non-destructive greenline merge.
+//!
+//! `TimingPointChange` merge semantics are ported from Mapping Tools
+//! (`Mapping_Tools.Core/BeatmapHelper/TimingPointChange.cs`, MIT — see
+//! `THIRD_PARTY_NOTICES.md`).
 
 use crate::sample::SampleSet;
 use crate::{Result, fmt_num, invalid};
@@ -31,19 +35,26 @@ impl TimingPoint {
                 None | Some(&"") => Ok(default),
                 Some(s) => s
                     .parse::<f64>()
-                    .map_err(|_| invalid(line_no, format!("bad timing point field {i}: {s:?}"))),
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| invalid(line_no, format!("bad timing point field {i}: {s:?}"))),
             }
         };
+        let time = num(0, 0.0)?;
+        let beat_length = num(1, 0.0)?;
         let sample_set = SampleSet::from_index(num(3, 0.0)? as u32)
             .ok_or_else(|| invalid(line_no, "bad sample set"))?;
+        // Pre-v6 .osu files have 6 columns (no `uninherited` flag); a negative
+        // `beatLength` denotes an inherited greenline.
+        let default_uninherited = if beat_length < 0.0 { 0.0 } else { 1.0 };
         Ok(Self {
-            time: num(0, 0.0)?,
-            beat_length: num(1, 0.0)?,
+            time,
+            beat_length,
             meter: num(2, 4.0)? as u32,
             sample_set,
             sample_index: num(4, 0.0)? as u32,
             volume: num(5, 100.0)? as u32,
-            uninherited: num(6, 1.0)? != 0.0,
+            uninherited: num(6, default_uninherited)? != 0.0,
             effects: num(7, 0.0)? as u8,
         })
     }
@@ -66,12 +77,13 @@ impl TimingPoint {
         self.effects & Self::KIAI != 0
     }
 
-    /// Slider velocity multiplier this point applies (redlines reset to 1.0).
+    /// Slider velocity multiplier this point applies (redlines reset to 1.0;
+    /// osu!stable clamps inherited beat lengths to `[-1000, -10]`, i.e. `0.1x..=10x`).
     pub fn sv_multiplier(&self) -> f64 {
-        if self.uninherited || self.beat_length >= 0.0 {
+        if self.uninherited || self.beat_length >= 0.0 || !self.beat_length.is_finite() {
             1.0
         } else {
-            -100.0 / self.beat_length
+            -100.0 / self.beat_length.clamp(-1000.0, -10.0)
         }
     }
 
@@ -169,9 +181,6 @@ impl TimingPointChange {
                 at_offset.push(i);
             }
         }
-        if let Some(&last) = at_offset.last() {
-            previous = Some(last);
-        }
 
         let mut adding: Option<TimingPoint> = None;
         if at_offset.is_empty() {
@@ -244,8 +253,7 @@ mod tests {
     #[test]
     fn change_preserves_sv_and_inserts_greenline() {
         let mut points = vec![tp("0,500,4,2,0,70,1,0"), tp("1000,-50,4,2,0,70,0,0")];
-        let mut target = tp("2000,-100,4,3,7,40,0,0");
-        target.time = 2000.0;
+        let target = tp("2000,-100,4,3,7,40,0,0");
         TimingPointChange::apply_all(&mut points, &[TimingPointChange::hitsound(target)], false);
         assert_eq!(points.len(), 3);
         let new = &points[2];
@@ -319,5 +327,23 @@ mod tests {
         let same = tp("1000,-100,4,2,0,70,0,0");
         TimingPointChange::apply_all(&mut points, &[TimingPointChange::hitsound(same)], false);
         assert_eq!(points.len(), 1);
+    }
+
+    #[test]
+    fn legacy_six_field_greenline_and_sv_clamping() {
+        let line = "1000,-50,4,2,0,50";
+        let p = tp(line);
+        assert!(!p.uninherited);
+        assert!((p.sv_multiplier() - 2.0).abs() < 1e-9);
+        assert_eq!(crate::OsuDocument::parse(&format!("[TimingPoints]\n{line}\n")).serialize(), format!("[TimingPoints]\n{line}\n"));
+
+        let red = tp("0,500,4,2,0,50");
+        assert!(red.uninherited);
+        assert_eq!(red.sv_multiplier(), 1.0);
+
+        assert_eq!(tp("0,-1,4,0,0,100,0,0").sv_multiplier(), 10.0);
+        assert_eq!(tp("0,-2000,4,0,0,100,0,0").sv_multiplier(), 0.1);
+        assert!(TimingPoint::parse("NaN,500,4,1,0,100,1,0", 0).is_err());
+        assert!(TimingPoint::parse("0,inf,4,1,0,100,1,0", 0).is_err());
     }
 }

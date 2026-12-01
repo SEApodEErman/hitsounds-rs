@@ -47,8 +47,10 @@ impl HitObject {
             raw[i]
                 .trim()
                 .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
                 .map(|v| v as i64)
-                .map_err(|_| invalid(line_no, format!("bad hit object field {i}")))
+                .ok_or_else(|| invalid(line_no, format!("bad hit object field {i}")))
         };
         let type_bits = int(3)? as u32;
         let kind = if type_bits & 1 != 0 {
@@ -80,14 +82,24 @@ impl HitObject {
 
         match kind {
             HitObjectKind::Slider => {
-                obj.slides = obj.field(6).and_then(|s| s.parse().ok()).unwrap_or(1);
-                obj.length = obj.field(7).and_then(|s| s.parse().ok()).unwrap_or(0.0);
-                if obj.slides > 100_000 || !obj.length.is_finite() || obj.length < 0.0 {
+                obj.slides = match obj.field(6) {
+                    Some(s) => s
+                        .parse()
+                        .map_err(|_| invalid(line_no, "slider has an invalid repeat count"))?,
+                    None => 1,
+                };
+                obj.length = match obj.field(7) {
+                    Some(s) => s
+                        .parse()
+                        .map_err(|_| invalid(line_no, "slider has an invalid length"))?,
+                    None => 0.0,
+                };
+                if obj.slides == 0 || obj.slides > 100_000 || !obj.length.is_finite() || obj.length < 0.0 {
                     return Err(invalid(line_no, "slider has an invalid length or repeat count"));
                 }
                 let edges = obj.slides as usize + 1;
                 obj.edge_sounds = match obj.field(8) {
-                    Some(s) => s.split('|').map(|v| HitsoundFlags(v.parse().unwrap_or(0))).collect(),
+                    Some(s) => s.split('|').map(|v| HitsoundFlags(v.trim().parse().unwrap_or(0))).collect(),
                     None => vec![obj.hitsound; edges],
                 };
                 obj.edge_sets = match obj.field(9) {
@@ -126,7 +138,7 @@ impl HitObject {
             HitObjectKind::Hold => self.field(5)?.split(':').next()?,
             _ => return None,
         };
-        raw.parse::<f64>().ok().map(|v| v as i32)
+        raw.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v as i32)
     }
 
     fn field(&self, i: usize) -> Option<&str> {
@@ -198,10 +210,35 @@ mod tests {
         assert_eq!(o.edge_sets[2], (SampleSet::Drum, SampleSet::Soft));
         assert_eq!(o.serialize(), line);
     }
-}
+
     #[test]
     fn malformed_slider_is_rejected_before_allocating_edges() {
-        let line = "256,192,1000,2,0,L|256:288,4294967295,100";
-        assert!(HitObject::parse(line, 0).is_err());
-        assert_eq!(crate::OsuDocument::parse(line).serialize(), line);
+        for line in [
+            "256,192,1000,2,0,L|256:288,4294967295,100",
+            "256,192,1000,2,0,L|256:288,4294967296,100",
+            "256,192,1000,2,0,L|256:288,0,100",
+            "NaN,192,1000,1,0",
+        ] {
+            assert!(HitObject::parse(line, 0).is_err(), "{line}");
+            assert_eq!(crate::OsuDocument::parse(line).serialize(), line);
+        }
     }
+
+    #[test]
+    fn spinner_hold_and_spaced_edge_sounds_round_trip() {
+        let spinner = "256,192,1000,8,4,3000,2:0:0:0:";
+        let s = HitObject::parse(spinner, 0).unwrap();
+        assert_eq!((s.kind, s.explicit_end_time()), (HitObjectKind::Spinner, Some(3000)));
+        assert_eq!(s.serialize(), spinner);
+
+        let hold = "64,192,1500,128,0,2500:0:0:0:0:";
+        let h = HitObject::parse(hold, 0).unwrap();
+        assert_eq!((h.kind, h.explicit_end_time()), (HitObjectKind::Hold, Some(2500)));
+        assert_eq!(h.serialize(), hold);
+
+        let spaced = "100,100,2000,2,0,B|200:200,1,140, 2 | 8 ,0:0|0:0,0:0:0:0:";
+        let sl = HitObject::parse(spaced, 0).unwrap();
+        assert_eq!(sl.edge_sounds, vec![HitsoundFlags(2), HitsoundFlags(8)]);
+        assert_eq!(crate::OsuDocument::parse(&format!("[HitObjects]\n{spaced}\n")).serialize(), format!("[HitObjects]\n{spaced}\n"));
+    }
+}

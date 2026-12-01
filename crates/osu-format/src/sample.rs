@@ -118,9 +118,9 @@ impl HitSample {
     pub fn parse(field: &str) -> Option<Self> {
         let mut parts = field.splitn(5, ':');
         let mut next_u32 = |default: u32| -> Option<u32> {
-            match parts.next() {
+            match parts.next().map(str::trim) {
                 None | Some("") => Some(default),
-                Some(s) => s.trim().parse().ok(),
+                Some(s) => s.parse().ok(),
             }
         };
         let normal_set = SampleSet::from_index(next_u32(0)?)?;
@@ -191,6 +191,8 @@ mod tests {
     fn hit_sample_short_form_defaults() {
         let s = HitSample::parse("0:0").unwrap();
         assert_eq!(s, HitSample::default());
+        let spaced = HitSample::parse(" 0 :  : 0 ").unwrap();
+        assert_eq!(spaced, HitSample::default());
     }
 
     #[test]
