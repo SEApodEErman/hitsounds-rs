@@ -59,27 +59,22 @@ impl BeatMap {
     /// Counts beats continuously through `lines` from `anchor_ms`. At each red line the
     /// count snaps to the nearest whole beat when within 0.1 beat, since mappers add
     /// red lines on a beat to fix drift; otherwise the fraction stays and the line is
-    /// reported (*Claude's call*, §12.10).
+    /// reported (§12.10).
     pub fn new(lines: &[Redline], anchor_ms: f64) -> Self {
-        let lines: Vec<Redline> = if lines.is_empty() {
-            vec![Redline {
+        let mut lines: Vec<Redline> = lines
+            .iter()
+            .copied()
+            .filter(|l| l.time.is_finite() && l.beat_length.is_finite() && l.beat_length > 0.0)
+            .collect();
+        lines.sort_by(|a, b| a.time.total_cmp(&b.time));
+        if lines.is_empty() {
+            lines.push(Redline {
                 time: 0.0,
                 beat_length: 500.0,
                 meter: 4,
-            }]
-        } else {
-            lines.to_vec()
-        };
+            });
+        }
         let mut off_beat = Vec::new();
-        let settle = |beats: f64, time: f64, off_beat: &mut Vec<f64>| {
-            let whole = beats.round();
-            if (beats - whole).abs() <= ON_BEAT {
-                whole
-            } else {
-                off_beat.push(time);
-                beats
-            }
-        };
         let a = lines
             .partition_point(|l| l.time <= anchor_ms)
             .saturating_sub(1);
@@ -93,11 +88,27 @@ impl BeatMap {
             };
             let base = if j - 1 == a { 0.0 } else { beats[j - 1] };
             let raw = base + (lines[j].time - from) / lines[j - 1].beat_length;
-            beats[j] = settle(raw, lines[j].time, &mut off_beat);
+            let whole = raw.round();
+            let snapped = if (raw - whole).abs() <= ON_BEAT {
+                whole
+            } else {
+                off_beat.push(lines[j].time);
+                raw
+            };
+            // Never snap a later redline onto or behind the previous knot or the anchor.
+            let floor = if j - 1 == a { 0.0 } else { beats[j - 1] };
+            beats[j] = if snapped > floor { snapped } else { raw };
         }
         for j in (0..a).rev() {
-            let raw = beats[j + 1] - (lines[j + 1].time - lines[j].time) / lines[j].beat_length;
-            beats[j] = settle(raw, lines[j].time, &mut off_beat);
+            let delta = (lines[j + 1].time - lines[j].time) / lines[j].beat_length;
+            let whole_delta = delta.round();
+            let step = if (delta - whole_delta).abs() <= ON_BEAT && whole_delta > 0.0 {
+                whole_delta
+            } else {
+                off_beat.push(lines[j].time);
+                delta
+            };
+            beats[j] = beats[j + 1] - step;
         }
         off_beat.sort_by(f64::total_cmp);
         Self {
@@ -111,14 +122,19 @@ impl BeatMap {
     }
 
     /// The map time `beats` beats from the anchor. Before the first red line its
-    /// beat length carries on backwards.
+    /// beat length carries on backwards. Clamped to the next red line's time so a
+    /// drift-snapped red line never causes timestamps to jump backwards.
     pub fn time(&self, beats: f64) -> f64 {
         let i = self
             .knots
             .partition_point(|&(_, b, _)| b <= beats)
             .saturating_sub(1);
         let (time, at, length) = self.knots[i];
-        time + (beats - at) * length
+        let raw = time + (beats - at) * length;
+        match self.knots.get(i + 1) {
+            Some(&(next_time, _, _)) => raw.min(next_time),
+            None => raw,
+        }
     }
 }
 

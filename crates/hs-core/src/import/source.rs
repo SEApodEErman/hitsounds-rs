@@ -203,9 +203,18 @@ pub fn read(doc: &OsuDocument, folder: &Folder) -> Result<SourceDiff, SourceErro
     for (edge, playing) in timeline.edges.iter().zip(&sounds) {
         if edge.kind == EdgeKind::SliderHead
             && let Some(normal) = playing.first()
-            && normal.index > 0
         {
-            slider_slots.insert((normal.set, normal.index));
+            // Slider body (`sliderslide`/`slidertick`) uses the slider's object-level
+            // `normalSet` (falling back to the greenline set when Auto), not `edgeSets[0]`.
+            let obj_set = objects
+                .get(edge.object)
+                .map_or(SampleSet::Auto, |o| o.hit_sample.normal_set);
+            let body_set = if obj_set == SampleSet::Auto {
+                edge.point_set
+            } else {
+                obj_set
+            };
+            slider_slots.insert((body_set, normal.index));
         }
     }
     let edges: Vec<SourceEdge> = timeline
@@ -320,8 +329,13 @@ fn timing_envelope(points: &[TimingPoint], timeline: &DiffTimeline) -> VolumeEnv
         {
             at = edge_time;
         }
-        if let Some(previous) = out.last() {
-            at = at.max(previous.time + 1);
+        if let Some(previous) = out.last_mut()
+            && at <= previous.time
+        {
+            // Two points pulled back to the same note: the later point wins for that
+            // note (matching osu!'s +5 ms lookahead), rather than pushing it to `at + 1`.
+            previous.volume = volume;
+            continue;
         }
         out.push(VolumePoint {
             time: at,
@@ -333,6 +347,9 @@ fn timing_envelope(points: &[TimingPoint], timeline: &DiffTimeline) -> VolumeEnv
 }
 
 fn has_blank_slider(folder: &Folder, set: SampleSet, kind: &str, index: u32) -> bool {
+    if index == 0 {
+        return false;
+    }
     let Some(stem) = slider_file_stem(set, kind, index) else {
         return false;
     };

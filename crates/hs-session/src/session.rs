@@ -1160,36 +1160,55 @@ impl Session {
     /// Copies the needed samples into `samples/` (D-45), imports as one undo step and
     /// returns the base hits it added, to select.
     pub fn commit_hitsound_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
-        let (dir, files, has_changes) = {
+        let (files, has_changes) = {
             let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
-            (
-                pending.dir.clone(),
-                pending.samples_to_copy(),
-                pending.has_changes(&self.project),
-            )
+            let files: Vec<(String, PathBuf)> = pending
+                .samples_to_copy()
+                .into_iter()
+                .map(|f| {
+                    let path = pending.sample_path(&f);
+                    (f, path)
+                })
+                .collect();
+            (files, pending.has_changes(&self.project))
         };
         if !has_changes {
             return Err("Nothing to import: every sound is skipped or already there.".into());
         }
-        for file in files {
-            let copied = self.import_audio(&dir.join(&file), false);
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for (file, path) in files {
+            let copied = self.import_audio(&path, false);
             let pending = self.hs_import.as_mut().expect("checked above");
             match copied {
-                Ok(path) => {
-                    pending.copies.insert(file, path);
+                Ok(dest) => {
+                    pending.copies.insert(file, dest);
                 }
-                Err(_) => pending.copy_failed.push(file),
+                Err(reason) => {
+                    if !pending.copy_failed.contains(&file) {
+                        pending.copy_failed.push(file.clone());
+                    }
+                    failed.push((file, reason));
+                }
             }
+        }
+        if !failed.is_empty() {
+            let names: Vec<&str> = failed.iter().map(|(f, _)| f.as_str()).collect();
+            return Err(format!(
+                "Couldn't copy {} into the project: {}",
+                names.join(", "),
+                failed[0].1
+            ));
         }
         let pending = self.hs_import.as_ref().expect("checked above");
         let placed = pending.placed(&self.project);
         let edit = pending
             .edit(&self.project, self.import_colour)
             .ok_or("Nothing to import: every sound is skipped or already there.")?;
-        self.hs_import = None;
+        let held = self.hs_import.take();
         self.shown = None;
         self.library.clear();
         if let Err(e) = self.edit(&edit) {
+            self.hs_import = held;
             self.sync_playback();
             return Err(e);
         }

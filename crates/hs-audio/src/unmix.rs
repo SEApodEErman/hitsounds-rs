@@ -148,13 +148,16 @@ fn has_hard_clipping(buf: &AudioBuffer) -> bool {
 }
 
 fn prepare(buf: &AudioBuffer) -> Result<Option<Signal>, resample::ResampleError> {
+    if buf.samples.iter().any(|s| !s.is_finite()) {
+        return Ok(None);
+    }
     let orig_peak = buf.peak();
     let clipped = has_hard_clipping(buf);
     let mut x = resample::resample(&buf.with_channels(2), ANALYSIS_RATE)?.samples;
     x.truncate(MAX_SECONDS * ANALYSIS_RATE as usize * 2);
     let energy: f64 = x.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
     let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if energy < 1e-9 || peak <= 0.0 {
+    if !energy.is_finite() || !peak.is_finite() || energy < 1e-9 || peak <= 0.0 {
         return Ok(None);
     }
     let frames = x.len() / 2;
@@ -175,17 +178,14 @@ fn prepare(buf: &AudioBuffer) -> Result<Option<Signal>, resample::ResampleError>
     }))
 }
 
-/// Σ a[f] · b[f − lag] over stereo frames both have, skipping `mask`ed frames of `a`.
-fn dot(a: &[f32], b: &[f32], lag: isize, mask: Option<&[bool]>) -> f64 {
+/// Σ a[f] · b[f − lag] over stereo frames both have.
+fn dot(a: &[f32], b: &[f32], lag: isize) -> f64 {
     let a_frames = a.len() / 2;
     let b_frames = b.len() / 2;
     let start = lag.max(0) as usize;
     let end = (a_frames as isize).min(b_frames as isize + lag).max(0) as usize;
     let mut sum = 0.0f64;
     for f in start..end {
-        if mask.is_some_and(|m| m[f]) {
-            continue;
-        }
         let bf = (f as isize - lag) as usize;
         let ai = f * 2;
         let bi = bf * 2;
@@ -195,19 +195,25 @@ fn dot(a: &[f32], b: &[f32], lag: isize, mask: Option<&[bool]>) -> f64 {
 }
 
 /// The frame lag at which `b` best lines up with `a`, and the normalised correlation there.
-/// The candidates are no shift and the shift that lines up their onsets, refined by
-/// two frames either way: mixes are built from frame 0 and Ogg decodes sample
-/// accurately, so a search over every lag would cost far more and find the same.
+/// Tests a small refinement window around 0 and around the onset difference so 1–2 frame
+/// resampling or codec phase shifts are caught even when both onsets sit at frame 0.
 fn best_lag(a: &Signal, b: &Signal, max_lag: isize) -> (isize, f64) {
     let norm = (a.energy * b.energy).sqrt().max(1e-30);
     let onset = a.onset as isize - b.onset as isize;
-    let mut candidates = vec![0isize];
+    let mut candidates: Vec<isize> = (-2isize..=2).filter(|l| l.abs() <= max_lag).collect();
     if onset != 0 {
-        candidates.extend((onset - 2..=onset + 2).filter(|l| l.abs() <= max_lag));
+        for l in (onset - 2..=onset + 2).filter(|l| l.abs() <= max_lag) {
+            if !candidates.contains(&l) {
+                candidates.push(l);
+            }
+        }
     }
-    let mut best = (0isize, dot(&a.x, &b.x, 0, None) / norm);
-    for lag in candidates.into_iter().skip(1) {
-        let c = dot(&a.x, &b.x, lag, None) / norm;
+    let mut best = (0isize, dot(&a.x, &b.x, 0) / norm);
+    for lag in candidates {
+        if lag == 0 {
+            continue;
+        }
+        let c = dot(&a.x, &b.x, lag) / norm;
         if c > best.1 {
             best = (lag, c);
         }
@@ -226,21 +232,21 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
     let scale = (0..n).map(|i| g[i][i]).fold(0.0f64, f64::max).max(1e-30);
     let tol = 1e-10 * scale;
     let mut passive = vec![false; n];
-    // Variables whose addition made the passive submatrix singular; cleared whenever
-    // the passive set changes so the outer loop never spins on the same index.
+    // Variables whose addition made the passive submatrix singular or degenerate;
+    // cleared whenever the passive set makes real progress so the outer loop never spins.
     let mut blocked = vec![false; n];
     for _ in 0..3 * n + 10 {
         let w: Vec<f64> = (0..n)
             .map(|i| b[i] - (0..n).map(|j| g[i][j] * x[j]).sum::<f64>())
             .collect();
         let Some(j) = (0..n)
-            .filter(|&i| !passive[i] && !blocked[i] && w[i] > tol)
+            .filter(|&i| !passive[i] && !blocked[i] && w[i].is_finite() && w[i] > tol)
             .max_by(|&p, &q| w[p].total_cmp(&w[q]))
         else {
             break;
         };
         passive[j] = true;
-        let mut solved_any = false;
+        let mut progressed = false;
         for _ in 0..=n {
             let p: Vec<usize> = (0..n).filter(|&i| passive[i]).collect();
             let sub: Vec<Vec<f64>> = p
@@ -248,25 +254,37 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
                 .map(|&r| p.iter().map(|&c| g[r][c]).collect())
                 .collect();
             let rhs: Vec<f64> = p.iter().map(|&r| b[r]).collect();
-            let Some(zp) = solve(sub, rhs) else {
+            let Some(zp) = solve(sub, rhs).filter(|v| v.iter().all(|s| s.is_finite())) else {
                 passive[j] = false;
                 blocked[j] = true;
                 break;
             };
-            solved_any = true;
             let mut z = vec![0.0; n];
             for (k, &i) in p.iter().enumerate() {
                 z[i] = zp[k];
             }
             if p.iter().all(|&i| z[i] > 0.0) {
                 x = z;
+                progressed = true;
                 break;
             }
             let alpha = p
                 .iter()
                 .filter(|&&i| z[i] <= 0.0)
-                .map(|&i| x[i] / (x[i] - z[i]))
+                .filter_map(|&i| {
+                    let denom = x[i] - z[i];
+                    (denom > 0.0).then_some(x[i] / denom)
+                })
                 .fold(f64::INFINITY, f64::min);
+            if !alpha.is_finite() || alpha <= 0.0 {
+                // Degenerate zero step (e.g. newly entered `j` solved to `z[j] <= 0`):
+                // block `j` so the outer loop cannot cycle on it.
+                passive[j] = false;
+                x[j] = 0.0;
+                blocked[j] = true;
+                break;
+            }
+            progressed = true;
             for i in 0..n {
                 x[i] += alpha * (z[i] - x[i]);
             }
@@ -277,7 +295,7 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
                 }
             }
         }
-        if solved_any {
+        if progressed {
             blocked.fill(false);
         }
     }
@@ -338,7 +356,7 @@ impl FitCache {
         let mut gram0 = vec![vec![0.0; n]; n];
         for i in 0..n {
             for j in i..n {
-                let v = dot(&signals[i].x, &signals[j].x, 0, None);
+                let v = dot(&signals[i].x, &signals[j].x, 0);
                 gram0[i][j] = v;
                 gram0[j][i] = v;
             }
@@ -354,7 +372,7 @@ impl FitCache {
                 let d = if lag == 0 {
                     gram0[t][s]
                 } else {
-                    dot(&signals[t].x, &signals[s].x, lag, None)
+                    dot(&signals[t].x, &signals[s].x, lag)
                 };
                 pair_lag[t][s] = lag;
                 pair_dot[t][s] = d;
@@ -369,7 +387,9 @@ impl FitCache {
                     return None;
                 }
                 let peak = y.x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                let thresh = peak * 0.99;
+                // Cap at 1.0 so sinc overshoot from resampling a hard-clipped ±1.0 flat-top
+                // cannot push the mask threshold above 1.0 and miss the clipped plateau.
+                let thresh = peak.min(1.0) * 0.99;
                 let frames = y.x.len() / 2;
                 let mut masked = Vec::new();
                 let mut masked_energy = 0.0f64;
@@ -437,7 +457,6 @@ fn fit(signals: &[&Signal], target: usize, sources: &[usize], cache: &FitCache) 
                     &signals[sources[i]].x,
                     &signals[sources[j]].x,
                     lags[j] - lags[i],
-                    None,
                 )
             };
             if let Some(frames) = masked {
@@ -514,7 +533,7 @@ pub fn same_sound(
     }
     let (lag, correlation) = best_lag(&x, &r, max_lag);
     Ok((correlation >= settings.same_sound)
-        .then(|| (dot(&x.x, &r.x, lag, None) / r.energy.max(1e-30)) as f32))
+        .then(|| (dot(&x.x, &r.x, lag) / r.energy.max(1e-30)) as f32))
 }
 
 /// Finds the sounds, parts and mixes among `inputs` (design.md §13.3).
@@ -582,7 +601,7 @@ pub fn analyse(
         for &f in g {
             let x = prepared[f].as_ref().unwrap();
             let lag = best_lag(x, r, max_lag).0;
-            let gain = dot(&x.x, &r.x, lag, None) / r.energy.max(1e-30);
+            let gain = (dot(&x.x, &r.x, lag) / r.energy.max(1e-30)).max(0.0);
             files[f] = Some(FileSound {
                 sound: s,
                 gain: gain as f32,
@@ -620,37 +639,41 @@ pub fn analyse(
     };
     loop {
         let parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();
-        let unexplained: Vec<usize> = (0..n)
-            .filter(|&t| !is_part[t] && residual_from(t, &parts) > tau)
+        let unexplained_with_res: Vec<(usize, f64)> = (0..n)
+            .filter(|&t| !is_part[t])
+            .map(|t| (t, residual_from(t, &parts)))
+            .filter(|&(_, r)| r > tau)
             .collect();
-        if unexplained.is_empty() {
+        if unexplained_with_res.is_empty() {
             break;
         }
         let score = |c: usize| {
             let mut with = parts.clone();
             with.push(c);
-            let left: Vec<f64> = unexplained
+            let left: Vec<f64> = unexplained_with_res
                 .iter()
-                .filter(|&&t| t != c)
-                .map(|&t| residual_from(t, &with))
+                .filter(|&&(t, _)| t != c)
+                .map(|&(t, _)| residual_from(t, &with))
                 .collect();
             (
                 left.iter().filter(|&&r| r > tau).count(),
                 left.iter().sum::<f64>(),
             )
         };
-        let scores: Vec<(usize, (usize, f64))> =
-            unexplained.iter().map(|&c| (c, score(c))).collect();
-        let (c, _) = *scores
+        let scores: Vec<(usize, f64, (usize, f64))> = unexplained_with_res
+            .iter()
+            .map(|&(c, res)| (c, res, score(c)))
+            .collect();
+        let (c, res, _) = *scores
             .iter()
             .min_by(|a, b| {
-                a.1.0
-                    .cmp(&b.1.0)
-                    .then(a.1.1.total_cmp(&b.1.1))
+                a.2.0
+                    .cmp(&b.2.0)
+                    .then(a.2.1.total_cmp(&b.2.1))
                     .then(a.0.cmp(&b.0))
             })
             .expect("unexplained is not empty");
-        joined[c] = Some(residual_from(c, &parts));
+        joined[c] = Some(res);
         is_part[c] = true;
     }
     let parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();

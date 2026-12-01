@@ -148,18 +148,19 @@ impl PendingImport {
                         choice: old.choice.clone(),
                     };
                 }
-                let named = |instrument: bool| {
+                let named = |instrument: bool, extra_name: Option<&str>| {
                     project
                         .channels
                         .iter()
                         .find(|c| {
                             c.is_instrument() == instrument
-                                && c.name.eq_ignore_ascii_case(&info.name)
+                                && (c.name.eq_ignore_ascii_case(&info.name)
+                                    || extra_name.is_some_and(|n| c.name.eq_ignore_ascii_case(n)))
                         })
                         .map(|c| Choice::Existing(c.id))
                 };
                 let choice = match info.key {
-                    SourceKey::Drum { key, .. } => named(false).unwrap_or_else(|| {
+                    SourceKey::Drum { key, .. } => named(false, None).unwrap_or_else(|| {
                         let (sample_set, hitsound) = midi::gm::drum_slot(key);
                         Choice::NewSample {
                             name: info.name.clone(),
@@ -170,20 +171,19 @@ impl PendingImport {
                     }),
                     SourceKey::Instrument { .. } if self.layer.is_some() => Choice::Skip,
                     SourceKey::Instrument { track, program, .. } => {
-                        named(true).unwrap_or_else(|| {
-                            let track_name = self
-                                .midi
-                                .tracks
-                                .get(usize::from(track).saturating_sub(1))
-                                .map(|t| t.name.trim())
-                                .filter(|n| !n.is_empty());
-                            Choice::NewInstrument {
-                                name: track_name.map_or_else(
-                                    || midi::gm::program_name(program).to_owned(),
-                                    str::to_owned,
-                                ),
-                                source: None,
-                            }
+                        let track_name = self
+                            .midi
+                            .tracks
+                            .get(usize::from(track).saturating_sub(1))
+                            .map(|t| t.name.trim())
+                            .filter(|n| !n.is_empty());
+                        let default_name = track_name.map_or_else(
+                            || midi::gm::program_name(program).to_owned(),
+                            str::to_owned,
+                        );
+                        named(true, Some(&default_name)).unwrap_or(Choice::NewInstrument {
+                            name: default_name,
+                            source: None,
                         })
                     }
                 };
@@ -219,18 +219,11 @@ impl PendingImport {
             }
             ImportChange::KeepLinked(on) => self.keep_linked = on && self.layer.is_none(),
             ImportChange::AlignFirstNote(at) => {
-                let mut zero = self.settings.clone();
-                zero.timing.offset_ms = 0.0;
-                zero.snap.enabled = false;
-                zero.grouping_leniency_ms = 0.0;
-                let (mapping, priority) = self.mapping(project);
-                if let Ok(out) =
-                    midi::import(&self.midi, &zero, &mapping, &priority, lines, f64::MAX)
+                let (mapping, _) = self.mapping(project);
+                if let Ok(Some(first)) =
+                    midi::first_note_ms(&self.midi, &self.settings, &mapping, lines)
                 {
-                    // The first note before rounding is close enough: snap follows.
-                    if let Some(first) = out.items.iter().map(|i| i.time).min() {
-                        self.settings.timing.offset_ms = (at - f64::from(first)).round();
-                    }
+                    self.settings.timing.offset_ms = (at - first).round();
                 }
             }
         }
@@ -494,7 +487,13 @@ impl PendingImport {
         for row in &mut self.rows {
             if let Some(m) = link.mapping.iter().find(|m| m.source == row.info.key) {
                 row.choice = match m.target {
-                    Some(id) if project.channel(id).is_some() => Choice::Existing(id),
+                    Some(id)
+                        if project
+                            .channel(id)
+                            .is_some_and(|c| c.is_instrument() != row.info.key.is_drum()) =>
+                    {
+                        Choice::Existing(id)
+                    }
                     _ => Choice::Skip,
                 };
             }
@@ -920,9 +919,21 @@ mod tests {
         let rows = &s.import.as_ref().unwrap().rows;
         assert_eq!(rows[0].choice, Choice::Existing(1));
         assert_eq!(rows[1].choice, Choice::Existing(2));
-        // Clearing the map puts the defaults back; they too find the channel by name.
+        // Clearing the map puts the defaults back; default-named channels still match by name.
         s.clear_midi_map().unwrap();
-        assert!(s.import.as_ref().unwrap().map.is_none());
+        let pending = s.import.as_ref().unwrap();
+        assert!(pending.map.is_none());
+        assert_eq!(pending.rows[0].choice, Choice::Existing(1));
+
+        // An instrument channel with the default program name matches too.
+        s.cancel_import();
+        s.project
+            .add_channel(hs_core::Channel::instrument(0, "Acoustic Grand Piano", None));
+        s.begin_import(&mid, colour).unwrap();
+        assert_eq!(
+            s.import.as_ref().unwrap().rows[1].choice,
+            Choice::Existing(3)
+        );
     }
 
     #[test]

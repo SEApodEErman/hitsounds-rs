@@ -111,9 +111,22 @@ pub fn plan_overrides(
             timeline: None,
         };
         let combined_plan = plan::plan(&combined, comp, choices);
+        let mut used_names: BTreeSet<String> =
+            base_rows.iter().map(|r| r.name.to_ascii_lowercase()).collect();
         for mut row in combined_plan.rows {
             if !base_parts.contains(&row.key.part) && !skipped_parts.contains(&row.key.part) {
                 row.events.clear();
+                if used_names.contains(&row.name.to_ascii_lowercase()) {
+                    let base = row.name.clone();
+                    for n in 2.. {
+                        let candidate = format!("{base} {n}");
+                        if !used_names.contains(&candidate.to_ascii_lowercase()) {
+                            row.name = candidate;
+                            break;
+                        }
+                    }
+                }
+                used_names.insert(row.name.to_ascii_lowercase());
                 extra_rows.push(row);
             }
         }

@@ -7,14 +7,15 @@
 //! Committing is one `Batch` edit.
 
 use crate::midi_import::ColourFor;
-use hs_audio::{AudioBuffer, decode_file, unmix};
+use hs_audio::{AudioBuffer, decode_bytes, decode_file, unmix};
 use hs_core::import::overrides::{self, OverridesPlan};
 use hs_core::import::plan::{
     self, CheckContext, Choices, Composition, PartKey, PartSound, Plan, Row, RowKey,
 };
 use hs_core::import::source::{self, Folder, SlotSample, SourceDiff};
-use hs_core::{ChannelId, ChannelKind, ChannelProps, Edit, Ms, Project, SampleSource};
+use hs_core::{ChannelId, ChannelKind, ChannelProps, Curve, Edit, Ms, Project, SampleSource, VolumePoint};
 use osu_format::{OsuDocument, SampleSet};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -94,9 +95,12 @@ pub struct PendingHitsounds {
     pub dir: PathBuf,
     pub source: SourceDiff,
     /// Each readable file name and its decoded buffer's index; byte-identical files
-    /// share one.
+    /// share one (keyed by SHA-256 digest so raw file bytes aren't retained in RAM).
     file_index: BTreeMap<String, usize>,
-    by_bytes: HashMap<Vec<u8>, usize>,
+    /// Where each decoded file was read from (usually `self.dir`, or another diff's
+    /// folder when an override diff came from the open mapset).
+    file_dirs: BTreeMap<String, PathBuf>,
+    by_hash: HashMap<[u8; 32], usize>,
     buffers: Vec<AudioBuffer>,
     /// Files that couldn't be read: they play nothing in the import.
     pub unreadable: Vec<String>,
@@ -195,7 +199,8 @@ impl PendingHitsounds {
             dir,
             source,
             file_index: BTreeMap::new(),
-            by_bytes: HashMap::new(),
+            file_dirs: BTreeMap::new(),
+            by_hash: HashMap::new(),
             buffers: Vec::new(),
             unreadable: Vec::new(),
             comp: Composition::default(),
@@ -223,7 +228,8 @@ impl PendingHitsounds {
             copy_failed: Vec::new(),
         };
         let names = source_file_names(&pending.source);
-        pending.decode_names(names);
+        let dir = pending.dir.clone();
+        pending.decode_names_in(&dir, names);
         pending.analysis =
             unmix::analyse(&pending.buffers, &pending.settings).map_err(|e| e.to_string())?;
         pending.split();
@@ -236,27 +242,39 @@ impl PendingHitsounds {
         file_name(&self.path)
     }
 
-    /// Decodes any files in `names` not yet decoded; returns true if any new buffer was
-    /// added (requiring re-analysis).
-    fn decode_names(&mut self, names: Vec<String>) -> bool {
+    /// Full on-disk path where a decoded sample `file` lives.
+    pub fn sample_path(&self, file: &str) -> PathBuf {
+        self.file_dirs
+            .get(file)
+            .unwrap_or(&self.dir)
+            .join(file)
+    }
+
+    /// Decodes any files in `names` not yet decoded from `dir`; returns true if any new
+    /// buffer was added (requiring re-analysis).
+    fn decode_names_in(&mut self, dir: &Path, names: Vec<String>) -> bool {
         let mut added = false;
         for name in names {
             if self.file_index.contains_key(&name) || self.unreadable.contains(&name) {
                 continue;
             }
-            let file = self.dir.join(&name);
+            let file = dir.join(&name);
             let Ok(bytes) = std::fs::read(&file) else {
                 self.unreadable.push(name);
                 continue;
             };
-            if let Some(&i) = self.by_bytes.get(&bytes) {
-                self.file_index.insert(name, i);
+            let hash: [u8; 32] = Sha256::digest(&bytes).into();
+            if let Some(&i) = self.by_hash.get(&hash) {
+                self.file_index.insert(name.clone(), i);
+                self.file_dirs.insert(name, dir.to_path_buf());
                 continue;
             }
-            match decode_file(&file) {
+            let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+            match decode_bytes(bytes, ext) {
                 Ok(audio) => {
-                    self.by_bytes.insert(bytes, self.buffers.len());
-                    self.file_index.insert(name, self.buffers.len());
+                    self.by_hash.insert(hash, self.buffers.len());
+                    self.file_index.insert(name.clone(), self.buffers.len());
+                    self.file_dirs.insert(name, dir.to_path_buf());
                     self.buffers.push(audio);
                     added = true;
                 }
@@ -487,6 +505,20 @@ impl PendingHitsounds {
                 part,
                 into: Some(into),
             } if into != part => {
+                if part.hitsound != into.hitsound {
+                    return Err("Parts can only merge within the same hitsound type.".into());
+                }
+                // Reject merge cycles (`A -> B -> ... -> A`).
+                let mut cur = into;
+                for _ in 0..=self.choices.merged.len() {
+                    if cur == part {
+                        return Err("Those parts already merge into each other.".into());
+                    }
+                    match self.choices.merged.get(&cur) {
+                        Some(&next) => cur = next,
+                        None => break,
+                    }
+                }
                 self.choices.merged.insert(part, into);
             }
             HsChange::Merge { part, .. } => {
@@ -525,25 +557,47 @@ impl PendingHitsounds {
             HsChange::ReorderExisting(on) => self.reorder_existing = on,
             HsChange::OverrideDiff { file, include } => {
                 if include {
+                    if !hs_core::paths::is_plain_name(&file) {
+                        return Err("That difficulty file name isn't a plain file name.".into());
+                    }
                     if !self.extra_sources.contains_key(&file) {
                         let candidate = project.mapset_dir.join(&file);
-                        let path = if candidate.exists() {
+                        let path = if readable(&candidate) && candidate.exists() {
                             candidate
                         } else {
                             self.dir.join(&file)
                         };
-                        let (extra, _) = read_source(&path)?;
-                        let names = source_file_names(&extra);
-                        self.extra_sources.insert(file.clone(), extra);
-                        if self.decode_names(names) {
-                            self.analysis = unmix::analyse(&self.buffers, &self.settings)
-                                .map_err(|e| e.to_string())?;
-                            self.choices = Choices::default();
-                            self.targets.clear();
-                            self.part_labels.clear();
-                            self.split();
-                            self.match_channels(project, root, readable);
+                        if !readable(&path) {
+                            return Err(hs_core::paths::untrusted_message(&path));
                         }
+                        let (extra, extra_dir) = read_source(&path)?;
+                        let names = source_file_names(&extra);
+                        let saved_file_index = self.file_index.clone();
+                        let saved_file_dirs = self.file_dirs.clone();
+                        let saved_by_hash = self.by_hash.clone();
+                        let saved_buffers_len = self.buffers.len();
+                        let saved_unreadable = self.unreadable.clone();
+                        if self.decode_names_in(&extra_dir, names) {
+                            match unmix::analyse(&self.buffers, &self.settings) {
+                                Ok(analysis) => {
+                                    self.analysis = analysis;
+                                    self.choices = Choices::default();
+                                    self.targets.clear();
+                                    self.part_labels.clear();
+                                    self.split();
+                                    self.match_channels(project, root, readable);
+                                }
+                                Err(e) => {
+                                    self.file_index = saved_file_index;
+                                    self.file_dirs = saved_file_dirs;
+                                    self.by_hash = saved_by_hash;
+                                    self.buffers.truncate(saved_buffers_len);
+                                    self.unreadable = saved_unreadable;
+                                    return Err(e.to_string());
+                                }
+                            }
+                        }
+                        self.extra_sources.insert(file.clone(), extra);
                     }
                     self.override_diffs.insert(file);
                 } else {
@@ -552,9 +606,10 @@ impl PendingHitsounds {
             }
             HsChange::ReplaceVolume(on) => self.replace_volume = on,
             HsChange::Settings(settings) => {
-                self.settings = settings;
-                self.analysis =
+                let analysis =
                     unmix::analyse(&self.buffers, &settings).map_err(|e| e.to_string())?;
+                self.settings = settings;
+                self.analysis = analysis;
                 // Part numbers change with the split, so choices, labels and matches refresh.
                 self.choices = Choices::default();
                 self.targets.clear();
@@ -600,7 +655,7 @@ impl PendingHitsounds {
                 && seen.insert(file.clone())
                 && let Some(buf) = self.buffer(file)
             {
-                out.push((self.dir.join(file), buf.clone()));
+                out.push((self.sample_path(file), buf.clone()));
             }
         }
         out
@@ -706,7 +761,7 @@ impl PendingHitsounds {
                 .as_ref()
                 .and_then(|f| {
                     if preview {
-                        Some(self.dir.join(f))
+                        Some(self.sample_path(f))
                     } else {
                         self.copies.get(f).cloned()
                     }
@@ -821,11 +876,33 @@ impl PendingHitsounds {
                 });
             }
             if let Some(vol) = &diff.volume {
-                let current_vol = project.diff(&diff.file).and_then(|d| d.volume.as_ref());
-                if current_vol != Some(vol) {
+                // An empty `vol` means constant 100 % in the extra diff. When Base is not
+                // constant 100 %, `Edit::SetVolume { points: None }` would inherit Base's
+                // envelope instead of overriding it to 100 %, so emit an explicit 100 % point.
+                let base_vol = if self.replace_volume {
+                    &self.source.volume
+                } else {
+                    &project.volume
+                };
+                let target_points = if vol.is_empty() && !base_vol.is_empty() {
+                    Some(vec![VolumePoint {
+                        time: 0,
+                        volume: 100,
+                        curve: Curve::Step,
+                    }])
+                } else if vol.is_empty() {
+                    None
+                } else {
+                    Some(vol.points.clone())
+                };
+                let current_points = project
+                    .diff(&diff.file)
+                    .and_then(|d| d.volume.as_ref())
+                    .map(|v| v.points.clone());
+                if current_points != target_points {
                     edits.push(Edit::SetVolume {
                         diff: Some(diff.file.clone()),
-                        points: (!vol.is_empty()).then(|| vol.points.clone()),
+                        points: target_points,
                     });
                 }
             }
@@ -858,7 +935,7 @@ impl PendingHitsounds {
                 match &self.analysis.sounds[fs.sound].kind {
                     unmix::SoundKind::Mix { parts, residual } => Some(MixInfo {
                         file: name.clone(),
-                        parts: parts.clone(),
+                        parts: parts.iter().map(|&(p, g)| (p, g * fs.gain)).collect(),
                         residual: *residual,
                     }),
                     _ => None,
@@ -904,13 +981,11 @@ impl PendingHitsounds {
         let original = self.buffer(name)?;
         let peak = original.peak().max(1e-6);
         let rate = original.sample_rate;
-        let conformed: Vec<(AudioBuffer, f32)> = parts
-            .iter()
-            .filter_map(|&(p, g)| {
-                let reference = &self.buffers[self.analysis.sounds.get(p)?.reference];
-                Some((hs_audio::conform(reference, rate, 2).ok()?, g))
-            })
-            .collect();
+        let mut conformed: Vec<(AudioBuffer, f32)> = Vec::with_capacity(parts.len());
+        for &(p, g) in parts {
+            let reference = &self.buffers[self.analysis.sounds.get(p)?.reference];
+            conformed.push((hs_audio::conform(reference, rate, 2).ok()?, g));
+        }
         let inputs: Vec<(&AudioBuffer, f32)> = conformed.iter().map(|(b, g)| (b, *g)).collect();
         let mut mixed = hs_audio::mix::mix(&inputs).ok()?;
         // The mix's own level, so the two compare by ear.

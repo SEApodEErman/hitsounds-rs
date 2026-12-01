@@ -154,8 +154,11 @@ pub fn reload(project: &Project, old: &[Produced], new: &[Produced]) -> ReloadPl
                     plan.added += 1;
                 }
             }
-            (Some(was @ Produced::Note(c, ..)), Some(now @ Produced::Note(..))) if was != now => {
+            (Some(was @ Produced::Note(c, ..)), Some(now @ Produced::Note(..))) => {
                 let (was, now) = (was.note().expect("a note"), now.note().expect("a note"));
+                if now.length == was.length && same_volume(now.volume, was.volume) {
+                    continue;
+                }
                 match channel.note(was.id()) {
                     Some(current)
                         if current.length == was.length

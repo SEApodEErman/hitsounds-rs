@@ -198,14 +198,6 @@ pub fn import(
     let mut hits: BTreeMap<(Dest, Ms), ImportItem> = BTreeMap::new();
     let mut notes: BTreeMap<(Dest, Ms, u8), ImportItem> = BTreeMap::new();
     for (time, members) in moments {
-        let starts: Vec<f64> = members.iter().map(|&i| raw[i].start).collect();
-        let spread = starts.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-            - starts.iter().copied().fold(f64::INFINITY, f64::min);
-        let grouped = spread > 0.0;
-        if grouped {
-            summary.chords_grouped += 1;
-            summary.widest_ms = summary.widest_ms.max(spread);
-        }
         // A group snaps as one unit (§12.10).
         let snapped = settings
             .snap
@@ -213,20 +205,27 @@ pub fn import(
             .then(|| grid.snap_within(time, &DIVISORS, settings.snap.tolerance_ms.clamp(0.0, 20.0)))
             .flatten()
             .map(|(tick, _)| tick);
+        let shift = snapped.map_or(0.0, |tick| tick - time);
+        let start = (time + shift).round();
+        if !start.is_finite() || start < 0.0 || start > song_ms || start > f64::from(Ms::MAX) {
+            summary.outside_song += members.len();
+            continue;
+        }
+        let starts: Vec<f64> = members.iter().map(|&i| raw[i].start).collect();
+        let spread = starts.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - starts.iter().copied().fold(f64::INFINITY, f64::min);
+        if spread > 0.0 {
+            summary.chords_grouped += 1;
+            summary.widest_ms = summary.widest_ms.max(spread);
+        }
         if settings.snap.enabled && snapped.is_none() {
             summary.off_grid += members.len();
         }
-        let shift = snapped.map_or(0.0, |tick| tick - time);
-        let start = (time + shift).round();
+        let at = start as Ms;
         for &i in &members {
             let r = &raw[i];
-            if start < 0.0 || start > song_ms {
-                summary.outside_song += 1;
-                continue;
-            }
-            let at = start as Ms;
             // A moved note keeps its end time (§12.11), shifted with its group's snap.
-            let end = (r.end + shift).round() as Ms;
+            let end = (r.end + shift).round().clamp(f64::from(Ms::MIN), f64::from(Ms::MAX)) as Ms;
             let item = ImportItem {
                 dest: r.dest,
                 time: at,
@@ -234,7 +233,7 @@ pub fn import(
                     Note {
                         time: at,
                         key: r.key,
-                        length: (end - at).max(1),
+                        length: end.saturating_sub(at).max(1),
                         volume: r.volume,
                     }
                     .normalized()
@@ -242,11 +241,15 @@ pub fn import(
                 grouped: r.start != time,
             };
             match item.note {
-                None => {
-                    if hits.insert((r.dest, at), item).is_some() {
+                None => match hits.get_mut(&(r.dest, at)) {
+                    Some(existing) => {
+                        existing.grouped |= item.grouped;
                         summary.merged += 1;
                     }
-                }
+                    None => {
+                        hits.insert((r.dest, at), item);
+                    }
+                },
                 Some(note) => match notes.get_mut(&(r.dest, at, r.key)) {
                     // Duplicates merge: the larger volume and the longer length.
                     Some(existing) => {
@@ -270,10 +273,51 @@ pub fn import(
     Ok(ImportOutcome { items, summary })
 }
 
+/// The earliest unshifted song time (in ms, possibly negative in map mode) among mapped
+/// MIDI notes, for *Align first note* without dropping pre-0 notes.
+pub fn first_note_ms(
+    midi: &Midi,
+    settings: &ImportSettings,
+    mapping: &BTreeMap<SourceKey, Target>,
+    lines: &[Redline],
+) -> Result<Option<f64>, MidiError> {
+    let mut zero = settings.timing;
+    zero.offset_ms = 0.0;
+    let (time_of, _) = zero.converter(midi, lines)?;
+    let earliest = midi
+        .notes
+        .iter()
+        .filter(|n| {
+            let key = Midi::source(n, &settings.drum_tracks);
+            mapping.contains_key(&key)
+        })
+        .map(|n| time_of(n.start))
+        .filter(|t| t.is_finite())
+        .fold(None, |acc: Option<f64>, t| Some(acc.map_or(t, |m| m.min(t))));
+    Ok(earliest)
+}
+
 /// Mapping Tools' `ZipLayers` rule over unrounded times, as `projection::zip_moments`
 /// does for whole ms: items are visited in order and each joins the first-created
 /// moment within `leniency`, else starts one at its own time.
 fn zip(raw: &[Raw], leniency: f64) -> Vec<(f64, Vec<usize>)> {
+    if leniency <= 0.0 {
+        // Exact grouping only when leniency is 0, without collapsing sub-microsecond diffs.
+        let mut by_bits: BTreeMap<u64, usize> = BTreeMap::new();
+        let mut moments: Vec<(f64, Vec<usize>)> = Vec::new();
+        for (i, r) in raw.iter().enumerate() {
+            let bits = if r.start == 0.0 { 0.0f64.to_bits() } else { r.start.to_bits() };
+            match by_bits.get(&bits).copied() {
+                Some(m) => moments[m].1.push(i),
+                None => {
+                    by_bits.insert(bits, moments.len());
+                    moments.push((r.start, vec![i]));
+                }
+            }
+        }
+        moments.sort_by(|a, b| a.0.total_cmp(&b.0));
+        return moments;
+    }
     // Keys in µs keep the ordered map exact enough for a range query.
     let key = |t: f64| (t * 1000.0).round() as i64;
     let reach = (leniency * 1000.0).round() as i64;

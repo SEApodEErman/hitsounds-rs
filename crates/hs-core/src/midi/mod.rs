@@ -9,7 +9,8 @@ mod link;
 mod timing;
 
 pub use import::{
-    Dest, ImportItem, ImportOutcome, ImportSettings, Mapping, Snap, Summary, Target, import,
+    Dest, ImportItem, ImportOutcome, ImportSettings, Mapping, Snap, Summary, Target,
+    first_note_ms, import,
 };
 pub use link::{MidiLink, Produced, ReloadPlan, reload};
 pub use timing::{Anchor, Timing, TimingMode};
@@ -79,6 +80,8 @@ pub struct Midi {
     /// Tempo changes from every track as (tick, µs per quarter note), sorted, starting
     /// at tick 0 (120 BPM until the first event).
     pub tempo: Vec<(u64, u32)>,
+    /// Cumulative ms at each tempo change `(tick, ms_at_tick, us_per_quarter)` for O(log T) lookup.
+    tempo_ms: Vec<(u64, f64, f64)>,
     /// Time signatures as (tick, numerator, denominator), starting at 4/4 on tick 0.
     pub signatures: Vec<(u64, u8, u8)>,
     /// The last event tick of any track.
@@ -244,12 +247,30 @@ impl Midi {
         if signatures.first().is_none_or(|&(tick, ..)| tick > 0) {
             signatures.insert(0, (0, 4, 4));
         }
+        let tempo_ms = match division {
+            Division::Ticks(ppq) => {
+                let ppq = f64::from(ppq);
+                let mut acc = Vec::with_capacity(tempo.len());
+                let mut ms = 0.0;
+                let mut prev_tick = 0_u64;
+                let mut prev_us = f64::from(DEFAULT_TEMPO);
+                for &(change, us) in &tempo {
+                    ms += (change.saturating_sub(prev_tick)) as f64 * prev_us / ppq / 1000.0;
+                    prev_tick = change;
+                    prev_us = f64::from(us);
+                    acc.push((change, ms, prev_us));
+                }
+                acc
+            }
+            Division::Smpte { .. } => Vec::new(),
+        };
         Ok(Self {
             format,
             division,
             tracks,
             notes,
             tempo,
+            tempo_ms,
             signatures,
             end_tick,
         })
@@ -263,18 +284,14 @@ impl Midi {
             }
             Division::Ticks(ppq) => {
                 let ppq = f64::from(ppq);
-                let mut ms = 0.0;
-                let mut at = 0;
-                let mut us = f64::from(DEFAULT_TEMPO);
-                for &(change, tempo) in &self.tempo {
-                    if change >= tick {
-                        break;
-                    }
-                    ms += (change - at) as f64 * us / ppq / 1000.0;
-                    at = change;
-                    us = f64::from(tempo);
+                let idx = self
+                    .tempo_ms
+                    .partition_point(|&(change, _, _)| change <= tick)
+                    .saturating_sub(1);
+                match self.tempo_ms.get(idx) {
+                    Some(&(at, ms, us)) => ms + (tick.saturating_sub(at)) as f64 * us / ppq / 1000.0,
+                    None => tick as f64 * f64::from(DEFAULT_TEMPO) / ppq / 1000.0,
                 }
-                ms + (tick - at) as f64 * us / ppq / 1000.0
             }
         }
     }
@@ -293,7 +310,7 @@ impl Midi {
         let Division::Ticks(ppq) = self.division else {
             return None;
         };
-        let beat_ticks = |den: u8| u64::from(ppq) * 4 / u64::from(den.max(1));
+        let beat_ticks = |den: u8| f64::from(ppq) * 4.0 / f64::from(den.max(1));
         let mut bar_start = 0_u64;
         let mut current = 1_u32;
         let (mut num, mut den) = (4_u8, 4_u8);
@@ -301,22 +318,24 @@ impl Midi {
             if i > 0 {
                 // Bars of the old signature up to this change (rounded up: a change
                 // mid-bar starts a new bar).
-                let per_bar = beat_ticks(den) * u64::from(num);
-                let bars = (tick.saturating_sub(bar_start)).div_ceil(per_bar.max(1));
+                let per_bar = (beat_ticks(den) * f64::from(num.max(1))).max(1.0);
+                let bars = ((tick.saturating_sub(bar_start)) as f64 / per_bar - 1e-9)
+                    .ceil()
+                    .max(0.0) as u64;
                 if u64::from(current) + bars > u64::from(bar) {
                     break;
                 }
-                current += u32::try_from(bars).unwrap_or(u32::MAX);
+                current = current.saturating_add(u32::try_from(bars).unwrap_or(u32::MAX));
                 bar_start = tick;
             }
             (num, den) = (n, d);
         }
-        let per_bar = beat_ticks(den) * u64::from(num);
-        Some(
-            bar_start
-                + u64::from(bar.saturating_sub(current)) * per_bar
-                + u64::from(beat.saturating_sub(1)) * beat_ticks(den),
-        )
+        let bt = beat_ticks(den);
+        let per_bar = bt * f64::from(num.max(1));
+        let offset = (f64::from(bar.saturating_sub(current)) * per_bar
+            + f64::from(beat.saturating_sub(1)) * bt)
+            .round() as u64;
+        Some(bar_start.saturating_add(offset))
     }
 
     /// The file's length in ms.

@@ -764,10 +764,8 @@ pub fn plan_with_context(
         .map(|(&key, hits)| {
             let (set, reason) = home[&key.part].clone();
             let reference = sample_of.get(&key.part).map_or(1.0, |&(_, g)| g).max(1e-6);
-            let gains: Vec<f32> = hits
-                .iter()
-                .map(|&(_, g, _)| (g / reference).min(1.0))
-                .collect();
+            let raw_gains: Vec<f32> = hits.iter().map(|&(_, g, _)| g / reference).collect();
+            let gains: Vec<f32> = raw_gains.iter().map(|&g| g.min(1.0)).collect();
             let gain = common_gain(&gains);
             let default_volume = match key.layer_volume {
                 Some(v) => (gain * v as f32 / 100.0).clamp(0.05, 1.0),
@@ -777,7 +775,7 @@ pub fn plan_with_context(
                 .volumes
                 .get(&key)
                 .map_or(default_volume, |&v| v.clamp(0.05, 1.0));
-            let off_volume = gains
+            let off_volume = raw_gains
                 .iter()
                 .filter(|&&g| (g.max(0.05) - volume).abs() > 0.051)
                 .count();
@@ -813,7 +811,8 @@ pub fn plan_with_context(
         })
         .collect();
 
-    // Names that repeat get the slot, then a volume or a number.
+    // Names that repeat get the volume (when split by layer volume) and, if still
+    // repeated, the slot or a number so every row gets a distinct default name.
     let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
     for (i, row) in rows.iter_mut().enumerate() {
         let same: Vec<usize> = (0..names.len()).filter(|&j| names[j] == names[i]).collect();
@@ -826,6 +825,15 @@ pub fn plan_with_context(
                     same.iter().position(|&j| j == i).unwrap_or(0) + 1
                 ),
             };
+        }
+    }
+    let post_names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
+    for (i, row) in rows.iter_mut().enumerate() {
+        let same: Vec<usize> = (0..post_names.len())
+            .filter(|&j| post_names[j] == post_names[i])
+            .collect();
+        if same.len() > 1 {
+            row.name = format!("{} ({})", post_names[i], row.key.part.hitsound.file_suffix());
         }
         if let Some(custom) = choices
             .names
@@ -901,7 +909,7 @@ pub fn plan_with_context(
     let check = source
         .timeline
         .as_ref()
-        .map(|timeline| check(source, &slots, &rows, timeline, choices, ctx));
+        .map(|timeline| check(source, &slots, &rows, &sample_of, timeline, choices, ctx));
     Plan {
         rows,
         broken,
@@ -914,6 +922,8 @@ enum RebuiltPart {
     Imported(PartKey),
     Existing(ChannelId),
 }
+
+type RebuiltSlots = BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, (u8, usize)>>;
 
 fn slot_of_stem(stem: &str) -> Option<(SampleSet, Hitsound)> {
     let (set, rest) = if let Some(r) = stem.strip_prefix("normal-") {
@@ -939,6 +949,7 @@ fn check(
     source: &SourceDiff,
     slots: &[Vec<Slot>],
     rows: &[Row],
+    sample_of: &BTreeMap<PartKey, (String, f32)>,
     timeline: &crate::DiffTimeline,
     choices: &Choices,
     ctx: Option<&CheckContext<'_>>,
@@ -1019,7 +1030,6 @@ fn check(
         .collect();
     let diff = DiffProfile::new("source", "source");
     let projection = project(&scratch, &diff, timeline);
-    type RebuiltSlots = BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, u8>>;
     // Rebuilt slots per edge, plus whether the edge's hitnormal is non-silent.
     let mut rebuilt: BTreeMap<usize, (RebuiltSlots, bool)> = BTreeMap::new();
     for package in packages_for(&scratch, &projection) {
@@ -1028,7 +1038,7 @@ fn check(
         };
         let point_set = timeline.edges[i].point_set;
         let resolved = resolve(&package, scratch.export.addition_only_normal, point_set);
-        let mut out: BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, u8>> = BTreeMap::new();
+        let mut out: RebuiltSlots = BTreeMap::new();
         let mut non_silent_normal = false;
         for (stem, mixes) in resolved.requirement.slots {
             let Some((slot_set, slot_sound)) = slot_of_stem(&stem) else {
@@ -1053,7 +1063,12 @@ fn check(
                 if let Some(key) = key {
                     out.entry((slot_set, slot_sound))
                         .or_default()
-                        .insert(key, mix.gain_pct);
+                        .entry(key)
+                        .and_modify(|(pct, count)| {
+                            *pct = (*pct).saturating_add(mix.gain_pct);
+                            *count += 1;
+                        })
+                        .or_insert((mix.gain_pct, 1));
                 }
             }
         }
@@ -1094,7 +1109,11 @@ fn check(
                 .push((edge.time, DiffReason::UnmutedHitnormal));
             continue;
         }
-        let same_parts = want.len() == got.len()
+        let has_duplicates = got
+            .values()
+            .any(|parts| parts.values().any(|&(_, count)| count > 1));
+        let same_parts = !has_duplicates
+            && want.len() == got.len()
             && want.iter().all(|(slot_key, parts)| {
                 got.get(slot_key).is_some_and(|g| {
                     g.len() == parts.len()
@@ -1104,21 +1123,39 @@ fn check(
                 })
             });
         if !same_parts {
-            let reason = classify_difference(&want, &got);
+            let reason = if has_duplicates {
+                DiffReason::ExtraPart
+            } else {
+                classify_difference(&want, &got)
+            };
             result.different.push((edge.time, reason));
             continue;
         }
-        // Gains relative to the loudest part of the whole edge (matching `packing::resolve`).
+        // Gains relative to the loudest part of the whole edge. A chosen sample file
+        // carries its own baked amplitude `reference` relative to the sound's loudest
+        // copy, so the rebuilt audible amplitude is proportional to `got_pct * reference`.
         let edge_loudest = want
             .values()
             .flat_map(|parts| parts.values())
             .copied()
             .fold(0.0f32, f32::max)
             .max(1e-6);
+        let reference_of = |key: &PartKey| sample_of.get(key).map_or(1.0, |&(_, g)| g).max(1e-6);
+        let got_loudest = want
+            .iter()
+            .flat_map(|(slot_key, parts)| {
+                parts.keys().map(|key| {
+                    f32::from(got[slot_key][&RebuiltPart::Imported(*key)].0) * reference_of(key)
+                })
+            })
+            .fold(0.0f32, f32::max)
+            .max(1e-6);
         let close = want.iter().any(|(slot_key, parts)| {
             parts.iter().any(|(key, &g)| {
                 let want_pct = g / edge_loudest * 100.0;
-                let got_pct = f32::from(got[slot_key][&RebuiltPart::Imported(*key)]);
+                let got_amp =
+                    f32::from(got[slot_key][&RebuiltPart::Imported(*key)].0) * reference_of(key);
+                let got_pct = got_amp / got_loudest * 100.0;
                 (want_pct - got_pct).abs() > 5.5
             })
         });
@@ -1133,7 +1170,7 @@ fn check(
 
 fn classify_difference(
     want: &BTreeMap<(SampleSet, Hitsound), BTreeMap<PartKey, f32>>,
-    got: &BTreeMap<(SampleSet, Hitsound), BTreeMap<RebuiltPart, u8>>,
+    got: &RebuiltSlots,
 ) -> DiffReason {
     let want_parts: BTreeSet<PartKey> = want.values().flat_map(|m| m.keys().copied()).collect();
     let mut got_imported: BTreeSet<PartKey> = BTreeSet::new();
@@ -1442,7 +1479,7 @@ mod tests {
         // the outlier.
         assert_eq!(p.rows[0].sample.as_deref(), Some("soft-hitwhistle2.wav"));
         assert_eq!(p.rows[0].volume, 1.0);
-        assert_eq!(p.rows[0].off_volume, 0, "200 % caps at 100 %");
+        assert_eq!(p.rows[0].off_volume, 1, "louder 200 % copy is counted as off-volume");
     }
 
     #[test]
@@ -1622,9 +1659,12 @@ mod tests {
         let check = p.check.unwrap();
         assert_eq!(check.silent_normals, 1);
         assert_eq!(check.different, vec![(1000, DiffReason::UnmutedHitnormal)]);
-        // Edge 2000 has finish 100 % and clap 50 % (its channel volume is 100 % against
-        // its own 0.5 reference, wait: both copies are 0.5 so channel vol = 1.0; test
-        // explicit volume choice 0.5 below).
+        // Edge 2000 has finish at 1.0 and clap at 0.5; the chosen clap sample is already
+        // baked at 0.5, so default channel volume 1.0 reproduces the exact 0.5 : 1.0 ratio.
+        assert!(
+            !check.close.contains(&2000),
+            "default volume on 0.5 reference matches per-edge gain: {check:?}"
+        );
         let clap_row = p
             .rows
             .iter()
@@ -1636,8 +1676,8 @@ mod tests {
         let p2 = plan(&s, &c, &choices);
         let check2 = p2.check.unwrap();
         assert!(
-            !check2.close.contains(&2000),
-            "50 % clap next to 100 % finish matches per-edge gain: {check2:?}"
+            check2.close.contains(&2000),
+            "setting 50 % channel volume on a 0.5 reference plays at 25 % (-6 dB): {check2:?}"
         );
     }
 

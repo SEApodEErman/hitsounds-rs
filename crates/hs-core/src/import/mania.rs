@@ -197,12 +197,14 @@ pub fn import_hitsound_diff(
 /// own time. A point is therefore moved back to the first note that already hears it,
 /// so every note gets the volume it had in the mania map.
 pub(crate) fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnvelope {
+    let mut sorted: Vec<&TimingPoint> = points.iter().collect();
+    sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
     // At one instant the last point in file order wins (`active_point`).
     let mut by_time: Vec<(f64, u32)> = Vec::new();
-    for p in points {
+    for p in sorted {
         match by_time.last_mut() {
-            Some(last) if last.0 == p.time => last.1 = p.volume,
-            _ => by_time.push((p.time, p.volume)),
+            Some(last) if last.0 == p.time => last.1 = p.volume.min(100),
+            _ => by_time.push((p.time, p.volume.min(100))),
         }
     }
     let mut changes: Vec<(f64, u32)> = Vec::new();
@@ -211,7 +213,7 @@ pub(crate) fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnv
             changes.push((time, volume));
         }
     }
-    if changes.iter().all(|&(_, v)| v == 100) {
+    if changes.iter().all(|&(_, v)| v >= 100) {
         return VolumeEnvelope::default();
     }
     let mut out: Vec<VolumePoint> = Vec::with_capacity(changes.len());
@@ -223,8 +225,11 @@ pub(crate) fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnv
         {
             at = note;
         }
-        if let Some(previous) = out.last() {
-            at = at.max(previous.time + 1);
+        if let Some(previous) = out.last_mut()
+            && at <= previous.time
+        {
+            previous.volume = volume;
+            continue;
         }
         out.push(VolumePoint { time: at, volume, curve: Curve::Step });
     }
