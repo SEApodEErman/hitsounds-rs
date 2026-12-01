@@ -79,6 +79,9 @@ enum Sort {
 #[derive(Default)]
 pub struct Songs {
     index: Option<Arc<SongIndex>>,
+    /// Monotonic generation bumped whenever `index` changes (avoids raw-pointer ABA).
+    generation: u64,
+    cache_load: Option<(PathBuf, Option<PathBuf>, std::sync::mpsc::Receiver<Option<SongIndex>>)>,
     scan: Option<Scan>,
     error: Option<String>,
     /// The folder `index` was loaded or scanned for.
@@ -86,21 +89,37 @@ pub struct Songs {
 }
 
 impl Songs {
-    /// Shows the list for `root`: loads the cache when the folder changed, and starts a
-    /// refresh when `refresh` is set or the folder changed.
+    /// Shows the list for `root`: loads the cache off the UI thread when the folder
+    /// changed, and starts a refresh when `refresh` is set or the folder changed.
     pub fn ensure(&mut self, root: &Path, cache: Option<PathBuf>, refresh: bool, ctx: &Context) {
         let changed = self.root.as_deref() != Some(root);
         if changed {
             self.root = Some(root.to_path_buf());
-            self.index = cache
-                .as_deref()
-                .and_then(SongIndex::load)
-                .filter(|index| index.root == root)
-                .map(Arc::new);
+            self.index = None;
+            self.generation = self.generation.wrapping_add(1);
             self.scan = None;
             self.error = None;
+            self.cache_load = None;
+            if let Some(cache_path) = cache.clone() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let wanted = root.to_path_buf();
+                let repaint = ctx.clone();
+                if std::thread::Builder::new()
+                    .name("hitsounds-rs-songs-cache".into())
+                    .spawn(move || {
+                        let loaded = SongIndex::load(&cache_path)
+                            .filter(|index| index.root == wanted);
+                        let _ = tx.send(loaded);
+                        repaint.request_repaint();
+                    })
+                    .is_ok()
+                {
+                    self.cache_load = Some((root.to_path_buf(), cache, rx));
+                    return;
+                }
+            }
         }
-        if (changed || refresh) && self.scan.is_none() {
+        if (changed || refresh) && self.scan.is_none() && self.cache_load.is_none() {
             let ctx = ctx.clone();
             self.scan = Some(Scan::start(
                 root.to_path_buf(),
@@ -111,8 +130,48 @@ impl Songs {
         }
     }
 
-    /// Takes a finished refresh. Call every frame.
+    /// Takes a finished cache load or refresh. Call every frame.
     pub fn poll(&mut self, ctx: &Context) {
+        if let Some((root, cache, rx)) = &self.cache_load {
+            match rx.try_recv() {
+                Ok(loaded) => {
+                    let root = root.clone();
+                    let cache = cache.clone();
+                    self.cache_load = None;
+                    if self.root.as_deref() == Some(root.as_path()) {
+                        if let Some(index) = loaded {
+                            self.index = Some(Arc::new(index));
+                            self.generation = self.generation.wrapping_add(1);
+                        }
+                        let repaint = ctx.clone();
+                        self.scan = Some(Scan::start(
+                            root,
+                            cache,
+                            self.index.clone(),
+                            move || repaint.request_repaint(),
+                        ));
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    let root = root.clone();
+                    let cache = cache.clone();
+                    self.cache_load = None;
+                    if self.root.as_deref() == Some(root.as_path()) {
+                        let repaint = ctx.clone();
+                        self.scan = Some(Scan::start(
+                            root,
+                            cache,
+                            self.index.clone(),
+                            move || repaint.request_repaint(),
+                        ));
+                    }
+                }
+            }
+        }
         let Some(scan) = &self.scan else {
             return;
         };
@@ -120,6 +179,7 @@ impl Songs {
             Some(Ok(index)) => {
                 if self.root.as_deref() == Some(scan.root()) {
                     self.index = Some(Arc::new(index));
+                    self.generation = self.generation.wrapping_add(1);
                     self.error = None;
                 }
                 self.scan = None;
@@ -141,9 +201,9 @@ pub struct Picker {
     selected: Option<String>,
     /// Rows for the current query and sort, as indices into the index's mapsets.
     rows: Vec<usize>,
-    rows_for: Option<(String, Sort, usize)>,
-    /// A relocation looked for its mapset in this list already.
-    looked: usize,
+    rows_for: Option<(String, Sort, u64)>,
+    /// A relocation looked for its mapset in this list generation already.
+    looked: Option<u64>,
     /// Refresh was pressed; the shell starts it.
     refresh: bool,
 }
@@ -165,7 +225,7 @@ impl Picker {
             selected: None,
             rows: Vec::new(),
             rows_for: None,
-            looked: 0,
+            looked: None,
             refresh: false,
         }
     }
@@ -175,8 +235,8 @@ impl Picker {
         std::mem::take(&mut self.refresh)
     }
 
-    fn update_rows(&mut self, index: &SongIndex) {
-        let key = (self.query.clone(), self.sort, std::ptr::from_ref(index) as usize);
+    fn update_rows(&mut self, index: &SongIndex, generation: u64) {
+        let key = (self.query.clone(), self.sort, generation);
         if self.rows_for.as_ref() == Some(&key) {
             return;
         }
@@ -209,13 +269,14 @@ impl Picker {
 
     pub fn show(&mut self, ctx: &Context, cx: &Env<'_>, emit: Emit<'_>) {
         let index = cx.songs.index.clone();
+        let generation = cx.songs.generation;
         if let Some(index) = &index {
-            self.update_rows(index);
+            self.update_rows(index, generation);
             // A moved mapset: once a fresh list arrives, select where it went.
             if let Purpose::Relocate { moved, .. } = &self.purpose
-                && self.looked != std::ptr::from_ref(index.as_ref()) as usize
+                && self.looked != Some(generation)
             {
-                self.looked = std::ptr::from_ref(index.as_ref()) as usize;
+                self.looked = Some(generation);
                 if let Some(found) = index.relocate(&moved.mapset_dir, &moved.diff_files) {
                     self.selected = index
                         .mapsets
@@ -662,7 +723,13 @@ fn ago(ms: u64) -> String {
 /// A path without the Windows verbatim prefix.
 fn plain(path: &Path) -> String {
     let path = path.to_string_lossy();
-    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path.into_owned()
+    }
 }
 
 #[cfg(test)]

@@ -569,10 +569,11 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                     return;
                 };
                 let stems = project.stem_ready && project.project.audio.monitor == Monitor::Stems;
-                if check(ui, !stems, "Song", "T", true) && stems {
+                let toggle = keys::label(Action::ToggleMonitor);
+                if check(ui, !stems, "Song", toggle, true) && stems {
                     emit(Intent::Job(Job::Monitor(Monitor::Original)));
                 }
-                if check(ui, stems, "Drum stem", "T", project.stem_ready) && !stems {
+                if check(ui, stems, "Drum stem", toggle, project.stem_ready) && !stems {
                     emit(Intent::Job(Job::Monitor(Monitor::Stems)));
                 }
                 if !project.stem_ready {
@@ -2041,6 +2042,7 @@ fn help(ui: &mut Ui) {
                 ("Difficulty review", k(Action::PanelReview)),
                 ("Browser", k(Action::PanelBrowser)),
                 ("Mixer", k(Action::PanelMixer)),
+                ("Piano roll", k(Action::PanelPiano)),
                 ("Show or hide the waveform", k(Action::ToggleWaveform)),
                 ("Export", k(Action::Export)),
                 ("Command palette", k(Action::Palette)),

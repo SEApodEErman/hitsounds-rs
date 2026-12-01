@@ -328,7 +328,7 @@ impl Studio {
             }
         }
         let pasted = crate::chrome::take_pasted_files();
-        if !pasted.is_empty() && open {
+        if !pasted.is_empty() && open && !text_has_focus(ctx) {
             let pointer = ctx.input(|i| i.pointer.latest_pos());
             let roots = self
                 .state
@@ -530,12 +530,14 @@ impl Studio {
         if !same_project {
             self.entered_at = now;
             self.refresh_at = None;
+            self.midi_check_at = None;
             self.clock = Clock::default();
             self.settle_until = now + 0.25;
             self.editor.new_project();
             self.export = None;
-            // A separation belongs to the project it started in.
-            if let Some(running) = self.separation.as_ref() {
+            // A separation belongs to the project it started in; dropping it cancels
+            // its background thread so a new project can start its own immediately.
+            if let Some(running) = self.separation.take() {
                 running.job.cancel();
             }
             self.separated = None;
@@ -690,6 +692,7 @@ impl Studio {
             self.midi_check_at = Some(now + 0.5);
         }
         if let Some(due) = self.midi_check_at
+            && self.active().is_some()
             && self.ready()
             && self.export.is_none()
         {
@@ -737,6 +740,9 @@ impl Studio {
                 self.request_exit(ctx, now);
             }
             Intent::Recover { restore } => {
+                if !self.ready() {
+                    return;
+                }
                 if let Some(copy) = self.recovery.take() {
                     if restore {
                         // It opens a project, so unsaved changes get the usual prompt.
@@ -823,18 +829,25 @@ impl Studio {
                 }
             }
             Intent::Confirm(decision) => {
-                self.dialog = None;
                 if let Some(departure) = self.pending_departure.take() {
                     match decision {
                         Decision::Save if self.ready() => {
+                            self.dialog = None;
                             self.after_save = Some(departure);
                             self.start(Job::Save, now);
                         }
-                        Decision::Discard => self.depart(departure, ctx, now),
-                        Decision::Save => {
-                            self.announce("The project cannot be saved right now.", true, now)
+                        Decision::Discard if self.ready() || matches!(departure, Departure::Exit) => {
+                            self.dialog = None;
+                            self.depart(departure, ctx, now);
+                        }
+                        _ => {
+                            // Keep the pending departure while busy so the user's choice isn't lost.
+                            self.pending_departure = Some(departure);
+                            self.announce("Wait for the current action to finish.", true, now);
                         }
                     }
+                } else {
+                    self.dialog = None;
                 }
             }
             Intent::Job(job) if self.ready() => match job {
@@ -903,7 +916,12 @@ impl Studio {
 
     /// Applies the interface scale and keeps the D-63 minimum window in scaled points.
     fn apply_scale(&mut self, ctx: &Context) {
-        let scale = self.ui_scale();
+        let raw = self.ui_scale();
+        let scale = if raw.is_finite() {
+            raw.clamp(0.5, 3.0)
+        } else {
+            1.0
+        };
         if ctx.zoom_factor() != scale {
             ctx.set_zoom_factor(scale);
         }
@@ -918,7 +936,11 @@ impl Studio {
     }
 
     fn shortcut(&self, ctx: &Context, alt_space: bool) -> Option<Intent> {
-        if self.dialog.is_some() || egui::Popup::is_any_open(ctx) || text_has_focus(ctx) {
+        if self.dialog.is_some()
+            || self.editor.has_modal()
+            || egui::Popup::is_any_open(ctx)
+            || text_has_focus(ctx)
+        {
             return None;
         }
         // Read before `input_mut`: the context lock is not re-entrant.
@@ -1045,20 +1067,22 @@ impl eframe::App for Studio {
             let words: Vec<_> = line.split_whitespace().collect();
             match words.as_slice() {
                 [action, x, y] if *action != "key" => {
-                    let pos = egui::pos2(x.parse().unwrap(), y.parse().unwrap());
-                    input.events.push(Event::PointerMoved(pos));
-                    if *action != "move" {
-                        let button = if action.starts_with("right") {
-                            egui::PointerButton::Secondary
-                        } else {
-                            egui::PointerButton::Primary
-                        };
-                        input.events.push(Event::PointerButton {
-                            pos,
-                            button,
-                            pressed: action.ends_with("down"),
-                            modifiers: Modifiers::NONE,
-                        });
+                    if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                        let pos = egui::pos2(x, y);
+                        input.events.push(Event::PointerMoved(pos));
+                        if *action != "move" {
+                            let button = if action.starts_with("right") {
+                                egui::PointerButton::Secondary
+                            } else {
+                                egui::PointerButton::Primary
+                            };
+                            input.events.push(Event::PointerButton {
+                                pos,
+                                button,
+                                pressed: action.ends_with("down"),
+                                modifiers: Modifiers::NONE,
+                            });
+                        }
                     }
                 }
                 ["key", name] | ["key", name, _] => {
@@ -1097,22 +1121,21 @@ impl eframe::App for Studio {
                 // Ctrl+V's clipboard read (D-124), without a real key press.
                 ["pastefiles"] => crate::chrome::paste_clipboard_files(),
                 ["wheel", x, y, lines, ..] => {
-                    let modifiers = match words.get(4).copied() {
-                        Some("ctrl") => Modifiers::CTRL,
-                        Some("shift") => Modifiers::SHIFT,
-                        Some("alt") => Modifiers::ALT,
-                        _ => Modifiers::NONE,
-                    };
-                    input.modifiers = modifiers;
-                    input.events.push(Event::PointerMoved(egui::pos2(
-                        x.parse().unwrap(),
-                        y.parse().unwrap(),
-                    )));
-                    input.events.push(Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Line,
-                        delta: egui::vec2(0.0, lines.parse().unwrap()),
-                        modifiers,
-                    });
+                    if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
+                        let modifiers = match words.get(4).copied() {
+                            Some("ctrl") => Modifiers::CTRL,
+                            Some("shift") => Modifiers::SHIFT,
+                            Some("alt") => Modifiers::ALT,
+                            _ => Modifiers::NONE,
+                        };
+                        input.modifiers = modifiers;
+                        input.events.push(Event::PointerMoved(egui::pos2(x, y)));
+                        input.events.push(Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Line,
+                            delta: egui::vec2(0.0, lines),
+                            modifiers,
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -1266,6 +1289,7 @@ impl eframe::App for Studio {
         if editing
             && ready
             && self.dialog.is_none()
+            && !self.editor.has_modal()
             && !egui::Popup::is_any_open(ctx)
             && !text_has_focus(ctx)
             && let Some(view) = &active
@@ -1460,7 +1484,10 @@ fn qa_capture(ctx: &Context) {
     };
     if let Ok(target) = std::fs::read_to_string(&trigger) {
         let _ = std::fs::remove_file(&trigger);
-        ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::new(target)));
+        let target = target.trim().to_owned();
+        if !target.is_empty() {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::new(target)));
+        }
     }
     ctx.input(|input| {
         for event in &input.events {

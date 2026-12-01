@@ -8,9 +8,13 @@ use std::{
     fmt::Write as _,
     fs::{self, OpenOptions},
     io::Write as _,
+    os::windows::process::CommandExt,
     panic::PanicHookInfo,
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const LOG: &str = "crash.log";
@@ -81,6 +85,8 @@ fn report(info: &PanicHookInfo<'_>, message: &str) -> String {
 /// Appends `report` to the log and returns its path, or `None` if it could not be
 /// written anywhere.
 fn save(report: &str) -> Option<PathBuf> {
+    static LOG_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let folders = crate::worker::config_folder()
         .into_iter()
         .chain(std::iter::once(std::env::temp_dir()));
@@ -105,11 +111,18 @@ fn save(report: &str) -> Option<PathBuf> {
 }
 
 fn tell_user(message: &str, saved: Option<PathBuf>) {
-    // Two threads panicking together would otherwise stack two dialogs.
+    // Two threads panicking together would otherwise stack two dialogs, or in a release
+    // build the second thread would abort while the user is still reading the first.
+    static DIALOG_LOCK: Mutex<()> = Mutex::new(());
     static SHOWN: AtomicBool = AtomicBool::new(false);
     if SHOWN.swap(true, Ordering::SeqCst) {
+        if ENDS_APP {
+            // Wait for the first thread's dialog to close before returning to abort.
+            drop(DIALOG_LOCK.lock());
+        }
         return;
     }
+    let _guard = DIALOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ending = if ENDS_APP {
         "hitsounds-rs ran into a bug and has to close."
     } else {
@@ -119,26 +132,39 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
     let dialog = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title("hitsounds-rs crashed");
-    let Some(path) = saved else {
+    if let Some(path) = saved {
+        let _ = write!(
+            text,
+            "The details are in {}. Include that file when you report this.\n\nShow it in File Explorer?",
+            path.display()
+        );
+        let answer = dialog
+            .set_description(text)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if answer == rfd::MessageDialogResult::Yes {
+            // Explorer is its own process, so it stays open after this one aborts.
+            reveal_in_explorer(&path);
+        }
+    } else {
         text.push_str("The crash log could not be written.");
         dialog.set_description(text).show();
-        return;
-    };
-    let _ = write!(
-        text,
-        "The details are in {}. Include that file when you report this.\n\nShow it in File Explorer?",
-        path.display()
-    );
-    let answer = dialog
-        .set_description(text)
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show();
-    if answer == rfd::MessageDialogResult::Yes {
-        // Explorer is its own process, so it stays open after this one aborts.
-        let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
     }
+    if !ENDS_APP {
+        SHOWN.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Opens File Explorer with `path` selected, resolving `explorer.exe` from `%SystemRoot%`
+/// and quoting the `/select,` argument safely for paths containing spaces or commas.
+pub fn reveal_in_explorer(path: &std::path::Path) {
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+    let escaped = path.display().to_string().replace('"', "");
+    let _ = std::process::Command::new(explorer)
+        .raw_arg(format!("/select,\"{escaped}\""))
+        .spawn();
 }
 
 fn local_time() -> String {

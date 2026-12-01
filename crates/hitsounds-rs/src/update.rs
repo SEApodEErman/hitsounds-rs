@@ -233,6 +233,7 @@ fn newest<'a>(
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .https_only(true)
         .user_agent(format!("hitsounds-rs/{VERSION}"))
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
@@ -382,26 +383,34 @@ fn download(
         .with_config()
         .limit(MAX_DOWNLOAD)
         .reader();
-    let mut out = io::BufWriter::new(fs::File::create(&part).map_err(failed)?);
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0; 64 * 1024];
-    let (mut done, mut shown) = (0u64, 0u64);
-    loop {
-        let n = reader.read(&mut buf).map_err(failed)?;
-        if n == 0 {
-            break;
+    let mut write_part = || -> Result<(u64, String), String> {
+        let mut out = io::BufWriter::new(fs::File::create(&part).map_err(failed)?);
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0; 64 * 1024];
+        let (mut done, mut shown) = (0u64, 0u64);
+        loop {
+            let n = reader.read(&mut buf).map_err(failed)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n]).map_err(failed)?;
+            done += n as u64;
+            if done - shown >= 512 * 1024 {
+                shown = done;
+                progress(done);
+            }
         }
-        hasher.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(failed)?;
-        done += n as u64;
-        if done - shown >= 512 * 1024 {
-            shown = done;
-            progress(done);
+        out.flush().map_err(failed)?;
+        Ok((done, hex(&hasher.finalize())))
+    };
+    let (done, actual) = match write_part() {
+        Ok(result) => result,
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            return Err(e);
         }
-    }
-    out.flush().map_err(failed)?;
-    drop(out);
-    let actual = hex(&hasher.finalize());
+    };
     if done != asset.size || actual != expected {
         let _ = fs::remove_file(&part);
         return Err("The downloaded file did not match its checksum, so it was discarded.".into());
@@ -445,15 +454,36 @@ fn exe_dir() -> Option<PathBuf> {
 }
 
 fn writable(dir: &Path) -> bool {
-    let probe = dir.join(".hitsounds-rs-write-test");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let probe = dir.join(format!(
+        ".hitsounds-rs-write-test-{}-{stamp}",
+        std::process::id()
+    ));
     let ok = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&probe)
         .is_ok();
-    let _ = fs::remove_file(&probe);
+    if ok {
+        let _ = fs::remove_file(&probe);
+    }
     ok
 }
+
+/// Known release files that a portable update may rename to `<name>.old`.
+const RELEASE_OLD_FILES: [&str; 9] = [
+    "hitsounds-rs.exe.old",
+    "onnxruntime.dll.old",
+    "LICENSE.txt.old",
+    "THIRD_PARTY_NOTICES.md.old",
+    "onnxruntime-LICENSE.txt.old",
+    "onnxruntime-ThirdPartyNotices.txt.old",
+    "Inter-OFL.txt.old",
+    "IBMPlexMono-OFL.txt.old",
+    "Phosphor-MIT.txt.old",
+];
 
 /// Removes what a portable update left behind: the old files it renamed and its
 /// staging folder. Runs at startup, when the old exe is no longer running.
@@ -469,7 +499,13 @@ pub fn tidy() {
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|e| e == "old") && path.is_file() {
+            if path.is_file()
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    RELEASE_OLD_FILES
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(n))
+                })
+            {
                 let _ = fs::remove_file(path);
             }
         }
@@ -482,10 +518,10 @@ pub fn apply_on_exit() {
     let Some(ready) = status().ready().cloned() else {
         return;
     };
-    if !ENABLED.load(Ordering::Relaxed) {
+    let relaunch = RELAUNCH.load(Ordering::Relaxed);
+    if !ENABLED.load(Ordering::Relaxed) && !relaunch {
         return;
     }
-    let relaunch = RELAUNCH.load(Ordering::Relaxed);
     if other_instances() > 0 {
         if relaunch {
             message(&format!(
@@ -653,6 +689,7 @@ fn release_file_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
     !name.is_empty()
         && !name.starts_with('.')
+        && !name.ends_with(['.', ' '])
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         && !DEVICES.contains(&stem.as_str())
 }
@@ -736,15 +773,27 @@ pub fn runs_this_app(pid: u32) -> bool {
         && image_path(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)))
 }
 
-/// Paths compared as Windows does: without case and with either slash.
+/// Paths compared as Windows does: without case, slash style, or verbatim prefix.
 fn same_file_key(path: &Path) -> String {
-    path.to_string_lossy().replace('/', "\\").to_lowercase()
+    let text = path.to_string_lossy();
+    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        text.into_owned()
+    };
+    plain.replace('/', "\\").to_lowercase()
 }
 
 /// Opens a release page in the default browser.
 pub fn open_notes(url: &str) {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    if !url.starts_with("https://github.com/") {
+    let Some(repo) = REPO else {
+        return;
+    };
+    let prefix = format!("https://github.com/{repo}/releases/");
+    if !url.starts_with(&prefix) {
         return;
     }
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
@@ -852,79 +901,29 @@ mod tests {
     }
 
     #[test]
-    fn the_first_beta_moves_on_to_the_second() {
-        // beta.1 was published as the latest release; beta.2 is drafted as a
-        // prerelease (D-85). A beta install takes the newer prerelease.
-        let b1 = both("0.1.0-beta.1");
-        let b2 = both("0.1.0-beta.2");
-        let releases = [
-            release("v0.1.0-beta.2", true, &[&b2[0], &b2[1]]),
-            release("v0.1.0-beta.1", false, &[&b1[0], &b1[1]]),
-        ];
-        for install in [Install::Installed, Install::Portable] {
-            assert_eq!(
-                pick(&releases, "0.1.0-beta.1", install).as_deref(),
-                Some("0.1.0-beta.2")
-            );
+    fn a_beta_install_moves_on_to_the_next_beta() {
+        // D-85: a beta install takes the newer prerelease whether the previous beta
+        // was marked as latest or prerelease.
+        for (current, next, current_pre) in [
+            ("0.1.0-beta.1", "0.1.0-beta.2", false),
+            ("0.1.0-beta.2", "0.1.0-beta.3", false),
+            ("0.1.0-beta.3", "0.1.0-beta.4", false),
+            ("0.1.0-beta.4", "0.1.0-beta.5", true),
+        ] {
+            let cur = both(current);
+            let nxt = both(next);
+            let releases = [
+                release(&format!("v{next}"), true, &[&nxt[0], &nxt[1]]),
+                release(&format!("v{current}"), current_pre, &[&cur[0], &cur[1]]),
+            ];
+            for install in [Install::Installed, Install::Portable] {
+                assert_eq!(
+                    pick(&releases, current, install).as_deref(),
+                    Some(next)
+                );
+            }
+            assert_eq!(pick(&releases, next, Install::Installed), None);
         }
-        assert_eq!(pick(&releases, "0.1.0-beta.2", Install::Installed), None);
-    }
-
-    #[test]
-    fn the_second_beta_moves_on_to_the_third() {
-        // beta.2 was published as the latest release; beta.3 is drafted as a
-        // prerelease (D-85). A beta install takes the newer prerelease.
-        let b2 = both("0.1.0-beta.2");
-        let b3 = both("0.1.0-beta.3");
-        let releases = [
-            release("v0.1.0-beta.3", true, &[&b3[0], &b3[1]]),
-            release("v0.1.0-beta.2", false, &[&b2[0], &b2[1]]),
-        ];
-        for install in [Install::Installed, Install::Portable] {
-            assert_eq!(
-                pick(&releases, "0.1.0-beta.2", install).as_deref(),
-                Some("0.1.0-beta.3")
-            );
-        }
-        assert_eq!(pick(&releases, "0.1.0-beta.3", Install::Installed), None);
-    }
-
-    #[test]
-    fn the_third_beta_moves_on_to_the_fourth() {
-        // beta.3 was published as the latest release; beta.4 is drafted as a
-        // prerelease (D-85). A beta install takes the newer prerelease.
-        let b3 = both("0.1.0-beta.3");
-        let b4 = both("0.1.0-beta.4");
-        let releases = [
-            release("v0.1.0-beta.4", true, &[&b4[0], &b4[1]]),
-            release("v0.1.0-beta.3", false, &[&b3[0], &b3[1]]),
-        ];
-        for install in [Install::Installed, Install::Portable] {
-            assert_eq!(
-                pick(&releases, "0.1.0-beta.3", install).as_deref(),
-                Some("0.1.0-beta.4")
-            );
-        }
-        assert_eq!(pick(&releases, "0.1.0-beta.4", Install::Installed), None);
-    }
-
-    #[test]
-    fn the_fourth_beta_moves_on_to_the_fifth() {
-        // beta.4 was published as a prerelease; beta.5 is drafted as one too (D-85).
-        // A beta install takes the newer prerelease.
-        let b4 = both("0.1.0-beta.4");
-        let b5 = both("0.1.0-beta.5");
-        let releases = [
-            release("v0.1.0-beta.5", true, &[&b5[0], &b5[1]]),
-            release("v0.1.0-beta.4", true, &[&b4[0], &b4[1]]),
-        ];
-        for install in [Install::Installed, Install::Portable] {
-            assert_eq!(
-                pick(&releases, "0.1.0-beta.4", install).as_deref(),
-                Some("0.1.0-beta.5")
-            );
-        }
-        assert_eq!(pick(&releases, "0.1.0-beta.5", Install::Installed), None);
     }
 
     #[test]

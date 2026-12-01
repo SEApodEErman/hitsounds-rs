@@ -323,8 +323,6 @@ impl Job {
                 | Self::UiScale(_)
                 | Self::Levels(_)
                 | Self::ForgetRecent(_)
-                | Self::AddLibrary
-                | Self::RemoveLibrary(_)
                 | Self::ChooseSongs
                 | Self::ClearSongs
                 | Self::ChooseProjectsDir
@@ -335,8 +333,6 @@ impl Job {
                 | Self::AuditionNote { .. }
                 | Self::HsAudition(_)
                 | Self::HsAuditionMix { .. }
-                | Self::AddSoundFont(_)
-                | Self::RemoveSoundFont(_)
                 | Self::ScanLibrary
                 | Self::AddToLibrary { .. }
                 | Self::ReadDiff(_)
@@ -952,6 +948,9 @@ struct Autosave {
     closed: bool,
 }
 
+/// A newly opened or created session paired with its mapset and MIDI change flags.
+type NewSession = (Session, Arc<AtomicBool>, Arc<AtomicBool>);
+
 struct State {
     ctx: Context,
     owner: Owner,
@@ -1127,6 +1126,7 @@ fn recovery_folder() -> Option<PathBuf> {
 /// the drums model (D-121) and downloaded updates (D-128).
 pub fn local_folder() -> Option<PathBuf> {
     std::env::var_os("HITSOUNDS_RS_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| dirs::data_local_dir().map(|d| d.join("dev.hitsounds-rs.app")))
 }
@@ -1148,6 +1148,7 @@ fn write_model_scripts(folder: &Path) -> std::io::Result<PathBuf> {
 
 pub fn config_folder() -> Option<PathBuf> {
     std::env::var_os("HITSOUNDS_RS_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join("dev.hitsounds-rs.app")))
 }
@@ -1263,7 +1264,7 @@ impl State {
     /// newest first. A copy a running hitsounds-rs is still writing isn't one.
     fn recovery_offer(&self) -> Option<Outcome> {
         let dir = recovery_folder()?;
-        recovery::list(&dir)
+        recovery::list_trusted(&dir, &self.settings.value.network_trust())
             .into_iter()
             .find(|copy| !crate::update::runs_this_app(copy.pid))
             .map(Outcome::Recoverable)
@@ -1333,9 +1334,8 @@ impl State {
         }
     }
 
-    fn watcher(&self, changed: Arc<AtomicBool>) -> OnMapsetChange {
+    fn watcher(&self, changed: Arc<AtomicBool>, midi: Arc<AtomicBool>) -> OnMapsetChange {
         let ctx = self.ctx.clone();
-        let midi = self.midi_changed.clone();
         Arc::new(move |path| {
             // The session reports a linked MIDI file by its own path (D-104).
             let is_midi = path
@@ -1356,10 +1356,12 @@ impl State {
         slot: &mut Option<Session>,
         mut session: Session,
         changed: Arc<AtomicBool>,
+        midi: Arc<AtomicBool>,
     ) {
         self.settings
             .remember_project(session.file(), &session.project, session.skin_dir());
         self.mapset_changed = changed;
+        self.midi_changed = midi;
         self.waveform = None;
         // Each session opens its own audio engine, so it starts at the app's levels.
         let _ = session.set_levels(&self.settings.value.levels);
@@ -1370,7 +1372,7 @@ impl State {
 
     /// Creates a project for `mapset`: in the projects folder when one is set (D-82),
     /// else where the user says. `None` = cancelled.
-    fn new_session(&self, mapset: &Path) -> Result<Option<(Session, Arc<AtomicBool>)>, String> {
+    fn new_session(&self, mapset: &Path) -> Result<Option<NewSession>, String> {
         let name = mapset
             .file_name()
             .map_or_else(|| "New project".into(), |p| p.to_string_lossy());
@@ -1379,7 +1381,7 @@ impl State {
             .value
             .projects_dir
             .as_deref()
-            .filter(|dir| dir.is_dir() && !dir.starts_with(mapset));
+            .filter(|dir| dir.is_dir() && !is_under(dir, mapset));
         let file = if let Some(dir) = projects {
             free_project_path(dir, &name)
         } else {
@@ -1403,18 +1405,21 @@ impl State {
             file
         };
         let changed = Arc::default();
+        let midi = Arc::default();
         let session = Session::create(
-            self.watcher(Arc::clone(&changed)),
+            self.watcher(Arc::clone(&changed), Arc::clone(&midi)),
             mapset,
             &file,
             self.settings.value.skin_dir.clone(),
         )?;
-        Ok(Some((session, changed)))
+        Ok(Some((session, changed, midi)))
     }
 
     /// Opens a project. When its mapset folder is gone, the cached Songs list is asked
     /// where it went (D-82); if it doesn't know, the shell asks the user.
     fn open(&mut self, slot: &mut Option<Session>, path: &Path) -> Result<Option<Outcome>, String> {
+        let picked = self.picked.take();
+        self.trust(picked, slot);
         if let Some(moved) = hs_session::moved_mapset(path, &self.settings.value.network_trust()) {
             let found = songs_cache()
                 .and_then(|cache| SongIndex::load(&cache))
@@ -1433,13 +1438,14 @@ impl State {
             ))));
         }
         let changed = Arc::default();
+        let midi = Arc::default();
         let session = Session::open(
-            self.watcher(Arc::clone(&changed)),
+            self.watcher(Arc::clone(&changed), Arc::clone(&midi)),
             path,
             self.settings.value.skin_dir.clone(),
             &self.settings.value.network_trust(),
         )?;
-        self.set_project(slot, session, changed);
+        self.set_project(slot, session, changed, midi);
         Ok(None)
     }
 
@@ -1449,15 +1455,18 @@ impl State {
         path: &Path,
         mapset: &Path,
     ) -> Result<(), String> {
+        let picked = self.picked.take();
+        self.trust(picked, slot);
         let changed = Arc::default();
+        let midi = Arc::default();
         let session = Session::open_relocated(
-            self.watcher(Arc::clone(&changed)),
+            self.watcher(Arc::clone(&changed), Arc::clone(&midi)),
             path,
             self.settings.value.skin_dir.clone(),
             mapset,
             &self.settings.value.network_trust(),
         )?;
-        self.set_project(slot, session, changed);
+        self.set_project(slot, session, changed, midi);
         Ok(())
     }
 
@@ -1466,11 +1475,11 @@ impl State {
         slot: &mut Option<Session>,
         mapset: &Path,
     ) -> Result<Option<Outcome>, String> {
-        let Some((session, changed)) = self.new_session(mapset)? else {
+        let Some((session, changed, midi)) = self.new_session(mapset)? else {
             return Ok(None);
         };
         let file = session.file().to_path_buf();
-        self.set_project(slot, session, changed);
+        self.set_project(slot, session, changed, midi);
         let folder = file
             .parent()
             .and_then(Path::file_name)
@@ -1552,10 +1561,12 @@ impl State {
                         dir
                     }
                 };
-                let Some((session, changed)) = self.new_session(&mapset)? else {
+                let Some((session, changed, midi)) = self.new_session(&mapset)? else {
                     return Ok(None);
                 };
-                self.set_project(slot, session, changed);
+                self.set_project(slot, session, changed, midi);
+                let picked = self.picked.take();
+                self.trust(picked, slot);
                 active(slot)?.begin_hitsound_import(&osu, theme::channel_default)?;
                 return Ok(Some(Outcome::Created(format!(
                     "Read the hitsounds of {}. Check the sounds in the Import tab, then Import.",
@@ -1626,6 +1637,7 @@ impl State {
             Job::Close => {
                 *slot = None;
                 self.waveform = None;
+                self.midi_changed = Arc::default();
                 "Project closed"
             }
             Job::Recover(copy) => {
@@ -1720,7 +1732,7 @@ impl State {
                 if self
                     .songs_dir()
                     .0
-                    .is_some_and(|songs| path.starts_with(songs))
+                    .is_some_and(|songs| is_under(&path, &songs))
                 {
                     return Err("Choose a projects folder outside the Songs folder, so project files never end up in a mapset.".into());
                 }
@@ -1839,9 +1851,7 @@ impl State {
                     .ok_or("hitsounds-rs couldn't find your local app data folder")?;
                 let script = write_model_scripts(&folder)
                     .map_err(|e| format!("Couldn't write the model script: {e}"))?;
-                let _ = std::process::Command::new("explorer.exe")
-                    .arg(format!("/select,{}", script.display()))
-                    .spawn();
+                crate::crash::reveal_in_explorer(&script);
                 "Right-click make-drums-model.ps1 and choose Run with PowerShell"
             }
             Job::ClearModel => {
@@ -1997,6 +2007,8 @@ impl State {
                 }) else {
                     return Ok(None);
                 };
+                let picked = self.picked.take();
+                self.trust(picked, slot);
                 let session = active(slot)?;
                 session.begin_import(&path, theme::channel_default)?;
                 // §12.9: the last mapping used applies where its keys match.
@@ -2130,17 +2142,19 @@ impl State {
                 return Ok(None);
             }
             Job::HitsoundImport(path) => {
-                let session = active(slot)?;
+                let start_dir = active(slot)?.project.mapset_dir.clone();
                 let Some(path) = path.or_else(|| {
                     self.dialog("Import hitsounds from a difficulty")
                         .add_filter("osu! difficulty", &["osu"])
-                        .set_directory(&session.project.mapset_dir)
+                        .set_directory(&start_dir)
                         .pick_file()
                 }) else {
                     return Ok(None);
                 };
+                let picked = self.picked.take();
+                self.trust(picked, slot);
                 // Validate and replace in one step so a bad .osu keeps any open import.
-                session.begin_hitsound_import(&path, theme::channel_default)?;
+                active(slot)?.begin_hitsound_import(&path, theme::channel_default)?;
                 return Ok(None);
             }
             Job::HsImport(change) => {
@@ -2199,12 +2213,15 @@ impl State {
             }
             Job::AddToLibrary { folder, files } => {
                 // D-124: only into a library folder, never anywhere else on disk.
+                let folder = folder
+                    .canonicalize()
+                    .map_err(|e| format!("{}: {e}", folder.display()))?;
                 if !self
                     .settings
                     .value
                     .library
                     .iter()
-                    .any(|root| folder.starts_with(root))
+                    .any(|root| is_under(&folder, root))
                 {
                     return Err("That folder isn't in the sample library.".into());
                 }
@@ -2223,10 +2240,17 @@ impl State {
                 }));
             }
             Job::NewChannels(files) => {
+                let audio_files: Vec<PathBuf> = files
+                    .into_iter()
+                    .filter(|f| f.is_file() && library::is_audio(f))
+                    .collect();
+                if audio_files.is_empty() {
+                    return Err("Choose a WAV, OGG, MP3 or FLAC file.".into());
+                }
                 let session = active(slot)?;
                 let first = session.project.next_channel_id;
                 let mut edits = Vec::new();
-                for (offset, file) in files.iter().enumerate() {
+                for (offset, file) in audio_files.iter().enumerate() {
                     // D-45: a sample is copied into the project when a channel uses it.
                     let path = session.import_audio(file, false)?;
                     let id = first + offset as u32;
@@ -2389,6 +2413,24 @@ fn readable_dir(path: PathBuf) -> Result<PathBuf, String> {
         .canonicalize()
         .and_then(|dir| std::fs::read_dir(&dir).map(|_| dir));
     result.map_err(|e| format!("Could not read the folder {}. {e}", path.display()))
+}
+
+/// Whether `child` is `parent` or inside it, resolving symlinks/`..` and normalizing
+/// Windows case and verbatim prefixes.
+fn is_under(child: &Path, parent: &Path) -> bool {
+    let normalize = |p: &Path| {
+        let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let text = resolved.to_string_lossy();
+        let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+            rest.to_owned()
+        } else {
+            text.into_owned()
+        };
+        PathBuf::from(plain.replace('/', "\\").to_lowercase())
+    };
+    normalize(child).starts_with(normalize(parent))
 }
 
 #[cfg(test)]

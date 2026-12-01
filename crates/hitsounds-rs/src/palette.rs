@@ -327,23 +327,18 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         icons::WAVEFORM,
         Intent::Editor(Act::Waveform),
     ));
-    for (label, act) in [
-        ("Zoom in", Act::ZoomIn),
-        ("Zoom out", Act::ZoomOut),
-        ("Fit the whole song", Act::Fit),
-        ("Follow the playhead on or off", Act::Follow),
-        ("Keep the playhead in place on or off", Act::KeepPlayhead),
-        ("Select all hits", Act::SelectAll),
-        ("Copy selected hits", Act::Copy),
-        ("Cut selected hits", Act::Cut),
-        ("Paste hits at the playhead", Act::Paste),
+    for (label, icon, act) in [
+        ("Zoom in", icons::MAGNIFYING_GLASS_PLUS, Act::ZoomIn),
+        ("Zoom out", icons::MAGNIFYING_GLASS_MINUS, Act::ZoomOut),
+        ("Fit the whole song", icons::ARROWS_OUT_LINE_HORIZONTAL, Act::Fit),
+        ("Follow the playhead on or off", icons::ARROW_LINE_RIGHT, Act::Follow),
+        ("Keep the playhead in place on or off", icons::PUSH_PIN, Act::KeepPlayhead),
+        ("Select all hits", icons::SELECTION_ALL, Act::SelectAll),
+        ("Copy selected hits", icons::COPY, Act::Copy),
+        ("Cut selected hits", icons::SCISSORS, Act::Cut),
+        ("Paste hits at the playhead", icons::CLIPBOARD_TEXT, Act::Paste),
     ] {
-        list.push(Command::new(
-            label,
-            "",
-            icons::MAGNIFYING_GLASS,
-            Intent::Editor(act),
-        ));
+        list.push(Command::new(label, "", icon, Intent::Editor(act)));
     }
     list.push(Command::new(
         "Project settings",
@@ -422,7 +417,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         icons::WAVEFORM,
         Intent::Job(Job::ImportStem),
     ));
-    if project.stem_ready {
+    if project.project.audio.stem.is_some() {
         list.push(Command::new(
             "Remove drum stem",
             "",

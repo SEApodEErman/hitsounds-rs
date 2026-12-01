@@ -269,6 +269,11 @@ impl Editor {
         self.library.show_file(path);
     }
 
+    /// Whether an editor modal (such as the SoundFont preset picker) is open.
+    pub fn has_modal(&self) -> bool {
+        self.presets.is_some()
+    }
+
     pub fn new_project(&mut self) {
         let (tool, show_wave, keep_playhead) = (
             self.timeline.tool,

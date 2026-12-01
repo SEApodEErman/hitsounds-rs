@@ -312,12 +312,14 @@ pub fn paste_clipboard_files() {
 unsafe fn paste_files_from(hwnd: HWND) {
     let files = unsafe { clipboard_files(hwnd) };
     if !files.is_empty() {
-        STATE.with_borrow_mut(|s| {
-            if let Some(s) = s {
-                s.pasted = files;
-                s.ctx.request_repaint();
-            }
+        let ctx = STATE.with_borrow_mut(|s| {
+            let s = s.as_mut()?;
+            s.pasted = files;
+            Some(s.ctx.clone())
         });
+        if let Some(ctx) = ctx {
+            ctx.request_repaint();
+        }
     }
 }
 
@@ -326,6 +328,7 @@ unsafe fn paste_files_from(hwnd: HWND) {
 /// # Safety
 /// Call on the window's thread with its live handle.
 unsafe fn clipboard_files(hwnd: HWND) -> Vec<PathBuf> {
+    const MAX_CLIPBOARD_FILES: u32 = 4096;
     let mut files = Vec::new();
     unsafe {
         if IsClipboardFormatAvailable(CF_HDROP) == 0 || OpenClipboard(hwnd) == 0 {
@@ -333,11 +336,17 @@ unsafe fn clipboard_files(hwnd: HWND) -> Vec<PathBuf> {
         }
         let drop = GetClipboardData(CF_HDROP) as HDROP;
         if !drop.is_null() {
-            let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
+            let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0).min(MAX_CLIPBOARD_FILES);
             for index in 0..count {
                 let length = DragQueryFileW(drop, index, null_mut(), 0);
+                if length == 0 {
+                    continue;
+                }
                 let mut name = vec![0_u16; length as usize + 1];
                 let written = DragQueryFileW(drop, index, name.as_mut_ptr(), name.len() as u32);
+                if written == 0 {
+                    continue;
+                }
                 name.truncate(written as usize);
                 files.push(PathBuf::from(std::ffi::OsString::from_wide(&name)));
             }
@@ -417,12 +426,14 @@ unsafe extern "system" fn window_proc(
             // caption still reaches the native system menu.
             WM_SYSKEYDOWN if wparam == VK_SPACE as usize && lparam & (1 << 29) != 0 => {
                 if lparam & (1 << 30) == 0 {
-                    STATE.with_borrow_mut(|s| {
-                        if let Some(s) = s {
-                            s.alt_space = true;
-                            s.ctx.request_repaint();
-                        }
+                    let ctx = STATE.with_borrow_mut(|s| {
+                        let s = s.as_mut()?;
+                        s.alt_space = true;
+                        Some(s.ctx.clone())
                     });
+                    if let Some(ctx) = ctx {
+                        ctx.request_repaint();
+                    }
                 }
                 return 0;
             }
@@ -438,12 +449,17 @@ unsafe extern "system" fn window_proc(
             {
                 paste_files_from(hwnd);
             }
-            WM_SETTINGCHANGE => STATE.with_borrow_mut(|s| {
-                if let Some(s) = s {
-                    s.reduce_motion = system_reduces_motion();
-                    s.ctx.request_repaint();
+            WM_SETTINGCHANGE => {
+                let reduced = system_reduces_motion();
+                let ctx = STATE.with_borrow_mut(|s| {
+                    let s = s.as_mut()?;
+                    s.reduce_motion = reduced;
+                    Some(s.ctx.clone())
+                });
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
                 }
-            }),
+            }
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, Some(window_proc), id);
                 STATE.set(None);
@@ -455,16 +471,20 @@ unsafe extern "system" fn window_proc(
 }
 
 fn set_max_hover(hover: bool) -> bool {
-    STATE.with_borrow_mut(|state| {
-        if let Some(state) = state
-            && state.max_hover != hover
-        {
+    let ctx = STATE.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
+        if state.max_hover != hover {
             state.max_hover = hover;
-            state.ctx.request_repaint();
-            return true;
+            return Some(state.ctx.clone());
         }
+        None
+    });
+    if let Some(ctx) = ctx {
+        ctx.request_repaint();
+        true
+    } else {
         false
-    })
+    }
 }
 
 fn hit_test(hwnd: HWND, lparam: LPARAM) -> u32 {
