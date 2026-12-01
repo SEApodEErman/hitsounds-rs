@@ -242,14 +242,15 @@ can be added on top.
   plan on the planning mapset (`HITSOUNDS_RS_UNMIX_MAPSET`, `HITSOUNDS_RS_IMPORT_OSU`).
 - [ ] The user's hands-on pass with a real hitsounded set, then keysounds on top.
 
-## Custom slider ticks, slides and whistles (D-142 to D-146)
+## Custom slider ticks, slides and whistles (D-142 to D-147)
 Spec: [design.md](design.md) §14; §14.12 lists what the user already decided; no planning
 questions are open.
 
 - [ ] **Phase 1, core model (`hs-core`).** `SliderSample`, `PerSet`, `SliderDefaults`,
   project format 3 upgrading legacy `mute_slider_slides` / `mute_slider_ticks` (D-142,
   D-146), extended `Override::SliderBody` (D-144), `CustomIndex::needs_file` for
-  `SkinSlider`, unit and JSON round-trip tests.
+  `SkinSlider`, `Edge.combo_number` in `DiffTimeline` (D-147), unit and JSON round-trip
+  tests.
 - [ ] **Phase 2, packing, export and preview (`hs-export`).** Mapset/sample-set default
   slider rendering at custom indices and preview parity (D-142, D-143); per-slider
   `SliderBody` slot packing with anti-leakage, empty-head handling, mid-slider index
@@ -258,8 +259,9 @@ questions are open.
 - [ ] **Phase 3, session (`hs-session`).** Copy-into-`samples/` helper and `NetworkTrust`
   for slider samples, `hs_import.rs` migration, audition and preview cache invalidation.
 - [ ] **Phase 4, UI (`hitsounds-rs`).** Project settings *Slider sounds*, Export view
-  summary, Difficulty timeline menu, Selected slider body inspector and lane mark, with
-  kittest.
+  summary, osu!-style Objects lane (combo numbers, projection-state rings, clickable &
+  multi-selectable slider bodies, 2-button Slide/Whistle drop popover, D-147),
+  Difficulty review single/batch Selected slider body inspector, with kittest.
 - [ ] **Phase 5, docs and QA.** Update `decisions.md`, `project-format.md`,
   `findings.md` and `roadmap.md`; on-screen QA pass on a synthetic mapset; optional
   follow-up to import consistent non-blank slider samples in hitsound import.

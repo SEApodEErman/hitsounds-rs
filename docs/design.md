@@ -1540,7 +1540,7 @@ What building changed or settled (D-140):
 
 ---
 
-## 14. Custom slider ticks, slides and whistles (D-142 to D-146)
+## 14. Custom slider ticks, slides and whistles (D-142 to D-147)
 
 Status: **planned 2026-12-01, not built** (the roadmap tracks the phases). This section
 is the spec. §14.12 lists what the user already decided, so an implementing session
@@ -1806,19 +1806,19 @@ and letting body volume follow the active greenline / volume envelope (D-44).
   - Replace the two *Blank slider … at custom indices* checkboxes with a compact
     read-only summary of the project's slider sound settings (matching *Lone additions*),
     with a note pointing to *File › Project settings…*.
-- **Difficulty timeline and Difficulty review (`rail.rs`, `inspector.rs`, `paint.rs`):**
-  - Keep the slider-head right-click **Slider body sound** menu (`Auto / Normal / Soft /
-    Drum`, `Slide` / `Slide and whistle`), adding quick actions for *Custom slide
-    sample…*, *Custom whistle sample…* and *Clear override*.
-  - When a slider head is selected in a difficulty layer, show a **Selected slider
-    body** section in the Difficulty review panel with: sample set (`Auto / Normal /
-    Soft / Drum`), whistle toggle, custom slide sample (*Project default* / *Skin
-    default* / *Silent* / *Custom file* + volume + audition + Browser drop), custom
-    whistle sample (enabled when whistle is on), and *Clear override*.
-  - Update `override_label` in `inspector.rs` to show custom file names (e.g.
-    `Slider body Soft slide (synth_loop.wav) at 01:23.456`).
-  - Paint a subtle visual mark on slider heads carrying a `SliderBody` override in
-    `paint.rs` so mappers can spot them on the difficulty object lane.
+- **Difficulty Objects lane — osu!-style object timeline (`paint.rs`, `canvas.rs`, `model.rs`, D-147):**
+  - Upgrade the Difficulty **Objects** lane from disconnected diamonds into an osu!-editor-style object strip:
+    - **Circles** draw as round nodes showing their **osu! combo number** (`1, 2, 3…`, reset on `new_combo` bit `0x04` and after spinners, computed on `Edge` in `DiffTimeline::from_document`), with the **projection state on the outer ring colour** (matched lime, fallback amber, muted slate, empty coral).
+    - **Sliders** draw a filled **body capsule** connecting head → repeats → tail, with the head circle carrying its combo number, repeat and tail circles unnumbered (each keeping its own edge projection-state ring colour), and slider ticks sitting along the body.
+    - **Body appearance:** subtle graphite fill for default/skin, dim/dashed for `Silent`, tinted fill + accent border (and truncated sample name when zoomed in) when carrying a custom `sliderslide` or `sliderwhistle` override. Hovering a body names its time, duration and resolved slide/whistle sample in the hint bar.
+  - **Clicking, selecting and dropping on slider bodies:**
+    - Clicking a **head / repeat / tail circle center** selects that edge (`Target::Edge`, unchanged) and also displays its **Selected slider body** section in Difficulty review (so very short sliders where head and tail nearly touch stay effortless to edit).
+    - Clicking a **slider body capsule** selects that slider body (`Target::SliderBody`); **Ctrl+click**, **Shift+click** or **box-dragging** across the Objects lane selects **multiple slider bodies** at once so entire song sections can be assigned in one undo step.
+    - **Dropping an audio file** (from Browser or Explorer) directly onto a slider body (or onto any body in a multi-slider selection) pops a compact 2-button choice at the drop point — **Slide** / **Whistle** — and applies the sample to the target slider(s) in one undo step.
+    - Right-clicking a slider body or slider head keeps the **Slider body sound** menu (`Auto / Normal / Soft / Drum`, `Slide` / `Slide and whistle`, *Custom slide sample…*, *Custom whistle sample…*, *Clear override*).
+- **Difficulty review (`inspector.rs`):**
+  - When one or more slider bodies (or a slider edge) are selected in a difficulty layer, show **Selected slider body** (or **Selected slider bodies (N sliders)** for multi-selection, showing mixed state where values differ) with: sample set (`Auto / Normal / Soft / Drum`), whistle toggle, custom slide sample (*Project default* / *Skin default* / *Silent* / *Custom file* + volume + audition + Browser drop), custom whistle sample (enabled when whistle is on), and *Clear override*.
+  - Update `override_label` in `inspector.rs` to show custom file names (e.g. `Slider body Soft slide (synth_loop.wav) at 01:23.456`).
 
 ### 14.7 Not in v1
 
@@ -1832,10 +1832,10 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 
 | Crate | Changes |
 |---|---|
-| `hs-core` | `SliderSample`, `PerSet<T>`, `SliderDefaults` (`slider.rs` or `project.rs`); `ExportSettings.slider_samples` + legacy migration in `Project::upgrade()`; `FORMAT_VERSION = 3`; `Override::SliderBody` `slide` and `whistle_sample` fields; `CustomIndex::needs_file` handling `Source::SkinSlider` |
+| `hs-core` | `SliderSample`, `PerSet<T>`, `SliderDefaults` (`slider.rs` or `project.rs`); `ExportSettings.slider_samples` + legacy migration in `Project::upgrade()`; `FORMAT_VERSION = 3`; `Override::SliderBody` `slide` and `whistle_sample` fields; `CustomIndex::needs_file` handling `Source::SkinSlider`; `Edge.combo_number` in `DiffTimeline::from_document` (D-147) |
 | `hs-export` | `export.rs` default slider file rendering, `slider::slides` verification, `needed` precedence; `plan.rs` preview resolution and `DiffPlan` per-slider body slots + anti-leakage + empty-head handling; `slider.rs` extended `Bodies`, mid-slider index propagation, `History` updates; `checks.rs` sustained-sample check/auto-fix rule |
 | `hs-session` | Project `samples/` copy helper + `NetworkTrust` for slider samples; `hs_import.rs` writing `slider_samples`; audition & preview cache invalidation |
-| `hitsounds-rs` | Project settings *Slider sounds* section (`views.rs`); Export view summary (`export_view.rs`); Difficulty timeline slider-head menu (`rail.rs`), Selected slider body inspector & `override_label` (`inspector.rs`), lane mark (`paint.rs`), worker jobs (`worker.rs`) |
+| `hitsounds-rs` | Project settings *Slider sounds* section (`views.rs`); Export view summary (`export_view.rs`); osu!-style Objects timeline with combo numbers, projection-state rings, clickable/multi-selectable slider bodies and 2-button Slide/Whistle drop popover (`paint.rs`, `canvas.rs`, `model.rs`, `rail.rs`, D-147); Selected slider body (single + batch) inspector & `override_label` (`inspector.rs`), worker jobs (`worker.rs`) |
 
 ### 14.9 Tests (synthetic only)
 
@@ -1872,13 +1872,16 @@ and letting body volume follow the active greenline / volume envelope (D-44).
     `NetworkTrust`.
   - `hs_import` sets `slider_samples` to `Silent` for blank mapset slider files.
   - Kittest covering Project settings *Slider sounds* (mode switch, per-set override,
-    undo) and Difficulty review *Selected slider body* override editing.
+    undo), clicking & multi-selecting slider bodies on the osu!-style Objects lane, the
+    2-button Slide/Whistle drop popover, and Difficulty review *Selected slider body*
+    override editing (single and batch).
 
 ### 14.10 Build order
 
 1. **Phase 1, core model (`hs-core`):** `SliderSample`, `PerSet`, `SliderDefaults`,
    format-3 upgrade from legacy `mute_slider_*`, extended `Override::SliderBody`,
-   `CustomIndex::needs_file` for `SkinSlider`, unit & JSON round-trip tests.
+   `CustomIndex::needs_file` for `SkinSlider`, `Edge.combo_number` in `DiffTimeline`,
+   unit & JSON round-trip tests.
 2. **Phase 2, packing, export and preview (`hs-export`):** mapset/set default slider
    rendering and preview, per-slider `SliderBody` slot packing with anti-leakage,
    empty-head handling, mid-slider index propagation, `slider::slides` verification,
@@ -1886,8 +1889,9 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 3. **Phase 3, session (`hs-session`):** copy-into-`samples/` helper for slider samples,
    `hs_import.rs` migration, audition and preview cache invalidation.
 4. **Phase 4, UI (`hitsounds-rs`):** Project settings *Slider sounds*, Export view
-   summary, Difficulty timeline menu, Selected slider body inspector and lane mark,
-   kittest.
+   summary, osu!-style Objects lane (combo numbers, projection-state rings, clickable &
+   multi-selectable slider bodies, 2-button Slide/Whistle drop popover), Difficulty
+   review *Selected slider body* single/batch inspector, kittest.
 5. **Phase 5, docs and QA:** update `decisions.md` (mark built, record any build-time
    calls), `project-format.md` (format 3 example), `findings.md` (mark mid-slider
    verification status), `roadmap.md`, and run an on-screen QA pass on a synthetic
@@ -1904,3 +1908,4 @@ None. New questions go into decisions.md as OQ-14 onwards.
 | Which levels of custom slider sounds to support | **Mapset / sample-set defaults** (`SkinDefault` / `Silent` / `File`, globally or per Normal/Soft/Drum) **and per-slider custom `SliderBody` overrides** (D-142, D-144). Timeline channels for slider slides/ticks are out of scope for v1 |
 | Sliders and ticks at index 0 | **Apply defaults at custom indices only** — leave index-0 sliders on the skin, matching D-39's blanking behaviour (D-143) |
 | Include `sliderwhistle` | **Yes** — support `sliderslide`, `sliderwhistle` and `slidertick` together (D-142, D-144) |
+| Objects lane look & slider body editing | **osu!-editor-style object strip** with **combo numbers** inside nodes, **projection state on the ring colour**, clickable + multi-selectable slider body capsules, and a **tiny 2-button Slide / Whistle popover** when dropping a file onto a slider body (D-147) |
