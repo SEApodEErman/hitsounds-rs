@@ -47,7 +47,7 @@ pub struct PianoRoll {
     /// Pitch scroll in points from the top row.
     pub(crate) scroll: f32,
     /// Per channel: show only the keys in use (§12.5). Off at first for an empty
-    /// channel and on for one with notes (*Claude's call*); kept once chosen.
+    /// channel and on for one with notes; kept once chosen.
     pub(crate) fold: HashMap<ChannelId, bool>,
     /// Scroll the keys so the notes at this time show (a double-click on a lane).
     reveal: Option<Ms>,
@@ -111,6 +111,8 @@ enum Gesture {
     Move {
         start: Pos2,
         anchor: NoteKey,
+        /// Snapshot of the key rows at drag start so folded-mode extra keys don't shift indices mid-drag.
+        base_keys: Vec<u8>,
         delta: Ms,
         keys: i32,
     },
@@ -214,7 +216,7 @@ fn is_black(key: u8) -> bool {
 }
 
 /// The key names of the channel's source: a kit's middle-C convention, or C4 for a
-/// SoundFont and for kits named by MIDI number (*Claude's call*).
+/// SoundFont and for kits named by MIDI number.
 fn middle_c(channel: &Channel) -> Option<MiddleC> {
     match &channel.instrument {
         Some(InstrumentSource::Kit(kit)) => kit.middle_c,
@@ -320,6 +322,8 @@ impl PianoRoll {
             Some(channel) => self.selection.retain(|&id| channel.note(id).is_some()),
             None => self.selection.clear(),
         }
+        self.gesture = None;
+        self.entry = None;
     }
 
     pub fn reset(&mut self) {
@@ -396,7 +400,7 @@ impl PianoRoll {
         self.place_scroll(&frame);
         let now = ui.input(|i| i.time);
         let hovered = self.input(ui, &frame, timeline, ready, reduced, now, emit);
-        paint(ui, self, timeline, &frame, hovered);
+        paint(ui, self, timeline, &frame, hovered, reduced);
         self.velocity_entry(ui.ctx(), timeline, &frame, emit);
         if self.hover.is_empty() && hovered.is_some() {
             self.hover = channel.name.clone();
@@ -538,7 +542,7 @@ impl PianoRoll {
     }
 
     /// The difficulty whose objects guide the base layer: the chosen one, or the one
-    /// with the most objects (§12.5, *Claude's call*).
+    /// with the most objects (§12.5).
     fn guide_file(&self, view: &ProjectView) -> Option<String> {
         match self.objects_from.as_deref() {
             Some("") => None,
@@ -554,17 +558,18 @@ impl PianoRoll {
     }
 
     /// The object times notes are checked against, and the match leniency.
-    fn guides(&self, view: &ProjectView) -> Option<(Vec<Ms>, f64)> {
+    fn guides<'a>(&self, view: &'a ProjectView) -> Option<(std::borrow::Cow<'a, [Ms]>, f64)> {
         if view.layer.file.is_some() {
             let objects = view.layer.objects.as_ref()?;
-            return Some((objects.timeline.edges.iter().map(|e| e.time).collect(), 0.0));
+            let times: Vec<Ms> = objects.timeline.edges.iter().map(|e| e.time).collect();
+            return Some((std::borrow::Cow::Owned(times), 0.0));
         }
         let file = self.guide_file(view)?;
         let leniency = view
             .project
             .diff(&file)
             .map_or(5.0, |d| d.match_leniency_ms);
-        Some((view.guides.get(&file)?.clone(), leniency))
+        Some((std::borrow::Cow::Borrowed(view.guides.get(&file)?.as_slice()), leniency))
     }
 
     fn note_rect(&self, timeline: &Timeline, frame: &Frame<'_>, note: &Note) -> Option<Rect> {
@@ -1007,6 +1012,7 @@ impl PianoRoll {
                 Gesture::Move {
                     start: point,
                     anchor: note.id(),
+                    base_keys: frame.rows.keys.clone(),
                     delta: 0,
                     keys: 0,
                 }
@@ -1076,6 +1082,7 @@ impl PianoRoll {
             Gesture::Move {
                 start,
                 anchor,
+                base_keys,
                 delta,
                 keys,
             } => {
@@ -1095,9 +1102,13 @@ impl PianoRoll {
                 } else {
                     0
                 };
-                let from = frame.rows.index(anchor.1).unwrap_or(0) as i32;
+                // Resolve row movement against the drag-start key rows so folded mode's
+                // dynamic extra keys never shift the anchor row index mid-drag.
+                let from = base_keys
+                    .binary_search_by(|k| anchor.1.cmp(k))
+                    .unwrap_or(0) as i32;
                 let rows = (by.y / KEY_HEIGHT).round() as i32;
-                let to = (from + rows).clamp(0, frame.rows.keys.len() as i32 - 1) as usize;
+                let to = (from + rows).clamp(0, base_keys.len().saturating_sub(1) as i32) as usize;
                 let low = self
                     .selection
                     .iter()
@@ -1110,8 +1121,9 @@ impl PianoRoll {
                     .map(|&(_, k)| i32::from(k))
                     .max()
                     .unwrap_or(0);
+                let target_key = base_keys.get(to).copied().unwrap_or(anchor.1);
                 let wanted =
-                    (i32::from(frame.rows.keys[to]) - i32::from(anchor.1)).clamp(-low, 127 - high);
+                    (i32::from(target_key) - i32::from(anchor.1)).clamp(-low, 127 - high);
                 if wanted != *keys {
                     *keys = wanted;
                     // §12.5: moving a note to another key plays it once.
@@ -1200,7 +1212,7 @@ impl PianoRoll {
                 place,
             } => {
                 let rect = Rect::from_two_pos(start, end);
-                if rect.width().max(rect.height()) < t::DRAG_THRESHOLD {
+                if start.distance(end) < t::DRAG_THRESHOLD {
                     if let Some((time, key)) = place
                         && !additive
                     {
@@ -1281,7 +1293,7 @@ impl PianoRoll {
                     .into_iter()
                     .filter(|&time| frame.channel.note((time, key)).is_none())
                     .map(|time| {
-                        // Each painted note fills its snap step (*Claude's call*).
+                        // Each painted note fills its snap step.
                         let step = view.layer.grid.step_ms(f64::from(time), timeline.divisor);
                         Note {
                             time,
@@ -1369,9 +1381,8 @@ impl PianoRoll {
         on: Option<Note>,
     ) -> String {
         let channel = frame.channel;
-        if let Some(Gesture::Velocity { draft, .. }) = &self.gesture
-            && let Some((_, volume)) = draft.iter().next()
-        {
+        if let Some(Gesture::Velocity { last, moved: true, .. }) = &self.gesture {
+            let volume = frame.layout.velocity_at(last.y);
             return format!("Velocity {:.0}%", volume * 100.0);
         }
         if frame.layout.velocity.contains(point) {
@@ -1581,9 +1592,9 @@ impl PianoRoll {
             found
         });
         match clip {
-            Some(0) => self.copy(channel),
+            Some(0) => self.copy(Some(ctx), channel),
             Some(1) => {
-                self.copy(channel);
+                self.copy(Some(ctx), channel);
                 self.delete_selected(view, channel, emit);
             }
             Some(2) => self.paste(view, channel, clock, timeline, emit),
@@ -1726,7 +1737,7 @@ impl PianoRoll {
     }
 
     /// Copies the selected notes, timed from the earliest (D-88).
-    fn copy(&mut self, channel: &Channel) {
+    fn copy(&mut self, ctx: Option<&egui::Context>, channel: &Channel) {
         let Some(start) = self.selection.iter().map(|&(time, _)| time).min() else {
             return;
         };
@@ -1739,6 +1750,75 @@ impl PianoRoll {
                 ..*n
             })
             .collect();
+        if let Some(ctx) = ctx
+            && !self.clipboard.is_empty()
+        {
+            // Put marker text on the OS clipboard so Windows Ctrl+V triggers Event::Paste.
+            ctx.copy_text(format!("hitsounds-rs:{} notes", self.clipboard.len()));
+        }
+    }
+
+    pub fn select_all(&mut self, view: &ProjectView, channel: &Channel) {
+        self.selection = channel
+            .notes
+            .iter()
+            .filter(|n| view.layer.file.is_none() || view.layer.contains(&(channel.id, n.time)))
+            .map(Note::id)
+            .collect();
+    }
+
+    pub fn delete_selection(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
+        self.delete_selected(view, channel, emit);
+    }
+
+    pub fn copy_selection(&mut self, channel: &Channel) {
+        self.copy(None, channel);
+    }
+
+    pub fn cut_selection(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
+        self.copy(None, channel);
+        self.delete_selected(view, channel, emit);
+    }
+
+    pub fn paste_at_playhead(
+        &mut self,
+        view: &ProjectView,
+        channel: &Channel,
+        clock: &Clock,
+        timeline: &Timeline,
+        emit: Emit<'_>,
+    ) {
+        self.paste(view, channel, clock, timeline, emit);
+    }
+
+    pub fn place_at_playhead(
+        &mut self,
+        view: &ProjectView,
+        channel: &Channel,
+        clock: &Clock,
+        timeline: &Timeline,
+        emit: Emit<'_>,
+    ) {
+        if view.layer.file.is_some() {
+            return;
+        }
+        let time = timeline.snap(view, clock.position_ms);
+        let note = Note {
+            time,
+            key: self.last_key,
+            length: self.length(view, time),
+            volume: self.last_volume,
+        }
+        .normalized();
+        edit(
+            emit,
+            Edit::AddNotes {
+                channel: channel.id,
+                notes: vec![note],
+            },
+        );
+        audition(emit, channel.id, note.key, note.length);
+        self.selection = BTreeSet::from([note.id()]);
     }
 
     /// Pastes with the earliest note at the snapped playhead (D-88). On this channel the
@@ -1765,6 +1845,9 @@ impl PianoRoll {
                 })
             })
             .collect();
+        if pasted.is_empty() {
+            return;
+        }
         let end = pasted.iter().map(|n| n.time).max().unwrap_or(at);
         let ids: BTreeSet<NoteKey> = pasted.iter().map(Note::id).collect();
         let replaced: Vec<NoteKey> = channel.notes
@@ -1943,7 +2026,14 @@ fn choose_channel(
     });
 }
 
-fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hover: Option<Pos2>) {
+fn paint(
+    ui: &Ui,
+    roll: &PianoRoll,
+    timeline: &Timeline,
+    frame: &Frame<'_>,
+    hover: Option<Pos2>,
+    reduced: bool,
+) {
     let layout = frame.layout;
     let channel = frame.channel;
     let painter = ui.painter();
@@ -2109,6 +2199,7 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
     let hovered = hover.and_then(|p| roll.note_at(timeline, frame, p));
     let mut mesh = Mesh::default();
     let mut outlines = Vec::new();
+    let mut missing_marks = Vec::new();
     for note in PianoRoll::visible(frame, from, until) {
         let Some(mut rect) = roll.note_rect(timeline, frame, note) else {
             continue;
@@ -2144,13 +2235,7 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
         }
         if missing.contains(&note.id()) {
             outlines.push((rect, t::WARNING));
-            painter.with_clip_rect(layout.notes).text(
-                pos2(rect.left() + 2.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                "!",
-                FontId::monospace(t::META_SIZE),
-                t::WARNING,
-            );
+            missing_marks.push(pos2(rect.left() + 2.0, rect.center().y));
         }
         if doomed {
             outlines.push((rect.expand(1.0), t::ERROR));
@@ -2159,8 +2244,9 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
         }
         // A moment flashes as the playhead crosses it, as on the timeline.
         let age = frame.clock.position_ms - f64::from(note.time);
-        if frame.clock.playing && (0.0..t::HIT_PULSE_MS).contains(&age) {
-            let pulse = (1.0 - age / t::HIT_PULSE_MS) as f32;
+        let pulse_ms = t::HIT_PULSE_MS * frame.clock.rate.max(0.25);
+        if !reduced && frame.clock.playing && (0.0..pulse_ms).contains(&age) {
+            let pulse = (1.0 - age / pulse_ms) as f32;
             notes_p.rect_filled(
                 rect.expand(pulse * 3.0),
                 2,
@@ -2171,6 +2257,15 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
     notes_p.add(Shape::mesh(mesh));
     for (rect, color) in outlines {
         notes_p.rect_stroke(rect, 2, t::stroke(color), StrokeKind::Inside);
+    }
+    for at in missing_marks {
+        notes_p.text(
+            at,
+            Align2::LEFT_CENTER,
+            "!",
+            FontId::monospace(t::META_SIZE),
+            t::WARNING,
+        );
     }
     if let Some((delta, keys)) = moving {
         for &(time, key) in &roll.selection {
@@ -2278,7 +2373,8 @@ fn paint(ui: &Ui, roll: &PianoRoll, timeline: &Timeline, frame: &Frame<'_>, hove
             FontId::proportional(t::META_SIZE),
             t::DIFFICULTY,
         );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(strip.width() - 2.0 * t::SPACE);
+        job.wrap =
+            egui::text::TextWrapping::truncate_at_width((strip.width() - 2.0 * t::SPACE).max(0.0));
         let galley = ui.fonts_mut(|f| f.layout_job(job));
         notes_p.galley(
             pos2(strip.left() + t::SPACE, strip.center().y - galley.size().y / 2.0),
@@ -2404,14 +2500,13 @@ fn velocity(
             Some(Gesture::Velocity {
                 moved: true,
                 last,
-                draft,
                 ..
             }),
             _,
-        ) => draft
-            .values()
-            .next()
-            .map(|&v| (pos2(last.x, layout.velocity_y(v)), v)),
+        ) => {
+            let v = layout.velocity_at(last.y);
+            Some((pos2(last.x, layout.velocity_y(v)), v))
+        }
         (None, Some(point)) if layout.velocity.contains(point) && roll.entry.is_none() => roll
             .bar_at(timeline, frame, point.x)
             .first()

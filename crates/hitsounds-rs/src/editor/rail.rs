@@ -108,14 +108,16 @@ impl Rail {
                 pos2(g.rail.right() - t::HAIRLINE, rect.bottom()),
             );
             if let Some(channel) = view.project.channels.get(row) {
+                let pending = view.pending_channel(channel.id);
+                let row_ready = canvas.ready && !pending;
                 let response = ui.interact(
                     rect.intersect(bounds),
                     Id::new(("rail-row", channel.id)),
-                    Sense::click(),
+                    if pending { Sense::hover() } else { Sense::click() },
                 );
                 // D-124: files dragged in from Explorer light a sample row too.
                 let row_area = rect.intersect(bounds);
-                let os_over = self.drag.is_some_and(|at| row_area.contains(at));
+                let os_over = !pending && self.drag.is_some_and(|at| row_area.contains(at));
                 if os_over {
                     widgets::hint(
                         ui.ctx(),
@@ -126,9 +128,9 @@ impl Rail {
                         }),
                     );
                 }
-                if self.drop.as_ref().is_some_and(|d| row_area.contains(d.pos)) {
+                if !pending && self.drop.as_ref().is_some_and(|d| row_area.contains(d.pos)) {
                     let drop = self.drop.take().expect("checked above");
-                    if canvas.ready && !channel.is_instrument() {
+                    if row_ready && !channel.is_instrument() {
                         load_dropped(emit, Some(channel), drop.files);
                     } else if channel.is_instrument() {
                         emit(Intent::Notice(
@@ -136,10 +138,11 @@ impl Rail {
                         ));
                     }
                 }
-                let fill = if response
-                    .dnd_hover_payload::<DragItem>()
-                    .is_some_and(|item| item.fits(channel))
-                    || (os_over && !channel.is_instrument())
+                let fill = if !pending
+                    && (response
+                        .dnd_hover_payload::<DragItem>()
+                        .is_some_and(|item| item.fits(channel))
+                        || (os_over && !channel.is_instrument()))
                 {
                     t::ACCENT_SURFACE
                 } else if state.selected == Some(channel.id) {
@@ -154,10 +157,10 @@ impl Rail {
                     rect.bottom() - t::HAIRLINE,
                     t::stroke(t::GRID),
                 );
-                if canvas.ready && response.clicked() {
+                if row_ready && response.clicked() {
                     emit(Intent::SelectChannel(channel.id));
                 }
-                if canvas.ready {
+                if row_ready {
                     response.context_menu(|ui| {
                         channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
                     });
@@ -194,7 +197,7 @@ impl Rail {
                 ui.push_id(channel.id, |ui| {
                     ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                         ui.set_clip_rect(bounds.intersect(rect));
-                        ui.add_enabled_ui(canvas.ready, |ui| {
+                        ui.add_enabled_ui(row_ready, |ui| {
                             self.row(ui, canvas, row, state, any_solo, rect, emit)
                         });
                     });
@@ -813,7 +816,7 @@ impl Rail {
                 4.0,
                 TextFormat::simple(font, t::MUTED),
             );
-            job.wrap = TextWrapping::truncate_at_width(chip.width() - 12.0);
+            job.wrap = TextWrapping::truncate_at_width((chip.width() - 12.0).max(0.0));
             let galley = ui.painter().layout_job(job);
             ui.painter().galley(
                 pos2(chip.left() + 6.0, chip.center().y - galley.size().y / 2.0),
@@ -859,26 +862,29 @@ impl Rail {
                     .id(ui.id().with("rename"))
                     .desired_width(rect.width()),
             );
-            if rename.focus {
+            let just_opened = rename.focus;
+            if just_opened {
                 rename.focus = false;
                 response.request_focus();
             }
-            let escape = ui.input(|i| i.key_pressed(Key::Escape));
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
-            if escape || response.lost_focus() || enter {
-                let new = rename.draft.trim();
-                if !escape && !new.is_empty() && new != channel.name {
-                    let mut props = ChannelProps::from(channel);
-                    props.name = new.into();
-                    edit(
-                        emit,
-                        Edit::SetChannel {
-                            id: channel.id,
-                            props,
-                        },
-                    );
+            if !just_opened {
+                let escape = ui.input(|i| i.key_pressed(Key::Escape));
+                let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                if escape || response.lost_focus() || enter {
+                    let new = rename.draft.trim();
+                    if !escape && !new.is_empty() && new != channel.name {
+                        let mut props = ChannelProps::from(channel);
+                        props.name = new.into();
+                        edit(
+                            emit,
+                            Edit::SetChannel {
+                                id: channel.id,
+                                props,
+                            },
+                        );
+                    }
+                    self.rename = None;
                 }
-                self.rename = None;
             }
             return;
         }
@@ -946,7 +952,7 @@ impl Rail {
             if channel.muted { t::MUTED } else { t::TEXT },
         );
         job.wrap = TextWrapping::truncate_at_width(
-            badge.map_or(rect.right(), |badge| badge.left()) - left - 6.0,
+            (badge.map_or(rect.right(), |badge| badge.left()) - left - 6.0).max(0.0),
         );
         let galley = p.layout_job(job);
         p.galley(
@@ -1236,8 +1242,6 @@ pub fn slot_popup(response: &Response, channel: &Channel, emit: Emit<'_>) {
     });
 }
 
-/// A menu of every SoundFont's presets: picking one puts it on `channel`, or on a new
-/// instrument channel (D-100). Ends with *Add SoundFont…*.
 /// What *Add channel* offers: a sample channel, or an instrument from a library kit,
 /// a kit folder or a SoundFont preset (D-115).
 fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
@@ -1556,20 +1560,30 @@ pub fn object_menu(
         return;
     };
     ui.label(t::meta(timecode(f64::from(time)), t::DIFFICULTY));
-    if let Some(channel) = channel.and_then(|id| view.project.channel(id))
+    if let Some(channel) = channel
+        .and_then(|id| view.project.channel(id))
+        .filter(|c| !c.is_instrument())
         && ui.button(format!("Add {} here", channel.name)).clicked()
     {
         add_hit(emit, file, channel.id, time);
         ui.close();
     }
-    ui.menu_button("Add another channel here", |ui| {
-        for channel in &view.project.channels {
-            if ui.button(&channel.name).clicked() {
-                add_hit(emit, file, channel.id, time);
-                ui.close();
+    let sample_channels: Vec<&Channel> = view
+        .project
+        .channels
+        .iter()
+        .filter(|c| !c.is_instrument())
+        .collect();
+    if !sample_channels.is_empty() {
+        ui.menu_button("Add another channel here", |ui| {
+            for channel in sample_channels {
+                if ui.button(&channel.name).clicked() {
+                    add_hit(emit, file, channel.id, time);
+                    ui.close();
+                }
             }
-        }
-    });
+        });
+    }
     if let Target::Edge(index) = target
         && objects.timeline.edges[index].kind == EdgeKind::SliderHead
     {
@@ -1639,9 +1653,10 @@ fn add_override(emit: Emit<'_>, file: &str, value: Override) {
 /// Files dropped from another app (D-124): the first sample loads into `channel`, or
 /// each becomes a new channel. Only audio files count.
 fn load_dropped(emit: Emit<'_>, channel: Option<&Channel>, files: Vec<PathBuf>) {
+    // Filter by extension only on the UI thread; the worker verifies files on disk.
     let mut samples: Vec<PathBuf> = files
         .into_iter()
-        .filter(|file| file.is_file() && hs_session::library::is_audio(file))
+        .filter(|file| hs_session::library::is_audio(file))
         .collect();
     if samples.is_empty() {
         emit(Intent::Notice(

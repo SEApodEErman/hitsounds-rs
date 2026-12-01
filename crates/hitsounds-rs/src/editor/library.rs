@@ -270,9 +270,7 @@ impl Library {
             .auto_shrink([false, false]);
         if let Some(index) = self.reveal.take() {
             let height = ui.available_height();
-            scroll = scroll.vertical_scroll_offset(
-                (index as f32 * (ROW + ui.spacing().item_spacing.y) - height / 2.0).max(0.0),
-            );
+            scroll = scroll.vertical_scroll_offset((index as f32 * ROW - height / 2.0).max(0.0));
         }
         let mut toggle = None;
         // D-124: files dragged in from another app light the folder they would go to.
@@ -522,6 +520,13 @@ impl Library {
                         kit.inner.as_deref().unwrap_or_default().to_lowercase()
                     );
                     if terms.iter().all(|term| lower.contains(term)) {
+                        if self.rows.len() >= MAX_RESULTS {
+                            self.rows.push(Row::Note(
+                                "Showing the first 500 results. Refine the search to see others."
+                                    .into(),
+                            ));
+                            return;
+                        }
                         self.rows.push(Row::Folder {
                             path,
                             depth: 0,
@@ -535,17 +540,17 @@ impl Library {
                 for file in &folder.files {
                     let lower = file.to_lowercase();
                     if terms.iter().all(|term| lower.contains(term)) {
-                        self.rows.push(Row::Sample {
-                            path: folder.root.join(file),
-                            depth: 0,
-                        });
-                        if self.rows.len() == MAX_RESULTS {
+                        if self.rows.len() >= MAX_RESULTS {
                             self.rows.push(Row::Note(
                                 "Showing the first 500 results. Refine the search to see others."
                                     .into(),
                             ));
                             return;
                         }
+                        self.rows.push(Row::Sample {
+                            path: folder.root.join(file),
+                            depth: 0,
+                        });
                     }
                 }
             }

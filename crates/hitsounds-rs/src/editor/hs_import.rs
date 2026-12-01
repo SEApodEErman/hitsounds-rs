@@ -260,7 +260,9 @@ fn sounds(ui: &mut Ui, view: &ProjectView, import: &HsImportView, emit: Emit<'_>
             "One row per sound, in rack order: the top one wins where sample sets merge. Change a home slot, the order, or merge two rows that are one sound.",
         );
         for (index, row) in import.rows.iter().enumerate() {
-            sound_row(ui, view, import, index, row, emit);
+            ui.push_id(row.row.key, |ui| {
+                sound_row(ui, view, import, index, row, emit);
+            });
         }
         for (part, from_name, into_name) in &import.merged {
             ui.horizontal(|ui| {
@@ -345,7 +347,12 @@ fn sound_row(
                     }
                     ui.label(t::meta(plural(row.row.events.len(), "hit", "hits"), t::DIM));
                     if !is_existing && !skipped {
-                        let mut vol_pct = (row.row.volume * 100.0).round() as u32;
+                        let vol_id = ui.make_persistent_id(("hs-vol", key));
+                        let current = (row.row.volume * 100.0).round() as u32;
+                        let mut vol_pct = ui
+                            .ctx()
+                            .data_mut(|d| d.get_temp::<u32>(vol_id))
+                            .unwrap_or(current);
                         let r = ui
                             .add(
                                 DragValue::new(&mut vol_pct)
@@ -354,16 +361,21 @@ fn sound_row(
                                     .suffix("%"),
                             )
                             .on_hover_text("Channel volume");
-                        if (r.drag_stopped() || r.lost_focus())
-                            && (vol_pct as f32 / 100.0 - row.row.volume).abs() > 0.005
-                        {
-                            change(
-                                emit,
-                                HsChange::Volume {
-                                    row: key,
-                                    volume: vol_pct as f32 / 100.0,
-                                },
-                            );
+                        if r.dragged() || r.has_focus() {
+                            ui.ctx().data_mut(|d| d.insert_temp(vol_id, vol_pct));
+                        } else {
+                            ui.ctx().data_mut(|d| d.remove::<u32>(vol_id));
+                            if (r.drag_stopped() || r.lost_focus() || r.changed())
+                                && (vol_pct as f32 / 100.0 - row.row.volume).abs() > 0.005
+                            {
+                                change(
+                                    emit,
+                                    HsChange::Volume {
+                                        row: key,
+                                        volume: vol_pct as f32 / 100.0,
+                                    },
+                                );
+                            }
                         }
                     } else if let Target::Existing(id) = row.target
                         && let Some(ch) = view.project.channel(id)
@@ -385,15 +397,21 @@ fn sound_row(
                                 .frame(false)
                                 .text_color(colour),
                         );
-                        if response.has_focus() {
+                        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        if response.has_focus() && !escape {
                             ui.ctx().data_mut(|d| d.insert_temp(edit_id, buf.clone()));
                         } else {
-                            if response.lost_focus() && buf.trim() != row.row.name {
+                            let trimmed = buf.trim();
+                            if response.lost_focus()
+                                && !escape
+                                && !trimmed.is_empty()
+                                && trimmed != row.row.name
+                            {
                                 change(
                                     emit,
                                     HsChange::Rename {
                                         row: key,
-                                        name: buf.trim().to_owned(),
+                                        name: trimmed.to_owned(),
                                     },
                                 );
                             }
@@ -677,8 +695,29 @@ fn options(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
             let mut next = s;
             let field = |ui: &mut Ui, label: &str, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
                 widgets::field(ui, label, |ui| {
-                    let r = ui.add(DragValue::new(value).range(range).speed(0.005).max_decimals(3));
-                    r.drag_stopped() || r.lost_focus()
+                    let id = ui.make_persistent_id(("hs-threshold", label));
+                    let mut draft = ui
+                        .ctx()
+                        .data_mut(|d| d.get_temp::<f64>(id))
+                        .unwrap_or(*value);
+                    let r = ui.add(
+                        DragValue::new(&mut draft)
+                            .range(range)
+                            .speed(0.005)
+                            .max_decimals(3),
+                    );
+                    if r.dragged() || r.has_focus() {
+                        ui.ctx().data_mut(|d| d.insert_temp(id, draft));
+                        false
+                    } else {
+                        ui.ctx().data_mut(|d| d.remove::<f64>(id));
+                        if r.drag_stopped() || r.lost_focus() || r.changed() {
+                            *value = draft;
+                            true
+                        } else {
+                            false
+                        }
+                    }
                 })
             };
             let a = field(ui, "Same sound", &mut next.same_sound, 0.8..=0.999);

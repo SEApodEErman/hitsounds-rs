@@ -29,6 +29,8 @@ pub struct PresetPicker {
     query: String,
     /// The highlighted row in the filtered list, for the arrow keys and Enter.
     cursor: usize,
+    /// Focus the search box once when the modal opens, without fighting Tab/clicks.
+    just_opened: bool,
 }
 
 const WIDTH: f32 = 460.0;
@@ -40,6 +42,7 @@ impl PresetPicker {
             target,
             query: String::new(),
             cursor: 0,
+            just_opened: true,
         }
     }
 
@@ -96,9 +99,6 @@ impl PresetPicker {
         if down && self.cursor + 1 < rows.len() {
             self.cursor += 1;
         }
-        if enter && let Some((bank, preset, _)) = rows.get(self.cursor) {
-            chosen = Some((*bank, *preset));
-        }
 
         let id = Id::new("preset-picker");
         let content = ctx.content_rect();
@@ -128,9 +128,40 @@ impl PresetPicker {
                 );
                 if field.changed() {
                     self.cursor = 0;
+                    // Re-filter before Enter chooses so typing+Enter picks the new match.
+                    let terms: Vec<String> = self
+                        .query
+                        .split_whitespace()
+                        .map(str::to_lowercase)
+                        .collect();
+                    rows = match entry {
+                        Some((_, Ok(presets))) => presets
+                            .iter()
+                            .map(|p| (p.bank, p.preset, p.name.clone()))
+                            .filter(|(bank, preset, name)| {
+                                let text = format!(
+                                    "{bank:03}:{preset:03} {preset} {}",
+                                    name.to_lowercase()
+                                );
+                                terms.iter().all(|term| text.contains(term))
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    if let Some(own) = suggested
+                        && let Some(at) = rows.iter().position(|(b, p, _)| (*b, *p) == own)
+                    {
+                        let row = rows.remove(at);
+                        rows.insert(0, row);
+                    }
+                    self.cursor = self.cursor.min(rows.len().saturating_sub(1));
                 }
-                if !field.has_focus() {
+                if self.just_opened {
+                    self.just_opened = false;
                     field.request_focus();
+                }
+                if enter && let Some((bank, preset, _)) = rows.get(self.cursor) {
+                    chosen = Some((*bank, *preset));
                 }
                 ui.add_space(t::SMALL);
                 egui::Frame::new()

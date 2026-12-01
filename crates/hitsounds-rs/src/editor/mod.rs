@@ -197,6 +197,7 @@ pub struct Editor {
     pub inspector_open: bool,
     pub mixer_open: bool,
     pub piano_open: bool,
+    piano_focused: bool,
     difficulty: bool,
     /// The SoundFont preset picker, while it's open (D-116).
     presets: Option<presets::PresetPicker>,
@@ -225,6 +226,7 @@ impl Editor {
             inspector_open: flag("inspector-open", true),
             mixer_open: flag("mixer-open", false),
             piano_open: flag("piano-open", false),
+            piano_focused: false,
             piano: piano_roll::PianoRoll::default(),
             difficulty: false,
             presets: None,
@@ -286,6 +288,8 @@ impl Editor {
         self.timeline.keep_playhead = keep_playhead;
         self.inspector = inspector::Inspector::default();
         self.piano = piano_roll::PianoRoll::default();
+        self.piano_focused = false;
+        self.presets = None;
         self.difficulty = false;
     }
 
@@ -398,6 +402,14 @@ impl Editor {
         reduced: bool,
         emit: Emit<'_>,
     ) {
+        let piano_channel = (self.piano_open && self.piano_focused)
+            .then(|| {
+                self.timeline
+                    .channel
+                    .and_then(|id| view.project.channel(id))
+                    .filter(|c| c.is_instrument())
+            })
+            .flatten();
         match act {
             Act::Tool(tool) => self.timeline.tool = tool,
             Act::Snap(divisor) => self.timeline.divisor = divisor,
@@ -407,13 +419,38 @@ impl Editor {
             Act::Follow => self.timeline.follow = !self.timeline.follow,
             Act::KeepPlayhead => self.timeline.keep_playhead = !self.timeline.keep_playhead,
             Act::Waveform => self.timeline.show_wave = !self.timeline.show_wave,
-            Act::SelectAll => self.timeline.select_all(view),
-            Act::Deselect => self.timeline.reset_layer(),
-            Act::DeleteSelection => self.timeline.delete_selection(view, emit),
-            Act::Copy => self.timeline.copy_selection(view),
-            Act::Cut => self.timeline.cut_selection(view, emit),
-            Act::Paste => self.timeline.paste(view, clock, emit),
-            Act::PlaceAtPlayhead => self.timeline.place_at_playhead(view, clock, emit),
+            Act::SelectAll => match piano_channel {
+                Some(ch) => self.piano.select_all(view, ch),
+                None => self.timeline.select_all(view),
+            },
+            Act::Deselect => {
+                self.piano.selection.clear();
+                self.timeline.reset_layer();
+            }
+            Act::DeleteSelection => match piano_channel {
+                Some(ch) => self.piano.delete_selection(view, ch, emit),
+                None => self.timeline.delete_selection(view, emit),
+            },
+            Act::Copy => match piano_channel {
+                Some(ch) => self.piano.copy_selection(ch),
+                None => self.timeline.copy_selection(view),
+            },
+            Act::Cut => match piano_channel {
+                Some(ch) => self.piano.cut_selection(view, ch, emit),
+                None => self.timeline.cut_selection(view, emit),
+            },
+            Act::Paste => match piano_channel {
+                Some(ch) => self
+                    .piano
+                    .paste_at_playhead(view, ch, clock, &self.timeline, emit),
+                None => self.timeline.paste(view, clock, emit),
+            },
+            Act::PlaceAtPlayhead => match piano_channel {
+                Some(ch) => self
+                    .piano
+                    .place_at_playhead(view, ch, clock, &self.timeline, emit),
+                None => self.timeline.place_at_playhead(view, clock, emit),
+            },
             Act::Rename(id) => {
                 if let Some(channel) = view.project.channel(id) {
                     self.timeline.channel = Some(id);
@@ -486,9 +523,22 @@ impl Editor {
         self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
+        // Track which editing surface last held focus for menu/palette actions.
+        if !self.piano_open {
+            self.piano_focused = false;
+        } else if ctx.memory(|m| m.has_focus(piano_roll::surface_id())) {
+            self.piano_focused = true;
+        } else if ctx.memory(|m| m.has_focus(canvas::surface_id())) {
+            self.piano_focused = false;
+        }
         // D-124: the Browser takes a drop on one of its folders, the rack one on a row.
+        let mut os_drop = self.os_drop.take();
         self.library.drag = self.os_drag.filter(|_| self.browser_open);
-        self.library.drop = self.os_drop.take().filter(|_| self.browser_open);
+        self.library.drop = if self.browser_open {
+            os_drop.take()
+        } else {
+            None
+        };
         self.timeline.rail.drag = self.os_drag;
         self.toolbar(ctx, view, clock, ready, emit);
         layer_strip(ctx, view, ready, emit);
@@ -568,7 +618,7 @@ impl Editor {
         if close_browser {
             self.browser_open = false;
         }
-        self.timeline.rail.drop = self.library.drop.take();
+        self.timeline.rail.drop = self.library.drop.take().or(os_drop);
         let names = state.settings.midi_maps.iter().map(|m| &m.name);
         if !names.clone().eq(self.inspector.midi_maps.iter()) {
             self.inspector.midi_maps = names.cloned().collect();
@@ -956,7 +1006,12 @@ fn layer_strip(ctx: &Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
                         let issues = view.layer.issues.len();
                         if issues > 0 {
                             for (glyph, label, shortcut, backwards) in [
-                                (icons::CARET_DOWN, "Jump to the next issue", "N", false),
+                                (
+                                    icons::CARET_DOWN,
+                                    "Jump to the next issue",
+                                    keys::label(Action::NextIssue),
+                                    false,
+                                ),
                                 (
                                     icons::CARET_UP,
                                     "Jump to the previous issue",

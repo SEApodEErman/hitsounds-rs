@@ -456,6 +456,22 @@ impl Timeline {
             self.issue = None;
             self.object = None;
         }
+        // Drop any in-flight gesture or context menu that may hold stale channel rows/indices.
+        let gesture_stale = match &self.gesture {
+            Some(Gesture::Paint { channel, row, .. }) => {
+                view.project.channels.get(*row).map(|c| c.id) != Some(*channel)
+            }
+            Some(Gesture::Move { anchor, .. }) => !view.layer.contains(anchor),
+            Some(Gesture::Volume { index, .. }) => {
+                *index >= envelope(view).points.len()
+            }
+            Some(Gesture::Erase { .. }) => view.layer.lanes.is_empty(),
+            _ => false,
+        };
+        if gesture_stale {
+            self.gesture = None;
+        }
+        self.context = None;
     }
 
     pub fn range(&self) -> Option<TimeRange> {
@@ -938,7 +954,7 @@ impl Timeline {
         );
         let grabbed = matches!(self.gesture, Some(Gesture::Scroll { .. }));
         let hovered = ui.rect_contains_pointer(rect);
-        let p = ui.painter();
+        let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, 0, t::CHROME);
         p.hline(rect.x_range(), rect.top(), t::stroke(t::EDGE));
         p.rect_filled(
@@ -953,7 +969,8 @@ impl Timeline {
             },
         );
         let song = (canvas.view.length_ms + END_PAD_MS).max(1.0);
-        let x = rect.left() + (canvas.clock.position_ms / song) as f32 * rect.width();
+        let frac = (canvas.clock.position_ms / song).clamp(0.0, 1.0) as f32;
+        let x = rect.left() + frac * rect.width();
         p.vline(x, rect.y_range(), t::stroke(t::ACCENT.gamma_multiply(0.8)));
     }
 
@@ -1003,7 +1020,9 @@ impl Timeline {
         let hovered = response.hovered().then(|| response.hover_pos()).flatten();
         self.hover.clear();
         if !canvas.ready {
-            self.gesture = None;
+            if matches!(self.gesture.take(), Some(Gesture::Seek { resume: true, .. })) {
+                emit(Intent::Transport(Transport::Play));
+            }
             return None;
         }
         if !egui::Popup::is_any_open(ui.ctx())
@@ -1038,11 +1057,13 @@ impl Timeline {
             }
             self.drag(canvas, position, emit);
         }
+        let mut opened_piano = false;
         if pointer.1 {
-            self.finish(canvas, now, emit);
+            opened_piano = self.finish(canvas, now, emit);
         }
         // design.md §12.4: a double-click on an instrument lane opens the piano roll there.
-        if response.double_clicked()
+        if !opened_piano
+            && response.double_clicked()
             && let Some(point) = pointer.3
             && g.lanes.contains(point)
             && let Some(row) = g.row_at(point.y, self.scroll)
@@ -1401,7 +1422,7 @@ impl Timeline {
                     channel,
                     time: self.snap(view, time),
                     additive: mods.shift || ctrl,
-                    place: self.tool == Tool::Draw && !instrument,
+                    place: self.tool == Tool::Draw,
                 });
             }
         } else {
@@ -1673,9 +1694,9 @@ impl Timeline {
         self.viewport.left != before
     }
 
-    fn finish(&mut self, canvas: &Canvas<'_>, now: f64, emit: Emit<'_>) {
+    fn finish(&mut self, canvas: &Canvas<'_>, now: f64, emit: Emit<'_>) -> bool {
         let Some(gesture) = self.gesture.take() else {
-            return;
+            return false;
         };
         let g = canvas.geometry;
         let view = canvas.view;
@@ -1689,7 +1710,7 @@ impl Timeline {
                 place,
             } => {
                 let rect = Rect::from_two_pos(start, end);
-                if rect.width().max(rect.height()) < t::DRAG_THRESHOLD {
+                if start.distance(end) < t::DRAG_THRESHOLD {
                     let instrument = view
                         .project
                         .channel(channel)
@@ -1699,12 +1720,13 @@ impl Timeline {
                         // there, since a moment has no pitch to place.
                         self.selection.clear();
                         emit(Intent::Editor(super::Act::OpenPiano(channel, time)));
+                        return true;
                     } else if place && !additive {
                         self.place(view, (channel, time), emit);
                     } else if !additive {
                         self.selection.clear();
                     }
-                    return;
+                    return false;
                 }
                 if !additive {
                     self.selection.clear();
@@ -1798,6 +1820,7 @@ impl Timeline {
             Gesture::Seek { resume: true, .. } => emit(Intent::Transport(Transport::Play)),
             _ => {}
         }
+        false
     }
 
     /// The hits a paint stroke will add: its row and their times.

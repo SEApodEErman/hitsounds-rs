@@ -293,14 +293,24 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
             let anchor = timing.anchor;
             let moved = widgets::field(ui, "Anchor", |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let (mut bar, mut beat) = (anchor.bar, anchor.beat);
+                let drag_u32 = |ui: &mut Ui, id: Id, value: u32, range: std::ops::RangeInclusive<u32>| {
+                    let mut draft = ui.data(|d| d.get_temp::<u32>(id)).unwrap_or(value);
+                    let r = ui.add(DragValue::new(&mut draft).range(range));
+                    if r.dragged() || r.has_focus() {
+                        ui.data_mut(|d| d.insert_temp(id, draft));
+                        (draft, false)
+                    } else {
+                        ui.data_mut(|d| d.remove::<u32>(id));
+                        let commit = draft != value
+                            && (r.drag_stopped() || r.lost_focus() || r.changed());
+                        (draft, commit)
+                    }
+                };
                 ui.label(t::muted("Bar"));
-                let a = ui.add(DragValue::new(&mut bar).range(1..=9999));
+                let (bar, a_commit) = drag_u32(ui, Id::new("midi-anchor-bar"), anchor.bar, 1..=9999);
                 ui.label(t::muted("beat"));
-                let b = ui.add(DragValue::new(&mut beat).range(1..=32));
-                ((a.drag_stopped() || a.lost_focus() || (a.changed() && !a.dragged()))
-                    || (b.drag_stopped() || b.lost_focus() || (b.changed() && !b.dragged())))
-                .then_some((bar, beat))
+                let (beat, b_commit) = drag_u32(ui, Id::new("midi-anchor-beat"), anchor.beat, 1..=32);
+                (a_commit || b_commit).then_some((bar, beat))
             });
             if let Some((bar, beat)) = moved {
                 let anchor = Anchor {
@@ -414,9 +424,14 @@ fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>)
         }
     });
     let id = Id::new("midi-map-name");
-    let mut draft = ui
-        .data(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| import.map.clone().unwrap_or_default());
+    let source_id = Id::new("midi-map-name-for");
+    let stored_for = ui.data(|d| d.get_temp::<Option<String>>(source_id));
+    let mut draft = if stored_for.as_ref() == Some(&import.map) {
+        ui.data(|d| d.get_temp::<String>(id))
+            .unwrap_or_else(|| import.map.clone().unwrap_or_default())
+    } else {
+        import.map.clone().unwrap_or_default()
+    };
     // D-118: laid out from the right, so the field takes what the button leaves and
     // nothing runs past the dock's edge.
     let row = egui::vec2(ui.available_width(), t::CONTROL_HEIGHT);
@@ -435,7 +450,10 @@ fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>)
             emit(Intent::Job(Job::SaveMidiMap(draft.trim().to_owned())));
         }
     });
-    ui.data_mut(|d| d.insert_temp(id, draft));
+    ui.data_mut(|d| {
+        d.insert_temp(source_id, import.map.clone());
+        d.insert_temp(id, draft);
+    });
 }
 
 fn choice_label(view: &ProjectView, choice: &Choice, drum: bool) -> String {

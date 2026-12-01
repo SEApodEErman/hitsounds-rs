@@ -768,10 +768,12 @@ fn paste_replaces_the_span_at_the_playhead_as_one_undo_step() {
     assert_eq!(h.state().timeline.selection, [(1, 4000), (1, 4500)].into());
     assert_eq!(h.state().edits.len(), 1, "a paste is one undo step");
 
-    // Undo restores exactly what was there.
+    // Applying the emitted edit and undoing restores exactly what was there.
     let mut history = History::default();
-    let mut project = h.state().view.project.clone();
-    history.record(before.clone());
+    let mut project = before.clone();
+    history.record(project.clone());
+    project.apply(&h.state().edits[0]).unwrap();
+    assert_eq!(project, h.state().view.project);
     assert!(history.undo(&mut project));
     assert_eq!(project, before);
 
@@ -1434,21 +1436,28 @@ fn instrument_lanes_show_moments_and_draw_and_paint_place_nothing() {
     let along = h.state().lane(1, 700.0);
     click(&mut h, along, PointerButton::Primary, Modifiers::NONE);
     assert_eq!(h.state().timeline.selection, [(2, 500)].into());
+    // D-117: a single Draw click on an empty instrument lane opens the piano roll there
+    // (on a fresh harness so egui cannot treat it as a double-click after the click above).
+    let mut single = harness(with_piano());
+    single.state_mut().timeline.tool = Tool::Draw;
+    let empty = single.state().lane(1, 2000.0);
+    click(&mut single, empty, PointerButton::Primary, Modifiers::NONE);
+    assert!(single.state().edits.is_empty(), "{:?}", single.state().edits);
+    assert_eq!(
+        single.state().acts,
+        [Act::OpenPiano(2, 2000)],
+        "a single Draw click must emit OpenPiano without needing a double-click"
+    );
+    // Dragging with Draw or Paint places nothing on an instrument lane.
+    h.state_mut().acts.clear();
     for tool in [Tool::Draw, Tool::Paint] {
         h.state_mut().timeline.tool = tool;
-        let empty = h.state().lane(1, 2000.0);
-        click(&mut h, empty, PointerButton::Primary, Modifiers::NONE);
-        let from = h.state().lane(1, 2000.0);
+        let from = h.state().lane(1, 2250.0);
         let to = h.state().lane(1, 2500.0);
         drag(&mut h, from, to);
     }
     assert!(h.state().edits.is_empty(), "{:?}", h.state().edits);
-    // D-117: a Draw click on empty lane opens the piano roll there instead.
-    assert!(
-        h.state().acts.contains(&Act::OpenPiano(2, 2000)),
-        "{:?}",
-        h.state().acts
-    );
+    assert!(h.state().acts.is_empty(), "{:?}", h.state().acts);
     // Draw still selects a moment and drags it in time, notes and all.
     h.state_mut().timeline.tool = Tool::Draw;
     let chord = h.state().lane(1, 500.0);
@@ -2155,10 +2164,12 @@ fn group_selection_pulls_a_rolled_chord_onto_one_moment_as_one_step() {
         h.state().notices.last().map(String::as_str),
         Some("Nothing to group")
     );
-    // One undo puts every time and length back.
+    // Applying the emitted edit and undoing puts every time and length back.
     let mut history = History::default();
-    let mut project = h.state().view.project.clone();
-    history.record(before.clone());
+    let mut project = before.clone();
+    history.record(project.clone());
+    project.apply(&h.state().edits[0]).unwrap();
+    assert_eq!(project, h.state().view.project);
     assert!(history.undo(&mut project));
     assert_eq!(project, before);
 }
@@ -2904,4 +2915,170 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
         .map(|i| matches!(i, Intent::Job(Job::CommitHs)))
         .collect();
     assert_eq!(jobs, [true, false]);
+}
+
+#[test]
+fn folded_piano_roll_chord_drag_does_not_run_away() {
+    // Folded mode shows only used keys: row 0 = 67, row 1 = 64, row 2 = 60.
+    // Dragging the (60, 64) chord up by one row must shift +4 semitones once, not climb every frame.
+    let mut h = piano_harness(with_piano());
+    h.state_mut().roll_mut().fold.insert(2, true);
+    h.state_mut().roll_mut().scroll = 0.0;
+    h.step();
+    h.state_mut().timeline.tool = Tool::Select;
+    h.state_mut().roll_mut().selection = [(500, 60), (500, 64)].into();
+    let layout = h.state().roll_layout();
+    let x = h.state().timeline.viewport.x(layout.notes, 550.0);
+    let row2_y = layout.notes.top() + 2.0 * piano_roll::KEY_HEIGHT + piano_roll::KEY_HEIGHT / 2.0;
+    let from = pos2(x, row2_y);
+    let to = pos2(x, row2_y - piano_roll::KEY_HEIGHT);
+    h.event(Event::PointerMoved(from));
+    h.event(Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    // Hold the pointer at `to` for several frames so any feedback loop would compound.
+    for _ in 0..5 {
+        h.event(Event::PointerMoved(to));
+        h.step();
+    }
+    h.event(Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    let moved = h
+        .state()
+        .edits
+        .iter()
+        .find_map(|e| match e {
+            Edit::MoveNotes { keys, .. } => Some(*keys),
+            _ => None,
+        })
+        .expect("a MoveNotes edit");
+    assert_eq!(moved, 4, "one row up from key 60 to 64 must shift by +4, not compound");
+}
+
+#[test]
+fn os_drop_reaches_rack_when_browser_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let kick = dir.path().join("kick.wav");
+    std::fs::write(&kick, b"wav").unwrap();
+    let fixture = Fixture::new(1);
+    let state = Snapshot {
+        settings: Default::default(),
+        skin_ready: false,
+        model_ready: false,
+        made_model: None,
+        runtime_ready: false,
+        recent_exists: Vec::new(),
+        songs_dir: None,
+        songs_detected: false,
+        projects_ready: false,
+        warning: None,
+        active: Some(Arc::new(fixture.view)),
+        library: None,
+        soundfonts: Arc::default(),
+    };
+    let mut editor = super::Editor::new(None);
+    editor.browser_open = false;
+    editor.inspector_open = false;
+    struct HarnessState {
+        editor: super::Editor,
+        snapshot: Snapshot,
+        clock: Clock,
+        intents: Vec<Intent>,
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 600.0))
+        .build_state(
+            |ctx, s: &mut HarnessState| {
+                // Install fonts on the first empty pass, then draw Editor on subsequent frames.
+                if ctx.cumulative_pass_nr() == 0 {
+                    theme::install(ctx);
+                    return;
+                }
+                let view = s.snapshot.active.as_deref().unwrap();
+                s.editor
+                    .show(ctx, &s.snapshot, view, &s.clock, true, true, &mut |intent| {
+                        s.intents.push(intent);
+                    });
+            },
+            HarnessState {
+                editor,
+                snapshot: state,
+                clock: fixture.clock,
+                intents: Vec::new(),
+            },
+        );
+    h.run_steps(2);
+    let target = h.get_by_label("Track 1").rect().center();
+    h.state_mut().editor.os_drop = Some(super::OsDrop {
+        pos: target,
+        files: vec![kick.clone()],
+    });
+    h.step();
+    assert!(
+        h.state().intents.iter().any(|intent| matches!(
+            intent,
+            Intent::Job(Job::UseSample { channel: Some(1), path: Some(p) }) if *p == kick
+        )),
+        "expected UseSample on row 1 with Browser closed"
+    );
+}
+
+#[test]
+fn pending_import_rows_in_rack_are_non_interactive() {
+    let mut fixture = Fixture::new(1);
+    let pending_id = fixture.view.project.next_channel_id;
+    let ch = Channel::new(
+        pending_id,
+        "New Kick",
+        SampleSet::Drum,
+        Hitsound::Normal,
+    );
+    fixture.view.project.add_channel(ch);
+    fixture.view.layer = Layer::new(
+        &fixture.view.project,
+        None,
+        BeatGrid::default(),
+        None,
+        None,
+    );
+    fixture.view.import = Some(Arc::new(crate::worker::ImportView {
+        file_name: "drums.mid".into(),
+        format: 1,
+        division: hs_core::midi::Division::Ticks(480),
+        tracks: Vec::new(),
+        notes: 0,
+        tempo_changes: 0,
+        signatures: 0,
+        length_ms: 0.0,
+        settings: hs_core::midi::ImportSettings::new(15.0),
+        rows: Vec::new(),
+        summary: Ok(hs_core::midi::Summary::default()),
+        status: hs_session::ImportStatus::default(),
+        keep_linked: false,
+        layer: None,
+        map: None,
+        link: None,
+        new_ids: [pending_id].into(),
+        ghosts: Default::default(),
+        grouped: Default::default(),
+    }));
+    let mut h = harness(fixture);
+    let row1 = h.state().geometry().row(1, 0.0);
+    let row_center = pos2(h.state().geometry().rail.center().x, row1.center().y);
+    click(&mut h, row_center, PointerButton::Primary, Modifiers::NONE);
+    assert_ne!(
+        h.state().timeline.channel,
+        Some(pending_id),
+        "clicking a pending 'new' import row must not select it"
+    );
+    assert!(h.state().edits.is_empty());
 }

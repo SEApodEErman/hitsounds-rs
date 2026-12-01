@@ -79,7 +79,7 @@ pub fn show(
                         FontId::proportional(t::META_SIZE + 1.0),
                         t::TEXT,
                     );
-                    job.wrap = TextWrapping::truncate_at_width(rect.width() - 10.0);
+                    job.wrap = TextWrapping::truncate_at_width((rect.width() - 10.0).max(0.0));
                     let galley = p.layout_job(job);
                     p.galley(pos2(rect.left() + 6.0, rect.top() + 26.0), galley, t::TEXT);
                     if ready && response.clicked() {
@@ -178,7 +178,10 @@ pub fn show(
                         Align2::CENTER_BOTTOM,
                         format!(
                             "{} {}",
-                            &set_name(channel.sample_set)[..1],
+                            set_name(channel.sample_set)
+                                .chars()
+                                .next()
+                                .unwrap_or('?'),
                             sound_name(channel.hitsound)
                         ),
                         FontId::proportional(t::META_SIZE),

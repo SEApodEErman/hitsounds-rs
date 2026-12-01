@@ -331,7 +331,10 @@ fn waveform(
         );
         return;
     };
-    let start = (from / bucket).floor() as usize;
+    if !bucket.is_finite() || bucket <= 0.0 || until < 0.0 {
+        return;
+    }
+    let start = (from.max(0.0) / bucket).floor() as usize;
     let end = ((until / bucket).ceil() as usize + 1).min(pairs.len());
     let amplitude = (g.wave.height() * 0.46) / f32::from(i8::MAX);
     let width = (viewport.scale * bucket).clamp(1.0, 2.0) as f32;
@@ -384,6 +387,7 @@ fn volume(
     }
     let floor = g.volume.bottom();
     let fill = color.gamma_multiply(0.16);
+    let area_slot = p.add(Shape::Noop);
     let mut area = Mesh::default();
     // D-123: the segment under the pointer is lit, since a right-click switches it.
     let lit = Stroke::new(3.5_f32, t::TEXT);
@@ -424,7 +428,7 @@ fn volume(
         starts = Some(i);
     }
     segment(last, point(until, envelope.at(until)), starts);
-    p.add(Shape::mesh(area));
+    p.set(area_slot, Shape::mesh(area));
     for at in nodes {
         p.circle(at, 4.0, t::STAGE, Stroke::new(2.0_f32, color));
     }
@@ -744,11 +748,19 @@ fn merge_mark(painter: &Painter, center: Pos2) {
 /// A hit or moment a pending MIDI import adds (§12.9): a diagonal hatch over it in the
 /// channel colour, and a dot when grouping moved it (§12.11).
 fn ghost(painter: &Painter, rect: Rect, color: Color32, grouped: bool) {
-    let p = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    let visible = rect.intersect(painter.clip_rect());
+    if !visible.is_positive() {
+        return;
+    }
+    let p = painter.with_clip_rect(visible);
     p.rect_filled(rect, 2, t::BASE.gamma_multiply(0.55));
     let stroke = Stroke::new(1.0_f32, color);
-    let mut x = rect.left() - rect.height();
-    while x < rect.right() {
+    // Align hatch spacing to rect.left() while iterating only across the visible span.
+    let start_x = rect.left() - rect.height();
+    let min_x = visible.left() - rect.height();
+    let step_offset = ((min_x - start_x) / 4.0).floor().max(0.0);
+    let mut x = start_x + step_offset * 4.0;
+    while x < visible.right() {
         p.line_segment(
             [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
             stroke,
@@ -800,6 +812,8 @@ fn note_row(
     let x = |ms: Ms| state.viewport.x(g.plot, f64::from(ms));
     let erasing = state.erasing();
     let moving = state.move_delta().is_some();
+    // Reserve the mesh slot before outlines/ghosts/markers so note dashes paint underneath.
+    let mesh_slot = painter.add(Shape::Noop);
     let mut mesh = Mesh::default();
     let dashes = |mesh: &mut Mesh, time: Ms, color: Color32, hollow: bool| {
         let start = x(time);
@@ -879,7 +893,7 @@ fn note_row(
         }
     }
     if !mesh.is_empty() {
-        painter.add(Shape::mesh(mesh));
+        painter.set(mesh_slot, Shape::mesh(mesh));
     }
 }
 

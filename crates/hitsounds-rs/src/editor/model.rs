@@ -67,7 +67,27 @@ fn hit_issue(hit: &ProjectedHit) -> Option<IssueKind> {
     }
 }
 
-fn issue_count(project: &Project, projection: &Projection, set_clashes: bool) -> usize {
+fn issue_count(
+    project: &Project,
+    diff: &hs_core::DiffProfile,
+    projection: &Projection,
+    missing: &BTreeMap<ChannelId, Vec<NoteKey>>,
+    set_clashes: bool,
+) -> usize {
+    let missing_moments = if missing.is_empty() {
+        0
+    } else {
+        let events = diff.apply_overrides(project.base_events());
+        let mut found = BTreeSet::new();
+        for (&channel, notes) in missing {
+            for &(time, _) in notes {
+                if events.contains(&(channel, time)) {
+                    found.insert((channel, time));
+                }
+            }
+        }
+        found.len()
+    };
     projection
         .hits
         .iter()
@@ -78,6 +98,7 @@ fn issue_count(project: &Project, projection: &Projection, set_clashes: bool) ->
             .iter()
             .filter(|w| matches!(w, Warning::Orphaned { .. }))
             .count()
+        + missing_moments
         + if set_clashes {
             hs_core::packing::set_clashes(project, projection).len()
         } else {
@@ -164,7 +185,13 @@ impl Layer {
             } else if let Some(projection) = session.projection_for(&diff.file) {
                 layer.badges.insert(
                     diff.file.clone(),
-                    issue_count(session.shown(), &projection, set_clashes),
+                    issue_count(
+                        session.shown(),
+                        diff,
+                        &projection,
+                        &session.instruments.missing_keys,
+                        set_clashes,
+                    ),
                 );
             }
         }

@@ -873,19 +873,27 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
             "By note length plays the shortest variant at least as long as each note, or the longest.",
         );
         if rule != kit.variant_rule {
-            props.instrument = Some(InstrumentSource::Kit(Kit {
-                variant_rule: rule,
-                ..kit.clone()
-            }));
+            if let Some(InstrumentSource::Kit(current)) = &mut props.instrument {
+                current.variant_rule = rule;
+            } else {
+                props.instrument = Some(InstrumentSource::Kit(Kit {
+                    variant_rule: rule,
+                    ..kit.clone()
+                }));
+            }
         }
     }
     // D-107: a kit note ends where the piano roll or MIDI says, like a SoundFont note.
     let mut cut = kit.cut_at_note_end;
     if ui.checkbox(&mut cut, "Cut at note end").changed() {
-        props.instrument = Some(InstrumentSource::Kit(Kit {
-            cut_at_note_end: cut,
-            ..kit.clone()
-        }));
+        if let Some(InstrumentSource::Kit(current)) = &mut props.instrument {
+            current.cut_at_note_end = cut;
+        } else {
+            props.instrument = Some(InstrumentSource::Kit(Kit {
+                cut_at_note_end: cut,
+                ..kit.clone()
+            }));
+        }
     }
     widgets::help(
         ui,
