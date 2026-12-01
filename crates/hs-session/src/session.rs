@@ -65,6 +65,8 @@ pub struct Session {
     /// The servers the project's own paths may reach (D-127): the project and mapset
     /// folders' and those the app trusts. Other network paths count as missing.
     trust: NetworkTrust,
+    /// What every slider body in the open difficulty actually plays right now (D-148).
+    slider_plays: std::collections::BTreeMap<Ms, hs_export::SliderBodyPlay>,
 }
 
 /// What reloading one linked MIDI file does or did (§12.12), for the toast.
@@ -366,10 +368,16 @@ impl Session {
             watched_links: Vec::new(),
             link_warnings: std::collections::BTreeMap::new(),
             trust,
+            slider_plays: std::collections::BTreeMap::new(),
         };
         session.watch();
         session.sync_playback();
         session
+    }
+
+    /// What every slider body in the open difficulty actually plays right now (D-148).
+    pub fn slider_plays(&self) -> &std::collections::BTreeMap<Ms, hs_export::SliderBodyPlay> {
+        &self.slider_plays
     }
 
     pub fn file(&self) -> &Path {
@@ -853,10 +861,20 @@ impl Session {
             .chain(&shown.diffs)
             .find_map(|d| self.mapset.diffs.get(&d.file))
             .map(|d| &d.timeline);
-        let mut preview =
-            hs_export::preview_in_project(shown, diff.as_ref(), base_sets, self.root());
+        let (mut preview, slider_plays) = match hs_export::preview_in_project_with_sliders(
+            shown,
+            diff.as_ref(),
+            base_sets,
+            self.root(),
+        ) {
+            Ok((hits, plays)) => (Ok(hits), plays),
+            Err(e) => (Err(e), std::collections::BTreeMap::new()),
+        };
         if self.active.is_some() && diff.is_none() {
             preview = Ok(Vec::new());
+            self.slider_plays.clear();
+        } else {
+            self.slider_plays = slider_plays;
         }
         self.playback
             .set_schedule(preview, &mut self.library, shown.export.auto_fix);

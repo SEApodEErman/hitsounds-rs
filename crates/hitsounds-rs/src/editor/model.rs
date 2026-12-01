@@ -159,6 +159,9 @@ pub struct Objects {
     pub ticks: Vec<bool>,
     /// Sorted by `start`.
     pub sliders: Vec<SliderSpan>,
+    /// Resolved live playback of every slider body in this difficulty, keyed by head
+    /// time (D-148).
+    pub slider_plays: BTreeMap<Ms, hs_export::SliderBodyPlay>,
 }
 
 impl Objects {
@@ -203,6 +206,9 @@ impl Layer {
             view.events.as_deref(),
             view.timeline.zip(view.projection.as_ref()),
         );
+        if let Some(objects) = &mut layer.objects {
+            objects.slider_plays = session.slider_plays().clone();
+        }
         layer.add_sound_issues(&session.instruments.missing_keys, session.cut_short());
         if set_clashes && let Some(projection) = &view.projection {
             layer.add_set_clashes(
@@ -343,6 +349,7 @@ impl Layer {
                 edges,
                 ticks,
                 sliders,
+                slider_plays: BTreeMap::new(),
             }
         });
 

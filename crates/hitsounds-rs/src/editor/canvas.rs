@@ -2407,43 +2407,77 @@ impl Timeline {
                 && let Some(span) = objects.slider_by_time(slider_time)
             {
                 let dur = span.end.saturating_sub(span.start);
-                let detail = view
-                    .layer
-                    .file
-                    .as_deref()
-                    .and_then(|f| view.project.diff(f))
-                    .and_then(|d| {
-                        d.overrides.iter().rev().find_map(|o| match o {
-                            Override::SliderBody {
-                                slider_time: t,
-                                sample_set,
-                                whistle,
-                                slide,
-                                whistle_sample,
-                            } if *t == slider_time => {
-                                let name = |s: &Option<SliderSample>| match s {
-                                    Some(SliderSample::File { path, volume }) => format!(
-                                        "{} {}%",
-                                        path.file_name()
-                                            .map_or_else(|| "file".into(), |n| n.to_string_lossy()),
-                                        (volume * 100.0).round() as u32
-                                    ),
-                                    Some(SliderSample::Silent) => "silent".into(),
-                                    Some(SliderSample::SkinDefault) => "skin".into(),
-                                    None => "default".into(),
-                                };
-                                let mut desc = format!(
-                                    "{} slide: {}",
-                                    rail::set_name(*sample_set),
-                                    name(slide)
+                let detail = objects
+                    .slider_plays
+                    .get(&slider_time)
+                    .map(|play| {
+                        let label = |s: &hs_export::ResolvedSliderSample| match s {
+                            hs_export::ResolvedSliderSample::Skin => "skin".into(),
+                            hs_export::ResolvedSliderSample::Silent { .. } => "silent".into(),
+                            hs_export::ResolvedSliderSample::File {
+                                path, volume_pct, ..
+                            } => {
+                                let name = path.file_name().map_or_else(
+                                    || "file".into(),
+                                    |n| n.to_string_lossy().into_owned(),
                                 );
-                                if *whistle {
-                                    desc.push_str(&format!(", whistle: {}", name(whistle_sample)));
+                                if *volume_pct < 100 {
+                                    format!("{name} {volume_pct}%")
+                                } else {
+                                    name
                                 }
-                                Some(desc)
                             }
-                            _ => None,
-                        })
+                        };
+                        let mut desc =
+                            format!("{} slide: {}", rail::set_name(play.set), label(&play.slide));
+                        if let Some(w) = &play.whistle_sample {
+                            desc.push_str(&format!(", whistle: {}", label(w)));
+                        }
+                        desc
+                    })
+                    .or_else(|| {
+                        view.layer
+                            .file
+                            .as_deref()
+                            .and_then(|f| view.project.diff(f))
+                            .and_then(|d| {
+                                d.overrides.iter().rev().find_map(|o| match o {
+                                    Override::SliderBody {
+                                        slider_time: t,
+                                        sample_set,
+                                        whistle,
+                                        slide,
+                                        whistle_sample,
+                                    } if *t == slider_time => {
+                                        let name = |s: &Option<SliderSample>| match s {
+                                            Some(SliderSample::File { path, volume }) => format!(
+                                                "{} {}%",
+                                                path.file_name().map_or_else(
+                                                    || "file".into(),
+                                                    |n| n.to_string_lossy()
+                                                ),
+                                                (volume * 100.0).round() as u32
+                                            ),
+                                            Some(SliderSample::Silent) => "silent".into(),
+                                            Some(SliderSample::SkinDefault) => "skin".into(),
+                                            None => "default".into(),
+                                        };
+                                        let mut desc = format!(
+                                            "{} slide: {}",
+                                            rail::set_name(*sample_set),
+                                            name(slide)
+                                        );
+                                        if *whistle {
+                                            desc.push_str(&format!(
+                                                ", whistle: {}",
+                                                name(whistle_sample)
+                                            ));
+                                        }
+                                        Some(desc)
+                                    }
+                                    _ => None,
+                                })
+                            })
                     });
                 return match detail {
                     Some(desc) => format!(

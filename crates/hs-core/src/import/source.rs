@@ -11,8 +11,8 @@ use crate::Ms;
 use crate::projection::{DiffTimeline, EdgeKind};
 use crate::volume::{Curve, VolumeEnvelope, VolumePoint};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
-use osu_format::timing::HITSOUND_LOOKAHEAD_MS;
-use osu_format::{Hitsound, OsuDocument, SampleSet, TimingPoint};
+use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
+use osu_format::{HitObject, Hitsound, OsuDocument, SampleSet, TimingPoint};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Files under this size load as silence (findings §2).
@@ -99,14 +99,39 @@ pub struct SourceEdge {
     pub edge: Option<usize>,
 }
 
-/// Slider bodies and ticks don't become channels (D-135).
+/// What a single slider's body plays in the source difficulty (D-148).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSliderBody {
+    pub slider_time: Ms,
+    /// Dominant sample set the slider body plays under (accounting for mid-slider
+    /// greenlines).
+    pub resolved_set: SampleSet,
+    /// Object-level set to store on `Override::SliderBody`: `Auto` when the slider
+    /// inherits the head greenline's set, or concrete when set explicitly on the object
+    /// or switched by a mid-slider greenline.
+    pub sample_set: SampleSet,
+    pub whistle: bool,
+    pub slide: SlotSample,
+    pub whistle_sample: Option<SlotSample>,
+}
+
+/// Slider bodies and ticks don't become channels (D-135), but custom slides, whistles
+/// and uniform ticks import into `export.slider_samples` and per-diff `SliderBody`
+/// overrides (D-148).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SliderBodies {
     /// Every `sliderslide` file is a blank: the mapper muted slides (D-39).
     pub mute_slides: bool,
     /// Every `slidertick` file is a blank.
     pub mute_ticks: bool,
-    /// Slider slide, whistle and tick files that hold a sound, not imported.
+    /// Sliders in this difficulty carrying custom body settings (whistle, explicit or
+    /// mid-slider-switched set, or silent/file slide or whistle sample, D-148).
+    pub sliders: Vec<SourceSliderBody>,
+    /// Distinct custom audio files referenced by `sliders` and `tick_file`.
+    pub custom_files: BTreeSet<String>,
+    /// Uniform non-blank `slidertick` file when every custom-indexed tick plays it.
+    pub tick_file: Option<String>,
+    /// Non-blank per-tick custom files that aren't uniform (not converted to channels).
     pub not_imported: usize,
 }
 
@@ -199,24 +224,6 @@ pub fn read(doc: &OsuDocument, folder: &Folder) -> Result<SourceDiff, SourceErro
     // Catch also loads a circle's `filename` (findings §3); the import reads its index
     // sounds, as standard plays them.
     let sounds = crate::resolve::edge_sounds(&timeline, &objects, &points, general);
-    let mut slider_slots: BTreeSet<(SampleSet, u32)> = BTreeSet::new();
-    for (edge, playing) in timeline.edges.iter().zip(&sounds) {
-        if edge.kind == EdgeKind::SliderHead
-            && let Some(normal) = playing.first()
-        {
-            // Slider body (`sliderslide`/`slidertick`) uses the slider's object-level
-            // `normalSet` (falling back to the greenline set when Auto), not `edgeSets[0]`.
-            let obj_set = objects
-                .get(edge.object)
-                .map_or(SampleSet::Auto, |o| o.hit_sample.normal_set);
-            let body_set = if obj_set == SampleSet::Auto {
-                edge.point_set
-            } else {
-                obj_set
-            };
-            slider_slots.insert((body_set, normal.index));
-        }
-    }
     let edges: Vec<SourceEdge> = timeline
         .edges
         .iter()
@@ -244,15 +251,16 @@ pub fn read(doc: &OsuDocument, folder: &Folder) -> Result<SourceDiff, SourceErro
         .iter()
         .any(|e| e.kind == EdgeKind::SliderHead);
     let volume = timing_envelope(&points, &timeline);
+    let bodies = if sliders {
+        read_slider_bodies(&timeline, &objects, &points, general, folder)
+    } else {
+        SliderBodies::default()
+    };
     Ok(SourceDiff {
         mode,
         label,
         volume,
-        bodies: if sliders {
-            slider_bodies(folder, &slider_slots)
-        } else {
-            SliderBodies::default()
-        },
+        bodies,
         edges,
         timeline: Some(timeline),
     })
@@ -346,24 +354,236 @@ fn timing_envelope(points: &[TimingPoint], timeline: &DiffTimeline) -> VolumeEnv
     VolumeEnvelope::new(out)
 }
 
-fn has_blank_slider(folder: &Folder, set: SampleSet, kind: &str, index: u32) -> bool {
+fn slider_index_sample(set: SampleSet, kind: &str, index: u32, folder: &Folder) -> SlotSample {
     if index == 0 {
-        return false;
+        return SlotSample::Skin;
     }
     let Some(stem) = slider_file_stem(set, kind, index) else {
-        return false;
+        return SlotSample::Skin;
     };
     ["wav", "mp3", "ogg"]
         .into_iter()
         .map(|ext| format!("{stem}.{ext}"))
         .find(|name| folder.find(name).is_some())
-        .is_some_and(|name| folder.size(&name).is_some_and(|s| s < SILENT_BYTES))
+        .map_or(SlotSample::Skin, |name| folder.sample(&name))
 }
 
-/// Whether every slider-used index in the mapset has blank slider body files (D-135),
-/// and how many non-blank slider body/tick files exist (not imported).
-fn slider_bodies(folder: &Folder, slider_slots: &BTreeSet<(SampleSet, u32)>) -> SliderBodies {
+fn has_blank_slider(folder: &Folder, set: SampleSet, kind: &str, index: u32) -> bool {
+    slider_index_sample(set, kind, index, folder) == SlotSample::Silent
+}
+
+/// Reads per-slider body sounds (`sliderslide`, `sliderwhistle`), uniform `slidertick`
+/// files, and mapset-wide blank slide/tick flags (D-135, D-148).
+fn read_slider_bodies(
+    timeline: &DiffTimeline,
+    objects: &[HitObject],
+    points: &[TimingPoint],
+    general: SampleSet,
+    folder: &Folder,
+) -> SliderBodies {
     let mut out = SliderBodies::default();
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
+
+    let mut heads: BTreeMap<usize, Ms> = BTreeMap::new();
+    let mut tails: BTreeMap<usize, Ms> = BTreeMap::new();
+    for edge in &timeline.edges {
+        match edge.kind {
+            EdgeKind::SliderHead => {
+                heads.insert(edge.object, edge.time);
+            }
+            EdgeKind::SliderTail => {
+                tails.insert(edge.object, edge.time);
+            }
+            _ => {}
+        }
+    }
+
+    let mut slider_slots: BTreeSet<(SampleSet, u32)> = BTreeSet::new();
+    for (obj_idx, start_ms) in heads {
+        let Some(obj) = objects.get(obj_idx) else {
+            continue;
+        };
+        let end_ms = tails
+            .get(&obj_idx)
+            .copied()
+            .unwrap_or(start_ms)
+            .max(start_ms);
+        let whistle = obj.hitsound.has(Hitsound::Whistle);
+        let obj_norm = obj.hit_sample.normal_set;
+        let obj_add = obj.hit_sample.addition_set;
+
+        let resolve_point_set = |p: Option<&TimingPoint>| {
+            p.map_or(general, |p| {
+                if p.sample_set == SampleSet::Auto {
+                    general
+                } else {
+                    p.sample_set
+                }
+            })
+        };
+        let head_point = active_point(&sorted, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS);
+        let head_point_set = resolve_point_set(head_point);
+        if let Some(p) = head_point {
+            let head_body_set = if obj_norm == SampleSet::Auto {
+                head_point_set
+            } else {
+                obj_norm
+            };
+            slider_slots.insert((head_body_set, p.sample_index));
+        }
+
+        // Split the slider into live segments at any mid-slider greenlines (matching
+        // osu!stable's live `now + 5 ms` lookup, findings §3).
+        let mut cuts: Vec<f64> = vec![f64::from(start_ms)];
+        for p in &sorted {
+            if p.time > f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS
+                && p.time < f64::from(end_ms) - 2.0
+                && cuts.last().is_none_or(|&prev| p.time > prev + 0.01)
+            {
+                cuts.push(p.time);
+            }
+        }
+        let end_f = f64::from(end_ms);
+
+        struct Segment {
+            dur: f64,
+            norm_set: SampleSet,
+            add_set: SampleSet,
+            slide: SlotSample,
+            whistle_sample: Option<SlotSample>,
+        }
+        let rank = |s: &Segment| -> u8 {
+            let score = |sample: &SlotSample| match sample {
+                SlotSample::File(_) => 2,
+                SlotSample::Silent => 1,
+                SlotSample::Skin => 0,
+            };
+            let w = s.whistle_sample.as_ref().map_or(0, score);
+            score(&s.slide).max(w)
+        };
+
+        let mut dominant: Option<Segment> = None;
+        for (idx, &seg_start) in cuts.iter().enumerate() {
+            let seg_end = cuts.get(idx + 1).copied().unwrap_or(end_f);
+            let dur = (seg_end - seg_start).max(1.0);
+            let pt = active_point(&sorted, seg_start + HITSOUND_LOOKAHEAD_MS);
+            let tp_set = resolve_point_set(pt);
+            let tp_index = pt.map_or(0, |p| p.sample_index);
+            let norm_set = if obj_norm == SampleSet::Auto {
+                tp_set
+            } else {
+                obj_norm
+            };
+            let add_set = if obj_add == SampleSet::Auto {
+                norm_set
+            } else {
+                obj_add
+            };
+            slider_slots.insert((norm_set, tp_index));
+            let seg = Segment {
+                dur,
+                norm_set,
+                add_set,
+                slide: slider_index_sample(norm_set, "sliderslide", tp_index, folder),
+                whistle_sample: whistle
+                    .then(|| slider_index_sample(add_set, "sliderwhistle", tp_index, folder)),
+            };
+            let better = match &dominant {
+                None => true,
+                Some(best) => {
+                    seg.dur > best.dur + 0.5
+                        || ((seg.dur - best.dur).abs() <= 0.5 && rank(&seg) > rank(best))
+                }
+            };
+            if better {
+                dominant = Some(seg);
+            }
+        }
+
+        let Some(dom) = dominant else {
+            continue;
+        };
+        let effective_set = if dom.slide == SlotSample::Skin
+            && matches!(
+                dom.whistle_sample,
+                Some(SlotSample::File(_) | SlotSample::Silent)
+            ) {
+            dom.add_set
+        } else {
+            dom.norm_set
+        };
+        let sample_set = if obj_norm != SampleSet::Auto || effective_set != head_point_set {
+            effective_set
+        } else {
+            SampleSet::Auto
+        };
+        let has_non_skin_whistle = matches!(&dom.whistle_sample, Some(s) if *s != SlotSample::Skin);
+        if sample_set != SampleSet::Auto
+            || whistle
+            || dom.slide != SlotSample::Skin
+            || has_non_skin_whistle
+        {
+            if let SlotSample::File(name) = &dom.slide {
+                out.custom_files.insert(name.clone());
+            }
+            if let Some(SlotSample::File(name)) = &dom.whistle_sample {
+                out.custom_files.insert(name.clone());
+            }
+            out.sliders.push(SourceSliderBody {
+                slider_time: start_ms,
+                resolved_set: effective_set,
+                sample_set,
+                whistle,
+                slide: dom.slide,
+                whistle_sample: dom.whistle_sample,
+            });
+        }
+    }
+    out.sliders.sort_by_key(|s| s.slider_time);
+
+    // Inspect actual slider ticks (looked up at `tick + 2 ms`, findings §1).
+    let mut tick_custom_files: BTreeSet<String> = BTreeSet::new();
+    let mut tick_any_custom_index = false;
+    let mut tick_all_same_file = true;
+    for tick in &timeline.ticks {
+        let Some(pt) = active_point(&sorted, f64::from(tick.time) + 2.0) else {
+            continue;
+        };
+        if pt.sample_index == 0 {
+            continue;
+        }
+        tick_any_custom_index = true;
+        let obj_norm = objects
+            .get(tick.object)
+            .map_or(SampleSet::Auto, |o| o.hit_sample.normal_set);
+        let tp_set = if pt.sample_set == SampleSet::Auto {
+            general
+        } else {
+            pt.sample_set
+        };
+        let tick_set = if obj_norm == SampleSet::Auto {
+            tp_set
+        } else {
+            obj_norm
+        };
+        match slider_index_sample(tick_set, "slidertick", pt.sample_index, folder) {
+            SlotSample::File(name) => {
+                tick_custom_files.insert(name);
+            }
+            SlotSample::Skin | SlotSample::Silent => {
+                tick_all_same_file = false;
+            }
+        }
+    }
+    if tick_any_custom_index && tick_all_same_file && tick_custom_files.len() == 1 {
+        let name = tick_custom_files.into_iter().next().unwrap();
+        out.custom_files.insert(name.clone());
+        out.tick_file = Some(name);
+    } else if !tick_custom_files.is_empty() {
+        out.not_imported = tick_custom_files.len();
+    }
+
     let (mut slides, mut ticks) = ((0, 0), (0, 0));
     for name in folder.names() {
         let lower = name.to_ascii_lowercase();
@@ -387,7 +607,6 @@ fn slider_bodies(folder: &Folder, slider_slots: &BTreeSet<(SampleSet, u32)>) -> 
             counter.0 += 1;
         } else {
             counter.1 += 1;
-            out.not_imported += 1;
         }
     }
     out.mute_slides = slides.0 > 0
@@ -526,5 +745,45 @@ mod tests {
         )
         .unwrap();
         assert!(full.bodies.mute_slides);
+    }
+
+    #[test]
+    fn slider_bodies_read_custom_whistles_and_mid_slider_greenline_switches() {
+        // Slider 1 (1000..1500): Soft idx 2 with whistle -> soft-sliderwhistle2.ogg, Auto set.
+        // Slider 2 (2000..3000): head greenline Soft idx 16, mid-slider greenline at 2020 switches
+        // to Normal idx 16 with silent slide and custom normal-sliderwhistle16.ogg.
+        let text = "osu file format v14\n\n[General]\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,2,100,1,0\n2000,-100,4,2,16,65,0,0\n2020,-100,4,1,16,45,0,0\n\n[HitObjects]\n0,0,1000,2,2,L|100:0,1,100,0|0,0:0|0:0,0:0:0:0:\n0,0,2000,2,2,L|200:0,1,200,0|0,0:0|0:0,0:0:0:0:\n";
+        let f = folder(&[
+            ("soft-sliderwhistle2.ogg", 5000),
+            ("normal-sliderslide16.wav", 44),
+            ("normal-sliderwhistle16.ogg", 5000),
+        ]);
+        let s = read(&OsuDocument::parse(text), &f).unwrap();
+        assert_eq!(s.bodies.sliders.len(), 2);
+        assert_eq!(
+            s.bodies.sliders[0],
+            SourceSliderBody {
+                slider_time: 1000,
+                resolved_set: SampleSet::Soft,
+                sample_set: SampleSet::Auto,
+                whistle: true,
+                slide: SlotSample::Skin,
+                whistle_sample: Some(SlotSample::File("soft-sliderwhistle2.ogg".into())),
+            }
+        );
+        assert_eq!(
+            s.bodies.sliders[1],
+            SourceSliderBody {
+                slider_time: 2000,
+                resolved_set: SampleSet::Normal,
+                sample_set: SampleSet::Normal,
+                whistle: true,
+                slide: SlotSample::Silent,
+                whistle_sample: Some(SlotSample::File("normal-sliderwhistle16.ogg".into())),
+            }
+        );
+        assert!(s.bodies.custom_files.contains("soft-sliderwhistle2.ogg"));
+        assert!(s.bodies.custom_files.contains("normal-sliderwhistle16.ogg"));
+        assert_eq!(s.bodies.not_imported, 0);
     }
 }

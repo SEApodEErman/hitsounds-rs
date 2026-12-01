@@ -1392,7 +1392,54 @@ fn batch_update_slider_bodies(
     }
 }
 
-/// Selected slider body (single or batch) section in Difficulty review (D-144, D-147).
+fn origin_tag(from: hs_export::SliderSampleOrigin) -> &'static str {
+    match from {
+        hs_export::SliderSampleOrigin::Override => "override",
+        hs_export::SliderSampleOrigin::ProjectDefault => "project default",
+        hs_export::SliderSampleOrigin::Mapset => "mapset",
+    }
+}
+
+fn resolved_slider_label(sample: &hs_export::ResolvedSliderSample) -> String {
+    match sample {
+        hs_export::ResolvedSliderSample::Skin => "Skin default".into(),
+        hs_export::ResolvedSliderSample::Silent { from } => {
+            format!("Silent ({})", origin_tag(*from))
+        }
+        hs_export::ResolvedSliderSample::File {
+            path,
+            volume_pct,
+            from,
+        } => {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            if *volume_pct < 100 {
+                format!("{name} {volume_pct}% ({})", origin_tag(*from))
+            } else {
+                format!("{name} ({})", origin_tag(*from))
+            }
+        }
+    }
+}
+
+fn resolved_slider_audition(
+    sample: &hs_export::ResolvedSliderSample,
+) -> Option<hs_core::SliderSample> {
+    match sample {
+        hs_export::ResolvedSliderSample::Skin => Some(hs_core::SliderSample::SkinDefault),
+        hs_export::ResolvedSliderSample::Silent { .. } => None,
+        hs_export::ResolvedSliderSample::File {
+            path, volume_pct, ..
+        } => Some(hs_core::SliderSample::File {
+            path: path.clone(),
+            volume: f32::from(*volume_pct) / 100.0,
+        }),
+    }
+}
+
+/// Selected slider body (single or batch) section in Difficulty review (D-144, D-147, D-148).
 fn selected_slider_bodies(
     ui: &mut Ui,
     view: &ProjectView,
@@ -1412,6 +1459,14 @@ fn selected_slider_bodies(
         .iter()
         .map(|&t| slider_body_state(profile, t))
         .collect();
+    let single_play = (times.len() == 1)
+        .then(|| {
+            view.layer
+                .objects
+                .as_ref()
+                .and_then(|o| o.slider_plays.get(&times[0]))
+        })
+        .flatten();
     let title = if times.len() == 1 {
         format!("Selected slider body · {}", timecode(f64::from(times[0])))
     } else {
@@ -1419,6 +1474,106 @@ fn selected_slider_bodies(
     };
     widgets::section(ui, &title, |ui| {
         ui.add_enabled_ui(ready, |ui| {
+            // Live effective playback readout (D-148): always shows what the slider
+            // currently plays, whether from an override, project default, mapset file,
+            // or skin default.
+            if let Some(play) = single_play {
+                widgets::field(ui, "Plays", |ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            if let Some(sample) = resolved_slider_audition(&play.slide)
+                                && ui
+                                    .small_button(t::icon(icons::PLAY).size(11.0))
+                                    .on_hover_text("Play slide sample")
+                                    .clicked()
+                            {
+                                emit(Intent::Job(Job::AuditionSliderSample {
+                                    sample,
+                                    set: play.set,
+                                    sound: SliderSound::Slide,
+                                }));
+                            }
+                            let text = format!(
+                                "{} · {}",
+                                set_name(play.set),
+                                resolved_slider_label(&play.slide)
+                            );
+                            let lbl = ui.add(Label::new(t::meta(text, t::TEXT)).truncate());
+                            if let hs_export::ResolvedSliderSample::File { path, .. } = &play.slide
+                            {
+                                lbl.on_hover_text(path.display().to_string());
+                            }
+                        });
+                        if let Some(whistle) = &play.whistle_sample {
+                            ui.horizontal(|ui| {
+                                if let Some(sample) = resolved_slider_audition(whistle)
+                                    && ui
+                                        .small_button(t::icon(icons::PLAY).size(11.0))
+                                        .on_hover_text("Play whistle sample")
+                                        .clicked()
+                                {
+                                    emit(Intent::Job(Job::AuditionSliderSample {
+                                        sample,
+                                        set: play.set,
+                                        sound: SliderSound::Whistle,
+                                    }));
+                                }
+                                let text = format!("Whistle · {}", resolved_slider_label(whistle));
+                                let lbl = ui.add(Label::new(t::meta(text, t::TICK_HIT)).truncate());
+                                if let hs_export::ResolvedSliderSample::File { path, .. } = whistle
+                                {
+                                    lbl.on_hover_text(path.display().to_string());
+                                }
+                            });
+                        }
+                    });
+                });
+            } else if times.len() > 1
+                && let Some(objects) = &view.layer.objects
+            {
+                let mut custom = 0usize;
+                let mut silent = 0usize;
+                let mut whistles = 0usize;
+                for &t in &times {
+                    if let Some(play) = objects.slider_plays.get(&t) {
+                        if matches!(play.slide, hs_export::ResolvedSliderSample::File { .. })
+                            || matches!(
+                                play.whistle_sample,
+                                Some(hs_export::ResolvedSliderSample::File { .. })
+                            )
+                        {
+                            custom += 1;
+                        } else if matches!(
+                            play.slide,
+                            hs_export::ResolvedSliderSample::Silent { .. }
+                        ) {
+                            silent += 1;
+                        }
+                        if play.whistle {
+                            whistles += 1;
+                        }
+                    }
+                }
+                let mut summary = Vec::new();
+                if custom > 0 {
+                    summary.push(format!("{custom} custom"));
+                }
+                if silent > 0 {
+                    summary.push(format!("{silent} silent"));
+                }
+                if whistles > 0 {
+                    summary.push(format!("{whistles} whistle"));
+                }
+                let text = if summary.is_empty() {
+                    "Skin default".to_owned()
+                } else {
+                    summary.join(" · ")
+                };
+                widgets::field(ui, "Plays", |ui| {
+                    ui.label(t::meta(text, t::MUTED));
+                });
+            }
+
             // Sample set
             let common_set = {
                 let first = states[0].sample_set;
@@ -1427,7 +1582,13 @@ fn selected_slider_bodies(
                     .all(|s| s.sample_set == first)
                     .then_some(first)
             };
-            let set_label = common_set.map_or("Mixed", set_name);
+            let set_label = match (common_set, single_play) {
+                (Some(SampleSet::Auto), Some(play)) => {
+                    format!("Auto ({})", set_name(play.set))
+                }
+                (Some(set), _) => set_name(set).to_owned(),
+                (None, _) => "Mixed".to_owned(),
+            };
             let mut next_set = common_set;
             widgets::field(ui, "Sample set", |ui| {
                 ComboBox::from_id_salt("slider-body-set")
@@ -1461,10 +1622,13 @@ fn selected_slider_bodies(
             // Whistle toggle
             let any_whistle = states.iter().any(|s| s.whistle);
             let all_whistle = states.iter().all(|s| s.whistle);
+            let map_whistle = single_play.is_some_and(|p| p.whistle);
             let mut whistle = all_whistle;
             widgets::field(ui, "Whistle", |ui| {
                 let label = if any_whistle && !all_whistle {
                     "Play sliderwhistle (mixed)"
+                } else if !all_whistle && map_whistle {
+                    "Play sliderwhistle (on in .osu)"
                 } else {
                     "Play sliderwhistle"
                 };
@@ -1484,7 +1648,11 @@ fn selected_slider_bodies(
             // Slide and whistle sample rows
             for (sound, label, enabled) in [
                 (SliderSound::Slide, "Slide sample", true),
-                (SliderSound::Whistle, "Whistle sample", any_whistle),
+                (
+                    SliderSound::Whistle,
+                    "Whistle sample",
+                    any_whistle || map_whistle,
+                ),
             ] {
                 ui.add_enabled_ui(enabled, |ui| {
                     ui.push_id(("selected-slider-sample", sound), |ui| {
@@ -1688,6 +1856,25 @@ fn selected_slider_bodies(
                                             );
                                         }
                                     });
+                                } else if mode == BodySampleMode::ProjectDefault
+                                    && let Some(play) = single_play
+                                {
+                                    let resolved = match sound {
+                                        SliderSound::Whistle => play.whistle_sample.as_ref(),
+                                        _ => Some(&play.slide),
+                                    };
+                                    if let Some(sample) = resolved {
+                                        ui.add(
+                                            Label::new(t::meta(
+                                                format!(
+                                                    "Currently: {}",
+                                                    resolved_slider_label(sample)
+                                                ),
+                                                t::DIM,
+                                            ))
+                                            .truncate(),
+                                        );
+                                    }
                                 }
                             })
                             .response;
@@ -1724,7 +1911,6 @@ fn selected_slider_bodies(
                     batch_update_slider_bodies(profile, &times, emit, |_, _| None);
                 }
             }
-            let _ = view;
         });
     });
 }

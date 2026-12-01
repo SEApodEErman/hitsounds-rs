@@ -593,11 +593,15 @@ pub struct HsImportView {
     pub override_candidates: Vec<(String, String)>,
     /// Extra difficulties checked for per-diff overrides.
     pub override_diffs: BTreeSet<String>,
-    /// Summary of each checked extra difficulty: `(file, label, add, remove, custom_vol)`.
-    pub override_summary: Vec<(String, String, usize, usize, bool)>,
+    /// Summary of each checked extra difficulty:
+    /// `(file, label, add, remove, custom_vol, slider_bodies)`.
+    pub override_summary: Vec<(String, String, usize, usize, bool, usize)>,
     /// Number of diff-only channels created exclusively for override diffs.
     pub extra_channels: usize,
     pub bodies: hs_core::import::source::SliderBodies,
+    pub import_slider_bodies: bool,
+    pub slider_body_count: usize,
+    pub slider_file_count: usize,
     pub unreadable: Vec<String>,
     pub copy_failed: Vec<String>,
     pub settings: hs_session::unmix::Settings,
@@ -647,9 +651,11 @@ impl HsImportView {
                     d.add.len(),
                     d.remove.len(),
                     d.volume.is_some(),
+                    pending.diff_slider_body_count(&d.file),
                 )
             })
             .collect();
+        let (slider_body_count, slider_file_count) = pending.slider_body_counts();
         let placed = pending.placed(project);
         Self {
             file_name: base_file,
@@ -699,6 +705,9 @@ impl HsImportView {
             override_summary,
             extra_channels: pending.overrides.extra_rows.len(),
             bodies: pending.source.bodies.clone(),
+            import_slider_bodies: pending.import_slider_bodies,
+            slider_body_count,
+            slider_file_count,
             unreadable: pending.unreadable.clone(),
             copy_failed: pending.copy_failed.clone(),
             settings: pending.settings,

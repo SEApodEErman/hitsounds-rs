@@ -92,12 +92,25 @@ fn headline(ui: &mut Ui, import: &HsImportView) {
     let overrides: usize = import
         .override_summary
         .iter()
-        .map(|(_, _, add, rem, _)| add + rem)
+        .map(|(_, _, add, rem, _, sliders)| {
+            add + rem
+                + if import.import_slider_bodies {
+                    *sliders
+                } else {
+                    0
+                }
+        })
         .sum();
     if overrides > 0 {
         text.push_str(&format!(
             " · {}",
             plural(overrides, "override", "overrides")
+        ));
+    }
+    if import.import_slider_bodies && import.slider_body_count > 0 {
+        text.push_str(&format!(
+            " · {}",
+            plural(import.slider_body_count, "slider body", "slider bodies")
         ));
     }
     ui.label(RichText::new(text).color(t::TEXT));
@@ -185,7 +198,7 @@ fn source(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
                                 },
                             );
                         }
-                        if let Some((_, _, add, rem, vol)) =
+                        if let Some((_, _, add, rem, vol, sliders)) =
                             import.override_summary.iter().find(|(f, ..)| f == file)
                         {
                             let mut parts = Vec::new();
@@ -197,6 +210,9 @@ fn source(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
                             }
                             if *vol {
                                 parts.push("custom volume".to_owned());
+                            }
+                            if import.import_slider_bodies && *sliders > 0 {
+                                parts.push(plural(*sliders, "slider body", "slider bodies"));
                             }
                             let detail = if parts.is_empty() {
                                 "matches base".to_owned()
@@ -687,6 +703,28 @@ fn options(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
         };
         widgets::help(ui, &text);
     });
+    if import.slider_body_count > 0 || import.bodies.tick_file.is_some() {
+        widgets::section(ui, "Slider bodies", |ui| {
+            let mut on = import.import_slider_bodies;
+            if ui
+                .checkbox(&mut on, "Import custom slider body and tick sounds")
+                .changed()
+            {
+                change(emit, HsChange::ImportSliderBodies(on));
+            }
+            let detail = if import.slider_body_count > 0 {
+                format!(
+                    "{} ({}) import as per-difficulty slider body overrides.",
+                    plural(import.slider_body_count, "slider body", "slider bodies"),
+                    plural(import.slider_file_count, "custom file", "custom files"),
+                )
+            } else {
+                "Uniform custom slider tick file imports into Project settings › Slider sounds."
+                    .to_owned()
+            };
+            widgets::help(ui, &detail);
+        });
+    }
     egui::CollapsingHeader::new(t::display("Split thresholds", t::TITLE_SIZE))
         .id_salt("hs-thresholds")
         .default_open(false)
@@ -808,15 +846,26 @@ fn summary(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
                 t::MUTED,
             );
         }
+        if import.import_slider_bodies && import.slider_body_count > 0 {
+            line(
+                ui,
+                format!(
+                    "{} ({}) will import as per-difficulty overrides",
+                    plural(import.slider_body_count, "slider body", "slider bodies"),
+                    plural(import.slider_file_count, "custom file", "custom files"),
+                ),
+                t::MUTED,
+            );
+        }
         if import.bodies.not_imported > 0 {
             line(
                 ui,
                 format!(
-                    "{} not imported (Take over export will not keep them)",
+                    "{} not imported (non-uniform per-tick samples)",
                     plural(
                         import.bodies.not_imported,
-                        "slider body or tick sound",
-                        "slider body and tick sounds"
+                        "slider tick sound",
+                        "slider tick sounds"
                     )
                 ),
                 t::WARNING,

@@ -1825,9 +1825,8 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 
 - Dedicated timeline channels or time-range lanes for `sliderslide` / `slidertick`.
 - Forcing index-0 sliders onto a custom index for mapset/set-wide defaults (D-143).
-- Dedicated `100+` body indices with independent greenline volume for `sliderslide`.
-- Importing non-blank mapset `sliderslide` / `sliderwhistle` / `slidertick` files in
-  hitsound import (`hs-core::import::source`) — possible follow-up once this is built.
+- **Dedicated `100+` body indices with independent greenline volume for `sliderslide`.**
+- Importing non-uniform per-tick `CopyToSliderTicks` files as channels in hitsound import (custom `sliderslide`, `sliderwhistle` and uniform `slidertick` files are imported as of D-148).
 
 ### 14.8 Code layout
 

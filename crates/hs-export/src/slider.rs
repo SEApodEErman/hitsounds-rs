@@ -416,21 +416,8 @@ pub(crate) fn tick_at(
     }
 }
 
-/// While a slider plays, its slide and whistle follow the live control point.
-/// Adjacent spans with the same samples and gain are coalesced for playback.
-pub(crate) fn slides(
-    timeline: &DiffTimeline,
-    objects: &[HitObject],
-    points: &[TimingPoint],
-    general: SampleSet,
-) -> Vec<(Ms, Ms, SliderPlaying)> {
-    slides_with_object(timeline, objects, points, general)
-        .into_iter()
-        .map(|(_, start, stop, playing)| (start, stop, playing))
-        .collect()
-}
-
-/// Same as [`slides`], keeping the owning slider's hit-object index for verification (D-144).
+/// While a slider plays, its slide and whistle follow the live control point, keeping
+/// the owning slider's hit-object index for verification and playback inspection (D-144, D-148).
 pub(crate) fn slides_with_object(
     timeline: &DiffTimeline,
     objects: &[HitObject],

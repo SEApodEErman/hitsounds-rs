@@ -30,6 +30,7 @@ pub use checks::{
 pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
 pub use library::{RenderError, SampleLibrary};
 pub use plan::{
-    DiffPlan, PreviewDiff, PreviewHit, PreviewSound, custom_index_count, preview,
-    preview_in_project,
+    DiffPlan, PreviewDiff, PreviewHit, PreviewSound, ResolvedSliderSample, SliderBodyPlay,
+    SliderSampleOrigin, custom_index_count, preview, preview_in_project,
+    preview_in_project_with_sliders,
 };

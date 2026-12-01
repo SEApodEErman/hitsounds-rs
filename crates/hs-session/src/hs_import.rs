@@ -12,9 +12,11 @@ use hs_core::import::overrides::{self, OverridesPlan};
 use hs_core::import::plan::{
     self, CheckContext, Choices, Composition, PartKey, PartSound, Plan, Row, RowKey,
 };
-use hs_core::import::source::{self, Folder, SlotSample, SourceDiff};
+use hs_core::import::source::{self, Folder, SliderBodies, SlotSample, SourceDiff};
+use hs_core::packing::SliderSound;
 use hs_core::{
-    ChannelId, ChannelKind, ChannelProps, Curve, Edit, Ms, Project, SampleSource, VolumePoint,
+    ChannelId, ChannelKind, ChannelProps, Curve, Edit, Ms, Override, Project, SampleSource,
+    SliderSample, VolumePoint,
 };
 use osu_format::{OsuDocument, SampleSet};
 use sha2::{Digest, Sha256};
@@ -75,6 +77,8 @@ pub enum HsChange {
     },
     /// Replace the project's hit volume curve with the difficulty's greenlines.
     ReplaceVolume(bool),
+    /// Import custom slider body sounds (slides, whistles and uniform ticks, D-148).
+    ImportSliderBodies(bool),
     /// The split's thresholds (§13.3); the files are analysed again.
     Settings(unmix::Settings),
 }
@@ -116,6 +120,10 @@ pub struct PendingHitsounds {
     /// Baseline display names of parts (kept even after a part is merged away).
     part_labels: BTreeMap<PartKey, String>,
     pub replace_volume: bool,
+    /// Import custom slider body sounds onto matching project diffs (D-148).
+    pub import_slider_bodies: bool,
+    /// True when the imported source difficulty exists in the open project's `diffs`.
+    pub source_in_project: bool,
     /// Reorder reused existing channels to follow the planned rack order.
     pub reorder_existing: bool,
     /// True when reused existing channels sit out of planned priority order.
@@ -127,6 +135,10 @@ pub struct PendingHitsounds {
     /// Planned per-diff overrides and diff-only channels.
     pub overrides: OverridesPlan,
     pub plan: Plan,
+    /// Folder and decoded preview buffers for custom slider body/tick files (kept
+    /// separate from `buffers` so `unmix::analyse` never touches them, D-148).
+    slider_file_dirs: BTreeMap<String, PathBuf>,
+    slider_buffers: BTreeMap<String, AudioBuffer>,
     /// Where each mapset file was copied into the project's `samples/` (D-45).
     /// Populated only at commit time so Cancel leaves no orphan files on disk.
     pub copies: BTreeMap<String, PathBuf>,
@@ -216,6 +228,8 @@ impl PendingHitsounds {
             matches: BTreeMap::new(),
             part_labels: BTreeMap::new(),
             replace_volume: project.volume.is_empty(),
+            import_slider_bodies: true,
+            source_in_project: false,
             reorder_existing: false,
             existing_order_conflict: false,
             extra_sources: BTreeMap::new(),
@@ -226,12 +240,16 @@ impl PendingHitsounds {
                 broken: Vec::new(),
                 check: None,
             },
+            slider_file_dirs: BTreeMap::new(),
+            slider_buffers: BTreeMap::new(),
             copies: BTreeMap::new(),
             copy_failed: Vec::new(),
         };
         let names = source_file_names(&pending.source);
         let dir = pending.dir.clone();
         pending.decode_names_in(&dir, names);
+        let slider_files = pending.source.bodies.custom_files.clone();
+        pending.decode_slider_files_in(&dir, &slider_files);
         pending.analysis =
             unmix::analyse(&pending.buffers, &pending.settings).map_err(|e| e.to_string())?;
         pending.split();
@@ -246,7 +264,69 @@ impl PendingHitsounds {
 
     /// Full on-disk path where a decoded sample `file` lives.
     pub fn sample_path(&self, file: &str) -> PathBuf {
-        self.file_dirs.get(file).unwrap_or(&self.dir).join(file)
+        self.file_dirs
+            .get(file)
+            .or_else(|| self.slider_file_dirs.get(file))
+            .unwrap_or(&self.dir)
+            .join(file)
+    }
+
+    /// Decodes custom slider body/tick files for preview without touching `self.buffers`
+    /// so `unmix::analyse` never wastes work on sustained slider audio (D-148).
+    fn decode_slider_files_in(&mut self, dir: &Path, names: &BTreeSet<String>) {
+        for name in names {
+            if self.slider_file_dirs.contains_key(name) {
+                continue;
+            }
+            self.slider_file_dirs
+                .insert(name.clone(), dir.to_path_buf());
+            let file = dir.join(name);
+            match decode_file(&file) {
+                Ok(audio) => {
+                    self.slider_buffers.insert(name.clone(), audio);
+                }
+                Err(_) => {
+                    if !self.unreadable.contains(name) {
+                        self.unreadable.push(name.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// `(slider_bodies_to_import, distinct_custom_files)` across the source difficulty
+    /// (when it belongs to the project) and any checked override difficulties (D-148).
+    pub fn slider_body_counts(&self) -> (usize, usize) {
+        let mut sliders = 0usize;
+        let mut files: BTreeSet<&str> = BTreeSet::new();
+        let source_file = self.file_name();
+        if self.source_in_project {
+            sliders += self.source.bodies.sliders.len();
+            for f in &self.source.bodies.custom_files {
+                files.insert(f.as_str());
+            }
+        } else if let Some(tick) = &self.source.bodies.tick_file {
+            files.insert(tick.as_str());
+        }
+        for file in &self.override_diffs {
+            if file == &source_file {
+                continue;
+            }
+            if let Some(extra) = self.extra_sources.get(file) {
+                sliders += extra.bodies.sliders.len();
+                for f in &extra.bodies.custom_files {
+                    files.insert(f.as_str());
+                }
+            }
+        }
+        (sliders, files.len())
+    }
+
+    /// Custom slider body count in a checked override difficulty `file` (D-148).
+    pub fn diff_slider_body_count(&self, file: &str) -> usize {
+        self.extra_sources
+            .get(file)
+            .map_or(0, |s| s.bodies.sliders.len())
     }
 
     /// Decodes any files in `names` not yet decoded from `dir`; returns true if any new
@@ -384,6 +464,7 @@ impl PendingHitsounds {
     /// Plans again with the current choices against `project` (for honest open-project
     /// checking and per-diff overrides).
     pub fn run(&mut self, project: &Project) {
+        self.source_in_project = project.diff(&self.file_name()).is_some();
         let initial = plan::plan(&self.source, &self.comp, &self.choices);
         let mut existing: BTreeMap<RowKey, ChannelId> = BTreeMap::new();
         let mut channel_parts: BTreeMap<ChannelId, PartKey> = BTreeMap::new();
@@ -596,6 +677,8 @@ impl PendingHitsounds {
                                 }
                             }
                         }
+                        let extra_slider_files = extra.bodies.custom_files.clone();
+                        self.decode_slider_files_in(&extra_dir, &extra_slider_files);
                         self.extra_sources.insert(file.clone(), extra);
                     }
                     self.override_diffs.insert(file);
@@ -604,6 +687,7 @@ impl PendingHitsounds {
                 }
             }
             HsChange::ReplaceVolume(on) => self.replace_volume = on,
+            HsChange::ImportSliderBodies(on) => self.import_slider_bodies = on,
             HsChange::Settings(settings) => {
                 let analysis =
                     unmix::analyse(&self.buffers, &settings).map_err(|e| e.to_string())?;
@@ -621,8 +705,8 @@ impl PendingHitsounds {
         Ok(())
     }
 
-    /// The mapset files the planned channels (including diff-only override channels)
-    /// play that aren't copied into the project yet.
+    /// The mapset files the planned channels (including diff-only override channels and
+    /// custom slider bodies) play that aren't copied into the project yet.
     pub fn samples_to_copy(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .plan
@@ -631,8 +715,28 @@ impl PendingHitsounds {
             .filter(|r| !r.skipped)
             .chain(self.overrides.extra_rows.iter())
             .filter_map(|r| r.sample.clone())
-            .filter(|f| !self.copies.contains_key(f) && !self.copy_failed.contains(f))
             .collect();
+        if self.import_slider_bodies {
+            let source_file = self.file_name();
+            if self.source_in_project {
+                out.extend(self.source.bodies.custom_files.iter().cloned());
+            } else if let Some(tick) = &self.source.bodies.tick_file {
+                out.push(tick.clone());
+            }
+            for file in &self.override_diffs {
+                if file == &source_file {
+                    continue;
+                }
+                if let Some(extra) = self.extra_sources.get(file) {
+                    out.extend(extra.bodies.custom_files.iter().cloned());
+                }
+            }
+        }
+        out.retain(|f| {
+            !self.copies.contains_key(f)
+                && !self.copy_failed.contains(f)
+                && !self.unreadable.contains(f)
+        });
         out.sort();
         out.dedup();
         out
@@ -655,6 +759,13 @@ impl PendingHitsounds {
                 && let Some(buf) = self.buffer(file)
             {
                 out.push((self.sample_path(file), buf.clone()));
+            }
+        }
+        if self.import_slider_bodies {
+            for (file, buf) in &self.slider_buffers {
+                if seen.insert(file.clone()) {
+                    out.push((self.sample_path(file), buf.clone()));
+                }
             }
         }
         out
@@ -916,22 +1027,127 @@ impl PendingHitsounds {
         let mut export = project.export.clone();
         if bodies.mute_slides {
             if export.slider_samples.slide.all.is_skin_default() {
-                export.slider_samples.slide.all = hs_core::SliderSample::Silent;
+                export.slider_samples.slide.all = SliderSample::Silent;
             }
             if export.slider_samples.whistle.all.is_skin_default() {
-                export.slider_samples.whistle.all = hs_core::SliderSample::Silent;
+                export.slider_samples.whistle.all = SliderSample::Silent;
             }
         }
         if bodies.mute_ticks && export.slider_samples.tick.all.is_skin_default() {
-            export.slider_samples.tick.all = hs_core::SliderSample::Silent;
+            export.slider_samples.tick.all = SliderSample::Silent;
+        } else if self.import_slider_bodies
+            && export.slider_samples.tick.all.is_skin_default()
+            && let Some(tick_file) = &bodies.tick_file
+            && let Some(path) = self.slider_file_dest(tick_file, preview)
+        {
+            export.slider_samples.tick.all = SliderSample::File { path, volume: 1.0 };
         }
         if export != project.export {
-            edits.push(Edit::SetExport { export });
+            edits.push(Edit::SetExport {
+                export: export.clone(),
+            });
+        }
+        if self.import_slider_bodies {
+            let source_file = self.file_name();
+            let mut body_diffs: Vec<(String, &SliderBodies)> = Vec::new();
+            if project.diff(&source_file).is_some() {
+                body_diffs.push((source_file.clone(), &self.source.bodies));
+            }
+            for file in &self.override_diffs {
+                if file == &source_file || project.diff(file).is_none() {
+                    continue;
+                }
+                if let Some(extra) = self.extra_sources.get(file) {
+                    body_diffs.push((file.clone(), &extra.bodies));
+                }
+            }
+            for (file, diff_bodies) in body_diffs {
+                let Some(profile) = project.diff(&file) else {
+                    continue;
+                };
+                let existing: BTreeMap<Ms, (usize, &Override)> = profile
+                    .overrides
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, ov)| match ov {
+                        Override::SliderBody { slider_time, .. } => Some((*slider_time, (idx, ov))),
+                        _ => None,
+                    })
+                    .collect();
+                let mut removals: Vec<usize> = Vec::new();
+                let mut additions: Vec<Override> = Vec::new();
+                for sb in &diff_bodies.sliders {
+                    let resolve_slot =
+                        |slot: &SlotSample, sound: SliderSound| -> Option<SliderSample> {
+                            let default = export.slider_samples.resolve(sound, sb.resolved_set);
+                            match slot {
+                                SlotSample::Skin => (!default.is_skin_default())
+                                    .then_some(SliderSample::SkinDefault),
+                                SlotSample::Silent => (*default != SliderSample::Silent)
+                                    .then_some(SliderSample::Silent),
+                                SlotSample::File(name) => {
+                                    let path = self.slider_file_dest(name, preview)?;
+                                    let sample = SliderSample::File { path, volume: 1.0 };
+                                    (*default != sample).then_some(sample)
+                                }
+                            }
+                        };
+                    let slide = resolve_slot(&sb.slide, SliderSound::Slide);
+                    let whistle_sample = sb
+                        .whistle_sample
+                        .as_ref()
+                        .and_then(|w| resolve_slot(w, SliderSound::Whistle));
+                    if sb.sample_set == SampleSet::Auto
+                        && !sb.whistle
+                        && slide.is_none()
+                        && whistle_sample.is_none()
+                    {
+                        continue;
+                    }
+                    let desired = Override::SliderBody {
+                        slider_time: sb.slider_time,
+                        sample_set: sb.sample_set,
+                        whistle: sb.whistle,
+                        slide,
+                        whistle_sample,
+                    };
+                    if let Some(&(idx, cur)) = existing.get(&sb.slider_time) {
+                        if *cur == desired {
+                            continue;
+                        }
+                        removals.push(idx);
+                    }
+                    additions.push(desired);
+                }
+                removals.sort_unstable_by(|a, b| b.cmp(a));
+                for index in removals {
+                    edits.push(Edit::RemoveOverride {
+                        file: file.clone(),
+                        index,
+                    });
+                }
+                for value in additions {
+                    edits.push(Edit::AddOverride {
+                        file: file.clone(),
+                        value,
+                    });
+                }
+            }
         }
         if edits.is_empty() {
             return None;
         }
         Some(Edit::Batch { edits })
+    }
+
+    fn slider_file_dest(&self, name: &str, preview: bool) -> Option<PathBuf> {
+        if preview {
+            self.slider_buffers
+                .contains_key(name)
+                .then(|| self.sample_path(name))
+        } else {
+            self.copies.get(name).cloned()
+        }
     }
 
     /// The mixed files and their parts, for the Mixes section.
@@ -1502,5 +1718,95 @@ mod tests {
             channel: bell.id,
             time: 6000
         }));
+    }
+
+    #[test]
+    fn import_copies_custom_slider_body_samples_and_reports_active_playback() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("Songs").join("2 Artist - Sliders");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_wav(&dir.join("soft-hitnormal.wav"), &hit(1, 200, 120.0, 0.7));
+        std::fs::write(dir.join("normal-sliderslide16.wav"), vec![0u8; 44]).unwrap();
+        write_wav(
+            &dir.join("normal-sliderwhistle16.wav"),
+            &hit(9, 400, 520.0, 0.5),
+        );
+        let osu_file = "Artist - Sliders (me) [Hard].osu";
+        let osu = "\
+osu file format v14
+
+[General]
+SampleSet: Soft
+Mode: 0
+
+[Metadata]
+Version:Hard
+
+[Difficulty]
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,100,1,0
+1000,-100,4,2,16,65,0,0
+1020,-100,4,1,16,45,0,0
+
+[HitObjects]
+0,0,1000,2,2,L|200:0,1,200,0|0,0:0|0:0,0:0:0:0:
+";
+        std::fs::write(dir.join(osu_file), osu).unwrap();
+
+        let mut s = session(root.path(), &dir);
+        s.begin_hitsound_import(&dir.join(osu_file), colour)
+            .unwrap();
+        let pending = s.hs_import.as_ref().unwrap();
+        assert_eq!(pending.slider_body_counts(), (1, 1));
+        assert!(
+            pending
+                .samples_to_copy()
+                .contains(&"normal-sliderwhistle16.wav".to_owned())
+        );
+        s.commit_hitsound_import().unwrap();
+
+        let copied = s
+            .file()
+            .parent()
+            .unwrap()
+            .join("samples/normal-sliderwhistle16.wav");
+        assert!(copied.is_file(), "slider whistle copied into samples/");
+        let diff = s.project.diff(osu_file).unwrap();
+        assert_eq!(
+            diff.overrides,
+            vec![Override::SliderBody {
+                slider_time: 1000,
+                sample_set: SampleSet::Normal,
+                whistle: true,
+                slide: Some(SliderSample::Silent),
+                whistle_sample: Some(SliderSample::File {
+                    path: PathBuf::from("samples/normal-sliderwhistle16.wav"),
+                    volume: 1.0,
+                }),
+            }]
+        );
+
+        // Selecting the diff resolves live playback for the slider body.
+        s.select_diff(Some(osu_file.into())).unwrap();
+        let play = &s.slider_plays()[&1000];
+        assert_eq!(play.set, SampleSet::Normal);
+        assert!(play.whistle);
+        assert_eq!(
+            play.slide,
+            hs_export::ResolvedSliderSample::Silent {
+                from: hs_export::SliderSampleOrigin::Override
+            }
+        );
+        assert_eq!(
+            play.whistle_sample,
+            Some(hs_export::ResolvedSliderSample::File {
+                path: PathBuf::from("samples/normal-sliderwhistle16.wav"),
+                volume_pct: 100,
+                from: hs_export::SliderSampleOrigin::Override,
+            })
+        );
     }
 }

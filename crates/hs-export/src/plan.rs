@@ -15,7 +15,7 @@ use hs_core::{DiffProfile, Ms, Project, SliderSample};
 use osu_format::sample::sample_file_stem;
 use osu_format::{HitObject, Hitsound, SampleSet, TimingPoint};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One difficulty projected and packed, before indices are assigned.
 #[derive(Debug, Clone)]
@@ -410,6 +410,38 @@ pub struct PreviewDiff<'a> {
     pub general_set: SampleSet,
 }
 
+/// Where a resolved slider body sound came from in preview / export (D-148).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SliderSampleOrigin {
+    Override,
+    ProjectDefault,
+    Mapset,
+}
+
+/// The resolved sound a slider body plays for `sliderslide` or `sliderwhistle` (D-148).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedSliderSample {
+    Skin,
+    Silent {
+        from: SliderSampleOrigin,
+    },
+    File {
+        path: PathBuf,
+        volume_pct: u8,
+        from: SliderSampleOrigin,
+    },
+}
+
+/// What a single slider's body actually plays right now in a difficulty (D-148).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SliderBodyPlay {
+    pub slider_time: Ms,
+    pub set: SampleSet,
+    pub whistle: bool,
+    pub slide: ResolvedSliderSample,
+    pub whistle_sample: Option<ResolvedSliderSample>,
+}
+
 /// What the monitored project sounds like: the base layer (`diff: None`) or one
 /// difficulty. The hits are written into a scratch copy of the difficulty and read
 /// back with stable's rules, exactly as export does, so the preview is the export
@@ -418,7 +450,7 @@ pub fn preview(
     project: &Project,
     diff: Option<&PreviewDiff<'_>>,
 ) -> Result<Vec<PreviewHit>, PackingError> {
-    preview_with_mapset(project, diff, None, None)
+    preview_with_mapset(project, diff, None, None).map(|(hits, _)| hits)
 }
 
 /// [`preview`] with the mapset's own samples. `base_sets` is the difficulty whose
@@ -429,6 +461,17 @@ pub fn preview_in_project(
     base_sets: Option<&DiffTimeline>,
     project_dir: &Path,
 ) -> Result<Vec<PreviewHit>, PackingError> {
+    preview_with_mapset(project, diff, base_sets, Some(project_dir)).map(|(hits, _)| hits)
+}
+
+/// [`preview_in_project`] plus the resolved body playback of every slider in `diff`,
+/// keyed by slider head time (D-148).
+pub fn preview_in_project_with_sliders(
+    project: &Project,
+    diff: Option<&PreviewDiff<'_>>,
+    base_sets: Option<&DiffTimeline>,
+    project_dir: &Path,
+) -> Result<(Vec<PreviewHit>, BTreeMap<Ms, SliderBodyPlay>), PackingError> {
     preview_with_mapset(project, diff, base_sets, Some(project_dir))
 }
 
@@ -437,7 +480,7 @@ fn preview_with_mapset(
     diff: Option<&PreviewDiff<'_>>,
     base_sets: Option<&DiffTimeline>,
     project_dir: Option<&Path>,
-) -> Result<Vec<PreviewHit>, PackingError> {
+) -> Result<(Vec<PreviewHit>, BTreeMap<Ms, SliderBodyPlay>), PackingError> {
     let mut plan = match diff {
         Some(d) => DiffPlan::for_diff(project, d.profile, d.timeline.clone()),
         None => DiffPlan::for_base(project, base_sets),
@@ -554,7 +597,7 @@ fn preview_with_mapset(
                 .collect(),
         })
         .collect();
-    let slider_sound = |p: SliderPlaying, end_ms| {
+    let slider_sound = |obj: Option<usize>, p: SliderPlaying, end_ms| {
         let slot = p.sound.stem(p.set, 1);
         let mixes = (p.index != 0)
             .then(|| {
@@ -566,10 +609,49 @@ fn preview_with_mapset(
                     .filter(|m| !m.is_empty() && CustomIndex::needs_file(slot_name, m))
             })
             .flatten();
-        let (content, generated) = if let Some(mixes) = mixes {
-            (mixes.clone(), true)
+        let has_override = obj.is_some_and(|o| {
+            plan.bodies.get(&o).is_some_and(|b| match p.sound {
+                SliderSound::Slide => b.slide.is_some(),
+                SliderSound::Whistle => b.whistle && b.whistle_sample.is_some(),
+                SliderSound::Tick => false,
+            })
+        });
+        let (content, generated, resolved) = if let Some(mixes) = mixes {
+            let from = if has_override {
+                SliderSampleOrigin::Override
+            } else {
+                SliderSampleOrigin::ProjectDefault
+            };
+            let resolved = match mixes.iter().next() {
+                Some(SourceMix {
+                    source: Source::Silent,
+                    ..
+                }) => ResolvedSliderSample::Silent { from },
+                Some(SourceMix {
+                    source: Source::File { path },
+                    gain_pct,
+                }) => ResolvedSliderSample::File {
+                    path: path.clone(),
+                    volume_pct: (*gain_pct).clamp(1, 100),
+                    from,
+                },
+                _ => ResolvedSliderSample::Skin,
+            };
+            (mixes.clone(), true, resolved)
         } else if let Some(path) = (p.index != 0).then(|| p.stem().and_then(&file)).flatten() {
-            (single(Source::File { path }), false)
+            let is_silent = std::fs::metadata(&path).is_ok_and(|m| m.len() < 1024);
+            let resolved = if is_silent {
+                ResolvedSliderSample::Silent {
+                    from: SliderSampleOrigin::Mapset,
+                }
+            } else {
+                ResolvedSliderSample::File {
+                    path: path.clone(),
+                    volume_pct: 100,
+                    from: SliderSampleOrigin::Mapset,
+                }
+            };
+            (single(Source::File { path }), false, resolved)
         } else if p.index != 0 {
             match project.export.slider_samples.resolve(p.sound, p.set) {
                 SliderSample::SkinDefault => (
@@ -578,11 +660,27 @@ fn preview_with_mapset(
                         sound: p.sound,
                     }),
                     false,
+                    ResolvedSliderSample::Skin,
                 ),
-                SliderSample::Silent => (single(Source::Silent), false),
-                file_sample @ SliderSample::File { .. } => (
+                SliderSample::Silent => (
+                    single(Source::Silent),
+                    false,
+                    ResolvedSliderSample::Silent {
+                        from: SliderSampleOrigin::ProjectDefault,
+                    },
+                ),
+                file_sample @ SliderSample::File { path, volume } => (
                     BTreeSet::from([file_sample.to_source_mix(p.set, p.sound)]),
                     true,
+                    ResolvedSliderSample::File {
+                        path: path.clone(),
+                        volume_pct: if volume.is_finite() {
+                            (volume * 100.0).round().clamp(5.0, 100.0) as u8
+                        } else {
+                            100
+                        },
+                        from: SliderSampleOrigin::ProjectDefault,
+                    },
                 ),
             }
         } else {
@@ -592,32 +690,104 @@ fn preview_with_mapset(
                     sound: p.sound,
                 }),
                 false,
+                ResolvedSliderSample::Skin,
             )
         };
-        PreviewSound {
-            content,
-            gain: p.gain(),
-            generated,
-            end_ms,
-        }
+        (
+            PreviewSound {
+                content,
+                gain: p.gain(),
+                generated,
+                end_ms,
+            },
+            resolved,
+        )
     };
     for (i, &tick) in plan.timeline.ticks.iter().enumerate() {
         if !silenced.contains(&(true, i)) {
             let playing = slider::tick_at(tick, &objects, &points, general_set);
             preview.push(PreviewHit {
                 time: tick.time,
-                sounds: vec![slider_sound(playing, None)],
+                sounds: vec![slider_sound(None, playing, None).0],
             });
         }
     }
-    for (time, end, playing) in slider::slides(&plan.timeline, &objects, &points, general_set) {
+    let head_times: BTreeMap<usize, Ms> = plan
+        .timeline
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::SliderHead)
+        .map(|e| (e.object, e.time))
+        .collect();
+    let sample_rank = |s: &ResolvedSliderSample| -> u8 {
+        match s {
+            ResolvedSliderSample::File { .. } => 2,
+            ResolvedSliderSample::Silent { .. } => 1,
+            ResolvedSliderSample::Skin => 0,
+        }
+    };
+    // Keep the longest-duration segment per `(object, sound)` so a slider with a brief
+    // head-transition greenline reports its dominant body sound (D-148).
+    let mut slide_best: BTreeMap<usize, (Ms, SampleSet, ResolvedSliderSample)> = BTreeMap::new();
+    let mut whistle_best: BTreeMap<usize, (Ms, SampleSet, ResolvedSliderSample)> = BTreeMap::new();
+    for (obj, time, end, playing) in
+        slider::slides_with_object(&plan.timeline, &objects, &points, general_set)
+    {
+        let (sound, resolved) = slider_sound(Some(obj), playing, Some(end));
         preview.push(PreviewHit {
             time,
-            sounds: vec![slider_sound(playing, Some(end))],
+            sounds: vec![sound],
         });
+        let dur = end.saturating_sub(time).max(1);
+        let map = match playing.sound {
+            SliderSound::Whistle => &mut whistle_best,
+            _ => &mut slide_best,
+        };
+        let replace = match map.get(&obj) {
+            None => true,
+            Some((best_dur, _, best_sample)) => {
+                dur > *best_dur
+                    || (dur == *best_dur && sample_rank(&resolved) > sample_rank(best_sample))
+            }
+        };
+        if replace {
+            map.insert(obj, (dur, playing.set, resolved));
+        }
+    }
+    let mut slider_plays: BTreeMap<Ms, SliderBodyPlay> = BTreeMap::new();
+    for (&obj, &slider_time) in &head_times {
+        let slide_entry = slide_best.remove(&obj);
+        let whistle_entry = whistle_best.remove(&obj);
+        let (set, slide) = match slide_entry {
+            Some((_, set, sample)) => (set, sample),
+            None => (general_set, ResolvedSliderSample::Skin),
+        };
+        let (whistle, whistle_sample, final_set) = match whistle_entry {
+            Some((_, wset, wsample)) => {
+                let s = if slide == ResolvedSliderSample::Skin
+                    && wsample != ResolvedSliderSample::Skin
+                {
+                    wset
+                } else {
+                    set
+                };
+                (true, Some(wsample), s)
+            }
+            None => (false, None, set),
+        };
+        slider_plays.insert(
+            slider_time,
+            SliderBodyPlay {
+                slider_time,
+                set: final_set,
+                whistle,
+                slide,
+                whistle_sample,
+            },
+        );
     }
     preview.sort_by_key(|h| h.time);
-    Ok(preview)
+    Ok((preview, slider_plays))
 }
 
 fn single(source: Source) -> BTreeSet<SourceMix> {
@@ -1029,6 +1199,114 @@ SampleSet: Normal
                 generated: false,
                 end_ms: None
             }]
+        );
+    }
+
+    #[test]
+    fn slider_body_plays_reports_override_project_default_and_mapset_origins() {
+        let dir = tempfile::tempdir().unwrap();
+        let mapset = dir.path().join("mapset");
+        let proj_dir = dir.path().join("proj");
+        std::fs::create_dir_all(&mapset).unwrap();
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        // Existing mapset files on index 16: 44-byte blank slide + >1024 B whistle.
+        std::fs::write(mapset.join("normal-sliderslide16.wav"), vec![0u8; 44]).unwrap();
+        std::fs::write(mapset.join("normal-sliderwhistle16.ogg"), vec![1u8; 2048]).unwrap();
+
+        let text = "\
+osu file format v14
+
+[General]
+SampleSet: Soft
+Mode: 0
+
+[Difficulty]
+SliderMultiplier: 1
+SliderTickRate: 1
+
+[TimingPoints]
+0,500,4,2,1,100,1,0
+1000,-100,4,2,16,80,0,0
+1020,-100,4,1,16,50,0,0
+
+[HitObjects]
+0,0,1000,2,2,L|200:0,1,200,0|0,0:0|0:0,0:0:0:0:
+0,0,3000,2,0,L|100:0,1,100,0|0,0:0|0:0,0:0:0:0:
+";
+        let doc = OsuDocument::parse(text);
+        let timeline = DiffTimeline::from_document(&doc).unwrap();
+        let objects = doc.hit_objects().unwrap();
+        let points = doc.timing_points().unwrap();
+        let mut p = Project::new("test", mapset.clone());
+        let mut ch = Channel::new(0, "Kick", SampleSet::Soft, Hitsound::Normal);
+        ch.sample = SampleSource::File {
+            path: "samples/kick.wav".into(),
+        };
+        ch.events = vec![3000];
+        p.add_channel(ch);
+        p.export.slider_samples.slide.all = SliderSample::File {
+            path: "samples/default_slide.wav".into(),
+            volume: 0.8,
+        };
+        let mut profile = DiffProfile::new("d.osu", "D");
+        profile.overrides.push(hs_core::Override::SliderBody {
+            slider_time: 3000,
+            sample_set: SampleSet::Auto,
+            whistle: true,
+            slide: Some(SliderSample::Silent),
+            whistle_sample: Some(SliderSample::File {
+                path: "samples/custom_whistle.wav".into(),
+                volume: 0.75,
+            }),
+        });
+
+        let (_, plays) = preview_in_project_with_sliders(
+            &p,
+            Some(&PreviewDiff {
+                profile: &profile,
+                timeline: &timeline,
+                objects: &objects,
+                points: &points,
+                general_set: SampleSet::Soft,
+            }),
+            None,
+            &proj_dir,
+        )
+        .unwrap();
+
+        // Slider at 1000: no override, empty head, switches to Normal idx 16 at 1020 ->
+        // reports mapset silent slide + mapset whistle file.
+        let s1 = &plays[&1000];
+        assert_eq!(s1.set, SampleSet::Normal);
+        assert!(s1.whistle);
+        assert_eq!(
+            s1.slide,
+            ResolvedSliderSample::Silent {
+                from: SliderSampleOrigin::Mapset
+            }
+        );
+        assert!(matches!(
+            &s1.whistle_sample,
+            Some(ResolvedSliderSample::File { path, from: SliderSampleOrigin::Mapset, .. })
+                if path.ends_with("normal-sliderwhistle16.ogg")
+        ));
+
+        // Slider at 3000: explicit SliderBody override -> reports Override origins.
+        let s2 = &plays[&3000];
+        assert!(s2.whistle);
+        assert_eq!(
+            s2.slide,
+            ResolvedSliderSample::Silent {
+                from: SliderSampleOrigin::Override
+            }
+        );
+        assert_eq!(
+            s2.whistle_sample,
+            Some(ResolvedSliderSample::File {
+                path: "samples/custom_whistle.wav".into(),
+                volume_pct: 75,
+                from: SliderSampleOrigin::Override,
+            })
         );
     }
 }

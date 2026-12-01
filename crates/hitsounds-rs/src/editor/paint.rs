@@ -621,7 +621,8 @@ fn object_lane(
         let selected = state.slider_bodies.contains(&span.start);
         let drop_hot = state.drop_slider == Some(span.start);
         let ov_entry = body_overrides.get(&span.start);
-        let (has_custom, is_silent, has_whistle) = match ov_entry {
+        let live_play = objects.slider_plays.get(&span.start);
+        let (has_custom, is_silent, has_whistle, body_label) = match ov_entry {
             Some((
                 Override::SliderBody {
                     whistle,
@@ -629,15 +630,36 @@ fn object_lane(
                     whistle_sample,
                     ..
                 },
-                _,
+                label,
             )) => {
                 let custom = matches!(slide, Some(SliderSample::File { .. }))
                     || (*whistle && matches!(whistle_sample, Some(SliderSample::File { .. })));
                 let silent = matches!(slide, Some(SliderSample::Silent))
                     && (!*whistle || matches!(whistle_sample, None | Some(SliderSample::Silent)));
-                (custom, silent, *whistle)
+                (custom, silent, *whistle, label.clone())
             }
-            _ => (false, false, false),
+            _ => match live_play {
+                Some(play) => {
+                    let stem = |s: &hs_export::ResolvedSliderSample| match s {
+                        hs_export::ResolvedSliderSample::File { path, .. } => {
+                            path.file_stem().map(|n| n.to_string_lossy().into_owned())
+                        }
+                        _ => None,
+                    };
+                    let w_stem = play.whistle_sample.as_ref().and_then(stem);
+                    let s_stem = stem(&play.slide);
+                    let custom = w_stem.is_some() || s_stem.is_some();
+                    let silent =
+                        matches!(play.slide, hs_export::ResolvedSliderSample::Silent { .. })
+                            && (!play.whistle
+                                || matches!(
+                                    play.whistle_sample,
+                                    None | Some(hs_export::ResolvedSliderSample::Silent { .. })
+                                ));
+                    (custom, silent, play.whistle, w_stem.or(s_stem))
+                }
+                None => (false, false, false, None),
+            },
         };
         let fill = if drop_hot {
             t::ACCENT_SURFACE
@@ -677,7 +699,7 @@ fn object_lane(
             );
         }
         // Print the custom sample stem inside the body when there is room.
-        if let Some((_, Some(label))) = ov_entry
+        if let Some(label) = body_label
             && inner_w >= 34.0
         {
             let max_chars = ((inner_w / 5.5) as usize).max(3);
@@ -686,7 +708,7 @@ fn object_lane(
                 s.push('…');
                 s
             } else {
-                label.clone()
+                label
             };
             p.text(
                 pos2((x0 + x1) * 0.5, y),

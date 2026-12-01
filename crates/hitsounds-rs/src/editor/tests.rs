@@ -2800,6 +2800,9 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
         override_summary: Vec::new(),
         extra_channels: 0,
         bodies: SliderBodies::default(),
+        import_slider_bodies: true,
+        slider_body_count: 0,
+        slider_file_count: 0,
         unreadable: Vec::new(),
         copy_failed: Vec::new(),
         settings: Default::default(),
@@ -3300,4 +3303,77 @@ fn box_dragging_objects_lane_multi_selects_slider_bodies() {
     let end = pos2(h.state().x(3300.0), y);
     drag(&mut h, start, end);
     assert_eq!(h.state().timeline.slider_bodies, [500, 2000].into());
+}
+
+#[test]
+fn selected_slider_body_shows_live_playing_sample_even_without_override() {
+    let mut fixture = slider_diff_fixture();
+    fixture.timeline.slider_bodies = [500].into();
+    fixture
+        .view
+        .layer
+        .objects
+        .as_mut()
+        .unwrap()
+        .slider_plays
+        .insert(
+            500,
+            hs_export::SliderBodyPlay {
+                slider_time: 500,
+                set: osu_format::SampleSet::Normal,
+                whistle: true,
+                slide: hs_export::ResolvedSliderSample::Silent {
+                    from: hs_export::SliderSampleOrigin::Mapset,
+                },
+                whistle_sample: Some(hs_export::ResolvedSliderSample::File {
+                    path: std::path::PathBuf::from("normal-sliderwhistle16.ogg"),
+                    volume_pct: 100,
+                    from: hs_export::SliderSampleOrigin::Mapset,
+                }),
+            },
+        );
+    struct State {
+        inspector: super::inspector::Inspector,
+        fixture: Fixture,
+    }
+    let mut inspector = super::inspector::Inspector::default();
+    inspector.tab = super::inspector::Tab::Review;
+    let state = State { inspector, fixture };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(340.0, 560.0))
+        .build_ui_state(
+            move |ui, s| {
+                if !initialized {
+                    crate::theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                s.inspector.show(
+                    ui,
+                    &s.fixture.view,
+                    &Default::default(),
+                    &mut s.fixture.timeline,
+                    &s.fixture.clock,
+                    true,
+                    &mut |_| {},
+                );
+            },
+            state,
+        );
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("Normal · Silent (mapset)").is_some(),
+        "expected live slide readout"
+    );
+    assert!(
+        h.query_by_label("Whistle · normal-sliderwhistle16.ogg (mapset)")
+            .is_some(),
+        "expected live whistle readout"
+    );
+    assert!(
+        h.query_by_label("Play sliderwhistle (on in .osu)")
+            .is_some(),
+        "expected .osu whistle note when no override is set"
+    );
 }
