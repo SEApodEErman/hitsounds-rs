@@ -8,7 +8,8 @@ by OliBomby and contributors. Mapping Tools is licensed under the MIT License.
 
 Where code is ported (translated) rather than re-implemented from a description,
 the Rust file must carry a header comment naming the original Mapping Tools file,
-and the MIT notice below applies to that portion.
+and the MIT notice below applies to that portion (Copyright (c) 2019-2026 OliBomby
+and contributors).
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -125,8 +126,12 @@ hitsounds-rs at a skin folder of their own (see `docs/decisions.md`, D-30).
 
 ## UI fonts and icons
 
+The licence files below are shipped next to `THIRD_PARTY_NOTICES.md` in release
+builds and live in `crates/hitsounds-rs/assets/` in source.
+
 | Asset | Source | Licence |
 |---|---|---|
-| Inter Regular, Inter Display Medium | [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) | [SIL OFL 1.1](crates/hitsounds-rs/assets/Inter-OFL.txt) |
-| IBM Plex Mono Medium | [IBM Plex 6.4.0](https://github.com/IBM/plex/releases/tag/v6.4.0) | [SIL OFL 1.1](crates/hitsounds-rs/assets/IBMPlexMono-OFL.txt) |
-| Phosphor Regular | [Phosphor Icons](https://github.com/phosphor-icons/web), via `egui-phosphor` | [MIT](crates/hitsounds-rs/assets/Phosphor-MIT.txt) |
+| Inter Regular, Inter Display Medium | [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) | [SIL OFL 1.1](crates/hitsounds-rs/assets/Inter-OFL.txt) (`Inter-OFL.txt`) |
+| IBM Plex Mono Medium | [IBM Plex 6.4.0](https://github.com/IBM/plex/releases/tag/v6.4.0) | [SIL OFL 1.1](crates/hitsounds-rs/assets/IBMPlexMono-OFL.txt) (`IBMPlexMono-OFL.txt`) |
+| Phosphor Regular | [Phosphor Icons](https://github.com/phosphor-icons/web), via `egui-phosphor` | [MIT](crates/hitsounds-rs/assets/Phosphor-MIT.txt) (`Phosphor-MIT.txt`) |
+| egui fallback fonts (`Ubuntu-Light`, `Hack-Regular`, `NotoEmoji-Regular`, `emoji-icon-font`) | [egui / epaint](https://github.com/emilk/egui), via `eframe` `default_fonts` | Ubuntu Font License 1.0, MIT (Hack), Apache-2.0 (Noto Emoji), MIT/CC-BY (emoji-icon-font) |

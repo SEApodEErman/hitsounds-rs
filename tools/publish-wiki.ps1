@@ -11,7 +11,7 @@ param([string]$Remote)
 $ErrorActionPreference = 'Stop'
 $Root = Resolve-Path (Join-Path $PSScriptRoot '..')
 if (-not $Remote) {
-    $origin = git -C $Root remote get-url origin
+    $origin = (git -C $Root remote get-url origin).Trim().TrimEnd('/')
     if (-not $origin) { throw 'No origin remote. Pass -Remote <wiki git URL>.' }
     $Remote = $origin -replace '\.git$', '' -replace '$', '.wiki.git'
 }
@@ -31,6 +31,7 @@ try {
     $name = git -C $Root config user.name
     $email = git -C $Root config user.email
     git -C $Work -c "user.name=$name" -c "user.email=$email" commit --quiet -m "Publish wiki from $commit"
+    if ($LASTEXITCODE -ne 0) { throw 'Commit failed.' }
     git -C $Work push --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Push failed.' }
     Write-Host "Published the wiki from $commit."

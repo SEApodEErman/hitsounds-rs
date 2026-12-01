@@ -105,15 +105,20 @@ jobs:
 
       - name: Package
         shell: pwsh
-        run: ./tools/package.ps1 -Version '${{ steps.version.outputs.version }}'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./tools/package.ps1 -Version $env:VERSION
 
       # D-128: the updater installs only a release whose SHA256SUMS.txt is signed by the
       # key in crates/hitsounds-rs/update-key.pub, with the trusted comment
-      # "hitsounds-rs <version>". The secret key is the UPDATE_SIGNING_KEY secret.
+      # "hitsounds-rs <version>". The secret key is the UPDATE_SIGNING_KEY secret and
+      # is only used on tag builds, not ad-hoc workflow_dispatch runs.
       - name: Install rsign2
+        if: github.ref_type == 'tag'
         run: cargo install rsign2 --locked --version 0.6.7
 
       - name: Sign the checksums
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -138,8 +143,7 @@ jobs:
           path: |
             dist/*.exe
             dist/*.zip
-            dist/SHA256SUMS.txt
-            dist/SHA256SUMS.txt.minisig
+            dist/SHA256SUMS.txt*
             target/release/hitsounds_rs.pdb
 
       - name: Draft the release
@@ -147,10 +151,12 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          $version = '${{ steps.version.outputs.version }}'
+          $version = $env:VERSION
           $flags = @('--draft', '--generate-notes', '--verify-tag', '--title', "hitsounds-rs $version")
-          if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
+          if ($env:PRERELEASE -eq 'true') { $flags += '--prerelease' }
           gh release create $env:GITHUB_REF_NAME @flags `
             "dist/hitsounds-rs-$version-setup.exe" `
             "dist/hitsounds-rs-$version-portable.zip" `

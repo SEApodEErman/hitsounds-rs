@@ -318,7 +318,7 @@ def main() -> None:
         "diffs": [{"file": files[v], "label": v} for v in diffs],
         "next_channel_id": 6,
     }
-    (project_dir / "project.json").write_text(json.dumps(project, indent=2), encoding="utf-8")
+    (project_dir / "project.json").write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     config = root / "config"
     config.mkdir(parents=True, exist_ok=True)
@@ -337,7 +337,7 @@ def main() -> None:
             }
         ],
     }
-    (config / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    (config / "settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Demo written to {root}")
     print(f"Config folder: {config}")
 

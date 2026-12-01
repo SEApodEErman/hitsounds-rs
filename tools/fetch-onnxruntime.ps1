@@ -13,6 +13,7 @@
 # release's onnxruntime-win-x64-1.31.1.zip (D-74).
 
 $ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $Version = '1.31.1'
 $PackageSha256 = '6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a'
 $DllSha256 = 'cb2fa518b18356617f6f9f460c012501da2819ec7e5c1d80bd8f5de20492db0c'
@@ -48,5 +49,5 @@ try {
     Write-Host "ONNX Runtime $Version is in $((Resolve-Path $Target).Path)"
 }
 finally {
-    Remove-Item -Recurse -Force $Work
+    if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 }
