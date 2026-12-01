@@ -25,6 +25,8 @@ pub struct DbBeatmap {
     pub tags: String,
     /// The mapset folder under Songs.
     pub folder: String,
+    /// Last modification time from `osu!.db` in Unix ms, when present.
+    pub modified_ms: Option<u64>,
 }
 
 /// Before this version each beatmap starts with its size in bytes.
@@ -66,14 +68,15 @@ fn beatmap(r: &mut Reader<'_>, version: i32) -> Result<DbBeatmap, String> {
     r.string()?; // audio file
     r.string()?; // MD5
     let file = r.string()?;
-    r.skip(1 + 2 * 3 + 8)?; // ranked status, object counts, modified time
+    r.skip(1 + 2 * 3)?; // ranked status, object counts
+    let modified_ms = ticks_to_unix_ms(r.i64()?);
     let floats = version >= FLOAT_VALUES_FROM;
     r.skip(if floats { 4 * 4 } else { 4 })?; // AR, CS, HP, OD
     r.skip(8)?; // slider velocity
     if floats {
         // Star ratings for standard, taiko, catch and mania: (mods, rating) pairs.
         for _ in 0..4 {
-            let pairs = r.i32()?;
+            let pairs = usize::try_from(r.i32()?).map_err(|_| "negative star rating count")?;
             for _ in 0..pairs {
                 r.expect(0x08)?;
                 r.skip(4)?;
@@ -120,7 +123,18 @@ fn beatmap(r: &mut Reader<'_>, version: i32) -> Result<DbBeatmap, String> {
         source,
         tags,
         folder,
+        modified_ms,
     })
+}
+
+/// Converts .NET `DateTime.Ticks` (100 ns since 0001-01-01 UTC) to Unix ms.
+fn ticks_to_unix_ms(ticks: i64) -> Option<u64> {
+    const UNIX_EPOCH_TICKS: i64 = 621_355_968_000_000_000;
+    let since_epoch = ticks.checked_sub(UNIX_EPOCH_TICKS)?;
+    if since_epoch <= 0 {
+        return None;
+    }
+    u64::try_from(since_epoch / 10_000).ok()
 }
 
 struct Reader<'a> {
@@ -160,6 +174,13 @@ impl Reader<'_> {
     fn i32(&mut self) -> Result<i32, String> {
         let b = self.take(4)?;
         Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn i64(&mut self) -> Result<i64, String> {
+        let b = self.take(8)?;
+        Ok(i64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
     }
 
     /// `0x00` for none, or `0x0b`, a ULEB128 length and UTF-8 bytes.

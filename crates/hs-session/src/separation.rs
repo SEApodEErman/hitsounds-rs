@@ -175,9 +175,15 @@ impl Request {
         })
         .map_err(|e| e.to_string())?;
         drop(model);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SeparateError::Cancelled.to_string());
+        }
         stage(Stage::Writing);
         let scaled_db = limit_peak(&mut drums);
         let bytes = encode_checked(&drums)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SeparateError::Cancelled.to_string());
+        }
         let path = write_new(&self.root, &bytes)?;
         Ok(done(path, false, scaled_db))
     }
@@ -186,6 +192,11 @@ impl Request {
 /// D-73: scales the whole stem down when it peaks above full scale, instead of
 /// letting the encoder clip it. Returns the change in dB.
 fn limit_peak(buf: &mut AudioBuffer) -> Option<f32> {
+    for s in &mut buf.samples {
+        if !s.is_finite() {
+            *s = 0.0;
+        }
+    }
     let peak = buf.peak();
     if peak <= 1.0 {
         return None;
@@ -320,10 +331,13 @@ impl Separation {
             .name("hs-separate".into())
             .spawn(move || {
                 let set = |s| *shared.lock().unwrap_or_else(|e| e.into_inner()) = s;
-                let result = request.run(&flag, &mut |stage| {
-                    set(Status::Running(stage));
-                    notify();
-                });
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    request.run(&flag, &mut |stage| {
+                        set(Status::Running(stage));
+                        notify();
+                    })
+                }))
+                .unwrap_or_else(|_| Err("Drum separation stopped unexpectedly.".into()));
                 set(Status::Done(result));
                 notify();
             })?;

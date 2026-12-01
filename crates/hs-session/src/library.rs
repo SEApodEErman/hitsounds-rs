@@ -53,6 +53,7 @@ pub fn add_files(folder: &Path, files: &[PathBuf]) -> Result<Added, String> {
         let stem = Path::new(name).file_stem().unwrap_or(name).to_string_lossy().into_owned();
         let extension = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned());
         let mut source = std::fs::File::open(file).map_err(io(file))?;
+        let mut tmp: Option<tempfile::NamedTempFile> = None;
         for number in 1.. {
             let candidate = if number == 1 {
                 folder.join(name)
@@ -70,18 +71,28 @@ pub fn add_files(folder: &Path, files: &[PathBuf]) -> Result<Added, String> {
                 }
                 continue;
             }
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
-                Ok(mut target) => {
-                    if let Err(e) = std::io::copy(&mut source, &mut target) {
-                        drop(target);
-                        let _ = std::fs::remove_file(&candidate);
-                        return Err(io(&candidate)(e));
-                    }
+            let staged = match tmp.take() {
+                Some(t) => t,
+                None => {
+                    let mut t = tempfile::NamedTempFile::new_in(folder).map_err(io(folder))?;
+                    std::io::copy(&mut source, &mut t).map_err(io(&candidate))?;
+                    t.as_file().sync_all().map_err(io(&candidate))?;
+                    t
+                }
+            };
+            match staged.persist_noclobber(&candidate) {
+                Ok(_) => {
                     added.copied.push(candidate);
                     break;
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(io(&candidate)(e)),
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    tmp = Some(e.file);
+                    if candidate.is_file() && same_bytes(file, &candidate).map_err(io(&candidate))? {
+                        added.present.push(candidate);
+                        break;
+                    }
+                }
+                Err(e) => return Err(io(&candidate)(e.error)),
             }
         }
     }
@@ -92,11 +103,38 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
 
-fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
     if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
         return Ok(false);
     }
-    Ok(std::fs::read(a)? == std::fs::read(b)?)
+    let mut fa = std::fs::File::open(a)?;
+    let mut fb = std::fs::File::open(b)?;
+    let mut ba = [0u8; 64 * 1024];
+    let mut bb = [0u8; 64 * 1024];
+    loop {
+        let na = read_chunk(&mut fa, &mut ba)?;
+        let nb = read_chunk(&mut fb, &mut bb)?;
+        if na != nb || ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn read_chunk(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Read;
+    let mut total = 0;
+    while total < buf.len() {
+        match file.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(total)
 }
 
 pub fn scan(root: &Path) -> LibraryFolder {

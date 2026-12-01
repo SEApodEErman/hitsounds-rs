@@ -185,6 +185,25 @@ fn subfolders(dir: &Path) -> Vec<String> {
     dirs
 }
 
+fn has_audio_recursive(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_file() && is_audio(&path) {
+            return true;
+        }
+        if kind.is_dir() && has_audio_recursive(&path) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Reads a kit folder (D-99): its own files are one kit, or its subfolders are the
 /// length variants of one. `remembered` is the user's earlier middle-C answer for it.
 pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, String> {
@@ -196,9 +215,15 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
     if kit::is_kit(stems(&own).iter().map(String::as_str)) {
         parts.push((String::new(), own));
     } else {
+        let subs = subfolders(dir);
+        let mut audio_subs = 0usize;
         let mut candidates = Vec::new();
-        for sub in subfolders(dir) {
-            let files = audio_files(&dir.join(&sub)).unwrap_or_default();
+        for sub in subs {
+            let sub_path = dir.join(&sub);
+            let files = audio_files(&sub_path).unwrap_or_default();
+            if !files.is_empty() || has_audio_recursive(&sub_path) {
+                audio_subs += 1;
+            }
             if kit::is_kit(stems(&files).iter().map(String::as_str)) {
                 candidates.push((sub, files));
             }
@@ -212,8 +237,11 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
                     .collect()
             })
             .collect();
-        // As in the Browser (D-106): only kits below it, and none of its own audio.
-        if !own.is_empty() || candidates.len() != subfolders(dir).len() || !kit::are_variants(&sets)
+        // As in the Browser (D-106): only kits below it (ignoring non-audio folders), and none of its own audio.
+        if !own.is_empty()
+            || candidates.is_empty()
+            || candidates.len() != audio_subs
+            || !kit::are_variants(&sets)
         {
             return Err(format!(
                 "{} isn't a keysound kit: name at least 8 of its files by note (C#4, Piano_C4 or 60).",
@@ -310,16 +338,28 @@ pub fn unique_kit_name(project: &Project, base: &str, library_path: &Path) -> St
             }
         })
         .collect();
-    let base = base.trim().trim_end_matches('.').to_owned();
+    let base = base.trim_end_matches(['.', ' ']).trim().to_owned();
     let base = if base.is_empty() {
         "Kit".to_owned()
     } else {
         base
     };
+    let path_key = |p: &Path| {
+        let text = p.to_string_lossy();
+        let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+            rest.to_owned()
+        } else {
+            text.into_owned()
+        };
+        plain.replace('/', "\\").to_lowercase()
+    };
+    let target_key = path_key(library_path);
     let taken = |name: &str| {
         project.channels.iter().any(|c| match &c.instrument {
             Some(InstrumentSource::Kit(k)) => {
-                k.name.eq_ignore_ascii_case(name) && k.library_path != library_path
+                k.name.eq_ignore_ascii_case(name) && path_key(&k.library_path) != target_key
             }
             _ => false,
         })
@@ -411,12 +451,17 @@ impl Keysounds {
         self.fonts.clear();
     }
 
+    /// Drops failed SoundFont loads so transient errors retry on the next prepare.
+    pub fn forget_failures(&mut self) {
+        self.fonts.retain(|_, loaded| loaded.is_ok());
+    }
+
     /// The servers kit folders and SoundFonts may be on (D-127). A change forgets
     /// failed SoundFont loads, so a newly trusted one loads on the next prepare.
     pub fn set_trust(&mut self, trust: NetworkTrust) {
         if self.trust != trust {
             self.trust = trust;
-            self.fonts.retain(|_, loaded| loaded.is_ok());
+            self.forget_failures();
         }
     }
 
@@ -424,19 +469,14 @@ impl Keysounds {
     /// copies kit keys from the library and renders SoundFont notes (D-99, D-100).
     pub fn prepare(&mut self, root: &Path, project: &Project) -> InstrumentStatus {
         let mut status = InstrumentStatus::default();
-        // What each distinct file needs, so a dense part costs one check per file.
-        let mut needed: BTreeMap<PathBuf, (ChannelId, Need)> = BTreeMap::new();
+        // What each distinct file needs, so a dense part costs one check per file,
+        // keeping every channel that relies on that file for unavailable reporting.
+        let mut needed: BTreeMap<PathBuf, (Vec<ChannelId>, Need)> = BTreeMap::new();
+        let mut untrusted_reported: BTreeSet<PathBuf> = BTreeSet::new();
         for channel in project.channels.iter().filter(|c| c.is_instrument()) {
             let Some(source) = &channel.instrument else {
                 continue;
             };
-            // D-127: a kit folder on a server the user hasn't chosen counts as gone.
-            if let InstrumentSource::Kit(kit) = source
-                && !self.trust.allows(&kit.library_path)
-                && !channel.notes.is_empty()
-            {
-                status.errors.push(untrusted_message(&kit.library_path));
-            }
             for note in &channel.notes {
                 if !source.has_key(note.key) {
                     status
@@ -476,13 +516,27 @@ impl Keysounds {
                     },
                 };
                 if !self.present.contains(&file) && !root.join(&file).is_file() {
-                    needed.entry(file).or_insert((channel.id, need));
+                    // D-127: only report an untrusted kit folder when a note actually
+                    // needs a file from it that isn't already copied inside the project.
+                    if let InstrumentSource::Kit(kit) = source
+                        && !self.trust.allows(&kit.library_path)
+                        && need.kit_file(root, &self.trust).is_none()
+                        && untrusted_reported.insert(kit.library_path.clone())
+                    {
+                        status.errors.push(untrusted_message(&kit.library_path));
+                    }
+                    let entry = needed
+                        .entry(file)
+                        .or_insert_with(|| (Vec::new(), need));
+                    if !entry.0.contains(&channel.id) {
+                        entry.0.push(channel.id);
+                    }
                 } else {
                     self.present.insert(file);
                 }
             }
         }
-        for (file, (channel, need)) in needed {
+        for (file, (channels, need)) in needed {
             // D-126: a project that loaded is already checked; this keeps any other
             // way in from writing outside the project folder.
             if !hs_core::paths::is_inside(&file) {
@@ -493,21 +547,23 @@ impl Keysounds {
             let result = match need {
                 Need::Copy(_) | Need::Cut { .. } => {
                     let Some(from) = need.kit_file(root, &self.trust) else {
-                        let notes = project.channel(channel).map(|c| {
-                            c.notes
-                                .iter()
-                                .filter(|n| {
-                                    c.instrument.as_ref().and_then(|s| s.note_file(n)).as_ref()
-                                        == Some(&file)
-                                })
-                                .map(|n| n.id())
-                                .collect::<Vec<_>>()
-                        });
-                        status
-                            .unavailable
-                            .entry(channel)
-                            .or_default()
-                            .extend(notes.unwrap_or_default());
+                        for channel in channels {
+                            let notes = project.channel(channel).map(|c| {
+                                c.notes
+                                    .iter()
+                                    .filter(|n| {
+                                        c.instrument.as_ref().and_then(|s| s.note_file(n)).as_ref()
+                                            == Some(&file)
+                                    })
+                                    .map(|n| n.id())
+                                    .collect::<Vec<_>>()
+                            });
+                            status
+                                .unavailable
+                                .entry(channel)
+                                .or_default()
+                                .extend(notes.unwrap_or_default());
+                        }
                         continue;
                     };
                     make_kit_file(&need, &from, &target)
@@ -663,6 +719,9 @@ fn write_new(to: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp =
         tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+    tmp.as_file()
+        .sync_all()
+        .map_err(|e| format!("{}: {e}", to.display()))?;
     tmp.persist(to)
         .map_err(|e| format!("{}: {}", to.display(), e.error))?;
     Ok(())
@@ -1083,5 +1142,7 @@ mod tests {
             "piano (2)"
         );
         assert_eq!(unique_kit_name(&project, "a:b?", Path::new("c")), "a_b_");
+        assert_eq!(unique_kit_name(&project, "Piano . ", Path::new("c")), "Piano (2)");
+        assert_eq!(unique_kit_name(&project, "My Kit .", Path::new("c")), "My Kit");
     }
 }

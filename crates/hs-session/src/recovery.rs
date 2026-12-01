@@ -8,6 +8,7 @@
 //! changes, so the user still chooses whether to save it.
 
 use hs_core::Project;
+use hs_core::paths::NetworkTrust;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -40,12 +41,17 @@ struct Stored {
 }
 
 /// Where the copy for `project_file` goes: one file per project, named by a hash of
-/// its path, compared without case as Windows does.
+/// its path, compared without case or verbatim prefix as Windows does.
 pub fn path_for(dir: &Path, project_file: &Path) -> PathBuf {
-    let key = project_file
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_lowercase();
+    let text = project_file.to_string_lossy();
+    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        text.into_owned()
+    };
+    let key = plain.replace('/', "\\").to_lowercase();
     let hash: String = Sha256::digest(key.as_bytes())
         .iter()
         .take(8)
@@ -68,6 +74,7 @@ pub fn write(dir: &Path, project_file: &Path, project: &Project) -> Result<(), S
     std::fs::create_dir_all(dir).map_err(shown)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(shown)?;
     tmp.write_all(&json).map_err(shown)?;
+    tmp.as_file().sync_all().map_err(shown)?;
     tmp.persist(path_for(dir, project_file))
         .map_err(|e| shown(e.error))?;
     Ok(())
@@ -78,9 +85,14 @@ pub fn remove(dir: &Path, project_file: &Path) {
     let _ = std::fs::remove_file(path_for(dir, project_file));
 }
 
-/// The copies in `dir` whose project file still exists, newest first. Unreadable
-/// copies are skipped.
+/// The copies in `dir` whose project file still exists and whose project passes
+/// [`Project::from_value`] (D-126), newest first. Local files only.
 pub fn list(dir: &Path) -> Vec<Recovery> {
+    list_trusted(dir, &NetworkTrust::default())
+}
+
+/// Like [`list`], allowing project files on network servers in `trust` (D-127).
+pub fn list_trusted(dir: &Path, trust: &NetworkTrust) -> Vec<Recovery> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -90,11 +102,14 @@ pub fn list(dir: &Path) -> Vec<Recovery> {
         .filter(|path| path.extension().is_some_and(|e| e == "json"))
         .filter_map(|path| {
             let stored = read(&path).ok()?;
-            let name = stored.project.get("name")?.as_str()?.to_owned();
+            if !trust.allows(&stored.file) {
+                return None;
+            }
+            let project = Project::from_value(stored.project).ok()?;
             stored.file.is_file().then_some(Recovery {
                 path,
                 file: stored.file,
-                name,
+                name: project.name,
                 saved_ms: stored.saved_ms,
                 pid: stored.pid,
             })
@@ -191,6 +206,17 @@ mod tests {
             Some(hs_core::InstrumentSource::Kit(kit)),
         ));
         write(&dir, &file, &project).unwrap();
+        assert!(list(&dir).is_empty(), "unsafe copy must not be offered");
         assert!(load(&path_for(&dir, &file)).is_err());
+
+        // Verbatim and plain Windows paths map to the same recovery file.
+        assert_eq!(
+            path_for(&dir, Path::new(r"\\?\C:\a\project.json")),
+            path_for(&dir, Path::new(r"C:\a\project.json"))
+        );
+        assert_eq!(
+            path_for(&dir, Path::new(r"\\?\UNC\srv\share\p.json")),
+            path_for(&dir, Path::new(r"\\srv\share\p.json"))
+        );
     }
 }

@@ -16,7 +16,6 @@ use hs_core::{DiffTimeline, Edit, History, Ms, Project, Projection, SampleSource
 use hs_export::{ExportPlan, ExportReport, PreviewDiff, SampleLibrary};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -325,7 +324,7 @@ impl Session {
     fn new(
         on_change: OnMapsetChange,
         file: PathBuf,
-        project: Project,
+        mut project: Project,
         mapset: Mapset,
         skin_dir: Option<PathBuf>,
         trust: &NetworkTrust,
@@ -333,6 +332,7 @@ impl Session {
         let mut trust = trust.clone();
         trust.trust(&file);
         trust.trust(&project.mapset_dir);
+        mapset.update_profiles(&mut project);
         let mut library = SampleLibrary::new(file.parent().expect("project file has a parent"), None);
         library.set_trust(trust.clone());
         let mut keysounds = Keysounds::default();
@@ -364,7 +364,6 @@ impl Session {
             link_warnings: std::collections::BTreeMap::new(),
             trust,
         };
-        session.mapset.update_profiles(&mut session.project);
         session.watch();
         session.sync_playback();
         session
@@ -472,6 +471,9 @@ impl Session {
         outside_mapset(self.root(), &dir)?;
         let mapset = read_targets(&dir)?;
         let before = self.project.clone();
+        self.trust.trust(&dir);
+        self.library.set_trust(self.trust.clone());
+        self.keysounds.set_trust(self.trust.clone());
         self.project.mapset_dir = dir;
         self.project.diffs.retain(|d| {
             mapset.diffs.contains_key(&d.file) || *d != hs_core::DiffProfile::new(&d.file, &d.label)
@@ -515,7 +517,7 @@ impl Session {
         let mut warnings = self.mapset.warnings.clone();
         warnings.extend(self.watch_warning.iter().cloned());
         warnings.extend(self.playback.warnings());
-        warnings.extend(self.instruments.warnings(&self.project));
+        warnings.extend(self.instruments.warnings(shown));
         warnings.extend(self.link_warnings.values().cloned());
         let song_changed = self.stem_song_changed();
         let length_differs = self.stem_length_differs();
@@ -525,7 +527,7 @@ impl Session {
             warnings.push("The drum stem is not the song's length: an older build decoded the song with frames missing, so the stem drifts from it. Separate it again in Project settings.".into());
         }
         let stem_outdated = song_changed || length_differs;
-        for d in &self.project.diffs {
+        for d in &shown.diffs {
             if !self.mapset.diffs.contains_key(&d.file) {
                 warnings.push(format!("{} is missing or unreadable. Refresh after restoring it, or disable its export.", d.label));
             }
@@ -550,7 +552,7 @@ impl Session {
             stem_outdated,
             can_undo: self.history.can_undo(),
             can_redo: self.history.can_redo(),
-            dirty: self.project != self.saved,
+            dirty: self.dirty(),
             warnings,
         }
     }
@@ -573,9 +575,11 @@ impl Session {
         Ok(())
     }
 
-    /// Whether the project has changes that aren't saved.
+    /// Whether the project has changes that aren't saved. Monitoring-only controls
+    /// (mute, solo, monitor source; D-14a) and the monotonic `next_channel_id` counter
+    /// don't mark a saved project dirty.
     pub fn dirty(&self) -> bool {
-        self.project != self.saved
+        !projects_same_saved(&self.project, &self.saved)
     }
 
     /// Puts a recovered project (D-131) on top of the one on disk, as unsaved changes
@@ -583,13 +587,19 @@ impl Session {
     /// opened; undo starts afresh.
     pub fn restore(&mut self, mut project: Project) {
         project.mapset_dir = self.project.mapset_dir.clone();
+        project
+            .diffs
+            .retain(|d| crate::mapset::is_filename(&d.file) && is_osu(Path::new(&d.file)));
         self.mapset.update_profiles(&mut project);
         self.project = project;
         self.history = History::default();
         self.pending_export = None;
         self.import = None;
-        self.hs_import = None;
+        if self.hs_import.take().is_some() {
+            self.library.clear();
+        }
         self.shown = None;
+        self.link_warnings.clear();
         if self.active.as_deref().is_some_and(|f| self.project.diff(f).is_none()) {
             self.active = None;
         }
@@ -650,7 +660,7 @@ impl Session {
         if changed {
             // Disk discoveries, exports, and monitor controls live outside edit history.
             self.project.audio.monitor = before.audio.monitor;
-            self.project.schema = before.schema;
+            self.project.schema.clone_from(&before.schema);
             self.project.next_channel_id = self.project.next_channel_id.max(before.next_channel_id);
             for channel in &mut self.project.channels {
                 if let Some(current) = before.channels.iter().find(|c| c.id == channel.id) {
@@ -662,13 +672,26 @@ impl Session {
                 // D-67: the mapset folder is part of the history, so follow it on disk.
                 match Mapset::read(&self.project.mapset_dir) {
                     Ok(mapset) => {
+                        self.link_warnings
+                            .retain(|&i, _| i < self.project.midi_links.len());
                         self.load_mapset(mapset);
                         self.watch();
                         return;
                     }
-                    Err(_) => self.project.mapset_dir = before.mapset_dir,
+                    Err(_) => {
+                        // Reverse the history step rather than mixing old diffs with the current mapset.
+                        if redo {
+                            self.history.undo(&mut self.project);
+                        } else {
+                            self.history.redo(&mut self.project);
+                        }
+                        self.project = before;
+                        return;
+                    }
                 }
             }
+            self.link_warnings
+                .retain(|&i, _| i < self.project.midi_links.len());
             self.mapset.update_profiles(&mut self.project);
             self.pending_export = None;
             self.sync_playback();
@@ -679,6 +702,7 @@ impl Session {
         self.sync_import();
         self.watch_links();
         // Runs on the worker thread, so a render shows as the app's busy state (§6).
+        self.keysounds.forget_failures();
         let shown = self.shown.as_ref().unwrap_or(&self.project);
         self.instruments = self.keysounds.prepare(self.file.parent().expect("project file has a parent"), shown);
         self.library.forget_failures();
@@ -801,8 +825,9 @@ impl Session {
     }
 
     fn sync_preview(&mut self) {
+        let shown = self.shown.as_ref().unwrap_or(&self.project);
         let diff = self.active.as_ref().and_then(|f| {
-            let profile = self.project.diff(f)?;
+            let profile = shown.diff(f)?;
             let d = self.mapset.diffs.get(f)?;
             Some(PreviewDiff {
                 profile,
@@ -814,22 +839,20 @@ impl Session {
         });
         // The base layer borrows the greenline sets of the first difficulty, enabled
         // ones first, so its lone additions sound as they will in export (D-91).
-        let base_sets = self
-            .project
+        let base_sets = shown
             .diffs
             .iter()
             .filter(|d| d.enabled)
-            .chain(&self.project.diffs)
+            .chain(&shown.diffs)
             .find_map(|d| self.mapset.diffs.get(&d.file))
             .map(|d| &d.timeline);
-        let shown = self.shown.as_ref().unwrap_or(&self.project);
         let mut preview =
             hs_export::preview_in_project(shown, diff.as_ref(), base_sets, self.root());
         if self.active.is_some() && diff.is_none() {
             preview = Ok(Vec::new());
         }
         self.playback
-            .set_schedule(preview, &mut self.library, self.project.export.auto_fix);
+            .set_schedule(preview, &mut self.library, shown.export.auto_fix);
     }
 
     pub fn set_monitor(&mut self, monitor: Monitor) -> Result<(), String> {
@@ -843,7 +866,7 @@ impl Session {
 
     pub fn audition(&mut self, id: u32) -> Result<(), String> {
         let channel = self
-            .project
+            .shown()
             .channel(id)
             .ok_or("This channel no longer exists.")?;
         let source = match &channel.sample {
@@ -853,8 +876,9 @@ impl Session {
             },
             SampleSource::File { path } => Source::File { path: path.clone() },
         };
+        let volume = channel.volume;
         let audio = self.library.load(&source).map_err(err)?;
-        self.playback.audition(&audio, channel.volume)
+        self.playback.audition(&audio, volume)
     }
 
     /// Makes a kit folder the sound of `channel`, keeping its notes (D-99), or of a new
@@ -943,7 +967,7 @@ impl Session {
 
     /// Plays one key of an instrument channel once, as a note of `length` ms would.
     pub fn audition_note(&mut self, id: hs_core::ChannelId, key: u8, length: Ms) -> Result<(), String> {
-        let channel = self.project.channel(id).ok_or("This channel no longer exists.")?;
+        let channel = self.shown().channel(id).ok_or("This channel no longer exists.")?;
         let source = channel.instrument.clone().ok_or("Choose a kit or SoundFont preset for this channel first.")?;
         let volume = channel.volume;
         let root = self.root().to_path_buf();
@@ -981,8 +1005,16 @@ impl Session {
     /// Plays a library sample on a drum row's new channel (§12.9). Like any channel
     /// sample it is copied into the project once used (D-45).
     pub fn import_sample(&mut self, source: SourceKey, library: &Path) -> Result<(), String> {
+        // Validate before copying into `samples/` so invalid drops never leak orphan files.
+        let pending = self.import.as_ref().ok_or("There's no MIDI import open.")?;
+        if pending
+            .with_sample(source, SampleSource::SkinDefault)
+            .is_none()
+        {
+            return Err("Drop a sample on a drum row.".into());
+        }
         let path = self.import_audio(library, false)?;
-        let pending = self.import.as_mut().ok_or("There's no MIDI import open.")?;
+        let pending = self.import.as_mut().expect("checked above");
         let choice = pending
             .with_sample(source, SampleSource::File { path })
             .ok_or("Drop a sample on a drum row.")?;
@@ -1109,9 +1141,10 @@ impl Session {
         let Some(edit) = pending.edit(&self.project, self.import_colour) else {
             return Err("Nothing to import: every sound is skipped, or no note lands in the song.".into());
         };
-        self.import = None;
+        let held = self.import.take();
         self.shown = None;
         if let Err(e) = self.edit(&edit) {
+            self.import = held;
             self.sync_playback();
             return Err(e);
         }
@@ -1306,18 +1339,34 @@ impl Session {
         if paths == self.watched_links {
             return;
         }
-        self.watched_links = paths.clone();
         self.link_watcher = None;
+        self.watched_links.clear();
         if paths.is_empty() {
             return;
         }
         let on_change = Arc::clone(&self.on_change);
-        // Windows paths compare without case and with either slash.
-        let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+        // Windows paths compare without case, slash style, or verbatim prefix.
+        let key = |p: &Path| {
+            let text = p.to_string_lossy();
+            let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{rest}")
+            } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+                rest.to_owned()
+            } else {
+                text.into_owned()
+            };
+            plain.replace('/', "\\").to_lowercase()
+        };
         let wanted: Vec<String> = paths.iter().map(|p| key(p)).collect();
+        let fallback_path = paths[0].clone();
+        let mut all_watched = true;
         let watch = notify::recommended_watcher(move |event: notify::Result<Event>| {
             let Ok(event) = event else { return };
             if matches!(event.kind, EventKind::Access(_)) {
+                return;
+            }
+            if event.need_rescan() {
+                on_change(&fallback_path);
                 return;
             }
             if let Some(path) = event
@@ -1333,12 +1382,19 @@ impl Session {
             dirs.sort();
             dirs.dedup();
             for dir in dirs {
-                // A missing folder is reported by the next check, not here.
-                let _ = watcher.watch(dir, RecursiveMode::NonRecursive);
+                // A missing folder is reported by the next check; keep retrying watch setup.
+                if watcher.watch(dir, RecursiveMode::NonRecursive).is_err() {
+                    all_watched = false;
+                }
             }
             watcher
         });
-        self.link_watcher = watch.ok();
+        if let Ok(watcher) = watch {
+            self.link_watcher = Some(watcher);
+            if all_watched {
+                self.watched_links = paths;
+            }
+        }
     }
 
     fn link_name(&self, index: usize) -> String {
@@ -1464,6 +1520,9 @@ impl Session {
     /// settings*, and *Review* from the change toast). Applying it is a reload with the
     /// settings as they are then (§12.12).
     pub fn edit_link(&mut self, index: usize, colour: ColourFor) -> Result<(), String> {
+        if self.hs_import.is_some() {
+            return Err("Finish or cancel the hitsound import first.".into());
+        }
         let link = self.project.midi_links.get(index).ok_or("This MIDI link no longer exists.")?.clone();
         let path = self.link_path(&link);
         let name = self.link_name(index);
@@ -1625,11 +1684,13 @@ impl Session {
         drop(audio);
         let mut source = std::fs::File::open(path).map_err(err)?;
         let dir = if stem { "stems" } else { "samples" };
-        std::fs::create_dir_all(self.root().join(dir)).map_err(err)?;
+        let dest_dir = self.root().join(dir);
+        std::fs::create_dir_all(&dest_dir).map_err(err)?;
         let name = path
             .file_stem()
             .and_then(|n| n.to_str())
             .ok_or("This file has no name.")?;
+        let mut staged: Option<tempfile::NamedTempFile> = None;
         for number in 1.. {
             let filename = if number == 1 {
                 format!("{name}.{extension}")
@@ -1638,14 +1699,29 @@ impl Session {
             };
             let relative = Path::new(dir).join(filename);
             let target = self.root().join(&relative);
-            match std::fs::File::create_new(&target) {
-                Ok(mut file) => {
-                    let result = std::io::copy(&mut source, &mut file).and_then(|_| file.flush());
-                    drop(file);
-                    if let Err(e) = result {
-                        let _ = std::fs::remove_file(&target);
-                        return Err(err(e));
+            if target.is_file() {
+                if same_contents(path, &target) {
+                    if stem {
+                        self.edit(&Edit::SetStem {
+                            path: Some(relative.clone()),
+                            origin: None,
+                        })?;
                     }
+                    return Ok(relative);
+                }
+                continue;
+            }
+            let tmp = match staged.take() {
+                Some(t) => t,
+                None => {
+                    let mut t = tempfile::NamedTempFile::new_in(&dest_dir).map_err(err)?;
+                    std::io::copy(&mut source, &mut t).map_err(err)?;
+                    t.as_file().sync_all().map_err(err)?;
+                    t
+                }
+            };
+            match tmp.persist_noclobber(&target) {
+                Ok(_) => {
                     if stem {
                         self.edit(&Edit::SetStem {
                             path: Some(relative.clone()),
@@ -1655,7 +1731,8 @@ impl Session {
                     return Ok(relative);
                 }
                 // The same file imported again (e.g. from the library) reuses the copy.
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    staged = Some(e.file);
                     if same_contents(path, &target) {
                         if stem {
                             self.edit(&Edit::SetStem {
@@ -1666,7 +1743,7 @@ impl Session {
                         return Ok(relative);
                     }
                 }
-                Err(e) => return Err(err(e)),
+                Err(e) => return Err(err(e.error)),
             }
         }
         unreachable!()
@@ -1694,13 +1771,16 @@ impl Session {
             .take()
             .ok_or("The export preview is out of date. Generate it again.")?;
         let report = hs_export::execute(&plan, self.root()).map_err(err)?;
-        if plan.mode == hs_core::project::WriteMode::Direct {
+        let schema_changed =
+            plan.mode == hs_core::project::WriteMode::Direct && self.project.schema != plan.schema;
+        let warning = if schema_changed {
             self.project.schema = plan.schema;
-        }
-        let warning = self
-            .save()
-            .err()
-            .map(|e| format!("Export succeeded. The index schema still needs to be saved: {e}"));
+            self.save()
+                .err()
+                .map(|e| format!("Export succeeded. The index schema still needs to be saved: {e}"))
+        } else {
+            None
+        };
         Ok(CompletedExport { report, warning })
     }
 
@@ -1719,10 +1799,28 @@ impl Session {
         self.playback.command(match action {
             Transport::Play => Command::Play,
             Transport::Pause => Command::Pause,
-            Transport::Seek { ms } => Command::Seek(ms),
-            Transport::Rate { rate } => Command::SetRate(rate.clamp(0.25, 1.0)),
+            Transport::Seek { ms } => Command::Seek(if ms.is_finite() { ms.max(0.0) } else { 0.0 }),
+            Transport::Rate { rate } => {
+                Command::SetRate(if rate.is_finite() { rate.clamp(0.25, 1.0) } else { 1.0 })
+            }
         })
     }
+}
+
+/// Compares two project states for unsaved changes, ignoring non-undoable monitoring
+/// controls (D-14a) and the monotonic `next_channel_id` counter.
+fn projects_same_saved(a: &Project, b: &Project) -> bool {
+    let normalize = |p: &Project| {
+        let mut copy = p.clone();
+        copy.next_channel_id = 0;
+        copy.audio.monitor = Monitor::Original;
+        for ch in &mut copy.channels {
+            ch.muted = false;
+            ch.solo = false;
+        }
+        copy
+    };
+    normalize(a) == normalize(b)
 }
 
 /// Reads a mapset that has at least one standard or catch difficulty to hitsound.
@@ -1739,8 +1837,7 @@ fn read_targets(dir: &Path) -> Result<Mapset, String> {
 }
 
 fn same_contents(a: &Path, b: &Path) -> bool {
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
-    size(a).is_some() && size(a) == size(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
+    crate::library::same_bytes(a, b).unwrap_or(false)
 }
 
 #[derive(serde::Deserialize)]
@@ -2206,5 +2303,48 @@ mod tests {
             .map(|d| d.file.as_str())
             .collect();
         assert_eq!(files, ["A - B (me) [Insane].osu"]);
+    }
+
+    #[test]
+    fn monitoring_toggles_and_undone_channel_addition_do_not_leave_project_dirty() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        assert!(!session.dirty());
+
+        let kick = hs_core::Channel::new(
+            0,
+            "Kick",
+            osu_format::SampleSet::Drum,
+            osu_format::Hitsound::Normal,
+        );
+        session
+            .edit(&Edit::AddChannel {
+                props: hs_core::ChannelProps::from(&kick),
+                index: None,
+                events: Vec::new(),
+                notes: Vec::new(),
+            })
+            .unwrap();
+        assert!(session.dirty());
+
+        // Undoing the only edit returns to the saved state even though next_channel_id advanced.
+        session.step_history(false);
+        assert!(!session.dirty(), "undoing back to saved state must clear dirty");
+
+        // Re-adding, saving, then toggling mute/solo (D-14a) does not mark the project dirty.
+        session.step_history(true);
+        session.save().unwrap();
+        assert!(!session.dirty());
+        let id = session.project.channels[0].id;
+        session
+            .edit(&Edit::SetMonitor {
+                id,
+                muted: true,
+                solo: false,
+            })
+            .unwrap();
+        assert!(!session.dirty(), "mute is monitoring-only (D-14a)");
     }
 }

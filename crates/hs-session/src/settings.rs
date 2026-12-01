@@ -99,12 +99,26 @@ impl Default for Levels {
 impl Levels {
     /// Linear gains for the song, scheduled hits and auditions.
     pub fn gains(&self) -> (f32, f32, f32) {
-        let level = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+        let level = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
         let master = level(self.master);
         let effects = master * level(self.effects);
         let music = if self.music_muted { 0.0 } else { master * level(self.music) };
         let hits = if self.hits_muted { 0.0 } else { effects };
         (music, hits, effects)
+    }
+
+    fn sanitize(&mut self) {
+        let defaults = Self::default();
+        let clean = |v: f32, fallback: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                fallback
+            }
+        };
+        self.master = clean(self.master, defaults.master);
+        self.music = clean(self.music, defaults.music);
+        self.effects = clean(self.effects, defaults.effects);
     }
 }
 
@@ -221,21 +235,6 @@ impl AppSettings {
     }
 }
 
-/// What the UI receives: the settings plus whether each recent project still exists.
-#[derive(Serialize)]
-pub struct SettingsView<'a> {
-    skin_dir: Option<&'a Path>,
-    recent: Vec<RecentView<'a>>,
-    library: &'a [PathBuf],
-}
-
-#[derive(Serialize)]
-struct RecentView<'a> {
-    #[serde(flatten)]
-    project: &'a RecentProject,
-    exists: bool,
-}
-
 pub struct Settings {
     path: Option<PathBuf>,
     pub value: AppSettings,
@@ -247,8 +246,13 @@ impl Settings {
     pub fn load(path: Option<PathBuf>) -> Self {
         let mut warning = None;
         let contents = path.as_deref().map(std::fs::read_to_string);
-        let value = match contents {
+        let mut value = match contents {
             Some(Ok(text)) => serde_json::from_str(&text).unwrap_or_else(|e| {
+                // Keep a backup of the unreadable file before a future save replaces it.
+                if let Some(p) = path.as_deref() {
+                    let backup = p.with_extension("json.bak");
+                    let _ = std::fs::copy(p, backup);
+                }
                 warning = Some(format!("App settings were unreadable and have been reset: {e}"));
                 AppSettings::default()
             }),
@@ -258,61 +262,54 @@ impl Settings {
             }
             _ => AppSettings::default(),
         };
+        value.ui_scale = value
+            .ui_scale
+            .filter(|s| s.is_finite())
+            .map(|s| s.clamp(0.5, 3.0))
+            .filter(|s| (s - 1.0).abs() > f32::EPSILON);
+        value.levels.sanitize();
         Self { path, value, warning }
     }
 
-    pub fn view(&self) -> SettingsView<'_> {
-        SettingsView {
-            skin_dir: self.value.skin_dir.as_deref(),
-            recent: self
-                .value
-                .recent
-                .iter()
-                .map(|project| RecentView { project, exists: project.file.is_file() })
-                .collect(),
-            library: &self.value.library,
-        }
+    fn update(&mut self, f: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
+        let mut next = self.value.clone();
+        f(&mut next);
+        self.save_value(&next)?;
+        self.value = next;
+        Ok(())
     }
 
     pub fn set_skin_dir(&mut self, dir: Option<PathBuf>) -> Result<(), String> {
-        self.value.skin_dir = dir.as_deref().map(plain);
-        self.save()
+        self.update(|v| v.skin_dir = dir.as_deref().map(plain))
     }
 
     pub fn set_separation_model(&mut self, model: Option<PathBuf>) -> Result<(), String> {
-        self.value.separation_model = model.as_deref().map(plain);
-        self.save()
+        self.update(|v| v.separation_model = model.as_deref().map(plain))
     }
 
     pub fn set_songs_dir(&mut self, dir: Option<PathBuf>) -> Result<(), String> {
-        self.value.songs_dir = dir.as_deref().map(plain);
-        self.save()
+        self.update(|v| v.songs_dir = dir.as_deref().map(plain))
     }
 
     pub fn set_projects_dir(&mut self, dir: Option<PathBuf>) -> Result<(), String> {
-        self.value.projects_dir = dir.as_deref().map(plain);
-        self.save()
+        self.update(|v| v.projects_dir = dir.as_deref().map(plain))
     }
 
     /// `true` is the default, so it is stored as `None`.
     pub fn set_update_checks(&mut self, on: bool) -> Result<(), String> {
-        self.value.update_checks = (!on).then_some(false);
-        self.save()
+        self.update(|v| v.update_checks = (!on).then_some(false))
     }
 
     pub fn set_keep_pitch(&mut self, on: bool) -> Result<(), String> {
-        self.value.keep_pitch = (!on).then_some(false);
-        self.save()
+        self.update(|v| v.keep_pitch = (!on).then_some(false))
     }
 
     pub fn set_plain_click_volume(&mut self, on: bool) -> Result<(), String> {
-        self.value.plain_click_volume = on.then_some(true);
-        self.save()
+        self.update(|v| v.plain_click_volume = on.then_some(true))
     }
 
     pub fn set_set_clash_warnings(&mut self, on: bool) -> Result<(), String> {
-        self.value.set_clash_warnings = on.then_some(true);
-        self.save()
+        self.update(|v| v.set_clash_warnings = on.then_some(true))
     }
 
     /// Replaces the changed shortcuts (D-92). An empty map is every default key.
@@ -320,32 +317,31 @@ impl Settings {
         if self.value.keybinds == keybinds {
             return Ok(());
         }
-        self.value.keybinds = keybinds;
-        self.save()
+        self.update(|v| v.keybinds = keybinds)
     }
 
     pub fn set_reduce_motion(&mut self, preference: Option<bool>) -> Result<(), String> {
-        self.value.reduce_motion = preference;
-        self.save()
+        self.update(|v| v.reduce_motion = preference)
     }
 
     /// `None` or 1.0 is the default size. Values are clamped to 50-300 %.
     pub fn set_ui_scale(&mut self, scale: Option<f32>) -> Result<(), String> {
-        self.value.ui_scale = scale
+        let clean = scale
             .filter(|s| s.is_finite())
             .map(|s| s.clamp(0.5, 3.0))
             .filter(|s| (s - 1.0).abs() > f32::EPSILON);
-        self.save()
+        self.update(|v| v.ui_scale = clean)
     }
 
     /// Saves the volumes; the mutes are kept in memory only (D-77).
-    pub fn set_levels(&mut self, levels: Levels) -> Result<(), String> {
+    pub fn set_levels(&mut self, mut levels: Levels) -> Result<(), String> {
+        levels.sanitize();
         let saved = self.value.levels;
-        self.value.levels = levels;
         if (saved.master, saved.music, saved.effects) == (levels.master, levels.music, levels.effects) {
+            self.value.levels = levels;
             return Ok(());
         }
-        self.save()
+        self.update(|v| v.levels = levels)
     }
 
     /// Moves `project` to the top of the recent list.
@@ -370,16 +366,17 @@ impl Settings {
 
     pub fn add_library(&mut self, dir: &Path) -> Result<(), String> {
         let dir = plain(dir);
-        if !self.value.library.contains(&dir) {
-            self.value.library.push(dir);
-        }
-        self.save()
+        let key = path_key(&dir);
+        self.update(|v| {
+            if !v.library.iter().any(|d| path_key(d) == key) {
+                v.library.push(dir);
+            }
+        })
     }
 
     pub fn remove_library(&mut self, dir: &Path) -> Result<(), String> {
-        let dir = plain(dir);
-        self.value.library.retain(|d| *d != dir);
-        self.save()
+        let key = path_key(dir);
+        self.update(|v| v.library.retain(|d| path_key(d) != key))
     }
 
     /// Adds a SoundFont after checking that it reads and has a preset (D-100).
@@ -390,27 +387,29 @@ impl Settings {
             return Err(format!("{} has no presets.", file.display()));
         }
         let file = plain(file);
-        if !self.value.soundfonts.contains(&file) {
-            self.value.soundfonts.push(file);
-        }
-        self.save()
+        let key = path_key(&file);
+        self.update(|v| {
+            if !v.soundfonts.iter().any(|f| path_key(f) == key) {
+                v.soundfonts.push(file);
+            }
+        })
     }
 
     pub fn remove_soundfont(&mut self, file: &Path) -> Result<(), String> {
-        let file = plain(file);
-        self.value.soundfonts.retain(|f| *f != file);
-        self.save()
+        let key = path_key(file);
+        self.update(|v| v.soundfonts.retain(|f| path_key(f) != key))
     }
 
     /// Saves a MIDI mapping under its name, replacing one of the same name, and makes
     /// it the one the next import uses (§12.9).
     pub fn save_midi_map(&mut self, map: MidiMap) -> Result<(), String> {
-        self.value.last_midi_map = Some(map.name.clone());
-        match self.value.midi_maps.iter_mut().find(|m| m.name == map.name) {
-            Some(old) => *old = map,
-            None => self.value.midi_maps.push(map),
-        }
-        self.save()
+        self.update(|v| {
+            v.last_midi_map = Some(map.name.clone());
+            match v.midi_maps.iter_mut().find(|m| m.name == map.name) {
+                Some(old) => *old = map,
+                None => v.midi_maps.push(map),
+            }
+        })
     }
 
     /// The saved mapping an import should start from.
@@ -420,18 +419,26 @@ impl Settings {
     }
 
     pub fn use_midi_map(&mut self, name: Option<&str>) -> Result<(), String> {
-        self.value.last_midi_map = name.map(str::to_owned);
-        self.save()
+        self.update(|v| v.last_midi_map = name.map(str::to_owned))
     }
 
     /// Remembers which octave name is middle C for a kit folder (D-99).
     pub fn set_kit_middle_c(&mut self, kit: &Path, middle_c: hs_core::instrument::MiddleC) -> Result<(), String> {
-        self.value.kit_middle_c.insert(plain(kit), middle_c);
-        self.save()
+        let kit = plain(kit);
+        let key = path_key(&kit);
+        self.update(|v| {
+            v.kit_middle_c.retain(|existing, _| path_key(existing) != key);
+            v.kit_middle_c.insert(kit, middle_c);
+        })
     }
 
     pub fn kit_middle_c(&self, kit: &Path) -> Option<hs_core::instrument::MiddleC> {
-        self.value.kit_middle_c.get(&plain(kit)).copied()
+        let key = path_key(kit);
+        self.value
+            .kit_middle_c
+            .iter()
+            .find(|(existing, _)| path_key(existing) == key)
+            .map(|(_, &mc)| mc)
     }
 
     /// Trusts the server of a path the user chose (D-127). Local paths change nothing.
@@ -447,24 +454,25 @@ impl Settings {
     }
 
     pub fn forget_recent(&mut self, file: &Path) -> Result<(), String> {
-        let file = plain(file);
-        self.value.recent.retain(|r| plain(&r.file) != file);
-        self.save()
+        let key = path_key(file);
+        self.update(|v| v.recent.retain(|r| path_key(&r.file) != key))
     }
 
     /// Recent-list updates are a convenience, so a failed write is only a warning.
     fn save_or_warn(&mut self) {
-        self.warning = self.save().err();
+        if let Err(e) = self.save_value(&self.value) {
+            self.warning = Some(e);
+        }
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save_value(&self, value: &AppSettings) -> Result<(), String> {
         let Some(path) = &self.path else {
             return Err("No app config folder is available, so settings can't be saved.".into());
         };
         let write = || -> std::io::Result<()> {
             let dir = path.parent().unwrap_or(Path::new("."));
             std::fs::create_dir_all(dir)?;
-            let json = serde_json::to_string_pretty(&self.value).map_err(std::io::Error::other)?;
+            let json = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             tmp.write_all(json.as_bytes())?;
             tmp.as_file().sync_all()?;
@@ -494,8 +502,16 @@ fn plain(path: &Path) -> PathBuf {
     }
 }
 
+fn path_key(path: &Path) -> String {
+    plain(path)
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_lowercase()
+}
+
 fn touch(recent: &mut Vec<RecentProject>, file: &Path, name: &str, mapset_dir: &Path, at: u64) {
-    recent.retain(|r| plain(&r.file) != file);
+    let key = path_key(file);
+    recent.retain(|r| path_key(&r.file) != key);
     recent.insert(
         0,
         RecentProject {

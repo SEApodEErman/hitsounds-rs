@@ -46,15 +46,16 @@ impl Difficulty {
                 }),
             audio: doc.value("General", "AudioFilename").and_then(|name| {
                 let relative = Path::new(name.trim_matches('"'));
-                if !relative
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(_)))
+                if relative.as_os_str().is_empty()
+                    || !relative
+                        .components()
+                        .all(|c| matches!(c, Component::Normal(_)))
                 {
                     return None;
                 }
-                let dir = path.parent()?;
+                let dir = path.parent()?.canonicalize().ok()?;
                 let audio = dir.join(relative).canonicalize().ok()?;
-                (audio.is_file() && audio.starts_with(dir)).then_some(audio)
+                (audio.is_file() && audio.starts_with(&dir)).then_some(audio)
             }),
             timeline,
             objects: doc.hit_objects().map_err(|e| e.to_string())?,
@@ -76,9 +77,7 @@ pub fn is_osu(path: &Path) -> bool {
 }
 
 pub fn is_filename(name: &str) -> bool {
-    let mut components = Path::new(name).components();
-    matches!(components.next(), Some(Component::Normal(part)) if part == name)
-        && components.next().is_none()
+    hs_core::paths::is_plain_name(name)
 }
 
 impl Mapset {
@@ -113,26 +112,21 @@ impl Mapset {
             }
         }
         if let Some(reference) = out.reference() {
-            let warnings: Vec<_> = out
-                .diffs
-                .values()
-                .skip(1)
-                .filter_map(|diff| {
-                    if diff.timeline.redlines != reference.timeline.redlines {
-                        Some(format!(
-                            "{} has different timing. The base layer uses {}'s redlines.",
-                            diff.label, reference.label
-                        ))
-                    } else if diff.audio != reference.audio {
-                        Some(format!(
-                            "{} uses a different audio file. Monitoring uses {}'s song.",
-                            diff.label, reference.label
-                        ))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
+            let mut warnings = Vec::new();
+            for diff in out.diffs.values().skip(1) {
+                if diff.timeline.redlines != reference.timeline.redlines {
+                    warnings.push(format!(
+                        "{} has different timing. The base layer uses {}'s redlines.",
+                        diff.label, reference.label
+                    ));
+                }
+                if diff.audio != reference.audio {
+                    warnings.push(format!(
+                        "{} uses a different audio file. Monitoring uses {}'s song.",
+                        diff.label, reference.label
+                    ));
+                }
+            }
             out.warnings.extend(warnings);
         }
         out.warnings.sort();

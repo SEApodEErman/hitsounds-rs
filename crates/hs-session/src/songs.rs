@@ -122,6 +122,7 @@ impl SongIndex {
             let json = serde_json::to_vec(self).map_err(std::io::Error::other)?;
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             tmp.write_all(&json)?;
+            tmp.as_file().sync_all()?;
             tmp.persist(cache).map_err(|e| e.error)?;
             Ok(())
         };
@@ -187,8 +188,9 @@ pub fn scan(
         .collect();
     folders.sort_by_key(|(name, _)| name.to_lowercase());
     progress.total.store(folders.len(), Ordering::Relaxed);
+    let root_key = path_key(root);
     let cached: HashMap<&str, &MapsetEntry> = previous
-        .filter(|p| p.root == root)
+        .filter(|p| path_key(&p.root) == root_key)
         .map(|p| p.mapsets.iter().map(|m| (m.folder.as_str(), m)).collect())
         .unwrap_or_default();
     let db_path = root.parent().map(|install| install.join("osu!.db"));
@@ -223,6 +225,9 @@ pub fn scan(
                     if osu.is_empty() {
                         // osu! also reads mapsets one folder further down, as packs unpack.
                         for (folder, path) in subfolders(name, path) {
+                            if progress.cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
                             let osu = osu_files(&path);
                             add(&mut found, &mut bad, folder, &path, &osu, &source);
                         }
@@ -300,12 +305,18 @@ fn add(
 }
 
 /// The headers of every `.osu` file in `osu` from `osu!.db`, or `None` when it
-/// misses one of them (a difficulty osu! hasn't imported yet).
+/// misses one of them (a difficulty osu! hasn't imported yet) or the file on disk is
+/// newer than the database entry.
 fn from_db(folder: &str, osu: &[(String, u64, u64)], source: &Source<'_>) -> Option<Vec<(String, Header)>> {
     let maps = (source.db)()?.get(&folder.replace('/', "\\").to_lowercase())?;
     osu.iter()
-        .map(|(name, _, _)| {
+        .map(|(name, _, disk_ms)| {
             let m = maps.iter().find(|m| m.file.eq_ignore_ascii_case(name))?;
+            if let Some(db_ms) = m.modified_ms
+                && *disk_ms > db_ms.saturating_add(2_000)
+            {
+                return None;
+            }
             Some((
                 name.clone(),
                 Header {
@@ -334,17 +345,34 @@ fn osu_files(dir: &Path) -> Vec<(String, u64, u64)> {
         .filter_map(Result::ok)
         .filter(|e| crate::mapset::is_osu(&e.path()))
         .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // D-95: exported base hitsound files aren't mapset difficulties.
+            if hs_export::export::is_base_file(&name) {
+                return None;
+            }
             let meta = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
             let modified = meta
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            Some((e.file_name().to_string_lossy().into_owned(), meta.len(), modified))
+            Some((name, meta.len(), modified))
         })
         .collect();
     files.sort();
     files
+}
+
+fn path_key(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        text.into_owned()
+    };
+    plain.replace('/', "\\").to_lowercase()
 }
 
 /// FNV-1a over the file list, so the cache stays valid across builds of the app.
@@ -437,17 +465,26 @@ fn read_header(path: &Path) -> Option<Header> {
     parse_header(BufReader::new(file.take(HEADER_LIMIT)))
 }
 
-fn parse_header(reader: impl BufRead) -> Option<Header> {
-    let mut lines = reader.lines();
-    let first = lines.next()?.ok()?;
+fn parse_header(mut reader: impl BufRead) -> Option<Header> {
+    let mut raw = Vec::new();
+    let n = reader.read_until(b'\n', &mut raw).ok()?;
+    if n == 0 {
+        return None;
+    }
+    let first = String::from_utf8_lossy(&raw);
     if !first.trim_start_matches('\u{feff}').trim_start().starts_with("osu file format") {
         return None;
     }
     let mut header = Header::default();
     let mut section = String::new();
-    for line in lines {
-        let Ok(line) = line else { break };
-        let line = line.trim();
+    loop {
+        raw.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut raw) else { break };
+        if n == 0 {
+            break;
+        }
+        let line_owned = String::from_utf8_lossy(&raw);
+        let line = line_owned.trim();
         if line.starts_with('[') && line.ends_with(']') {
             section = line[1..line.len() - 1].to_owned();
             // Everything needed comes before these.
@@ -535,14 +572,18 @@ impl Scan {
         let spawned = std::thread::Builder::new()
             .name("hitsounds-rs-songs".into())
             .spawn(move || {
-                let mut scanned = scan(&thread_root, previous.as_deref(), &thread_progress);
-                if let (Ok(index), Some(cache)) = (&scanned, &cache)
-                    && previous.as_deref() != Some(index)
-                    && let Err(e) = index.save(cache)
-                {
-                    scanned = Err(e);
-                }
-                *thread_result.lock().expect("scan result lock") = Some(scanned);
+                let scanned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let scanned = scan(&thread_root, previous.as_deref(), &thread_progress);
+                    if let (Ok(index), Some(cache)) = (&scanned, &cache)
+                        && previous.as_deref() != Some(index)
+                    {
+                        // Cache persistence is best-effort; don't discard a successful scan.
+                        let _ = index.save(cache);
+                    }
+                    scanned
+                }))
+                .unwrap_or_else(|_| Err("The mapset scan stopped unexpectedly.".into()));
+                *thread_result.lock().unwrap_or_else(|e| e.into_inner()) = Some(scanned);
                 notify();
             });
         if let Err(e) = spawned {
