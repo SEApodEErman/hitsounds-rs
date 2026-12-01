@@ -6,7 +6,7 @@ use hs_audio::{
 };
 use hs_core::packing::{Source, SourceMix};
 use hs_core::project::Monitor;
-use hs_export::{SampleLibrary, auto_fix};
+use hs_export::{SampleLibrary, auto_fix_with};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -129,7 +129,7 @@ pub struct Clock {
     pub length_ms: f64,
 }
 
-type Renders = HashMap<(BTreeSet<SourceMix>, bool), Result<Arc<AudioBuffer>, String>>;
+type Renders = HashMap<(BTreeSet<SourceMix>, bool, bool), Result<Arc<AudioBuffer>, String>>;
 
 /// Bound the in-memory preview render cache so long editing sessions with many
 /// volume/layer edits don't grow unboundedly.
@@ -292,12 +292,13 @@ impl Playback {
         let rate = engine.sample_rate();
         for hit in hits {
             for sound in hit.sounds {
-                let key = (sound.content, fix && sound.generated);
+                let sustained = sound.end_ms.is_some();
+                let key = (sound.content, fix && sound.generated, sustained);
                 used.insert(key.clone());
                 let buffer = self.renders.entry(key.clone()).or_insert_with(|| {
                     let mut audio = library.render(&key.0).map_err(|e| e.to_string())?;
                     if key.1 && audio.frames() > 0 {
-                        auto_fix(&mut audio);
+                        auto_fix_with(&mut audio, key.2);
                     }
                     conform(&audio, rate, 2)
                         .map(Arc::new)

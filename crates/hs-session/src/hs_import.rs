@@ -13,7 +13,9 @@ use hs_core::import::plan::{
     self, CheckContext, Choices, Composition, PartKey, PartSound, Plan, Row, RowKey,
 };
 use hs_core::import::source::{self, Folder, SlotSample, SourceDiff};
-use hs_core::{ChannelId, ChannelKind, ChannelProps, Curve, Edit, Ms, Project, SampleSource, VolumePoint};
+use hs_core::{
+    ChannelId, ChannelKind, ChannelProps, Curve, Edit, Ms, Project, SampleSource, VolumePoint,
+};
 use osu_format::{OsuDocument, SampleSet};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -244,10 +246,7 @@ impl PendingHitsounds {
 
     /// Full on-disk path where a decoded sample `file` lives.
     pub fn sample_path(&self, file: &str) -> PathBuf {
-        self.file_dirs
-            .get(file)
-            .unwrap_or(&self.dir)
-            .join(file)
+        self.file_dirs.get(file).unwrap_or(&self.dir).join(file)
     }
 
     /// Decodes any files in `names` not yet decoded from `dir`; returns true if any new
@@ -915,8 +914,17 @@ impl PendingHitsounds {
         }
         let bodies = &self.source.bodies;
         let mut export = project.export.clone();
-        export.mute_slider_slides |= bodies.mute_slides;
-        export.mute_slider_ticks |= bodies.mute_ticks;
+        if bodies.mute_slides {
+            if export.slider_samples.slide.all.is_skin_default() {
+                export.slider_samples.slide.all = hs_core::SliderSample::Silent;
+            }
+            if export.slider_samples.whistle.all.is_skin_default() {
+                export.slider_samples.whistle.all = hs_core::SliderSample::Silent;
+            }
+        }
+        if bodies.mute_ticks && export.slider_samples.tick.all.is_skin_default() {
+            export.slider_samples.tick.all = hs_core::SliderSample::Silent;
+        }
         if export != project.export {
             edits.push(Edit::SetExport { export });
         }
@@ -1147,15 +1155,24 @@ mod tests {
         assert!(
             matches!(&s.project.channels[2].sample, SampleSource::File { path } if path.starts_with("samples"))
         );
-        assert!(
-            s.project.export.mute_slider_slides,
-            "the blank slides mute slides (D-39)"
+        assert_eq!(
+            s.project.export.slider_samples.slide.all,
+            hs_core::SliderSample::Silent,
+            "the blank slides mute slides (D-39, D-146)"
+        );
+        assert_eq!(
+            s.project.export.slider_samples.whistle.all,
+            hs_core::SliderSample::Silent,
+            "the blank slides also silence whistles (D-146)"
         );
         assert!(s.hs_import.is_none());
         // One undo step takes it all back.
         s.step_history(false);
         assert!(s.project.channels.is_empty());
-        assert!(!s.project.export.mute_slider_slides);
+        assert_eq!(
+            s.project.export.slider_samples.slide.all,
+            hs_core::SliderSample::SkinDefault
+        );
     }
 
     #[test]

@@ -11,7 +11,8 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
-use hs_core::{Curve, EdgeKind, HitKind, Ms, Target, VolumeEnvelope};
+use hs_core::{Curve, EdgeKind, HitKind, Ms, Override, SliderSample, Target, VolumeEnvelope};
+use std::collections::HashMap;
 
 /// One visible snap step, gathered once per frame for the ruler, the grid and the pads.
 struct Step {
@@ -80,7 +81,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         volume_bubble(ui, g, bubble, accent);
     }
     if let Some(objects) = &view.layer.objects {
-        object_lane(&painter, g, state, objects, from, until);
+        object_lane(&painter, g, state, canvas, objects, from, until);
     }
     for strip in [g.ruler, g.wave, g.volume, g.objects] {
         if strip.height() > 0.0 {
@@ -547,10 +548,23 @@ pub fn issue_color(kind: IssueKind) -> Color32 {
     }
 }
 
+fn slider_sample_stem(sample: &SliderSample) -> Option<String> {
+    match sample {
+        SliderSample::File { path, .. } => {
+            path.file_stem().map(|s| s.to_string_lossy().into_owned())
+        }
+        _ => None,
+    }
+}
+
+/// osu!-editor-style object timeline on difficulty layers (D-147): filled slider body
+/// capsules connecting head → repeats → tail, round nodes with osu! combo numbers inside
+/// circles/slider heads, and projection state on the outer ring colour.
 fn object_lane(
     painter: &Painter,
     g: Geometry,
     state: &Timeline,
+    canvas: &Canvas<'_>,
     objects: &Objects,
     from: f64,
     until: f64,
@@ -558,75 +572,214 @@ fn object_lane(
     let p = painter.with_clip_rect(g.objects);
     let y = g.objects.center().y;
     let x = |ms| state.viewport.x(g.plot, f64::from(ms));
+
+    // Index active SliderBody overrides for this difficulty by slider head time.
+    let mut body_overrides: HashMap<Ms, (&Override, Option<String>)> = HashMap::new();
+    if let Some(diff) = canvas
+        .view
+        .layer
+        .file
+        .as_deref()
+        .and_then(|f| canvas.view.project.diff(f))
+    {
+        for ov in &diff.overrides {
+            if let Override::SliderBody {
+                slider_time,
+                whistle,
+                slide,
+                whistle_sample,
+                ..
+            } = ov
+            {
+                let label = (*whistle)
+                    .then(|| whistle_sample.as_ref().and_then(slider_sample_stem))
+                    .flatten()
+                    .or_else(|| slide.as_ref().and_then(slider_sample_stem));
+                body_overrides.insert(*slider_time, (ov, label));
+            }
+        }
+    }
+
+    // 1. Slider body capsules (drawn underneath ticks and object nodes).
+    let capsule_half = 8.5_f32;
+    let first_slider = objects
+        .sliders
+        .partition_point(|s| f64::from(s.end) < from - 1000.0);
+    for span in &objects.sliders[first_slider..] {
+        if f64::from(span.start) > until {
+            break;
+        }
+        if f64::from(span.end) < from {
+            continue;
+        }
+        let x0 = x(span.start);
+        let x1 = x(span.end);
+        let rect = Rect::from_min_max(
+            pos2(x0 - capsule_half, y - capsule_half),
+            pos2(x1 + capsule_half, y + capsule_half),
+        );
+        let selected = state.slider_bodies.contains(&span.start);
+        let drop_hot = state.drop_slider == Some(span.start);
+        let ov_entry = body_overrides.get(&span.start);
+        let (has_custom, is_silent, has_whistle) = match ov_entry {
+            Some((
+                Override::SliderBody {
+                    whistle,
+                    slide,
+                    whistle_sample,
+                    ..
+                },
+                _,
+            )) => {
+                let custom = matches!(slide, Some(SliderSample::File { .. }))
+                    || (*whistle && matches!(whistle_sample, Some(SliderSample::File { .. })));
+                let silent = matches!(slide, Some(SliderSample::Silent))
+                    && (!*whistle || matches!(whistle_sample, None | Some(SliderSample::Silent)));
+                (custom, silent, *whistle)
+            }
+            _ => (false, false, false),
+        };
+        let fill = if drop_hot {
+            t::ACCENT_SURFACE
+        } else if selected {
+            t::DIFFICULTY.gamma_multiply(0.36)
+        } else if has_custom {
+            t::DIFFICULTY.gamma_multiply(0.24)
+        } else if is_silent {
+            t::STAGE
+        } else if ov_entry.is_some() {
+            t::RAISED.gamma_multiply(1.15)
+        } else {
+            t::RAISED
+        };
+        let stroke = if drop_hot {
+            Stroke::new(2.0_f32, t::ACCENT)
+        } else if selected {
+            Stroke::new(2.0_f32, t::TEXT)
+        } else if has_custom {
+            Stroke::new(1.3_f32, t::DIFFICULTY.gamma_multiply(0.9))
+        } else if is_silent {
+            Stroke::new(1.0_f32, t::DIM.gamma_multiply(0.5))
+        } else if ov_entry.is_some() {
+            Stroke::new(1.2_f32, t::DIFFICULTY.gamma_multiply(0.65))
+        } else {
+            Stroke::new(1.0_f32, t::EDGE_STRONG)
+        };
+        p.rect(rect, 9, fill, stroke, StrokeKind::Inside);
+
+        // Subtle whistle indicator line along the top of the body when whistle is enabled.
+        let inner_w = x1 - x0 - 20.0;
+        if has_whistle && inner_w > 6.0 {
+            p.hline(
+                (x0 + 10.0)..=(x1 - 10.0),
+                rect.top() + 2.5,
+                Stroke::new(1.5_f32, t::TICK_HIT.gamma_multiply(0.85)),
+            );
+        }
+        // Print the custom sample stem inside the body when there is room.
+        if let Some((_, Some(label))) = ov_entry
+            && inner_w >= 34.0
+        {
+            let max_chars = ((inner_w / 5.5) as usize).max(3);
+            let shown = if label.chars().count() > max_chars {
+                let mut s: String = label.chars().take(max_chars.saturating_sub(1)).collect();
+                s.push('…');
+                s
+            } else {
+                label.clone()
+            };
+            p.text(
+                pos2((x0 + x1) * 0.5, y),
+                Align2::CENTER_CENTER,
+                shown,
+                FontId::proportional(10.0),
+                t::TEXT.gamma_multiply(0.92),
+            );
+        }
+    }
+
+    // 2. Slider ticks along the body.
     let mut last_x = f32::NEG_INFINITY;
     for i in grid::visible(&objects.timeline.ticks, from, until, |tick| tick.time) {
-        let x = x(objects.timeline.ticks[i].time);
+        let tx = x(objects.timeline.ticks[i].time);
         let selected = state.object == Some(Target::Tick(i));
         let custom = objects.ticks[i];
-        if x - last_x < 2.0 && !custom && !selected {
+        if tx - last_x < 2.0 && !custom && !selected {
             continue;
         }
         let color = if custom || selected {
             t::TICK_HIT
         } else {
-            t::DIM.gamma_multiply(0.35)
+            t::DIM.gamma_multiply(0.45)
         };
-        p.circle_filled(pos2(x, y + 9.0), if selected { 3.5 } else { 1.8 }, color);
-        last_x = x;
+        p.circle_filled(pos2(tx, y + 6.5), if selected { 3.2 } else { 2.0 }, color);
+        last_x = tx;
     }
+
+    // 3. Object nodes (circles, slider heads/repeats/tails, spinner ends):
+    // combo numbers inside circles & slider heads, projection state on outer ring (D-147).
+    let edges = &objects.timeline.edges;
+    let visible = grid::visible(edges, from, until, |edge| edge.time);
     last_x = f32::NEG_INFINITY;
-    for i in grid::visible(&objects.timeline.edges, from, until, |edge| edge.time) {
-        let edge = objects.timeline.edges[i];
-        let x = x(edge.time);
+    for i in visible {
+        let edge = edges[i];
+        let ex = x(edge.time);
         let selected = state.object == Some(Target::Edge(i));
-        if x - last_x < 2.5 && !selected {
+        if ex - last_x < 2.5 && !selected {
             continue;
         }
-        let pos = pos2(x, y);
+        let pos = pos2(ex, y);
         let kind = objects.edges[i];
         let color = hit_color(kind);
-        let r = if selected { 6.5 } else { 5.0 };
-        let stroke = if selected {
-            Stroke::new(1.5_f32, t::TEXT)
-        } else {
-            t::stroke(color.gamma_multiply(0.8))
+        let crowded = (ex - last_x) < 13.0;
+        let base_r = match edge.kind {
+            EdgeKind::Circle | EdgeKind::SliderHead => {
+                if crowded {
+                    6.5
+                } else {
+                    9.0
+                }
+            }
+            EdgeKind::SliderRepeat => 5.5,
+            EdgeKind::SliderTail => {
+                if crowded {
+                    5.5
+                } else {
+                    7.5
+                }
+            }
+            EdgeKind::SpinnerEnd => 7.0,
         };
-        if edge.kind == EdgeKind::Circle {
-            p.circle(pos, r, t::STAGE, stroke);
-        } else {
-            p.add(Shape::convex_polygon(
-                vec![
-                    pos + vec2(0.0, -r),
-                    pos + vec2(r, 0.0),
-                    pos + vec2(0.0, r),
-                    pos + vec2(-r, 0.0),
-                ],
-                t::STAGE,
-                stroke,
-            ));
+        let r = if selected { base_r + 1.0 } else { base_r };
+        let fill = if selected { t::RAISED } else { t::STAGE };
+        let ring = Stroke::new(if selected { 2.5_f32 } else { 2.0_f32 }, color);
+        p.circle(pos, r, fill, ring);
+        if selected {
+            p.circle_stroke(pos, r + 1.8, Stroke::new(1.2_f32, t::TEXT));
         }
-        let line = |a: (f32, f32), b: (f32, f32)| {
-            p.line_segment(
-                [pos + vec2(a.0, a.1), pos + vec2(b.0, b.1)],
-                t::stroke(color),
+        if edge.combo_number > 0 && !crowded {
+            p.text(
+                pos,
+                Align2::CENTER_CENTER,
+                edge.combo_number.to_string(),
+                FontId::proportional(if edge.combo_number >= 100 { 8.5 } else { 10.5 }),
+                t::TEXT,
             );
-        };
-        match kind {
-            HitKind::Matched => {
-                line((-2.5, 0.0), (-0.5, 2.0));
-                line((-0.5, 2.0), (2.5, -2.0));
-            }
-            HitKind::Fallback => {
-                line((-1.5, -2.0), (1.5, 0.0));
-                line((1.5, 0.0), (-1.5, 2.0));
-            }
-            HitKind::Muted => line((-2.5, 0.0), (2.5, 0.0)),
-            HitKind::Empty => {
-                line((-2.0, -2.0), (2.0, 2.0));
-                line((-2.0, 2.0), (2.0, -2.0));
-            }
+        } else if edge.kind == EdgeKind::SliderRepeat {
+            p.circle_filled(pos, 1.8, color);
         }
-        last_x = x;
+        last_x = ex;
+    }
+
+    // 4. Objects-lane box selection marquee for multi-selecting slider bodies (D-147).
+    if let Some(rect) = state.object_box() {
+        p.rect(
+            rect,
+            2,
+            t::DIFFICULTY.gamma_multiply(0.18),
+            Stroke::new(1.0_f32, t::DIFFICULTY),
+            StrokeKind::Inside,
+        );
     }
 }
 

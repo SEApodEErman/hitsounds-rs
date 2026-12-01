@@ -9,7 +9,7 @@ use super::{
     grid::timecode,
     model::{Issue, IssueKind},
     paint::issue_color,
-    rail::{SETS, sample_name, set_name, slot_file, slot_matrix, soundfont_menu},
+    rail::{DragItem, SETS, sample_name, set_name, slot_file, slot_matrix, soundfont_menu},
 };
 use crate::{
     app::Intent,
@@ -291,6 +291,10 @@ impl Inspector {
                 }
             });
         });
+
+        if !timeline.slider_bodies.is_empty() {
+            selected_slider_bodies(ui, view, profile, timeline, ready, emit);
+        }
 
         let issues = view.layer.issues.len();
         widgets::section(ui, &format!("Issues  {issues}"), |ui| {
@@ -1293,6 +1297,438 @@ pub fn text_field(ui: &mut Ui, label: &str, original: &str) -> Option<String> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodySampleMode {
+    Mixed,
+    ProjectDefault,
+    SkinDefault,
+    Silent,
+    File,
+}
+
+impl BodySampleMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Mixed => "Mixed",
+            Self::ProjectDefault => "Project default",
+            Self::SkinDefault => "Skin default",
+            Self::Silent => "Silent (blank)",
+            Self::File => "Custom file",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct SliderBodyState {
+    sample_set: SampleSet,
+    whistle: bool,
+    slide: Option<hs_core::SliderSample>,
+    whistle_sample: Option<hs_core::SliderSample>,
+    override_index: Option<usize>,
+}
+
+fn slider_body_state(profile: &DiffProfile, slider_time: Ms) -> SliderBodyState {
+    profile
+        .overrides
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, o)| match o {
+            Override::SliderBody {
+                slider_time: t,
+                sample_set,
+                whistle,
+                slide,
+                whistle_sample,
+            } if *t == slider_time => Some(SliderBodyState {
+                sample_set: *sample_set,
+                whistle: *whistle,
+                slide: slide.clone(),
+                whistle_sample: whistle_sample.clone(),
+                override_index: Some(i),
+            }),
+            _ => None,
+        })
+        .unwrap_or(SliderBodyState {
+            sample_set: SampleSet::Auto,
+            whistle: false,
+            slide: None,
+            whistle_sample: None,
+            override_index: None,
+        })
+}
+
+fn batch_update_slider_bodies(
+    profile: &DiffProfile,
+    slider_times: &[Ms],
+    emit: Emit<'_>,
+    mutate: impl Fn(Ms, SliderBodyState) -> Option<Override>,
+) {
+    let mut removals = Vec::new();
+    let mut additions = Vec::new();
+    for &time in slider_times {
+        let state = slider_body_state(profile, time);
+        if let Some(idx) = state.override_index {
+            removals.push(idx);
+        }
+        if let Some(value) = mutate(time, state) {
+            additions.push(value);
+        }
+    }
+    removals.sort_unstable_by(|a, b| b.cmp(a));
+    let mut edits: Vec<Edit> = removals
+        .into_iter()
+        .map(|index| Edit::RemoveOverride {
+            file: profile.file.clone(),
+            index,
+        })
+        .collect();
+    edits.extend(additions.into_iter().map(|value| Edit::AddOverride {
+        file: profile.file.clone(),
+        value,
+    }));
+    if !edits.is_empty() {
+        edit(emit, Edit::Batch { edits });
+    }
+}
+
+/// Selected slider body (single or batch) section in Difficulty review (D-144, D-147).
+fn selected_slider_bodies(
+    ui: &mut Ui,
+    view: &ProjectView,
+    profile: &DiffProfile,
+    timeline: &Timeline,
+    ready: bool,
+    emit: Emit<'_>,
+) {
+    use hs_core::SliderSample;
+    use hs_core::packing::SliderSound;
+
+    let times: Vec<Ms> = timeline.slider_bodies.iter().copied().collect();
+    if times.is_empty() {
+        return;
+    }
+    let states: Vec<SliderBodyState> = times
+        .iter()
+        .map(|&t| slider_body_state(profile, t))
+        .collect();
+    let title = if times.len() == 1 {
+        format!("Selected slider body · {}", timecode(f64::from(times[0])))
+    } else {
+        format!("Selected slider bodies ({})", times.len())
+    };
+    widgets::section(ui, &title, |ui| {
+        ui.add_enabled_ui(ready, |ui| {
+            // Sample set
+            let common_set = {
+                let first = states[0].sample_set;
+                states
+                    .iter()
+                    .all(|s| s.sample_set == first)
+                    .then_some(first)
+            };
+            let set_label = common_set.map_or("Mixed", set_name);
+            let mut next_set = common_set;
+            widgets::field(ui, "Sample set", |ui| {
+                ComboBox::from_id_salt("slider-body-set")
+                    .selected_text(set_label)
+                    .width(ui.available_width() - 8.0)
+                    .show_ui(ui, |ui| {
+                        for set in [
+                            SampleSet::Auto,
+                            SampleSet::Normal,
+                            SampleSet::Soft,
+                            SampleSet::Drum,
+                        ] {
+                            ui.selectable_value(&mut next_set, Some(set), set_name(set));
+                        }
+                    });
+            });
+            if next_set != common_set
+                && let Some(set) = next_set
+            {
+                batch_update_slider_bodies(profile, &times, emit, |slider_time, st| {
+                    Some(Override::SliderBody {
+                        slider_time,
+                        sample_set: set,
+                        whistle: st.whistle,
+                        slide: st.slide,
+                        whistle_sample: st.whistle_sample,
+                    })
+                });
+            }
+
+            // Whistle toggle
+            let any_whistle = states.iter().any(|s| s.whistle);
+            let all_whistle = states.iter().all(|s| s.whistle);
+            let mut whistle = all_whistle;
+            widgets::field(ui, "Whistle", |ui| {
+                let label = if any_whistle && !all_whistle {
+                    "Play sliderwhistle (mixed)"
+                } else {
+                    "Play sliderwhistle"
+                };
+                if ui.checkbox(&mut whistle, label).changed() {
+                    batch_update_slider_bodies(profile, &times, emit, |slider_time, st| {
+                        Some(Override::SliderBody {
+                            slider_time,
+                            sample_set: st.sample_set,
+                            whistle,
+                            slide: st.slide,
+                            whistle_sample: st.whistle_sample,
+                        })
+                    });
+                }
+            });
+
+            // Slide and whistle sample rows
+            for (sound, label, enabled) in [
+                (SliderSound::Slide, "Slide sample", true),
+                (SliderSound::Whistle, "Whistle sample", any_whistle),
+            ] {
+                ui.add_enabled_ui(enabled, |ui| {
+                    ui.push_id(("selected-slider-sample", sound), |ui| {
+                        let first = match sound {
+                            SliderSound::Whistle => &states[0].whistle_sample,
+                            _ => &states[0].slide,
+                        };
+                        let uniform = states.iter().all(|s| {
+                            let cur = match sound {
+                                SliderSound::Whistle => &s.whistle_sample,
+                                _ => &s.slide,
+                            };
+                            cur == first
+                        });
+                        let mode = if !uniform {
+                            BodySampleMode::Mixed
+                        } else {
+                            match first {
+                                None => BodySampleMode::ProjectDefault,
+                                Some(SliderSample::SkinDefault) => BodySampleMode::SkinDefault,
+                                Some(SliderSample::Silent) => BodySampleMode::Silent,
+                                Some(SliderSample::File { .. }) => BodySampleMode::File,
+                            }
+                        };
+                        let mut picked = mode;
+                        let drop_box = ui
+                            .group(|ui| {
+                                widgets::field(ui, label, |ui| {
+                                    ComboBox::from_id_salt(("body-sample-mode", sound))
+                                        .selected_text(picked.label())
+                                        .width(ui.available_width() - 8.0)
+                                        .show_ui(ui, |ui| {
+                                            for option in [
+                                                BodySampleMode::ProjectDefault,
+                                                BodySampleMode::SkinDefault,
+                                                BodySampleMode::Silent,
+                                                BodySampleMode::File,
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut picked,
+                                                    option,
+                                                    option.label(),
+                                                );
+                                            }
+                                        });
+                                });
+                                if picked != mode {
+                                    match picked {
+                                        BodySampleMode::Mixed => {}
+                                        BodySampleMode::ProjectDefault => {
+                                            batch_update_slider_bodies(
+                                                profile,
+                                                &times,
+                                                emit,
+                                                |slider_time, mut st| {
+                                                    match sound {
+                                                        SliderSound::Whistle => {
+                                                            st.whistle_sample = None
+                                                        }
+                                                        _ => st.slide = None,
+                                                    }
+                                                    Some(Override::SliderBody {
+                                                        slider_time,
+                                                        sample_set: st.sample_set,
+                                                        whistle: st.whistle,
+                                                        slide: st.slide,
+                                                        whistle_sample: st.whistle_sample,
+                                                    })
+                                                },
+                                            );
+                                        }
+                                        BodySampleMode::SkinDefault => {
+                                            batch_update_slider_bodies(
+                                                profile,
+                                                &times,
+                                                emit,
+                                                |slider_time, mut st| {
+                                                    match sound {
+                                                        SliderSound::Whistle => {
+                                                            st.whistle_sample =
+                                                                Some(SliderSample::SkinDefault);
+                                                        }
+                                                        _ => {
+                                                            st.slide =
+                                                                Some(SliderSample::SkinDefault)
+                                                        }
+                                                    }
+                                                    Some(Override::SliderBody {
+                                                        slider_time,
+                                                        sample_set: st.sample_set,
+                                                        whistle: st.whistle,
+                                                        slide: st.slide,
+                                                        whistle_sample: st.whistle_sample,
+                                                    })
+                                                },
+                                            );
+                                        }
+                                        BodySampleMode::Silent => {
+                                            batch_update_slider_bodies(
+                                                profile,
+                                                &times,
+                                                emit,
+                                                |slider_time, mut st| {
+                                                    match sound {
+                                                        SliderSound::Whistle => {
+                                                            st.whistle_sample =
+                                                                Some(SliderSample::Silent);
+                                                        }
+                                                        _ => st.slide = Some(SliderSample::Silent),
+                                                    }
+                                                    Some(Override::SliderBody {
+                                                        slider_time,
+                                                        sample_set: st.sample_set,
+                                                        whistle: st.whistle,
+                                                        slide: st.slide,
+                                                        whistle_sample: st.whistle_sample,
+                                                    })
+                                                },
+                                            );
+                                        }
+                                        BodySampleMode::File => {
+                                            emit(Intent::Job(Job::UseSliderBodySample {
+                                                file: profile.file.clone(),
+                                                slider_times: times.clone(),
+                                                sound,
+                                                path: None,
+                                            }));
+                                        }
+                                    }
+                                }
+                                if mode == BodySampleMode::File
+                                    && let Some(SliderSample::File { path, volume }) = first
+                                {
+                                    let name = path.file_name().map_or_else(
+                                        || path.display().to_string(),
+                                        |n| n.to_string_lossy().into_owned(),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .button(t::icon(icons::PLAY).size(12.0))
+                                            .on_hover_text("Play sample")
+                                            .clicked()
+                                        {
+                                            emit(Intent::Job(Job::AuditionSliderSample {
+                                                sample: SliderSample::File {
+                                                    path: path.clone(),
+                                                    volume: *volume,
+                                                },
+                                                set: common_set.unwrap_or(SampleSet::Soft),
+                                                sound,
+                                            }));
+                                        }
+                                        ui.add(Label::new(t::meta(&name, t::TEXT)).truncate())
+                                            .on_hover_text(path.display().to_string());
+                                    });
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Choose…").clicked() {
+                                            emit(Intent::Job(Job::UseSliderBodySample {
+                                                file: profile.file.clone(),
+                                                slider_times: times.clone(),
+                                                sound,
+                                                path: None,
+                                            }));
+                                        }
+                                        let pct = ((*volume * 100.0).round() as u8).clamp(5, 100);
+                                        if let Some(next_pct) =
+                                            committed(ui, "slider-body-vol", pct, |ui, value| {
+                                                ui.add(
+                                                    DragValue::new(value)
+                                                        .range(5..=100)
+                                                        .suffix("%")
+                                                        .update_while_editing(false),
+                                                )
+                                            })
+                                        {
+                                            let vol = f32::from(next_pct) / 100.0;
+                                            let path_clone = path.clone();
+                                            batch_update_slider_bodies(
+                                                profile,
+                                                &times,
+                                                emit,
+                                                |slider_time, mut st| {
+                                                    let updated = Some(SliderSample::File {
+                                                        path: path_clone.clone(),
+                                                        volume: vol,
+                                                    });
+                                                    match sound {
+                                                        SliderSound::Whistle => {
+                                                            st.whistle_sample = updated;
+                                                        }
+                                                        _ => st.slide = updated,
+                                                    }
+                                                    Some(Override::SliderBody {
+                                                        slider_time,
+                                                        sample_set: st.sample_set,
+                                                        whistle: st.whistle,
+                                                        slide: st.slide,
+                                                        whistle_sample: st.whistle_sample,
+                                                    })
+                                                },
+                                            );
+                                        }
+                                    });
+                                }
+                            })
+                            .response;
+                        // Browser sample drop directly onto this Slide or Whistle row.
+                        if enabled
+                            && let Some(item) = drop_box.dnd_hover_payload::<DragItem>()
+                            && matches!(*item, DragItem::Sample(_))
+                        {
+                            ui.painter().rect_stroke(
+                                drop_box.rect,
+                                t::CONTROL_RADIUS,
+                                t::stroke(t::ACCENT),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        if enabled
+                            && let Some(item) = drop_box.dnd_release_payload::<DragItem>()
+                            && let DragItem::Sample(path) = item.as_ref()
+                        {
+                            emit(Intent::Job(Job::UseSliderBodySample {
+                                file: profile.file.clone(),
+                                slider_times: times.clone(),
+                                sound,
+                                path: Some(path.clone()),
+                            }));
+                        }
+                    });
+                });
+            }
+
+            if states.iter().any(|s| s.override_index.is_some()) {
+                ui.add_space(t::SMALL);
+                if ui.button("Clear override").clicked() {
+                    batch_update_slider_bodies(profile, &times, emit, |_, _| None);
+                }
+            }
+            let _ = view;
+        });
+    });
+}
+
 fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
     let name = |id: ChannelId| {
         view.project
@@ -1305,6 +1741,15 @@ fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
             || "whole difficulty".into(),
             |range| format!("{}–{}", at(range.start), at(range.end)),
         )
+    };
+    let slider_file = |s: &Option<hs_core::SliderSample>| match s {
+        Some(hs_core::SliderSample::File { path, .. }) => Some(path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )),
+        Some(hs_core::SliderSample::Silent) => Some("silent".into()),
+        Some(hs_core::SliderSample::SkinDefault) => Some("skin".into()),
+        None => None,
     };
     match value {
         Override::AddEvent { channel, time } => {
@@ -1326,14 +1771,31 @@ fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
             slider_time,
             sample_set,
             whistle,
-        } => (
-            format!(
-                "Slider body {} {} at {}",
-                set_name(*sample_set),
-                if *whistle { "slide + whistle" } else { "slide" },
-                at(*slider_time)
-            ),
-            *slider_time,
-        ),
+            slide,
+            whistle_sample,
+        } => {
+            let mut details = Vec::new();
+            if let Some(s) = slider_file(slide) {
+                details.push(s);
+            }
+            if *whistle && let Some(w) = slider_file(whistle_sample) {
+                details.push(format!("whistle: {w}"));
+            }
+            let suffix = if details.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", details.join(", "))
+            };
+            (
+                format!(
+                    "Slider body {} {}{} at {}",
+                    set_name(*sample_set),
+                    if *whistle { "slide + whistle" } else { "slide" },
+                    suffix,
+                    at(*slider_time)
+                ),
+                *slider_time,
+            )
+        }
     }
 }

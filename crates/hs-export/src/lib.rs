@@ -23,7 +23,10 @@ pub mod wav;
 mod write;
 
 pub use apply::{WrittenHit, apply_hits};
-pub use checks::{SampleFix, SampleIssue, auto_fix, check_sample};
+pub use checks::{
+    SampleFix, SampleIssue, auto_fix, auto_fix_with, check_sample, check_sample_with,
+    is_sustained_stem,
+};
 pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
 pub use library::{RenderError, SampleLibrary};
 pub use plan::{

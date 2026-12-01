@@ -18,10 +18,12 @@ use eframe::egui::{
     Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use hs_core::{
-    Channel, ChannelId, Curve, Edit, Ms, Note, Target, TimeRange, VolumeEnvelope, VolumePoint,
+    Channel, ChannelId, Curve, Edit, Ms, Note, Override, SliderSample, Target, TimeRange,
+    VolumeEnvelope, VolumePoint,
 };
 use hs_session::{Clock, Transport};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 const DEFAULT_SCALE: f64 = 0.17;
 const MAX_SCALE: f64 = 1.8;
@@ -104,6 +106,12 @@ pub struct Timeline {
     pub tool: Tool,
     pub selection: BTreeSet<Hit>,
     pub object: Option<Target>,
+    /// Selected slider bodies on the Objects lane (keyed by slider head time, D-147).
+    pub slider_bodies: BTreeSet<Ms>,
+    /// Slider body currently highlighted by a dragged audio file (D-147).
+    pub(crate) drop_slider: Option<Ms>,
+    /// Pending 2-button Slide / Whistle choice after dropping a file onto a slider body (D-147).
+    slider_drop: Option<SliderDrop>,
     pub issue: Option<Issue>,
     pub divisor: u32,
     pub follow: bool,
@@ -163,6 +171,15 @@ struct VolumeEntry {
     fresh: bool,
 }
 
+/// Pending 2-button Slide / Whistle choice popped when dropping an audio file onto a
+/// slider body (D-147).
+struct SliderDrop {
+    pos: Pos2,
+    slider_times: Vec<Ms>,
+    path: PathBuf,
+    opened_frame: u64,
+}
+
 /// What the value bubble over the Hit volume lane shows (D-93): the curve's value where
 /// it is anchored, and whether that is a point.
 #[derive(Clone, Copy, Debug)]
@@ -180,6 +197,9 @@ impl Default for Timeline {
             tool: Tool::default(),
             selection: BTreeSet::new(),
             object: None,
+            slider_bodies: BTreeSet::new(),
+            drop_slider: None,
+            slider_drop: None,
             issue: None,
             divisor: 4,
             follow: true,
@@ -278,6 +298,12 @@ pub(crate) enum Gesture {
         /// the point's segment between ramp and step (D-89).
         toggle: bool,
     },
+    /// Box selection across the Objects lane to multi-select slider bodies (D-147).
+    ObjectBox {
+        start: Pos2,
+        end: Pos2,
+        additive: bool,
+    },
     /// Scrubbing the playhead. Playback pauses while the button is held, so the audio
     /// does not loop a frame-long slice under a stationary pointer, and resumes on release.
     Seek {
@@ -298,6 +324,7 @@ enum Clip {
 enum ContextTarget {
     Empty(Hit),
     Object(Target),
+    SliderBody(Ms),
 }
 
 #[derive(Clone, Copy)]
@@ -434,6 +461,9 @@ impl Timeline {
     pub fn reset_layer(&mut self) {
         self.selection.clear();
         self.object = None;
+        self.slider_bodies.clear();
+        self.drop_slider = None;
+        self.slider_drop = None;
         self.issue = None;
         self.gesture = None;
         self.context = None;
@@ -443,6 +473,12 @@ impl Timeline {
 
     pub fn adopt(&mut self, view: &ProjectView) {
         self.selection.retain(|hit| view.layer.contains(hit));
+        if let Some(objects) = &view.layer.objects {
+            self.slider_bodies
+                .retain(|&t| objects.slider_by_time(t).is_some());
+        } else {
+            self.slider_bodies.clear();
+        }
         if self
             .channel
             .is_none_or(|id| !view.layer.rows.contains_key(&id))
@@ -462,9 +498,7 @@ impl Timeline {
                 view.project.channels.get(*row).map(|c| c.id) != Some(*channel)
             }
             Some(Gesture::Move { anchor, .. }) => !view.layer.contains(anchor),
-            Some(Gesture::Volume { index, .. }) => {
-                *index >= envelope(view).points.len()
-            }
+            Some(Gesture::Volume { index, .. }) => *index >= envelope(view).points.len(),
             Some(Gesture::Erase { .. }) => view.layer.lanes.is_empty(),
             _ => false,
         };
@@ -858,6 +892,7 @@ impl Timeline {
         let now = ui.input(|input| input.time);
         self.advance(ui.ctx(), view, clock, reduced);
         let previous_hover = std::mem::take(&mut self.hover);
+        self.handle_slider_drop(ui, &canvas, emit);
         let hover = self.input(ui, &response, &canvas, now, emit);
         if self.hover != previous_hover {
             ui.ctx().request_repaint();
@@ -865,6 +900,7 @@ impl Timeline {
         self.settle_toggle(ui.ctx(), view, now, emit);
         super::paint::timeline(ui, self, &canvas, hover);
         self.volume_entry(ui.ctx(), &canvas, emit);
+        self.show_slider_drop(ui.ctx(), &canvas, emit);
         let rack = rail::RailState {
             scroll: self.scroll,
             selected: self.channel,
@@ -1020,7 +1056,10 @@ impl Timeline {
         let hovered = response.hovered().then(|| response.hover_pos()).flatten();
         self.hover.clear();
         if !canvas.ready {
-            if matches!(self.gesture.take(), Some(Gesture::Seek { resume: true, .. })) {
+            if matches!(
+                self.gesture.take(),
+                Some(Gesture::Seek { resume: true, .. })
+            ) {
                 emit(Intent::Transport(Transport::Play));
             }
             return None;
@@ -1041,7 +1080,8 @@ impl Timeline {
                 input.modifiers,
             )
         });
-        if pointer.0
+        if self.slider_drop.is_none()
+            && pointer.0
             && (response.is_pointer_button_down_on() || response.clicked())
             && let Some(origin) = pointer.2.or(pointer.3)
         {
@@ -1091,6 +1131,14 @@ impl Timeline {
                 }
                 ContextTarget::Object(target) => {
                     rail::object_menu(ui, view, target, self.channel, emit)
+                }
+                ContextTarget::SliderBody(slider_time) => {
+                    let times = if self.slider_bodies.contains(&slider_time) {
+                        self.slider_bodies.iter().copied().collect()
+                    } else {
+                        vec![slider_time]
+                    };
+                    rail::slider_body_menu(ui, view, &times, emit);
                 }
             });
         }
@@ -1317,6 +1365,211 @@ impl Timeline {
         )
     }
 
+    /// Slider body capsule under `point` on the Objects lane, returning its head time (D-147).
+    fn slider_body_at(&self, canvas: &Canvas<'_>, point: Pos2) -> Option<Ms> {
+        let g = canvas.geometry;
+        if !g.objects.contains(point) {
+            return None;
+        }
+        let objects = canvas.view.layer.objects.as_ref()?;
+        let time = self.viewport.time(g.plot, point.x);
+        let pad_px = 6.0_f32;
+        let first = objects
+            .sliders
+            .partition_point(|s| f64::from(s.end) < time - 1000.0);
+        for span in &objects.sliders[first..] {
+            let x0 = self.viewport.x(g.plot, f64::from(span.start)) - pad_px;
+            let x1 = self.viewport.x(g.plot, f64::from(span.end)) + pad_px;
+            if x0 > point.x + pad_px {
+                break;
+            }
+            if point.x >= x0 && point.x <= x1 {
+                return Some(span.start);
+            }
+        }
+        None
+    }
+
+    /// Active Objects-lane box-selection rectangle (D-147).
+    pub(crate) fn object_box(&self) -> Option<Rect> {
+        match self.gesture {
+            Some(Gesture::ObjectBox { start, end, .. })
+                if start.distance(end) >= t::DRAG_THRESHOLD =>
+            {
+                Some(Rect::from_two_pos(start, end))
+            }
+            _ => None,
+        }
+    }
+
+    /// Detects Browser or Explorer audio drops onto slider body capsules in the Objects
+    /// lane and opens the 2-button Slide / Whistle popover (D-147).
+    fn handle_slider_drop(&mut self, ui: &Ui, canvas: &Canvas<'_>, emit: Emit<'_>) {
+        self.drop_slider = None;
+        if !canvas.ready
+            || canvas.view.layer.file.is_none()
+            || canvas.geometry.objects.height() <= 0.0
+        {
+            return;
+        }
+        let g = canvas.geometry;
+        // 1. Browser sample drag (egui DragAndDrop payload).
+        let browser_drag = egui::DragAndDrop::payload::<rail::DragItem>(ui.ctx());
+        if let Some(item) = browser_drag
+            && let rail::DragItem::Sample(path) = item.as_ref()
+            && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+            && g.objects.contains(pos)
+            && let Some(slider_time) = self.slider_body_at(canvas, pos)
+        {
+            self.drop_slider = Some(slider_time);
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(format!(
+                    "Drop {} on slider body at {}",
+                    path.file_name()
+                        .map_or_else(|| "sample".into(), |n| n.to_string_lossy()),
+                    grid::timecode(f64::from(slider_time)),
+                ))
+                .key("Release", "Choose Slide or Whistle"),
+            );
+            if ui.input(|i| i.pointer.any_released()) {
+                let path = path.clone();
+                egui::DragAndDrop::clear_payload(ui.ctx());
+                let slider_times = if self.slider_bodies.contains(&slider_time) {
+                    self.slider_bodies.iter().copied().collect()
+                } else {
+                    self.slider_bodies = BTreeSet::from([slider_time]);
+                    vec![slider_time]
+                };
+                self.slider_drop = Some(SliderDrop {
+                    pos,
+                    slider_times,
+                    path,
+                    opened_frame: ui.ctx().cumulative_frame_nr(),
+                });
+                emit(Intent::ShowDifficulty);
+            }
+            return;
+        }
+
+        // 2. Explorer hover / drop (D-124 + D-147).
+        if let Some(pos) = self.rail.drag
+            && g.objects.contains(pos)
+            && let Some(slider_time) = self.slider_body_at(canvas, pos)
+        {
+            self.drop_slider = Some(slider_time);
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(format!(
+                    "Drop audio on slider body at {}",
+                    grid::timecode(f64::from(slider_time)),
+                ))
+                .key("Release", "Choose Slide or Whistle"),
+            );
+        }
+        if let Some(drop) = &self.rail.drop
+            && g.objects.contains(drop.pos)
+            && let Some(slider_time) = self.slider_body_at(canvas, drop.pos)
+        {
+            let drop = self.rail.drop.take().expect("checked Some");
+            if let Some(path) = drop
+                .files
+                .into_iter()
+                .find(|f| hs_session::library::is_audio(f))
+            {
+                let slider_times = if self.slider_bodies.contains(&slider_time) {
+                    self.slider_bodies.iter().copied().collect()
+                } else {
+                    self.slider_bodies = BTreeSet::from([slider_time]);
+                    vec![slider_time]
+                };
+                self.slider_drop = Some(SliderDrop {
+                    pos: drop.pos,
+                    slider_times,
+                    path,
+                    opened_frame: ui.ctx().cumulative_frame_nr(),
+                });
+                emit(Intent::ShowDifficulty);
+            } else {
+                emit(Intent::Notice(
+                    "Drop a WAV, OGG, MP3 or FLAC file onto a slider body".into(),
+                ));
+            }
+        }
+    }
+
+    /// Tiny 2-button Slide / Whistle popover shown at the drop point (D-147).
+    fn show_slider_drop(&mut self, ctx: &egui::Context, canvas: &Canvas<'_>, emit: Emit<'_>) {
+        let Some(drop) = &self.slider_drop else {
+            return;
+        };
+        let Some(diff_file) = canvas.view.layer.file.clone() else {
+            self.slider_drop = None;
+            return;
+        };
+        let pos = drop.pos;
+        let count = drop.slider_times.len();
+        let name = drop
+            .path
+            .file_name()
+            .map_or_else(|| "sample".into(), |n| n.to_string_lossy().into_owned());
+        let opened_frame = drop.opened_frame;
+        let mut chosen: Option<hs_core::packing::SliderSound> = None;
+        let mut cancel = false;
+        let area = egui::Area::new(Id::new("slider-body-drop-choice"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .fixed_pos(pos + vec2(0.0, 12.0))
+            .constrain(true)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(t::SURFACE)
+                    .stroke(t::stroke(t::DIFFICULTY))
+                    .corner_radius(t::CARD_RADIUS)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            let target = if count == 1 {
+                                "slider".to_owned()
+                            } else {
+                                format!("{count} sliders")
+                            };
+                            ui.label(t::meta(format!("Set {name} on {target} as:"), t::MUTED));
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("Slide").clicked() {
+                                    chosen = Some(hs_core::packing::SliderSound::Slide);
+                                }
+                                if ui.button("Whistle").clicked() {
+                                    chosen = Some(hs_core::packing::SliderSound::Whistle);
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    cancel = true;
+                                }
+                            });
+                        });
+                    });
+            });
+        // Dismiss on click outside (on release, after the drop release frame).
+        if chosen.is_none()
+            && ctx.cumulative_frame_nr() > opened_frame
+            && area.response.clicked_elsewhere()
+        {
+            cancel = true;
+        }
+        if let Some(sound) = chosen {
+            let drop = self.slider_drop.take().expect("checked Some");
+            emit(Intent::Job(Job::UseSliderBodySample {
+                file: diff_file,
+                slider_times: drop.slider_times,
+                sound,
+                path: Some(drop.path),
+            }));
+        } else if cancel {
+            self.slider_drop = None;
+        }
+    }
+
     fn begin(
         &mut self,
         canvas: &Canvas<'_>,
@@ -1425,14 +1678,41 @@ impl Timeline {
                     place: self.tool == Tool::Draw,
                 });
             }
-        } else {
-            self.object = g
-                .objects
-                .contains(point)
-                .then(|| self.object_at(canvas, point))
-                .flatten();
+        } else if g.objects.contains(point) {
             self.issue = None;
-            if let Some(target) = self.object {
+            let edge_target = self.object_at(canvas, point);
+            let slider_hit = self.slider_body_at(canvas, point);
+            if (ctrl || mods.shift)
+                && let Some(slider_time) = slider_hit.or_else(|| {
+                    if let Some(Target::Edge(idx)) = edge_target {
+                        view.layer
+                            .objects
+                            .as_ref()?
+                            .slider_at_edge(idx)
+                            .map(|s| s.start)
+                    } else {
+                        None
+                    }
+                })
+            {
+                if !self.slider_bodies.remove(&slider_time) {
+                    self.slider_bodies.insert(slider_time);
+                }
+                self.object = None;
+                emit(Intent::ShowDifficulty);
+            } else if let Some(target) = edge_target {
+                self.object = Some(target);
+                self.slider_bodies.clear();
+                if let Target::Edge(idx) = target
+                    && let Some(span) = view
+                        .layer
+                        .objects
+                        .as_ref()
+                        .and_then(|o| o.slider_at_edge(idx))
+                {
+                    // Short sliders: clicking the head/repeat/tail also opens Selected slider body (D-147).
+                    self.slider_bodies.insert(span.start);
+                }
                 emit(Intent::ShowDifficulty);
                 seek(
                     emit,
@@ -1444,15 +1724,29 @@ impl Timeline {
                             .unwrap_or_default(),
                     ),
                 );
+            } else if let Some(slider_time) = slider_hit {
+                self.object = None;
+                self.slider_bodies = BTreeSet::from([slider_time]);
+                emit(Intent::ShowDifficulty);
+                seek(emit, f64::from(slider_time));
             } else {
-                let resume = canvas.clock.playing;
-                if resume {
-                    emit(Intent::Transport(Transport::Pause));
-                }
-                let time = time.clamp(0.0, view.length_ms);
-                self.gesture = Some(Gesture::Seek { resume, last: time });
-                seek(emit, time);
+                // Drag across empty Objects lane space to multi-select slider bodies (D-147).
+                self.gesture = Some(Gesture::ObjectBox {
+                    start: point,
+                    end: point,
+                    additive: mods.shift || ctrl,
+                });
             }
+        } else {
+            self.object = None;
+            self.issue = None;
+            let resume = canvas.clock.playing;
+            if resume {
+                emit(Intent::Transport(Transport::Pause));
+            }
+            let time = time.clamp(0.0, view.length_ms);
+            self.gesture = Some(Gesture::Seek { resume, last: time });
+            seek(emit, time);
         }
     }
 
@@ -1556,7 +1850,7 @@ impl Timeline {
         let g = canvas.geometry;
         let view = canvas.view;
         match &mut gesture {
-            Gesture::Box { end, .. } => *end = point,
+            Gesture::Box { end, .. } | Gesture::ObjectBox { end, .. } => *end = point,
             Gesture::Paint { times, last, .. } => {
                 let x = point.x.clamp(g.plot.left(), g.plot.right());
                 let time = self.viewport.time(g.plot, x).clamp(0.0, view.length_ms);
@@ -1817,6 +2111,41 @@ impl Timeline {
                     },
                 );
             }
+            Gesture::ObjectBox {
+                start,
+                end,
+                additive,
+            } => {
+                if start.distance(end) < t::DRAG_THRESHOLD {
+                    if !additive {
+                        self.object = None;
+                        self.slider_bodies.clear();
+                    }
+                    let time = self
+                        .viewport
+                        .time(g.plot, start.x)
+                        .clamp(0.0, view.length_ms);
+                    seek(emit, time);
+                } else {
+                    let rect = Rect::from_two_pos(start, end);
+                    let from = self.viewport.time(g.plot, rect.left());
+                    let until = self.viewport.time(g.plot, rect.right());
+                    if !additive {
+                        self.slider_bodies.clear();
+                    }
+                    self.object = None;
+                    if let Some(objects) = &view.layer.objects {
+                        for span in &objects.sliders {
+                            if f64::from(span.end) >= from && f64::from(span.start) <= until {
+                                self.slider_bodies.insert(span.start);
+                            }
+                        }
+                    }
+                    if !self.slider_bodies.is_empty() {
+                        emit(Intent::ShowDifficulty);
+                    }
+                }
+            }
             Gesture::Seek { resume: true, .. } => emit(Intent::Transport(Transport::Play)),
             _ => {}
         }
@@ -1888,7 +2217,16 @@ impl Timeline {
             return None;
         }
         if g.objects.contains(point) {
-            return self.object_at(canvas, point).map(ContextTarget::Object);
+            if let Some(target) = self.object_at(canvas, point) {
+                return Some(ContextTarget::Object(target));
+            }
+            if let Some(slider_time) = self.slider_body_at(canvas, point) {
+                if !self.slider_bodies.contains(&slider_time) {
+                    self.slider_bodies = BTreeSet::from([slider_time]);
+                }
+                return Some(ContextTarget::SliderBody(slider_time));
+            }
+            return None;
         }
         if let Some(hit) = self.hit_at(canvas, point) {
             // D-51: a hit's secondary click deletes it; context menus are for the lane and objects.
@@ -1964,8 +2302,18 @@ impl Timeline {
                 }
             }
         } else if g.objects.contains(point) {
-            line.key("Click", "Select and seek")
-                .key("Right-click", "Add a hit here")
+            if self.object_at(canvas, point).is_some() {
+                line.key("Click", "Select and seek")
+                    .key("Right-click", "Add a hit or slider sound")
+            } else if self.slider_body_at(canvas, point).is_some() {
+                line.key("Click", "Select slider body")
+                    .key("Ctrl+Click", "Multi-select")
+                    .key("Drop sample", "Slide or whistle")
+                    .key("Right-click", "Slider body sound")
+            } else {
+                line.key("Drag", "Select slider bodies")
+                    .key("Click", "Seek")
+            }
         } else if !g.lanes.contains(point) {
             line.key("Click", "Seek")
                 .key("Wheel", "Step by snap")
@@ -2043,17 +2391,71 @@ impl Timeline {
             );
         }
         if g.objects.contains(point)
-            && let Some(target) = self.object_at(canvas, point)
             && let Some(objects) = &view.layer.objects
         {
-            let label = match target {
-                Target::Edge(i) => super::edge_name(objects.timeline.edges[i].kind),
-                Target::Tick(_) => "Slider tick",
-            };
-            return format!(
-                "{label} at {}",
-                grid::timecode(f64::from(objects.time(target).unwrap_or_default()))
-            );
+            if let Some(target) = self.object_at(canvas, point) {
+                let label = match target {
+                    Target::Edge(i) => super::edge_name(objects.timeline.edges[i].kind),
+                    Target::Tick(_) => "Slider tick",
+                };
+                return format!(
+                    "{label} at {}",
+                    grid::timecode(f64::from(objects.time(target).unwrap_or_default()))
+                );
+            }
+            if let Some(slider_time) = self.slider_body_at(canvas, point)
+                && let Some(span) = objects.slider_by_time(slider_time)
+            {
+                let dur = span.end.saturating_sub(span.start);
+                let detail = view
+                    .layer
+                    .file
+                    .as_deref()
+                    .and_then(|f| view.project.diff(f))
+                    .and_then(|d| {
+                        d.overrides.iter().rev().find_map(|o| match o {
+                            Override::SliderBody {
+                                slider_time: t,
+                                sample_set,
+                                whistle,
+                                slide,
+                                whistle_sample,
+                            } if *t == slider_time => {
+                                let name = |s: &Option<SliderSample>| match s {
+                                    Some(SliderSample::File { path, volume }) => format!(
+                                        "{} {}%",
+                                        path.file_name()
+                                            .map_or_else(|| "file".into(), |n| n.to_string_lossy()),
+                                        (volume * 100.0).round() as u32
+                                    ),
+                                    Some(SliderSample::Silent) => "silent".into(),
+                                    Some(SliderSample::SkinDefault) => "skin".into(),
+                                    None => "default".into(),
+                                };
+                                let mut desc = format!(
+                                    "{} slide: {}",
+                                    rail::set_name(*sample_set),
+                                    name(slide)
+                                );
+                                if *whistle {
+                                    desc.push_str(&format!(", whistle: {}", name(whistle_sample)));
+                                }
+                                Some(desc)
+                            }
+                            _ => None,
+                        })
+                    });
+                return match detail {
+                    Some(desc) => format!(
+                        "Slider body at {} ({dur} ms)  ·  {desc}",
+                        grid::timecode(f64::from(slider_time))
+                    ),
+                    None => format!(
+                        "Slider body at {} ({dur} ms)",
+                        grid::timecode(f64::from(slider_time))
+                    ),
+                };
+            }
         }
         if let Some(row) = g.row_at(point.y, self.scroll)
             && let Some(channel) = view.project.channels.get(row)

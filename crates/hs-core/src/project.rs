@@ -1,14 +1,15 @@
 //! The project file (`project.json`), stored outside the mapset folder (D-27).
 
-use crate::{Channel, ChannelId, DiffProfile};
+use crate::slider::{SliderDefaults, SliderSample};
+use crate::{Channel, ChannelId, DiffProfile, Override};
 use osu_format::SampleSet;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Format 2 (D-105) adds instrument channels with notes. Format 1 files load with
-/// every channel as a sample channel and are saved as format 2.
-pub const FORMAT_VERSION: u32 = 2;
+/// Format 3 (D-146) adds custom slider defaults (`export.slider_samples`) and custom
+/// sample fields on `Override::SliderBody`. Format 1 and 2 files load and upgrade.
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -163,13 +164,16 @@ pub struct ExportSettings {
     /// avoided instead (D-38).
     #[serde(default)]
     pub take_over_samples: bool,
-    /// Write a 44-byte `sliderslide` for every (set, index) a slider plays under, so
-    /// custom indices don't bring back the skin's slide sound (D-39).
+    /// Format-1/2 legacy toggle migrated into `slider_samples` on load (D-146).
+    #[serde(rename = "mute_slider_slides", default, skip_serializing)]
+    pub legacy_mute_slider_slides: bool,
+    /// Format-1/2 legacy toggle migrated into `slider_samples` on load (D-146).
+    #[serde(rename = "mute_slider_ticks", default, skip_serializing)]
+    pub legacy_mute_slider_ticks: bool,
+    /// Default sounds for `sliderslide`, `sliderwhistle` and `slidertick` at custom
+    /// indices, globally or per sample set (D-142, D-143).
     #[serde(default)]
-    pub mute_slider_slides: bool,
-    /// Same for `slidertick`, for sliders that have ticks (D-39).
-    #[serde(default)]
-    pub mute_slider_ticks: bool,
+    pub slider_samples: SliderDefaults,
     /// File type of a sample with one source (D-69).
     #[serde(default)]
     pub single_format: SampleFormat,
@@ -209,8 +213,9 @@ impl Default for ExportSettings {
             allow_growth: true,
             auto_fix: true,
             take_over_samples: false,
-            mute_slider_slides: false,
-            mute_slider_ticks: false,
+            legacy_mute_slider_slides: false,
+            legacy_mute_slider_ticks: false,
+            slider_samples: SliderDefaults::default(),
             single_format: SampleFormat::Wav16,
             mixed_format: SampleFormat::Wav16,
             remove_redundant_greenlines: true,
@@ -302,7 +307,8 @@ impl Project {
     /// channel is soloed. Monitoring never affects export (D-14a).
     pub fn audible(&self, id: ChannelId) -> bool {
         let any_solo = self.channels.iter().any(|c| c.solo);
-        self.channel(id).is_some_and(|c| !c.muted && (!any_solo || c.solo))
+        self.channel(id)
+            .is_some_and(|c| !c.muted && (!any_solo || c.solo))
     }
 
     /// The volume envelope a difficulty plays with: its own override, or the base one (D-44).
@@ -317,7 +323,9 @@ impl Project {
 
     /// All base events as `(channel, time)`.
     pub fn base_events(&self) -> impl Iterator<Item = (ChannelId, crate::Ms)> + '_ {
-        self.channels.iter().flat_map(|c| c.events.iter().map(move |&t| (c.id, t)))
+        self.channels
+            .iter()
+            .flat_map(|c| c.events.iter().map(move |&t| (c.id, t)))
     }
 
     pub fn load(path: &Path) -> Result<Self, ProjectError> {
@@ -330,7 +338,9 @@ impl Project {
     pub fn from_value(value: serde_json::Value) -> Result<Self, ProjectError> {
         let mut project: Self = serde_json::from_value(value)?;
         if project.format_version > FORMAT_VERSION {
-            return Err(ProjectError::TooNew { found: project.format_version });
+            return Err(ProjectError::TooNew {
+                found: project.format_version,
+            });
         }
         project.check_names()?;
         project.upgrade();
@@ -342,15 +352,25 @@ impl Project {
     /// edited by hand or made to do harm.
     pub fn check_names(&self) -> Result<(), ProjectError> {
         for channel in &self.channels {
-            if let Some(problem) = channel.instrument.as_ref().and_then(crate::InstrumentSource::unsafe_name) {
-                return Err(ProjectError::Unsafe { channel: channel.name.clone(), problem });
+            if let Some(problem) = channel
+                .instrument
+                .as_ref()
+                .and_then(crate::InstrumentSource::unsafe_name)
+            {
+                return Err(ProjectError::Unsafe {
+                    channel: channel.name.clone(),
+                    problem,
+                });
             }
         }
         for diff in &self.diffs {
             if !crate::paths::is_plain_name(&diff.file) {
                 return Err(ProjectError::Unsafe {
                     channel: diff.label.clone(),
-                    problem: format!("a difficulty file name that isn't a plain name ({:?})", diff.file),
+                    problem: format!(
+                        "a difficulty file name that isn't a plain name ({:?})",
+                        diff.file
+                    ),
                 });
             }
         }
@@ -358,10 +378,28 @@ impl Project {
     }
 
     /// Brings a just-read project up to the current format: format 1 had only sample
-    /// channels (the serde default), and an instrument channel's moments are rebuilt
-    /// from its notes so a hand-edited file can't break the events invariant (D-96).
+    /// channels (the serde default), format 1/2 stored `mute_slider_slides` /
+    /// `mute_slider_ticks` (migrated to `export.slider_samples`, D-146), and an
+    /// instrument channel's moments are rebuilt from its notes so a hand-edited file
+    /// can't break the events invariant (D-96).
     pub fn upgrade(&mut self) {
         self.format_version = FORMAT_VERSION;
+        if self.export.legacy_mute_slider_slides {
+            if self.export.slider_samples.slide.all.is_skin_default() {
+                self.export.slider_samples.slide.all = SliderSample::Silent;
+            }
+            if self.export.slider_samples.whistle.all.is_skin_default() {
+                self.export.slider_samples.whistle.all = SliderSample::Silent;
+            }
+            self.export.legacy_mute_slider_slides = false;
+        }
+        if self.export.legacy_mute_slider_ticks {
+            if self.export.slider_samples.tick.all.is_skin_default() {
+                self.export.slider_samples.tick.all = SliderSample::Silent;
+            }
+            self.export.legacy_mute_slider_ticks = false;
+        }
+        self.export.slider_samples.normalize();
         self.volume = crate::VolumeEnvelope::new(std::mem::take(&mut self.volume.points));
         for diff in &mut self.diffs {
             if !diff.match_leniency_ms.is_finite() {
@@ -371,6 +409,21 @@ impl Project {
             }
             if let Some(vol) = diff.volume.take() {
                 diff.volume = Some(crate::VolumeEnvelope::new(vol.points));
+            }
+            for ov in &mut diff.overrides {
+                if let Override::SliderBody {
+                    slide,
+                    whistle_sample,
+                    ..
+                } = ov
+                {
+                    if let Some(s) = slide {
+                        *s = s.normalized();
+                    }
+                    if let Some(w) = whistle_sample {
+                        *w = w.normalized();
+                    }
+                }
             }
         }
         for channel in &mut self.channels {
@@ -403,7 +456,10 @@ impl Project {
     /// Writes atomically (temp file + rename) so a crash never leaves a half project.
     pub fn save(&self, path: &Path) -> Result<(), ProjectError> {
         let json = serde_json::to_string_pretty(self)?;
-        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(json.as_bytes())?;
         tmp.as_file().sync_all()?;
@@ -425,7 +481,8 @@ mod tests {
         c.add_event(500);
         let id = p.add_channel(c);
         p.fallback = Some(id);
-        p.diffs.push(DiffProfile::new("Artist - Title (me) [Hard].osu", "Hard"));
+        p.diffs
+            .push(DiffProfile::new("Artist - Title (me) [Hard].osu", "Hard"));
         let json = serde_json::to_string(&p).unwrap();
         let back: Project = serde_json::from_str(&json).unwrap();
         assert_eq!(back, p);
@@ -447,11 +504,45 @@ mod tests {
         assert_eq!(p.channels[0].events, vec![500, 1000]);
         assert_eq!(p.next_channel_id, 4);
         p.save(&path).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(json["format_version"], 2);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["format_version"], FORMAT_VERSION);
         assert_eq!(json["channels"][0]["kind"], "sample");
-        assert!(json["channels"][0].get("notes").is_none(), "sample channels write no notes");
+        assert!(
+            json["channels"][0].get("notes").is_none(),
+            "sample channels write no notes"
+        );
         assert_eq!(Project::load(&path).unwrap(), p);
+    }
+
+    #[test]
+    fn format_1_and_2_legacy_slider_mutes_upgrade_to_format_3() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        for ver in [1u32, 2u32] {
+            let legacy = serde_json::json!({
+                "format_version": ver,
+                "name": "t",
+                "mapset_dir": "m",
+                "export": {
+                    "mute_slider_slides": true,
+                    "mute_slider_ticks": true
+                }
+            });
+            std::fs::write(&path, legacy.to_string()).unwrap();
+            let p = Project::load(&path).unwrap();
+            assert_eq!(p.format_version, 3);
+            assert_eq!(p.export.slider_samples.slide.all, SliderSample::Silent);
+            assert_eq!(p.export.slider_samples.whistle.all, SliderSample::Silent);
+            assert_eq!(p.export.slider_samples.tick.all, SliderSample::Silent);
+            assert!(!p.export.legacy_mute_slider_slides);
+            assert!(!p.export.legacy_mute_slider_ticks);
+            p.save(&path).unwrap();
+            let raw = std::fs::read_to_string(&path).unwrap();
+            assert!(!raw.contains("mute_slider_slides"));
+            assert!(!raw.contains("mute_slider_ticks"));
+            assert_eq!(Project::load(&path).unwrap(), p);
+        }
     }
 
     #[test]
@@ -464,15 +555,34 @@ mod tests {
             library_path: "lib/Piano".into(),
             name: "Piano".into(),
             middle_c: Some(crate::instrument::MiddleC::C5),
-            variants: vec![KitVariant { name: String::new(), length_ms: 900, keys: [(60, "C5.wav".to_string())].into() }],
+            variants: vec![KitVariant {
+                name: String::new(),
+                length_ms: 900,
+                keys: [(60, "C5.wav".to_string())].into(),
+            }],
             variant_rule: VariantRule::ByLength,
             cut_at_note_end: false,
         });
         let mut c = Channel::instrument(0, "Piano", Some(kit));
         c.add_notes([
-            crate::Note { time: 1000, key: 64, length: 480, volume: 0.8 },
-            crate::Note { time: 1000, key: 60, length: 480, volume: 0.6 },
-            crate::Note { time: 1500, key: 60, length: 240, volume: 1.0 },
+            crate::Note {
+                time: 1000,
+                key: 64,
+                length: 480,
+                volume: 0.8,
+            },
+            crate::Note {
+                time: 1000,
+                key: 60,
+                length: 480,
+                volume: 0.6,
+            },
+            crate::Note {
+                time: 1500,
+                key: 60,
+                length: 240,
+                volume: 1.0,
+            },
         ]);
         p.add_channel(c);
         p.save(&path).unwrap();
@@ -481,9 +591,13 @@ mod tests {
         assert_eq!(back.channels[0].events, vec![1000, 1500]);
 
         // A hand-edited file with stale moments and a duplicate note is repaired.
-        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(json["channels"][0]["kind"], "instrument");
-        assert_eq!(json["channels"][0]["hitsound"], "whistle", "OQ-13: Soft hitwhistle");
+        assert_eq!(
+            json["channels"][0]["hitsound"], "whistle",
+            "OQ-13: Soft hitwhistle"
+        );
         json["channels"][0]["events"] = serde_json::json!([1, 2, 3]);
         json["channels"][0]["notes"]
             .as_array_mut()
@@ -508,7 +622,8 @@ mod tests {
             serde_json::json!({"kind": "kit", "library_path": "lib/Piano", "name": name,
                 "variants": [{"name": variant, "length_ms": 500, "keys": [[60, file]]}]})
         };
-        let soundfont = |sha: &str| serde_json::json!({"kind": "soundfont", "path": "a.sf2", "sha256": sha});
+        let soundfont =
+            |sha: &str| serde_json::json!({"kind": "soundfont", "path": "a.sf2", "sha256": sha});
         let project = |source: serde_json::Value| {
             serde_json::json!({"format_version": 2, "name": "t", "mapset_dir": "m", "channels": [
                 {"id": 1, "name": "Piano", "kind": "instrument", "color": "#fff", "sample_set": "soft",
@@ -516,7 +631,11 @@ mod tests {
                  "instrument": source}]})
         };
         let sha = "0a".repeat(32);
-        let good = [kit("Piano", "", "C4.wav"), kit("Piano (2)", "Short", "C4.wav"), soundfont(&sha)];
+        let good = [
+            kit("Piano", "", "C4.wav"),
+            kit("Piano (2)", "Short", "C4.wav"),
+            soundfont(&sha),
+        ];
         for source in good {
             std::fs::write(&path, project(source.clone()).to_string()).unwrap();
             assert!(Project::load(&path).is_ok(), "{source}");
@@ -534,7 +653,10 @@ mod tests {
         ];
         for source in bad {
             std::fs::write(&path, project(source.clone()).to_string()).unwrap();
-            assert!(matches!(Project::load(&path), Err(ProjectError::Unsafe { .. })), "{source}");
+            assert!(
+                matches!(Project::load(&path), Err(ProjectError::Unsafe { .. })),
+                "{source}"
+            );
         }
     }
 
@@ -542,41 +664,61 @@ mod tests {
     fn a_newer_format_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("project.json");
-        std::fs::write(&path, r#"{"format_version":3,"name":"t","mapset_dir":"m"}"#).unwrap();
-        assert!(matches!(Project::load(&path), Err(ProjectError::TooNew { found: 3 })));
+        std::fs::write(&path, r#"{"format_version":4,"name":"t","mapset_dir":"m"}"#).unwrap();
+        assert!(matches!(
+            Project::load(&path),
+            Err(ProjectError::TooNew { found: 4 })
+        ));
     }
 
     #[test]
     fn addition_only_normal_keeps_its_old_names() {
         // D-91: the old default becomes the new one, the difficulty's set.
-        let old: ExportSettings = serde_json::from_str(r#"{"addition_only_normal":"skin_default"}"#).unwrap();
+        let old: ExportSettings =
+            serde_json::from_str(r#"{"addition_only_normal":"skin_default"}"#).unwrap();
         assert_eq!(old.addition_only_normal, AdditionOnlyNormal::Difficulty);
         let missing: ExportSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(missing.addition_only_normal, AdditionOnlyNormal::Difficulty);
         let json = serde_json::to_value(ExportSettings::default()).unwrap();
         assert_eq!(json["addition_only_normal"], "difficulty");
-        let additions: ExportSettings = serde_json::from_str(r#"{"addition_only_normal":"additions_set"}"#).unwrap();
-        assert_eq!(additions.addition_only_normal, AdditionOnlyNormal::AdditionsSet);
-        let silent: ExportSettings = serde_json::from_str(r#"{"addition_only_normal":"silent"}"#).unwrap();
+        let additions: ExportSettings =
+            serde_json::from_str(r#"{"addition_only_normal":"additions_set"}"#).unwrap();
+        assert_eq!(
+            additions.addition_only_normal,
+            AdditionOnlyNormal::AdditionsSet
+        );
+        let silent: ExportSettings =
+            serde_json::from_str(r#"{"addition_only_normal":"silent"}"#).unwrap();
         assert_eq!(silent.addition_only_normal, AdditionOnlyNormal::Silent);
-        let soft = ExportSettings { addition_only_normal: AdditionOnlyNormal::SkinSoft, ..ExportSettings::default() };
+        let soft = ExportSettings {
+            addition_only_normal: AdditionOnlyNormal::SkinSoft,
+            ..ExportSettings::default()
+        };
         let json = serde_json::to_value(&soft).unwrap();
         assert_eq!(json["addition_only_normal"], "skin_soft");
-        assert_eq!(serde_json::from_value::<ExportSettings>(json).unwrap(), soft);
+        assert_eq!(
+            serde_json::from_value::<ExportSettings>(json).unwrap(),
+            soft
+        );
     }
 
     #[test]
     fn legacy_skin_dir_is_read_but_not_written() {
-        let json = r#"{"format_version":1,"name":"t","mapset_dir":"m","skin_dir":"C:/skins/default"}"#;
+        let json =
+            r#"{"format_version":1,"name":"t","mapset_dir":"m","skin_dir":"C:/skins/default"}"#;
         let p: Project = serde_json::from_str(json).unwrap();
-        assert_eq!(p.legacy_skin_dir.as_deref(), Some(Path::new("C:/skins/default")));
+        assert_eq!(
+            p.legacy_skin_dir.as_deref(),
+            Some(Path::new("C:/skins/default"))
+        );
         let out = serde_json::to_string(&p).unwrap();
         assert!(!out.contains("skin_dir"), "{out}");
     }
 
     #[test]
     fn stem_origin_is_optional_and_tagged() {
-        let old = r#"{"format_version":1,"name":"t","mapset_dir":"m","audio":{"stem":"stems/a.ogg"}}"#;
+        let old =
+            r#"{"format_version":1,"name":"t","mapset_dir":"m","audio":{"stem":"stems/a.ogg"}}"#;
         let mut p: Project = serde_json::from_str(old).unwrap();
         assert_eq!(p.audio.stem_origin, None);
         assert!(!serde_json::to_string(&p).unwrap().contains("stem_origin"));
@@ -597,16 +739,31 @@ mod tests {
         let mut bad = Project::new("t", "m");
         bad.diffs.push(DiffProfile::new(r"..\..\evil.osu", "Evil"));
         let val = serde_json::to_value(&bad).unwrap();
-        assert!(matches!(Project::from_value(val), Err(ProjectError::Unsafe { .. })));
+        assert!(matches!(
+            Project::from_value(val),
+            Err(ProjectError::Unsafe { .. })
+        ));
 
         let mut p = Project::new("t", "m");
         let mut c = Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal);
         c.events = vec![3000, 1000, 1000, 2000];
         p.add_channel(c);
         p.volume.points = vec![
-            crate::VolumePoint { time: 2000, volume: 200, curve: crate::Curve::Linear },
-            crate::VolumePoint { time: 1000, volume: 0, curve: crate::Curve::Linear },
-            crate::VolumePoint { time: 1000, volume: 80, curve: crate::Curve::Linear },
+            crate::VolumePoint {
+                time: 2000,
+                volume: 200,
+                curve: crate::Curve::Linear,
+            },
+            crate::VolumePoint {
+                time: 1000,
+                volume: 0,
+                curve: crate::Curve::Linear,
+            },
+            crate::VolumePoint {
+                time: 1000,
+                volume: 80,
+                curve: crate::Curve::Linear,
+            },
         ];
         let loaded = Project::from_value(serde_json::to_value(&p).unwrap()).unwrap();
         assert_eq!(loaded.channels[0].events, vec![1000, 2000, 3000]);

@@ -595,6 +595,7 @@ fn a_grouped_chord_matches_its_object_in_a_difficulty_with_nothing_orphaned() {
         slides: 0,
         object_duration_ms: 0.0,
         point_set: osu_format::SampleSet::Auto,
+        combo_number: 1,
     };
     let timeline = DiffTimeline {
         edges: vec![edge],

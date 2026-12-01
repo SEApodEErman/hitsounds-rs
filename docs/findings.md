@@ -105,7 +105,9 @@ to work while editing. We never write it (D-08).
 - **Slider body** (`sliderslide`/`sliderwhistle`): in v14 maps it uses the slider's
   object `normalSet`/`additionSet`. The custom index follows the **live** active
   greenline (looked up at `now + 5 ms` while playing), so a greenline change
-  mid-slider changes the slide sample.
+  mid-slider changes the slide sample. **Unverified in game:** whether an existing
+  mid-slider SV greenline that keeps the same custom index as the slider head (D-144)
+  lets a custom `sliderslide` keep looping seamlessly without restarting or cutting out.
 - A greenline placed at a slider head also governs that slider's ticks and body,
   unless another greenline changes it.
 

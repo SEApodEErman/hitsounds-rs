@@ -1,4 +1,4 @@
-# Project file format (`project.json`, format_version 2)
+# Project file format (`project.json`, format_version 3)
 
 `hs_core::Project` is the authoritative definition. The file is serialised with
 serde, and fields with defaults may be omitted. Paths are relative to the project
@@ -6,7 +6,7 @@ folder unless absolute.
 
 ```jsonc
 {
-  "format_version": 2,
+  "format_version": 3,
   "name": "Artist - Title",
   "mapset_dir": "C:/Users/me/AppData/Local/osu!/Songs/123456 Artist - Title",
   "audio": {
@@ -92,7 +92,14 @@ folder unless absolute.
         { "op": "remove_event", "channel": 2, "time": 20123 },   // follows its base hit when it moves; goes when it's deleted (D-119)
         { "op": "add_event", "channel": 4, "time": 30500 },
         { "op": "mute_channel", "channel": 6, "range": null },
-        { "op": "slider_body", "slider_time": 41000, "sample_set": "soft", "whistle": false }
+        {
+          "op": "slider_body",
+          "slider_time": 41000,
+          "sample_set": "soft",                 // or "auto" to keep the greenline set (D-144)
+          "whistle": false,
+          "slide": { "kind": "file", "path": "samples/synth_slide.wav", "volume": 1.0 }
+          // optional "slide" and "whistle_sample": "skin_default" | "silent" | { "kind": "file", "path", "volume" }
+        }
       ]
     }
   ],
@@ -105,8 +112,11 @@ folder unless absolute.
     "allow_growth": true,
     "auto_fix": true,
     "take_over_samples": false,
-    "mute_slider_slides": false,
-    "mute_slider_ticks": false,
+    "slider_samples": {                         // D-142, D-143: defaults at custom indices (index != 0)
+      "slide": { "all": { "kind": "skin_default" } },     // optional "normal", "soft", "drum" overrides
+      "whistle": { "all": { "kind": "skin_default" } },
+      "tick": { "all": { "kind": "skin_default" } }
+    },
     "single_format": "wav16",                   // or "source", "wav_float", "ogg" (D-69)
     "mixed_format": "wav16",                    // "wav16", "wav_float" or "ogg"
     "remove_redundant_greenlines": true,         // D-80
@@ -151,6 +161,15 @@ a sample channel and are written back as format 2. A kit's copied keys live at
 Linked MIDI files (`midi_links`, D-104) store a file's path, hash, import settings,
 mapping and what it produced; tracks and MIDI channels are 1-based, as the import tab
 shows them.
+
+**Format 3** (D-142 to D-146) replaces the legacy `export.mute_slider_slides` and
+`export.mute_slider_ticks` booleans with `export.slider_samples` (`slide`, `whistle`
+and `tick`, each carrying `all` plus optional `normal`, `soft` and `drum` overrides of
+`skin_default`, `silent` or `file`), and extends `slider_body` overrides with optional
+`slide` and `whistle_sample` fields (allowing `"sample_set": "auto"`). Format 1 and 2
+projects upgrade on load: `mute_slider_slides: true` migrates to `silent` on `slide.all`
+and `whistle.all`, `mute_slider_ticks: true` migrates to `silent` on `tick.all`, and
+the legacy booleans are dropped on the next save.
 
 ## Compatibility rules
 - Bump `format_version` for any change that older builds would misread. `Project::load`

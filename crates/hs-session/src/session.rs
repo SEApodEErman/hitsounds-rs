@@ -2,12 +2,12 @@
 
 use crate::keysounds::{InstrumentStatus, Keysounds};
 use crate::mapset::{Mapset, is_filename, is_osu};
-use crate::midi_import::{ColourFor, Choice, ImportChange, PendingImport};
-use crate::settings::{MidiMap, program_key};
-use hs_core::midi::SourceKey;
+use crate::midi_import::{Choice, ColourFor, ImportChange, PendingImport};
 use crate::playback::{Playback, Waveform};
 use crate::separation::{self, SeparatedStem};
+use crate::settings::{MidiMap, program_key};
 use hs_audio::{Command, decode_file};
+use hs_core::midi::SourceKey;
 use hs_core::packing::Source;
 use hs_core::paths::{NetworkTrust, untrusted_message};
 use hs_core::project::Monitor;
@@ -238,7 +238,9 @@ impl Session {
             return Err(err(e));
         }
         let trust = NetworkTrust::default();
-        Ok(Self::new(on_change, file, project, mapset, skin_dir, &trust))
+        Ok(Self::new(
+            on_change, file, project, mapset, skin_dir, &trust,
+        ))
     }
 
     /// Opens a project. With no app-wide skin folder yet, a format-1 project's own
@@ -333,7 +335,8 @@ impl Session {
         trust.trust(&file);
         trust.trust(&project.mapset_dir);
         mapset.update_profiles(&mut project);
-        let mut library = SampleLibrary::new(file.parent().expect("project file has a parent"), None);
+        let mut library =
+            SampleLibrary::new(file.parent().expect("project file has a parent"), None);
         library.set_trust(trust.clone());
         let mut keysounds = Keysounds::default();
         keysounds.set_trust(trust.clone());
@@ -491,10 +494,7 @@ impl Session {
 
     pub fn workspace(&self) -> Workspace<'_> {
         let shown = self.shown();
-        let profile = self
-            .active
-            .as_deref()
-            .and_then(|file| shown.diff(file));
+        let profile = self.active.as_deref().and_then(|file| shown.diff(file));
         let difficulty = self
             .active
             .as_deref()
@@ -600,7 +600,11 @@ impl Session {
         }
         self.shown = None;
         self.link_warnings.clear();
-        if self.active.as_deref().is_some_and(|f| self.project.diff(f).is_none()) {
+        if self
+            .active
+            .as_deref()
+            .is_some_and(|f| self.project.diff(f).is_none())
+        {
             self.active = None;
         }
         self.watched_links.clear();
@@ -704,7 +708,10 @@ impl Session {
         // Runs on the worker thread, so a render shows as the app's busy state (§6).
         self.keysounds.forget_failures();
         let shown = self.shown.as_ref().unwrap_or(&self.project);
-        self.instruments = self.keysounds.prepare(self.file.parent().expect("project file has a parent"), shown);
+        self.instruments = self.keysounds.prepare(
+            self.file.parent().expect("project file has a parent"),
+            shown,
+        );
         self.library.forget_failures();
         self.playback.forget_failures();
         if self.library.skin_dir() != self.skin_dir.as_deref() {
@@ -916,7 +923,12 @@ impl Session {
             .iter()
             .find(|p| p.bank == bank && p.preset == preset)
             .map_or_else(|| format!("Preset {bank}:{preset}"), |p| p.name.clone());
-        self.use_instrument(channel, hs_core::InstrumentSource::SoundFont(source), name, color)
+        self.use_instrument(
+            channel,
+            hs_core::InstrumentSource::SoundFont(source),
+            name,
+            color,
+        )
     }
 
     fn use_instrument(
@@ -927,9 +939,14 @@ impl Session {
         color: &str,
     ) -> Result<hs_core::ChannelId, String> {
         if let Some(id) = channel {
-            let current = self.project.channel(id).ok_or("This channel no longer exists.")?;
+            let current = self
+                .project
+                .channel(id)
+                .ok_or("This channel no longer exists.")?;
             if !current.is_instrument() {
-                return Err("Drop a kit on an instrument channel, or on Add channel to make one.".into());
+                return Err(
+                    "Drop a kit on an instrument channel, or on Add channel to make one.".into(),
+                );
             }
             let mut props = hs_core::ChannelProps::from(current);
             props.instrument = Some(source);
@@ -954,7 +971,10 @@ impl Session {
         id: hs_core::ChannelId,
         middle_c: hs_core::instrument::MiddleC,
     ) -> Result<PathBuf, String> {
-        let channel = self.project.channel(id).ok_or("This channel no longer exists.")?;
+        let channel = self
+            .project
+            .channel(id)
+            .ok_or("This channel no longer exists.")?;
         let Some(hs_core::InstrumentSource::Kit(kit)) = &channel.instrument else {
             return Err("Only a keysound kit has a middle-C convention.".into());
         };
@@ -966,13 +986,27 @@ impl Session {
     }
 
     /// Plays one key of an instrument channel once, as a note of `length` ms would.
-    pub fn audition_note(&mut self, id: hs_core::ChannelId, key: u8, length: Ms) -> Result<(), String> {
-        let channel = self.shown().channel(id).ok_or("This channel no longer exists.")?;
-        let source = channel.instrument.clone().ok_or("Choose a kit or SoundFont preset for this channel first.")?;
+    pub fn audition_note(
+        &mut self,
+        id: hs_core::ChannelId,
+        key: u8,
+        length: Ms,
+    ) -> Result<(), String> {
+        let channel = self
+            .shown()
+            .channel(id)
+            .ok_or("This channel no longer exists.")?;
+        let source = channel
+            .instrument
+            .clone()
+            .ok_or("Choose a kit or SoundFont preset for this channel first.")?;
         let volume = channel.volume;
         let root = self.root().to_path_buf();
         let file = self.keysounds.file_for(&root, &source, key, length)?;
-        let audio = self.library.load(&Source::File { path: file }).map_err(err)?;
+        let audio = self
+            .library
+            .load(&Source::File { path: file })
+            .map_err(err)?;
         self.playback.audition(&audio, volume)
     }
 
@@ -985,7 +1019,8 @@ impl Session {
         }
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let sha256 = separation::sha256_bytes(&bytes);
-        let mut pending = PendingImport::new(path, &bytes, sha256, &self.project, self.active.clone())?;
+        let mut pending =
+            PendingImport::new(path, &bytes, sha256, &self.project, self.active.clone())?;
         pending.stored_path = self.link_store_path(path);
         self.import = Some(pending);
         self.import_colour = colour;
@@ -1053,7 +1088,9 @@ impl Session {
             };
             match source {
                 SourceKey::Drum { key, .. } => {
-                    let Some(drum) = map.drums.get(&key) else { continue };
+                    let Some(drum) = map.drums.get(&key) else {
+                        continue;
+                    };
                     let choice = match named(false, &drum.channel) {
                         Some(existing) => existing,
                         None => {
@@ -1084,7 +1121,9 @@ impl Session {
                     if in_difficulty {
                         continue;
                     }
-                    let Some(sound) = map.programs.get(&program_key(bank, program)) else { continue };
+                    let Some(sound) = map.programs.get(&program_key(bank, program)) else {
+                        continue;
+                    };
                     let choice = match named(true, &sound.channel) {
                         Some(existing) => existing,
                         None => {
@@ -1092,18 +1131,27 @@ impl Session {
                             if let Some(dir) = &sound.kit {
                                 match crate::keysounds::scan_kit(dir, middle_c(dir)) {
                                     Ok(mut scan) => {
-                                        scan.kit.name = crate::keysounds::unique_kit_name(&self.project, &scan.kit.name, dir);
+                                        scan.kit.name = crate::keysounds::unique_kit_name(
+                                            &self.project,
+                                            &scan.kit.name,
+                                            dir,
+                                        );
                                         source = Some(hs_core::InstrumentSource::Kit(scan.kit));
                                     }
                                     Err(e) => problems.push(e),
                                 }
                             } else if let Some((path, bank, preset)) = &sound.soundfont {
                                 match crate::keysounds::soundfont_source(path, *bank, *preset) {
-                                    Ok((preset, _)) => source = Some(hs_core::InstrumentSource::SoundFont(preset)),
+                                    Ok((preset, _)) => {
+                                        source = Some(hs_core::InstrumentSource::SoundFont(preset))
+                                    }
                                     Err(e) => problems.push(e),
                                 }
                             }
-                            Choice::NewInstrument { name: sound.channel.clone(), source }
+                            Choice::NewInstrument {
+                                name: sound.channel.clone(),
+                                source,
+                            }
                         }
                     };
                     chosen.push((source, choice));
@@ -1139,7 +1187,9 @@ impl Session {
         }
         let moments = pending.moments(&self.project);
         let Some(edit) = pending.edit(&self.project, self.import_colour) else {
-            return Err("Nothing to import: every sound is skipped, or no note lands in the song.".into());
+            return Err(
+                "Nothing to import: every sound is skipped, or no note lands in the song.".into(),
+            );
         };
         let held = self.import.take();
         self.shown = None;
@@ -1169,7 +1219,9 @@ impl Session {
         }
         let root = self.root().to_path_buf();
         let trust = self.trust.clone();
-        let pending = crate::hs_import::PendingHitsounds::new(path, &self.project, &root, &|p| trust.allows(p))?;
+        let pending = crate::hs_import::PendingHitsounds::new(path, &self.project, &root, &|p| {
+            trust.allows(p)
+        })?;
         if self.hs_import.is_some() {
             self.library.clear();
         }
@@ -1180,11 +1232,17 @@ impl Session {
     }
 
     /// Applies a change made in the hitsound import tab and plans again.
-    pub fn change_hitsound_import(&mut self, change: crate::hs_import::HsChange) -> Result<(), String> {
+    pub fn change_hitsound_import(
+        &mut self,
+        change: crate::hs_import::HsChange,
+    ) -> Result<(), String> {
         let root = self.root().to_path_buf();
         let trust = self.trust.clone();
         let project = &self.project;
-        let pending = self.hs_import.as_mut().ok_or("There's no hitsound import open.")?;
+        let pending = self
+            .hs_import
+            .as_mut()
+            .ok_or("There's no hitsound import open.")?;
         let result = pending.change(change, project, &root, &|p| trust.allows(p));
         self.sync_playback();
         result
@@ -1194,7 +1252,10 @@ impl Session {
     /// returns the base hits it added, to select.
     pub fn commit_hitsound_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
         let (files, has_changes) = {
-            let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+            let pending = self
+                .hs_import
+                .as_ref()
+                .ok_or("There's no hitsound import open.")?;
             let files: Vec<(String, PathBuf)> = pending
                 .samples_to_copy()
                 .into_iter()
@@ -1257,24 +1318,51 @@ impl Session {
     }
 
     /// Plays a row's sound as its channel will.
-    pub fn audition_import_row(&mut self, row: hs_core::import::plan::RowKey) -> Result<(), String> {
-        let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
-        let planned = pending.plan.rows.iter().find(|r| r.key == row).ok_or("That row is gone.")?;
+    pub fn audition_import_row(
+        &mut self,
+        row: hs_core::import::plan::RowKey,
+    ) -> Result<(), String> {
+        let pending = self
+            .hs_import
+            .as_ref()
+            .ok_or("There's no hitsound import open.")?;
+        let planned = pending
+            .plan
+            .rows
+            .iter()
+            .find(|r| r.key == row)
+            .ok_or("That row is gone.")?;
         let (volume, set, sound) = (planned.volume, planned.set, planned.key.part.hitsound);
         let audio = match &planned.sample {
-            Some(file) => pending.buffer(file).cloned().ok_or("That file couldn't be read.")?,
-            None => self.library.load(&Source::Skin { set, sound }).map_err(err)?.as_ref().clone(),
+            Some(file) => pending
+                .buffer(file)
+                .cloned()
+                .ok_or("That file couldn't be read.")?,
+            None => self
+                .library
+                .load(&Source::Skin { set, sound })
+                .map_err(err)?
+                .as_ref()
+                .clone(),
         };
         self.playback.audition(&audio, volume)
     }
 
     /// Plays a mixed file of the import, or its rebuild from the parts.
     pub fn audition_import_mix(&self, file: &str, rebuilt: bool) -> Result<(), String> {
-        let pending = self.hs_import.as_ref().ok_or("There's no hitsound import open.")?;
+        let pending = self
+            .hs_import
+            .as_ref()
+            .ok_or("There's no hitsound import open.")?;
         let audio = if rebuilt {
-            pending.rebuilt(file).ok_or("That mix couldn't be rebuilt.")?
+            pending
+                .rebuilt(file)
+                .ok_or("That mix couldn't be rebuilt.")?
         } else {
-            pending.buffer(file).cloned().ok_or("That file couldn't be read.")?
+            pending
+                .buffer(file)
+                .cloned()
+                .ok_or("That file couldn't be read.")?
         };
         self.playback.audition(&audio, 1.0)
     }
@@ -1369,11 +1457,7 @@ impl Session {
                 on_change(&fallback_path);
                 return;
             }
-            if let Some(path) = event
-                .paths
-                .iter()
-                .find(|p| wanted.contains(&key(p)))
-            {
+            if let Some(path) = event.paths.iter().find(|p| wanted.contains(&key(p))) {
                 on_change(path);
             }
         })
@@ -1402,19 +1486,27 @@ impl Session {
             .midi_links
             .get(index)
             .and_then(|l| l.path.file_name())
-            .map_or_else(|| "The MIDI file".into(), |n| n.to_string_lossy().into_owned())
+            .map_or_else(
+                || "The MIDI file".into(),
+                |n| n.to_string_lossy().into_owned(),
+            )
     }
 
     /// Runs link `index`'s file through its stored settings and mapping, and works
     /// out what a reload changes (§12.12).
     fn run_link(&self, index: usize) -> Result<LinkRun, String> {
         use hs_core::midi::{self, Dest, Midi, Produced, Target};
-        let link = self.project.midi_links.get(index).ok_or("This MIDI link no longer exists.")?;
+        let link = self
+            .project
+            .midi_links
+            .get(index)
+            .ok_or("This MIDI link no longer exists.")?;
         let path = self.link_path(link);
         let name = self.link_name(index);
         let bytes = self.read_link(&path, &name)?;
         let sha256 = separation::sha256_bytes(&bytes);
-        let midi = hs_audio::guard::catch(&name, || Midi::parse(&bytes))?.map_err(|e| format!("{name}: {e}"))?;
+        let midi = hs_audio::guard::catch(&name, || Midi::parse(&bytes))?
+            .map_err(|e| format!("{name}: {e}"))?;
         let mapping: std::collections::BTreeMap<_, _> = link
             .mapping
             .iter()
@@ -1431,11 +1523,23 @@ impl Session {
             .iter()
             .filter(|row| !mapping.contains_key(&row.key))
             .count();
-        let priority: Vec<Dest> = self.project.channels.iter().map(|c| Dest::Channel(c.id)).collect();
+        let priority: Vec<Dest> = self
+            .project
+            .channels
+            .iter()
+            .map(|c| Dest::Channel(c.id))
+            .collect();
         let length = self.playback.length_ms();
         let song = if length > 0.0 { length } else { f64::MAX };
-        let out = midi::import(&midi, &link.settings, &mapping, &priority, &self.base_redlines(), song)
-            .map_err(|e| format!("{name}: {e}"))?;
+        let out = midi::import(
+            &midi,
+            &link.settings,
+            &mapping,
+            &priority,
+            &self.base_redlines(),
+            song,
+        )
+        .map_err(|e| format!("{name}: {e}"))?;
         let produced: Vec<Produced> = out
             .items
             .iter()
@@ -1448,7 +1552,12 @@ impl Session {
             })
             .collect();
         let plan = midi::reload(&self.project, &link.produced, &produced);
-        Ok(LinkRun { sha256, plan, produced, new_sources })
+        Ok(LinkRun {
+            sha256,
+            plan,
+            produced,
+            new_sources,
+        })
     }
 
     fn report(&self, index: usize, run: &LinkRun) -> LinkReport {
@@ -1494,7 +1603,10 @@ impl Session {
                     changed.push(self.report(index, &run));
                 }
                 Err(e) => {
-                    self.link_warnings.insert(index, format!("{e}. It's tried again when the file changes."));
+                    self.link_warnings.insert(
+                        index,
+                        format!("{e}. It's tried again when the file changes."),
+                    );
                 }
             }
         }
@@ -1510,7 +1622,10 @@ impl Session {
         link.sha256 = run.sha256;
         link.produced = run.produced;
         let mut edits = run.plan.edits;
-        edits.push(Edit::SetMidiLink { index: Some(index), link: Some(link) });
+        edits.push(Edit::SetMidiLink {
+            index: Some(index),
+            link: Some(link),
+        });
         self.edit(&Edit::Batch { edits })?;
         self.link_warnings.remove(&index);
         Ok(report)
@@ -1523,7 +1638,12 @@ impl Session {
         if self.hs_import.is_some() {
             return Err("Finish or cancel the hitsound import first.".into());
         }
-        let link = self.project.midi_links.get(index).ok_or("This MIDI link no longer exists.")?.clone();
+        let link = self
+            .project
+            .midi_links
+            .get(index)
+            .ok_or("This MIDI link no longer exists.")?
+            .clone();
         let path = self.link_path(&link);
         let name = self.link_name(index);
         let bytes = self.read_link(&path, &name)?;
@@ -1538,7 +1658,10 @@ impl Session {
 
     /// Drops link `index`, keeping everything it imported (§12.12).
     pub fn unlink(&mut self, index: usize) -> Result<(), String> {
-        self.edit(&Edit::SetMidiLink { index: Some(index), link: None })?;
+        self.edit(&Edit::SetMidiLink {
+            index: Some(index),
+            link: None,
+        })?;
         self.link_warnings.clear();
         Ok(())
     }
@@ -1632,13 +1755,22 @@ impl Session {
         self.mapset
             .diffs
             .iter()
-            .map(|(file, d)| (file.clone(), d.timeline.edges.iter().map(|e| e.time).collect()))
+            .map(|(file, d)| {
+                (
+                    file.clone(),
+                    d.timeline.edges.iter().map(|e| e.time).collect(),
+                )
+            })
             .collect()
     }
 
     /// Plays a kit from the Browser before it's used (D-114): a short rising arpeggio
     /// around middle C, under `middle_c` when the user chose one for the kit.
-    pub fn audition_kit(&self, dir: &Path, middle_c: Option<hs_core::instrument::MiddleC>) -> Result<(), String> {
+    pub fn audition_kit(
+        &self,
+        dir: &Path,
+        middle_c: Option<hs_core::instrument::MiddleC>,
+    ) -> Result<(), String> {
         const STEP_MS: usize = 160;
         const RATE: u32 = 44_100;
         let scan = crate::keysounds::scan_kit(dir, middle_c)?;
@@ -1648,7 +1780,8 @@ impl Session {
         }
         let mut parts = Vec::new();
         for (i, file) in files.iter().enumerate() {
-            let audio = hs_audio::conform(&decode_file(file).map_err(err)?, RATE, 2).map_err(err)?;
+            let audio =
+                hs_audio::conform(&decode_file(file).map_err(err)?, RATE, 2).map_err(err)?;
             let lead = i * STEP_MS * RATE as usize / 1000;
             let mut part = hs_audio::AudioBuffer::silent(RATE, 2, lead);
             part.samples.extend_from_slice(&audio.samples);
@@ -1665,6 +1798,55 @@ impl Session {
         }
         let audio = decode_file(path).map_err(err)?;
         self.playback.audition(&audio, 1.0)
+    }
+
+    /// Auditions a configured [`hs_core::SliderSample`] for `(set, sound)` (D-142, D-144).
+    pub fn audition_slider_sample(
+        &mut self,
+        sample: &hs_core::SliderSample,
+        set: osu_format::SampleSet,
+        sound: hs_core::packing::SliderSound,
+    ) -> Result<(), String> {
+        match sample {
+            hs_core::SliderSample::Silent => Ok(()),
+            hs_core::SliderSample::SkinDefault => {
+                let set = if set == osu_format::SampleSet::Auto {
+                    osu_format::SampleSet::Soft
+                } else {
+                    set
+                };
+                let audio = self
+                    .library
+                    .load(&hs_core::packing::Source::SkinSlider { set, sound })
+                    .map_err(err)?;
+                self.playback.audition(&audio, 1.0)
+            }
+            hs_core::SliderSample::File { path, volume } => {
+                let audio = self
+                    .library
+                    .load(&hs_core::packing::Source::File { path: path.clone() })
+                    .map_err(err)?;
+                let gain = if volume.is_finite() {
+                    volume.clamp(0.05, 1.0)
+                } else {
+                    1.0
+                };
+                self.playback.audition(&audio, gain)
+            }
+        }
+    }
+
+    /// Copies a slider sample into the project's `samples/` folder, reusing an identical
+    /// copy when present and respecting [`NetworkTrust`] (D-45, D-127, D-142).
+    pub fn import_slider_sample(&mut self, path: &Path) -> Result<PathBuf, String> {
+        let resolved = self.library.resolve_path(path);
+        if !self.library.allows(&resolved) {
+            return Err(hs_core::paths::untrusted_message(&resolved));
+        }
+        let rel = self.import_audio(&resolved, false)?;
+        self.library.forget_failures();
+        self.playback.forget_failures();
+        Ok(rel)
     }
 
     pub fn import_audio(&mut self, path: &Path, stem: bool) -> Result<PathBuf, String> {
@@ -1787,7 +1969,11 @@ impl Session {
     /// Applies the listening levels to playback (D-77). Monitoring only.
     pub fn set_levels(&self, levels: &crate::settings::Levels) -> Result<(), String> {
         let (music, hitsounds, auditions) = levels.gains();
-        self.playback.command(Command::SetVolumes { music, hitsounds, auditions })
+        self.playback.command(Command::SetVolumes {
+            music,
+            hitsounds,
+            auditions,
+        })
     }
 
     /// D-90: whether the song keeps its pitch below 1x. Monitoring only.
@@ -1800,9 +1986,11 @@ impl Session {
             Transport::Play => Command::Play,
             Transport::Pause => Command::Pause,
             Transport::Seek { ms } => Command::Seek(if ms.is_finite() { ms.max(0.0) } else { 0.0 }),
-            Transport::Rate { rate } => {
-                Command::SetRate(if rate.is_finite() { rate.clamp(0.25, 1.0) } else { 1.0 })
-            }
+            Transport::Rate { rate } => Command::SetRate(if rate.is_finite() {
+                rate.clamp(0.25, 1.0)
+            } else {
+                1.0
+            }),
         })
     }
 }
@@ -1950,21 +2138,33 @@ mod tests {
         for (kit, octave) in [("Piano", 5), ("Rhodes", 5)] {
             let kit_dir = root.path().join("lib").join(kit);
             std::fs::create_dir_all(&kit_dir).unwrap();
-            for name in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] {
+            for name in [
+                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+            ] {
                 std::fs::write(kit_dir.join(format!("{name}{octave}.wav")), &wav).unwrap();
             }
         }
         let piano = root.path().join("lib/Piano");
-        let (id, scan) = session.use_kit(None, &piano, Some(MiddleC::C5), "#4dd6c8").unwrap();
+        let (id, scan) = session
+            .use_kit(None, &piano, Some(MiddleC::C5), "#4dd6c8")
+            .unwrap();
         assert!(!scan.needs_middle_c);
         let channel = session.project.channel(id).unwrap();
         assert!(channel.is_instrument());
-        assert_eq!((channel.sample_set, channel.hitsound), (osu_format::SampleSet::Soft, osu_format::Hitsound::Whistle));
+        assert_eq!(
+            (channel.sample_set, channel.hitsound),
+            (osu_format::SampleSet::Soft, osu_format::Hitsound::Whistle)
+        );
         assert_eq!(channel.name, "Piano");
         session
             .edit(&Edit::AddNotes {
                 channel: id,
-                notes: vec![hs_core::Note { time: 1000, key: 60, length: 100, volume: 1.0 }],
+                notes: vec![hs_core::Note {
+                    time: 1000,
+                    key: 60,
+                    length: 100,
+                    volume: 1.0,
+                }],
             })
             .unwrap();
         assert!(session.root().join("samples/kits/Piano/C5.wav").is_file());
@@ -1976,16 +2176,30 @@ mod tests {
         assert!(session.instruments.missing_keys.is_empty());
 
         // Dropping another kit on the channel swaps its sound and keeps the note.
-        session.use_kit(Some(id), &root.path().join("lib/Rhodes"), Some(MiddleC::C5), "#fff").unwrap();
+        session
+            .use_kit(
+                Some(id),
+                &root.path().join("lib/Rhodes"),
+                Some(MiddleC::C5),
+                "#fff",
+            )
+            .unwrap();
         let channel = session.project.channel(id).unwrap();
         assert_eq!(channel.notes.len(), 1);
-        assert!(matches!(&channel.instrument, Some(hs_core::InstrumentSource::Kit(k)) if k.name == "Rhodes"));
+        assert!(
+            matches!(&channel.instrument, Some(hs_core::InstrumentSource::Kit(k)) if k.name == "Rhodes")
+        );
         assert!(session.root().join("samples/kits/Rhodes/C5.wav").is_file());
         // A sample channel refuses a kit.
         let kick = session.project.next_channel_id;
         session
             .edit(&Edit::AddChannel {
-                props: hs_core::ChannelProps::from(&hs_core::Channel::new(0, "Kick", osu_format::SampleSet::Normal, osu_format::Hitsound::Normal)),
+                props: hs_core::ChannelProps::from(&hs_core::Channel::new(
+                    0,
+                    "Kick",
+                    osu_format::SampleSet::Normal,
+                    osu_format::Hitsound::Normal,
+                )),
                 index: None,
                 events: vec![],
                 notes: vec![],
@@ -2008,7 +2222,12 @@ mod tests {
             "Sine",
             Some(hs_core::InstrumentSource::SoundFont(preset.clone())),
         );
-        let note = |key, volume| hs_core::Note { time: 1000, key, length: 300, volume };
+        let note = |key, volume| hs_core::Note {
+            time: 1000,
+            key,
+            length: 300,
+            volume,
+        };
         session
             .edit(&Edit::AddChannel {
                 props: hs_core::ChannelProps::from(&channel),
@@ -2033,8 +2252,17 @@ mod tests {
             .iter()
             .filter(|s| s.name.starts_with("soft-hitwhistle"))
             .collect();
-        assert_eq!(whistles.len(), 1, "{:?}", plan.samples.iter().map(|s| &s.name).collect::<Vec<_>>());
-        assert!(whistles[0].content.contains("50%"), "{}", whistles[0].content);
+        assert_eq!(
+            whistles.len(),
+            1,
+            "{:?}",
+            plan.samples.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+        assert!(
+            whistles[0].content.contains("50%"),
+            "{}",
+            whistles[0].content
+        );
         // Undo removes the channel; the cached renders stay for a redo.
         session.step_history(false);
         assert!(session.project.channels.is_empty());
@@ -2123,7 +2351,11 @@ mod tests {
         let osu = diff("Hard").replace("Mode: 0", "AudioFilename: audio.wav\nMode: 0");
         std::fs::write(dir.join("A - B (me) [Hard].osu"), osu).unwrap();
         let silence = |frames| hs_audio::AudioBuffer::silent(44_100, 2, frames);
-        std::fs::write(dir.join("audio.wav"), hs_export::wav::encode_pcm16(&silence(44_100))).unwrap();
+        std::fs::write(
+            dir.join("audio.wav"),
+            hs_export::wav::encode_pcm16(&silence(44_100)),
+        )
+        .unwrap();
         let dir = dir.canonicalize().unwrap();
         let mut session =
             Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
@@ -2145,15 +2377,29 @@ mod tests {
             }
         };
 
-        session.apply_separation(&separated("short.ogg", 44_100 - 412)).unwrap();
+        session
+            .apply_separation(&separated("short.ogg", 44_100 - 412))
+            .unwrap();
         let view = session.workspace();
         assert!(view.stem_ready && view.stem_outdated);
-        assert!(view.warnings.iter().any(|w| w.contains("not the song's length")), "{:?}", view.warnings);
+        assert!(
+            view.warnings
+                .iter()
+                .any(|w| w.contains("not the song's length")),
+            "{:?}",
+            view.warnings
+        );
 
-        session.apply_separation(&separated("drums.ogg", 44_100)).unwrap();
+        session
+            .apply_separation(&separated("drums.ogg", 44_100))
+            .unwrap();
         let view = session.workspace();
         assert!(view.stem_ready && !view.stem_outdated);
-        assert!(!view.warnings.iter().any(|w| w.contains("stem")), "{:?}", view.warnings);
+        assert!(
+            !view.warnings.iter().any(|w| w.contains("stem")),
+            "{:?}",
+            view.warnings
+        );
     }
 
     #[test]
@@ -2192,16 +2438,35 @@ mod tests {
         assert!(Session::open(Arc::new(|_| {}), &file, None, &NetworkTrust::default()).is_err());
 
         let new = songs.join("1 A - B").canonicalize().unwrap();
-        let mut session = Session::open_relocated(Arc::new(|_| {}), &file, None, &new, &NetworkTrust::default()).unwrap();
+        let mut session = Session::open_relocated(
+            Arc::new(|_| {}),
+            &file,
+            None,
+            &new,
+            &NetworkTrust::default(),
+        )
+        .unwrap();
         assert_eq!(session.project.mapset_dir, new);
-        assert!(session.workspace().dirty, "the new folder is an unsaved change");
+        assert!(
+            session.workspace().dirty,
+            "the new folder is an unsaved change"
+        );
         session.save().unwrap();
         drop(session);
         assert_eq!(moved_mapset(&file, &NetworkTrust::default()), None);
         // A folder without standard or catch difficulties is refused as before.
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
-        assert!(Session::open_relocated(Arc::new(|_| {}), &file, None, &empty, &NetworkTrust::default()).is_err());
+        assert!(
+            Session::open_relocated(
+                Arc::new(|_| {}),
+                &file,
+                None,
+                &empty,
+                &NetworkTrust::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2215,13 +2480,22 @@ mod tests {
         let mut recovered = session.project.clone();
         recovered.name = "Recovered".into();
         recovered.mapset_dir = root.path().join("elsewhere");
-        let mut kick = hs_core::Channel::new(0, "Kick", osu_format::SampleSet::Drum, osu_format::Hitsound::Normal);
+        let mut kick = hs_core::Channel::new(
+            0,
+            "Kick",
+            osu_format::SampleSet::Drum,
+            osu_format::Hitsound::Normal,
+        );
         kick.add_event(1000);
         recovered.add_channel(kick);
         session.restore(recovered);
         assert!(session.dirty());
         assert_eq!(session.project.name, "Recovered");
-        assert_eq!(session.project.mapset_dir, dir.canonicalize().unwrap(), "the opened mapset stays");
+        assert_eq!(
+            session.project.mapset_dir,
+            dir.canonicalize().unwrap(),
+            "the opened mapset stays"
+        );
         assert_eq!(session.project.channels.len(), 1);
         session.save().unwrap();
         assert!(!session.dirty());
@@ -2248,13 +2522,26 @@ mod tests {
             variant_rule: hs_core::instrument::VariantRule::ByLength,
             cut_at_note_end: false,
         };
-        let mut piano = hs_core::Channel::instrument(0, "Piano", Some(hs_core::InstrumentSource::Kit(kit)));
-        piano.add_notes([hs_core::Note { time: 1000, key: 60, length: 100, volume: 1.0 }]);
+        let mut piano =
+            hs_core::Channel::instrument(0, "Piano", Some(hs_core::InstrumentSource::Kit(kit)));
+        piano.add_notes([hs_core::Note {
+            time: 1000,
+            key: 60,
+            length: 100,
+            volume: 1.0,
+        }]);
         session.project.add_channel(piano);
         session.sync_playback();
         let untrusted = |text: &str| text.contains("network location you haven't chosen");
-        assert!(session.instruments.errors.iter().any(|e| untrusted(e)), "{:?}", session.instruments.errors);
-        assert!(!root.path().join("p.hsproj/samples").exists(), "nothing was copied");
+        assert!(
+            session.instruments.errors.iter().any(|e| untrusted(e)),
+            "{:?}",
+            session.instruments.errors
+        );
+        assert!(
+            !root.path().join("p.hsproj/samples").exists(),
+            "nothing was copied"
+        );
         session.save().unwrap();
         let file = session.file().to_path_buf();
         drop(session);
@@ -2331,7 +2618,10 @@ mod tests {
 
         // Undoing the only edit returns to the saved state even though next_channel_id advanced.
         session.step_history(false);
-        assert!(!session.dirty(), "undoing back to saved state must clear dirty");
+        assert!(
+            !session.dirty(),
+            "undoing back to saved state must clear dirty"
+        );
 
         // Re-adding, saving, then toggling mute/solo (D-14a) does not mark the project dirty.
         session.step_history(true);
@@ -2346,5 +2636,29 @@ mod tests {
             })
             .unwrap();
         assert!(!session.dirty(), "mute is monitoring-only (D-14a)");
+    }
+
+    #[test]
+    fn import_slider_sample_copies_dedups_and_respects_network_trust() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+
+        let src = root.path().join("slide_loop.wav");
+        let buf = hs_audio::AudioBuffer::silent(44_100, 1, 2205);
+        std::fs::write(&src, hs_export::wav::encode_pcm16(&buf)).unwrap();
+
+        let first = session.import_slider_sample(&src).unwrap();
+        assert!(first.starts_with("samples"));
+        let second = session.import_slider_sample(&src).unwrap();
+        assert_eq!(
+            first, second,
+            "identical sample reuses existing copy (D-45)"
+        );
+
+        let untrusted = Path::new(r"\\hitsounds-rs-test.invalid\share\slide.wav");
+        let err = session.import_slider_sample(untrusted).unwrap_err();
+        assert!(err.contains("network location"), "{err}");
     }
 }

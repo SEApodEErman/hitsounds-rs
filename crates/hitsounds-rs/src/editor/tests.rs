@@ -48,6 +48,13 @@ struct Fixture {
     acts: Vec<Act>,
     /// Files dropped on Add channel to become a channel each (D-124).
     new_channels: Vec<Vec<PathBuf>>,
+    /// Slider body samples assigned via drop popover or inspector (D-144, D-147).
+    slider_body_samples: Vec<(
+        String,
+        Vec<hs_core::Ms>,
+        hs_core::packing::SliderSound,
+        Option<PathBuf>,
+    )>,
 }
 
 impl Fixture {
@@ -111,6 +118,7 @@ impl Fixture {
             auditions: Vec::new(),
             notices: Vec::new(),
             new_channels: Vec::new(),
+            slider_body_samples: Vec::new(),
             acts: Vec::new(),
         }
     }
@@ -125,14 +133,16 @@ impl Fixture {
         let timeline = DiffTimeline {
             edges: [500, 1000, 1500]
                 .into_iter()
-                .map(|time| Edge {
+                .enumerate()
+                .map(|(i, time)| Edge {
                     time,
                     kind: EdgeKind::Circle,
-                    object: 0,
+                    object: i,
                     edge: 0,
                     slides: 0,
                     object_duration_ms: 0.0,
                     point_set: SampleSet::Auto,
+                    combo_number: (i + 1) as u32,
                 })
                 .collect(),
             ticks: vec![Tick {
@@ -212,6 +222,14 @@ impl Fixture {
                 }) => self.auditions.push((channel, key, length)),
                 Intent::Notice(text) => self.notices.push(text),
                 Intent::Job(Job::NewChannels(files)) => self.new_channels.push(files),
+                Intent::Job(Job::UseSliderBodySample {
+                    file,
+                    slider_times,
+                    sound,
+                    path,
+                }) => self
+                    .slider_body_samples
+                    .push((file, slider_times, sound, path)),
                 Intent::Editor(act) => self.acts.push(act),
                 Intent::Transport(action) => {
                     match action {
@@ -1442,7 +1460,11 @@ fn instrument_lanes_show_moments_and_draw_and_paint_place_nothing() {
     single.state_mut().timeline.tool = Tool::Draw;
     let empty = single.state().lane(1, 2000.0);
     click(&mut single, empty, PointerButton::Primary, Modifiers::NONE);
-    assert!(single.state().edits.is_empty(), "{:?}", single.state().edits);
+    assert!(
+        single.state().edits.is_empty(),
+        "{:?}",
+        single.state().edits
+    );
     assert_eq!(
         single.state().acts,
         [Act::OpenPiano(2, 2000)],
@@ -2961,7 +2983,10 @@ fn folded_piano_roll_chord_drag_does_not_run_away() {
             _ => None,
         })
         .expect("a MoveNotes edit");
-    assert_eq!(moved, 4, "one row up from key 60 to 64 must shift by +4, not compound");
+    assert_eq!(
+        moved, 4,
+        "one row up from key 60 to 64 must shift by +4, not compound"
+    );
 }
 
 #[test]
@@ -3004,10 +3029,17 @@ fn os_drop_reaches_rack_when_browser_is_closed() {
                     return;
                 }
                 let view = s.snapshot.active.as_deref().unwrap();
-                s.editor
-                    .show(ctx, &s.snapshot, view, &s.clock, true, true, &mut |intent| {
+                s.editor.show(
+                    ctx,
+                    &s.snapshot,
+                    view,
+                    &s.clock,
+                    true,
+                    true,
+                    &mut |intent| {
                         s.intents.push(intent);
-                    });
+                    },
+                );
             },
             HarnessState {
                 editor,
@@ -3036,20 +3068,9 @@ fn os_drop_reaches_rack_when_browser_is_closed() {
 fn pending_import_rows_in_rack_are_non_interactive() {
     let mut fixture = Fixture::new(1);
     let pending_id = fixture.view.project.next_channel_id;
-    let ch = Channel::new(
-        pending_id,
-        "New Kick",
-        SampleSet::Drum,
-        Hitsound::Normal,
-    );
+    let ch = Channel::new(pending_id, "New Kick", SampleSet::Drum, Hitsound::Normal);
     fixture.view.project.add_channel(ch);
-    fixture.view.layer = Layer::new(
-        &fixture.view.project,
-        None,
-        BeatGrid::default(),
-        None,
-        None,
-    );
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
     fixture.view.import = Some(Arc::new(crate::worker::ImportView {
         file_name: "drums.mid".into(),
         format: 1,
@@ -3081,4 +3102,202 @@ fn pending_import_rows_in_rack_are_non_interactive() {
         "clicking a pending 'new' import row must not select it"
     );
     assert!(h.state().edits.is_empty());
+}
+
+fn slider_diff_fixture() -> Fixture {
+    let mut f = Fixture::new(1);
+    let profile = DiffProfile::new("hard.osu", "Hard");
+    f.view.project.diffs.push(profile);
+    f.view.available_diffs.push("hard.osu".into());
+    // Two sliders: 500..1500 (object 0, combo 1) and 2000..3000 (object 1, combo 2).
+    let timeline = DiffTimeline {
+        edges: vec![
+            Edge {
+                time: 500,
+                kind: EdgeKind::SliderHead,
+                object: 0,
+                edge: 0,
+                slides: 1,
+                object_duration_ms: 1000.0,
+                point_set: SampleSet::Soft,
+                combo_number: 1,
+            },
+            Edge {
+                time: 1500,
+                kind: EdgeKind::SliderTail,
+                object: 0,
+                edge: 1,
+                slides: 1,
+                object_duration_ms: 1000.0,
+                point_set: SampleSet::Soft,
+                combo_number: 0,
+            },
+            Edge {
+                time: 2000,
+                kind: EdgeKind::SliderHead,
+                object: 1,
+                edge: 0,
+                slides: 1,
+                object_duration_ms: 1000.0,
+                point_set: SampleSet::Soft,
+                combo_number: 2,
+            },
+            Edge {
+                time: 3000,
+                kind: EdgeKind::SliderTail,
+                object: 1,
+                edge: 1,
+                slides: 1,
+                object_duration_ms: 1000.0,
+                point_set: SampleSet::Soft,
+                combo_number: 0,
+            },
+        ],
+        ticks: Vec::new(),
+        redlines: Vec::new(),
+        sample_sets: Vec::new(),
+    };
+    let profile = &f.view.project.diffs[0];
+    let projection = hs_core::projection::project(&f.view.project, profile, &timeline);
+    let events = profile.apply_overrides(f.view.project.base_events());
+    f.view.layer = Layer::new(
+        &f.view.project,
+        Some("hard.osu"),
+        BeatGrid::default(),
+        Some(&events),
+        Some((&timeline, &projection)),
+    );
+    f
+}
+
+#[test]
+fn clicking_and_multi_selecting_slider_bodies_and_dropping_sample_opens_choice_popover() {
+    let mut h = harness(slider_diff_fixture());
+    let g = h.state().geometry();
+    let y = g.objects.center().y;
+    let body1 = pos2(h.state().x(1000.0), y);
+    let body2 = pos2(h.state().x(2500.0), y);
+
+    // 1. Clicking slider body 1 selects it.
+    click(&mut h, body1, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.state().timeline.slider_bodies, [500].into());
+
+    // 2. Ctrl+clicking slider body 2 adds it to the multi-selection.
+    click(&mut h, body2, PointerButton::Primary, Modifiers::CTRL);
+    assert_eq!(h.state().timeline.slider_bodies, [500, 2000].into());
+
+    // 3. Dropping an audio file onto either selected body opens the 2-button Slide / Whistle popover.
+    let sample = std::path::PathBuf::from("samples/whistle10.wav");
+    h.state_mut().timeline.rail.drop = Some(super::OsDrop {
+        pos: body1,
+        files: vec![sample.clone()],
+    });
+    h.run_steps(2);
+    assert!(
+        h.state().timeline.rail.drop.is_none(),
+        "drop onto slider body is consumed"
+    );
+
+    // 4. Clicking "Whistle" in the 2-button popover emits UseSliderBodySample for both selected sliders.
+    let btn_rect = h.get_by_label("Whistle").rect();
+    click(
+        &mut h,
+        btn_rect.center(),
+        PointerButton::Primary,
+        Modifiers::NONE,
+    );
+    h.run_steps(2);
+    assert_eq!(
+        h.state().slider_body_samples,
+        vec![(
+            "hard.osu".to_owned(),
+            vec![500, 2000],
+            hs_core::packing::SliderSound::Whistle,
+            Some(sample),
+        )]
+    );
+}
+
+#[test]
+fn selected_slider_bodies_inspector_edits_single_and_batch_as_one_undo_step() {
+    use super::inspector::{Inspector, Tab};
+    struct State {
+        fixture: Fixture,
+        inspector: Inspector,
+        intents: Vec<Intent>,
+    }
+    let mut fixture = slider_diff_fixture();
+    fixture.timeline.slider_bodies = [500, 2000].into();
+    let mut inspector = Inspector::default();
+    inspector.tab = Tab::Review;
+    let state = State {
+        fixture,
+        inspector,
+        intents: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(360.0, 620.0))
+        .build_ui_state(
+            move |ui, s: &mut State| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut emitted = Vec::new();
+                s.inspector.show(
+                    ui,
+                    &s.fixture.view,
+                    &Default::default(),
+                    &mut s.fixture.timeline,
+                    &s.fixture.clock,
+                    true,
+                    &mut |i| emitted.push(i),
+                );
+                for intent in emitted {
+                    if let Intent::Job(Job::Edit(ref edit)) = intent {
+                        s.fixture.apply(edit);
+                    }
+                    s.intents.push(intent);
+                }
+            },
+            state,
+        );
+    h.run_steps(3);
+    // Toggle "Play sliderwhistle" for both selected sliders in one Batch edit.
+    h.get_by_label("Play sliderwhistle").click();
+    h.run_steps(3);
+    let diff = h.state().fixture.view.project.diff("hard.osu").unwrap();
+    let whistle_times: Vec<hs_core::Ms> = diff
+        .overrides
+        .iter()
+        .filter_map(|o| match o {
+            hs_core::Override::SliderBody {
+                slider_time,
+                whistle: true,
+                ..
+            } => Some(*slider_time),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(whistle_times, vec![500, 2000]);
+
+    // Clear override removes both in one Batch edit.
+    h.get_by_label("Clear override").click();
+    h.run_steps(3);
+    let diff = h.state().fixture.view.project.diff("hard.osu").unwrap();
+    assert!(diff.overrides.is_empty(), "{:?}", diff.overrides);
+}
+
+#[test]
+fn box_dragging_objects_lane_multi_selects_slider_bodies() {
+    let mut h = harness(slider_diff_fixture());
+    let g = h.state().geometry();
+    let y = g.objects.center().y;
+    // Start in empty space before slider 1 (time 100 ms) and drag past slider 2 (time 3300 ms).
+    let start = pos2(h.state().x(100.0), y);
+    let end = pos2(h.state().x(3300.0), y);
+    drag(&mut h, start, end);
+    assert_eq!(h.state().timeline.slider_bodies, [500, 2000].into());
 }

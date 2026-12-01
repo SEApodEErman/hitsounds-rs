@@ -142,10 +142,23 @@ pub struct Lane {
     pub keys: Option<(u8, u8)>,
 }
 
+/// One slider span on a difficulty's Objects lane, for rendering and clicking slider
+/// bodies (D-147).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SliderSpan {
+    pub object: usize,
+    pub head_edge: usize,
+    pub tail_edge: usize,
+    pub start: Ms,
+    pub end: Ms,
+}
+
 pub struct Objects {
     pub timeline: DiffTimeline,
     pub edges: Vec<HitKind>,
     pub ticks: Vec<bool>,
+    /// Sorted by `start`.
+    pub sliders: Vec<SliderSpan>,
 }
 
 impl Objects {
@@ -154,6 +167,24 @@ impl Objects {
             Target::Edge(i) => self.timeline.edges.get(i).map(|edge| edge.time),
             Target::Tick(i) => self.timeline.ticks.get(i).map(|tick| tick.time),
         }
+    }
+
+    pub fn slider_for_object(&self, object: usize) -> Option<&SliderSpan> {
+        self.sliders.iter().find(|s| s.object == object)
+    }
+
+    pub fn slider_at_edge(&self, edge_index: usize) -> Option<&SliderSpan> {
+        let edge = self.timeline.edges.get(edge_index)?;
+        match edge.kind {
+            hs_core::EdgeKind::SliderHead
+            | hs_core::EdgeKind::SliderRepeat
+            | hs_core::EdgeKind::SliderTail => self.slider_for_object(edge.object),
+            _ => None,
+        }
+    }
+
+    pub fn slider_by_time(&self, start: Ms) -> Option<&SliderSpan> {
+        self.sliders.iter().find(|s| s.start == start)
     }
 }
 
@@ -280,10 +311,38 @@ impl Layer {
                 }
             }
             issues.sort_by_key(|issue| (issue.time, issue.kind));
+            let mut heads: BTreeMap<usize, (usize, Ms)> = BTreeMap::new();
+            let mut tails: BTreeMap<usize, (usize, Ms)> = BTreeMap::new();
+            for (i, edge) in timeline.edges.iter().enumerate() {
+                match edge.kind {
+                    hs_core::EdgeKind::SliderHead => {
+                        heads.insert(edge.object, (i, edge.time));
+                    }
+                    hs_core::EdgeKind::SliderTail => {
+                        tails.insert(edge.object, (i, edge.time));
+                    }
+                    _ => {}
+                }
+            }
+            let mut sliders: Vec<SliderSpan> = heads
+                .into_iter()
+                .filter_map(|(object, (head_edge, start))| {
+                    let (tail_edge, end) = tails.get(&object).copied()?;
+                    (end >= start).then_some(SliderSpan {
+                        object,
+                        head_edge,
+                        tail_edge,
+                        start,
+                        end,
+                    })
+                })
+                .collect();
+            sliders.sort_by_key(|s| (s.start, s.end));
             Objects {
                 timeline: timeline.clone(),
                 edges,
                 ticks,
+                sliders,
             }
         });
 

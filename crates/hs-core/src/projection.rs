@@ -39,6 +39,9 @@ pub struct Edge {
     /// SampleSet` when the greenline says 0: what a hitnormal with an Auto set plays
     /// (D-91). `Auto` when there is no difficulty (the base layer).
     pub point_set: SampleSet,
+    /// 1-based osu! combo number for circles and slider heads; 0 for repeats, tails
+    /// and spinners (D-147).
+    pub combo_number: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -83,8 +86,14 @@ impl DiffTimeline {
         let mut points = doc.timing_points()?;
         points.sort_by(|a, b| a.time.total_cmp(&b.time));
         let objects = doc.hit_objects()?;
-        let multiplier: f64 = doc.value("Difficulty", "SliderMultiplier").and_then(|v| v.parse().ok()).unwrap_or(1.4);
-        let tick_rate: f64 = doc.value("Difficulty", "SliderTickRate").and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        let multiplier: f64 = doc
+            .value("Difficulty", "SliderMultiplier")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.4);
+        let tick_rate: f64 = doc
+            .value("Difficulty", "SliderTickRate")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0);
         let mut reds: Vec<_> = points.iter().filter(|p| p.uninherited).cloned().collect();
         reds.retain(|p| p.time.is_finite() && p.beat_length.is_finite() && p.beat_length > 0.0);
         reds.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -92,22 +101,38 @@ impl DiffTimeline {
         let mut tl = DiffTimeline {
             redlines: reds
                 .iter()
-                .map(|p| Redline { time: p.time, beat_length: p.beat_length, meter: p.meter.max(1) })
+                .map(|p| Redline {
+                    time: p.time,
+                    beat_length: p.beat_length,
+                    meter: p.meter.max(1),
+                })
                 .collect(),
             ..Default::default()
         };
+        let mut combo: u32 = 0;
+        let mut force_new_combo = true;
         for (i, o) in objects.iter().enumerate() {
             match o.kind {
-                HitObjectKind::Circle | HitObjectKind::Hold => tl.edges.push(Edge {
-                    time: o.time,
-                    kind: EdgeKind::Circle,
-                    object: i,
-                    edge: 0,
-                    slides: 0,
-                    object_duration_ms: 0.0,
-                    point_set: SampleSet::Auto,
-                }),
+                HitObjectKind::Circle | HitObjectKind::Hold => {
+                    if force_new_combo || (o.type_bits & 4 != 0) {
+                        combo = 1;
+                        force_new_combo = false;
+                    } else {
+                        combo = combo.saturating_add(1);
+                    }
+                    tl.edges.push(Edge {
+                        time: o.time,
+                        kind: EdgeKind::Circle,
+                        object: i,
+                        edge: 0,
+                        slides: 0,
+                        object_duration_ms: 0.0,
+                        point_set: SampleSet::Auto,
+                        combo_number: combo,
+                    });
+                }
                 HitObjectKind::Spinner => {
+                    force_new_combo = true;
                     let end = o.explicit_end_time().unwrap_or(o.time);
                     tl.edges.push(Edge {
                         time: end,
@@ -117,9 +142,16 @@ impl DiffTimeline {
                         slides: 0,
                         object_duration_ms: f64::from(end) - f64::from(o.time),
                         point_set: SampleSet::Auto,
+                        combo_number: 0,
                     });
                 }
                 HitObjectKind::Slider => {
+                    if force_new_combo || (o.type_bits & 4 != 0) {
+                        combo = 1;
+                        force_new_combo = false;
+                    } else {
+                        combo = combo.saturating_add(1);
+                    }
                     let t = f64::from(o.time);
                     let beat = active_point(&reds, t).map_or(500.0, |p| p.beat_length);
                     let sv = active_point(&points, t).map_or(1.0, |p| p.sv_multiplier());
@@ -127,9 +159,20 @@ impl DiffTimeline {
                     let span = o.length / px_per_beat * beat;
                     let slides = o.slides.max(1) as usize;
                     let tick_px = px_per_beat / tick_rate;
-                    let tick_count = if tick_rate > 0.0 { o.length / tick_px * slides as f64 } else { 0.0 };
-                    if !span.is_finite() || span < 0.0 || !tick_count.is_finite() || tick_count > 100_000.0 {
-                        return Err(osu_format::ParseError::Invalid { line: i, message: "invalid slider timing".into() });
+                    let tick_count = if tick_rate > 0.0 {
+                        o.length / tick_px * slides as f64
+                    } else {
+                        0.0
+                    };
+                    if !span.is_finite()
+                        || span < 0.0
+                        || !tick_count.is_finite()
+                        || tick_count > 100_000.0
+                    {
+                        return Err(osu_format::ParseError::Invalid {
+                            line: i,
+                            message: "invalid slider timing".into(),
+                        });
                     }
                     for e in 0..=slides {
                         let kind = match e {
@@ -145,6 +188,7 @@ impl DiffTimeline {
                             slides: slides as u32,
                             object_duration_ms: span * slides as f64,
                             point_set: SampleSet::Auto,
+                            combo_number: if e == 0 { combo } else { 0 },
                         });
                     }
                     if tick_rate > 0.0 && px_per_beat.is_finite() && px_per_beat > 0.0 {
@@ -165,7 +209,10 @@ impl DiffTimeline {
                             let mirror = !skipped && s % 2 == 1;
                             for &off in &offsets {
                                 let off = if mirror { span - off } else { off };
-                                tl.ticks.push(Tick { time: (start + off).round() as Ms, object: i });
+                                tl.ticks.push(Tick {
+                                    time: (start + off).round() as Ms,
+                                    object: i,
+                                });
                             }
                         }
                     }
@@ -180,7 +227,16 @@ impl DiffTimeline {
         let general = crate::import::general_sample_set(doc);
         tl.sample_sets = points
             .iter()
-            .map(|p| (p.time, if p.sample_set == SampleSet::Auto { general } else { p.sample_set }))
+            .map(|p| {
+                (
+                    p.time,
+                    if p.sample_set == SampleSet::Auto {
+                        general
+                    } else {
+                        p.sample_set
+                    },
+                )
+            })
             .collect();
         if tl.sample_sets.is_empty() {
             tl.sample_sets.push((0.0, general));
@@ -206,7 +262,12 @@ impl DiffTimeline {
 
     /// The redline governing `time`.
     pub fn redline_at(&self, time: f64) -> Option<Redline> {
-        self.redlines.iter().rev().find(|r| r.time <= time).or(self.redlines.first()).copied()
+        self.redlines
+            .iter()
+            .rev()
+            .find(|r| r.time <= time)
+            .or(self.redlines.first())
+            .copied()
     }
 }
 
@@ -278,7 +339,10 @@ fn nearest(times: &[Ms], t: Ms) -> Option<(usize, u32)> {
 /// does (`HitsoundStudioEngine.cs`): events are visited in the given order (channel
 /// priority, then time) and each joins the first-created moment within `leniency` ms,
 /// else starts a new one. A moment keeps the time of its first event.
-pub fn zip_events(events: impl IntoIterator<Item = (ChannelId, Ms)>, leniency: Ms) -> Vec<(Ms, Vec<ChannelId>)> {
+pub fn zip_events(
+    events: impl IntoIterator<Item = (ChannelId, Ms)>,
+    leniency: Ms,
+) -> Vec<(Ms, Vec<ChannelId>)> {
     zip_moments(events, leniency)
         .into_iter()
         .map(|(t, events)| {
@@ -295,12 +359,18 @@ pub fn zip_events(events: impl IntoIterator<Item = (ChannelId, Ms)>, leniency: M
 
 /// [`zip_events`] keeping every event of a moment as `(channel, time)`, in visiting
 /// order, so callers can tell which original times were grouped (D-96, D-103).
-pub fn zip_moments(events: impl IntoIterator<Item = (ChannelId, Ms)>, leniency: Ms) -> Vec<(Ms, Vec<(ChannelId, Ms)>)> {
+pub fn zip_moments(
+    events: impl IntoIterator<Item = (ChannelId, Ms)>,
+    leniency: Ms,
+) -> Vec<(Ms, Vec<(ChannelId, Ms)>)> {
     let leniency = leniency.max(0);
     let mut moments: Vec<(Ms, Vec<(ChannelId, Ms)>)> = Vec::new();
     let mut by_time: std::collections::BTreeMap<Ms, usize> = std::collections::BTreeMap::new();
     for (channel, t) in events {
-        let found = by_time.range(t.saturating_sub(leniency)..=t.saturating_add(leniency)).map(|(_, &i)| i).min();
+        let found = by_time
+            .range(t.saturating_sub(leniency)..=t.saturating_add(leniency))
+            .map(|(_, &i)| i)
+            .min();
         match found {
             Some(i) => {
                 if !moments[i].1.contains(&(channel, t)) {
@@ -329,11 +399,26 @@ pub fn base_view(project: &Project, sets: Option<&DiffTimeline>) -> (DiffTimelin
     let mut projection = Projection::default();
     for (i, (time, mut events)) in moments.into_iter().enumerate() {
         let point_set = sets.map_or(SampleSet::Auto, |tl| tl.point_set_at(time));
-        timeline.edges.push(Edge { time, kind: EdgeKind::Circle, object: i, edge: 0, slides: 0, object_duration_ms: 0.0, point_set });
+        timeline.edges.push(Edge {
+            time,
+            kind: EdgeKind::Circle,
+            object: i,
+            edge: 0,
+            slides: 0,
+            object_duration_ms: 0.0,
+            point_set,
+            combo_number: (i + 1) as u32,
+        });
         events.sort_unstable();
         let mut channels: Vec<ChannelId> = events.iter().map(|&(c, _)| c).collect();
         channels.dedup();
-        projection.hits.push(ProjectedHit { time, target: Target::Edge(i), channels, kind: HitKind::Matched, events });
+        projection.hits.push(ProjectedHit {
+            time,
+            target: Target::Edge(i),
+            channels,
+            kind: HitKind::Matched,
+            events,
+        });
     }
     (timeline, projection)
 }
@@ -372,7 +457,10 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
 
     // A fallback has no pitch, so an instrument channel never is one (D-96).
     let usable = |id: &ChannelId| project.channel(*id).is_some_and(|c| !c.is_instrument());
-    let fallback = diff.fallback.filter(usable).or(project.fallback.filter(usable));
+    let fallback = diff
+        .fallback
+        .filter(usable)
+        .or(project.fallback.filter(usable));
     let channels_of = |events: &mut Vec<(ChannelId, Ms)>| {
         events.sort_unstable();
         events.dedup();
@@ -387,14 +475,42 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
         let channels = channels_of(&mut events);
         let target = Target::Edge(i);
         if !channels.is_empty() {
-            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Matched, events });
-        } else if diff.slider_end_mute.as_ref().is_some_and(|m| m.should_mute(edge, timeline)) {
+            out.hits.push(ProjectedHit {
+                time,
+                target,
+                channels,
+                kind: HitKind::Matched,
+                events,
+            });
+        } else if diff
+            .slider_end_mute
+            .as_ref()
+            .is_some_and(|m| m.should_mute(edge, timeline))
+        {
             // Events win over muting: only otherwise-empty ends are muted (Hitsound Copier rule).
-            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Muted, events });
+            out.hits.push(ProjectedHit {
+                time,
+                target,
+                channels,
+                kind: HitKind::Muted,
+                events,
+            });
         } else if let Some(fb) = fallback {
-            out.hits.push(ProjectedHit { time, target, channels: vec![fb], kind: HitKind::Fallback, events });
+            out.hits.push(ProjectedHit {
+                time,
+                target,
+                channels: vec![fb],
+                kind: HitKind::Fallback,
+                events,
+            });
         } else {
-            out.hits.push(ProjectedHit { time, target, channels, kind: HitKind::Empty, events });
+            out.hits.push(ProjectedHit {
+                time,
+                target,
+                channels,
+                kind: HitKind::Empty,
+                events,
+            });
             out.warnings.push(Warning::Unhitsounded { time });
         }
     }
@@ -403,7 +519,13 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
             continue;
         }
         let channels = channels_of(&mut events);
-        out.hits.push(ProjectedHit { time: timeline.ticks[i].time, target: Target::Tick(i), channels, kind: HitKind::Matched, events });
+        out.hits.push(ProjectedHit {
+            time: timeline.ticks[i].time,
+            target: Target::Tick(i),
+            channels,
+            kind: HitKind::Matched,
+            events,
+        });
     }
     out.hits.sort_by_key(|h| h.time);
 
@@ -411,7 +533,10 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
     for (t, c) in orphans {
         match out.warnings.last_mut() {
             Some(Warning::Orphaned { time, channels }) if *time == t => channels.push(c),
-            _ => out.warnings.push(Warning::Orphaned { time: t, channels: vec![c] }),
+            _ => out.warnings.push(Warning::Orphaned {
+                time: t,
+                channels: vec![c],
+            }),
         }
     }
     out
@@ -425,14 +550,34 @@ mod tests {
     use osu_format::{Hitsound, SampleSet};
 
     fn circle(i: usize, time: Ms) -> Edge {
-        Edge { time, kind: EdgeKind::Circle, object: i, edge: 0, slides: 0, object_duration_ms: 0.0, point_set: SampleSet::Auto }
+        Edge {
+            time,
+            kind: EdgeKind::Circle,
+            object: i,
+            edge: 0,
+            slides: 0,
+            object_duration_ms: 0.0,
+            point_set: SampleSet::Auto,
+            combo_number: (i + 1) as u32,
+        }
     }
 
     fn timeline(times: &[Ms]) -> DiffTimeline {
         DiffTimeline {
-            edges: times.iter().enumerate().map(|(i, &t)| circle(i, t)).collect(),
-            ticks: vec![Tick { time: 1250, object: 0 }],
-            redlines: vec![Redline { time: 0.0, beat_length: 500.0, meter: 4 }],
+            edges: times
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| circle(i, t))
+                .collect(),
+            ticks: vec![Tick {
+                time: 1250,
+                object: 0,
+            }],
+            redlines: vec![Redline {
+                time: 0.0,
+                beat_length: 500.0,
+                meter: 4,
+            }],
             sample_sets: Vec::new(),
         }
     }
@@ -441,7 +586,11 @@ mod tests {
     fn edge_without_event_or_fallback_is_an_empty_hit_with_a_warning() {
         let (mut p, _, _) = project_with_kick_and_fallback();
         p.fallback = None;
-        let out = project(&p, &DiffProfile::new("hard.osu", "Hard"), &timeline(&[1000, 2000]));
+        let out = project(
+            &p,
+            &DiffProfile::new("hard.osu", "Hard"),
+            &timeline(&[1000, 2000]),
+        );
         assert_eq!(out.hits[1].kind, HitKind::Empty);
         assert!(out.warnings.contains(&Warning::Unhitsounded { time: 2000 }));
     }
@@ -459,15 +608,25 @@ mod tests {
         // Channel 1 creates moments at 1000 and 1020. Channel 2's 1010 is within 15 ms
         // of both and joins the first created (1000), as MT's FirstOrDefault does.
         let zipped = zip_events([(1, 1000), (1, 1020), (2, 1010), (2, 1036)], 15);
-        assert_eq!(zipped, vec![(1000, vec![1, 2]), (1020, vec![1]), (1036, vec![2])]);
+        assert_eq!(
+            zipped,
+            vec![(1000, vec![1, 2]), (1020, vec![1]), (1036, vec![2])]
+        );
     }
 
     #[test]
     fn base_view_has_one_circle_per_moment() {
         let (p, kick, _) = project_with_kick_and_fallback();
         let (tl, proj) = base_view(&p, None);
-        assert_eq!(tl.edges.iter().map(|e| e.time).collect::<Vec<_>>(), vec![1000, 1250, 1500]);
-        assert!(proj.hits.iter().all(|h| h.channels == vec![kick] && h.kind == HitKind::Matched));
+        assert_eq!(
+            tl.edges.iter().map(|e| e.time).collect::<Vec<_>>(),
+            vec![1000, 1250, 1500]
+        );
+        assert!(
+            proj.hits
+                .iter()
+                .all(|h| h.channels == vec![kick] && h.kind == HitKind::Matched)
+        );
         assert!(tl.edges.iter().all(|e| e.point_set == SampleSet::Auto));
     }
 
@@ -493,7 +652,12 @@ mod tests {
             kick.add_event(t);
         }
         let kick = p.add_channel(kick);
-        let soft = p.add_channel(Channel::new(0, "Soft normal", SampleSet::Soft, Hitsound::Normal));
+        let soft = p.add_channel(Channel::new(
+            0,
+            "Soft normal",
+            SampleSet::Soft,
+            Hitsound::Normal,
+        ));
         p.fallback = Some(soft);
         (p, kick, soft)
     }
@@ -507,12 +671,21 @@ mod tests {
         let out = project(&p, &diff, &timeline(&[1002, 2000]));
         assert_eq!(out.hits.len(), 2);
         assert_eq!(out.hits[0].channels, vec![kick]);
-        assert_eq!((out.hits[1].kind, out.hits[1].channels.clone()), (HitKind::Fallback, vec![soft]));
+        assert_eq!(
+            (out.hits[1].kind, out.hits[1].channels.clone()),
+            (HitKind::Fallback, vec![soft])
+        );
         assert_eq!(
             out.warnings,
             vec![
-                Warning::Orphaned { time: 1250, channels: vec![kick] },
-                Warning::Orphaned { time: 1500, channels: vec![kick] },
+                Warning::Orphaned {
+                    time: 1250,
+                    channels: vec![kick]
+                },
+                Warning::Orphaned {
+                    time: 1500,
+                    channels: vec![kick]
+                },
             ]
         );
     }
@@ -523,7 +696,11 @@ mod tests {
         let mut diff = DiffProfile::new("hard.osu", "Hard");
         diff.tick_policy = TickPolicy::Render;
         let out = project(&p, &diff, &timeline(&[1000, 1500]));
-        let tick = out.hits.iter().find(|h| matches!(h.target, Target::Tick(_))).unwrap();
+        let tick = out
+            .hits
+            .iter()
+            .find(|h| matches!(h.target, Target::Tick(_)))
+            .unwrap();
         assert_eq!((tick.time, tick.channels.clone()), (1250, vec![kick]));
         assert!(out.warnings.is_empty());
     }
@@ -536,14 +713,35 @@ mod tests {
         let mut tl = timeline(&[1000]);
         // 1-slide slider 1000 -> 1250 (half a beat at 120 bpm): tail on 1/2 -> muted by default.
         tl.edges = vec![
-            Edge { time: 1000, kind: EdgeKind::SliderHead, object: 0, edge: 0, slides: 1, object_duration_ms: 250.0, point_set: SampleSet::Auto },
-            Edge { time: 1250, kind: EdgeKind::SliderTail, object: 0, edge: 1, slides: 1, object_duration_ms: 250.0, point_set: SampleSet::Auto },
+            Edge {
+                time: 1000,
+                kind: EdgeKind::SliderHead,
+                object: 0,
+                edge: 0,
+                slides: 1,
+                object_duration_ms: 250.0,
+                point_set: SampleSet::Auto,
+                combo_number: 1,
+            },
+            Edge {
+                time: 1250,
+                kind: EdgeKind::SliderTail,
+                object: 0,
+                edge: 1,
+                slides: 1,
+                object_duration_ms: 250.0,
+                point_set: SampleSet::Auto,
+                combo_number: 0,
+            },
         ];
         let out = project(&p, &diff, &tl);
         // 1250 has a kick event in the base, so it is Matched, not muted.
         assert_eq!(out.hits[1].kind, HitKind::Matched);
         let mut diff2 = diff.clone();
-        diff2.overrides.push(crate::Override::MuteChannel { channel: 1, range: None });
+        diff2.overrides.push(crate::Override::MuteChannel {
+            channel: 1,
+            range: None,
+        });
         let out = project(&p, &diff2, &tl);
         assert_eq!(out.hits[1].kind, HitKind::Muted);
     }
@@ -586,7 +784,10 @@ SampleSet: Normal
     fn slider_ticks_match_stable_spacing() {
         // 100 px/beat, 500 ms/beat; 300 px slider = 1500 ms, ticks at 500 and 1000.
         let tl = DiffTimeline::from_document(&doc("0,0,0,2,0,L|300:0,1,300", 1)).unwrap();
-        assert_eq!(tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(), vec![500, 1000]);
+        assert_eq!(
+            tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(),
+            vec![500, 1000]
+        );
         assert_eq!(tl.edges.last().unwrap().time, 1500);
     }
 
@@ -595,13 +796,48 @@ SampleSet: Normal
         // 202 px = 1010 ms; tick at 1000 ms is 10 ms from the end -> skipped.
         // Reverse span restarts ticks from the repeat point: 1010 + 500.
         let tl = DiffTimeline::from_document(&doc("0,0,0,2,0,L|202:0,2,202", 1)).unwrap();
-        assert_eq!(tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(), vec![500, 1510]);
+        assert_eq!(
+            tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(),
+            vec![500, 1510]
+        );
+    }
+
+    #[test]
+    fn combo_numbers_follow_new_combo_and_spinners() {
+        // Circle (1), circle (2), slider head (3) + repeat (0) + tail (0), new-combo circle (1),
+        // spinner (0), circle after spinner (1).
+        let objects = "\
+0,0,100,1,0,0:0:0:0:
+0,0,200,1,0,0:0:0:0:
+0,0,300,2,0,L|100:0,2,100
+0,0,1500,5,0,0:0:0:0:
+256,192,2000,12,0,2500,0:0:0:0:
+0,0,3000,1,0,0:0:0:0:";
+        let tl = DiffTimeline::from_document(&doc(objects, 1)).unwrap();
+        let nums: Vec<(EdgeKind, u32)> =
+            tl.edges.iter().map(|e| (e.kind, e.combo_number)).collect();
+        assert_eq!(
+            nums,
+            vec![
+                (EdgeKind::Circle, 1),
+                (EdgeKind::Circle, 2),
+                (EdgeKind::SliderHead, 3),
+                (EdgeKind::SliderRepeat, 0),
+                (EdgeKind::SliderTail, 0),
+                (EdgeKind::Circle, 1),
+                (EdgeKind::SpinnerEnd, 0),
+                (EdgeKind::Circle, 1),
+            ]
+        );
     }
 
     #[test]
     fn ticks_mirror_on_reverse_when_not_skipped() {
         // 250 px = 1250 ms, tick at 500 and 1000. Reverse span mirrors: 1250 + 250, + 750.
         let tl = DiffTimeline::from_document(&doc("0,0,0,2,0,L|250:0,2,250", 1)).unwrap();
-        assert_eq!(tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(), vec![500, 1000, 1500, 2000]);
+        assert_eq!(
+            tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(),
+            vec![500, 1000, 1500, 2000]
+        );
     }
 }

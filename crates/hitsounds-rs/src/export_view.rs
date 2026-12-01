@@ -553,13 +553,12 @@ fn options(ui: &mut Ui, options: &mut ExportSettings, included: &mut [Included])
             &mut options.auto_fix,
             "Fix short samples and leading silence",
         );
-        ui.checkbox(
-            &mut options.mute_slider_slides,
-            "Blank slider slides at custom indices",
-        );
-        ui.checkbox(
-            &mut options.mute_slider_ticks,
-            "Blank slider ticks at custom indices",
+        widgets::field(ui, "Slider sounds", |ui| {
+            ui.label(slider_defaults_summary(&options.slider_samples));
+        });
+        widgets::help(
+            ui,
+            "Default slide, whistle and tick sounds at custom indices. Set them in File, Project settings.",
         );
         ui.checkbox(
             &mut options.remove_redundant_greenlines,
@@ -595,6 +594,42 @@ fn write_label(mode: WriteMode, count: usize, base: bool) -> String {
         (0, true) => "Write the base hitsound difficulty".into(),
         (_, true) => format!("{diffs} and the base hitsound difficulty"),
         _ => diffs,
+    }
+}
+
+/// Short one-line summary of the project's default slider sounds for the Export page (D-142).
+pub fn slider_defaults_summary(defaults: &hs_core::SliderDefaults) -> String {
+    use hs_core::packing::SliderSound;
+    if defaults.is_all_default() {
+        return "Skin defaults".into();
+    }
+    let describe = |sample: &hs_core::SliderSample| match sample {
+        hs_core::SliderSample::SkinDefault => "skin".to_owned(),
+        hs_core::SliderSample::Silent => "silent".to_owned(),
+        hs_core::SliderSample::File { path, .. } => path
+            .file_name()
+            .map_or_else(|| "custom".into(), |n| n.to_string_lossy().into_owned()),
+    };
+    let mut parts = Vec::new();
+    for (sound, name) in [
+        (SliderSound::Slide, "Slide"),
+        (SliderSound::Whistle, "Whistle"),
+        (SliderSound::Tick, "Tick"),
+    ] {
+        let group = defaults.for_sound(sound);
+        if group.all.is_skin_default() && !group.has_overrides() {
+            continue;
+        }
+        let mut text = format!("{name}: {}", describe(&group.all));
+        if group.has_overrides() {
+            text.push_str(" (+per-set)");
+        }
+        parts.push(text);
+    }
+    if parts.is_empty() {
+        "Skin defaults".into()
+    } else {
+        parts.join(" · ")
     }
 }
 

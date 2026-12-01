@@ -14,8 +14,9 @@ use hs_core::{
 use hs_session::keysounds::{Font, PresetInfo};
 use hs_session::midi_import::{ImportChange, PendingImport};
 use hs_session::{
-    Clock, Levels, OnMapsetChange, Session, Settings, Transport, import, recovery,
+    Clock, Levels, OnMapsetChange, Session, Settings, Transport, import,
     library::{self, LibraryFolder},
+    recovery,
     separation::{self, Request, SeparatedStem},
     settings::AppSettings,
     songs::SongIndex,
@@ -207,6 +208,25 @@ pub enum Job {
     CommitMidi,
     CancelMidi,
     RemoveSoundFont(PathBuf),
+    /// Sets a custom file for a mapset or per-set default slider sound (D-142).
+    UseSliderDefaultSample {
+        sound: hs_core::packing::SliderSound,
+        set: Option<SampleSet>,
+        path: Option<PathBuf>,
+    },
+    /// Sets a custom slide or whistle file on one or more sliders in a difficulty (D-144, D-147).
+    UseSliderBodySample {
+        file: String,
+        slider_times: Vec<hs_core::Ms>,
+        sound: hs_core::packing::SliderSound,
+        path: Option<PathBuf>,
+    },
+    /// Auditions a configured slider sample (D-142, D-144).
+    AuditionSliderSample {
+        sample: hs_core::SliderSample,
+        set: SampleSet,
+        sound: hs_core::packing::SliderSound,
+    },
     ScanLibrary,
     BuildExport(ExportRequest),
     ReadDiff(String),
@@ -222,8 +242,18 @@ impl Job {
             Self::CreateFrom(path)
             | Self::SetMapset(path)
             | Self::ChooseModel(Some(path))
-            | Self::UseSample { path: Some(path), .. }
-            | Self::UseKit { path: Some(path), .. }
+            | Self::UseSample {
+                path: Some(path), ..
+            }
+            | Self::UseSliderDefaultSample {
+                path: Some(path), ..
+            }
+            | Self::UseSliderBodySample {
+                path: Some(path), ..
+            }
+            | Self::UseKit {
+                path: Some(path), ..
+            }
             | Self::UseSoundFont { path, .. }
             | Self::ImportMidi(Some(path))
             | Self::HitsoundImport(Some(path))
@@ -231,7 +261,9 @@ impl Job {
             | Self::MidiSample { path, .. }
             | Self::MidiKit { path, .. }
             | Self::MidiSoundFont { path, .. }
-            | Self::OpenRelocated { mapset: Some(path), .. } => vec![path.clone()],
+            | Self::OpenRelocated {
+                mapset: Some(path), ..
+            } => vec![path.clone()],
             Self::AddToLibrary { files, .. } | Self::NewChannels(files) => files.clone(),
             _ => Vec::new(),
         }
@@ -242,7 +274,9 @@ impl Job {
             Self::Create | Self::CreateFrom(_) => "Creating project",
             Self::ImportHitsounds(_) => "Reading hitsounds",
             Self::HitsoundImport(_) => "Taking merged hitsounds apart",
-            Self::HsImport(hs_session::hs_import::HsChange::Settings(_)) => "Taking merged hitsounds apart",
+            Self::HsImport(hs_session::hs_import::HsChange::Settings(_)) => {
+                "Taking merged hitsounds apart"
+            }
             Self::HsImport(_) | Self::CancelHs => "Updating hitsound import",
             Self::HsAudition(_) | Self::HsAuditionMix { .. } => "Auditioning sample",
             Self::CommitHs => "Importing hitsounds",
@@ -281,11 +315,14 @@ impl Job {
             Self::SelectLayer(_) => "Switching layer",
             Self::Edit(_) => "Updating timeline",
             Self::AddChannel => "Adding channel",
-            Self::UseSample { .. } => "Loading sample",
+            Self::UseSample { .. }
+            | Self::UseSliderDefaultSample { .. }
+            | Self::UseSliderBodySample { .. } => "Loading sample",
             Self::AuditionFile(_)
             | Self::AuditionKit(_)
             | Self::AuditionChannel(_)
-            | Self::AuditionNote { .. } => "Auditioning sample",
+            | Self::AuditionNote { .. }
+            | Self::AuditionSliderSample { .. } => "Auditioning sample",
             Self::UseKit { .. } => "Loading kit",
             Self::UseSoundFont { .. } => "Rendering SoundFont notes",
             Self::KitMiddleC { .. } => "Updating kit",
@@ -331,6 +368,7 @@ impl Job {
                 | Self::AuditionKit(_)
                 | Self::AuditionChannel(_)
                 | Self::AuditionNote { .. }
+                | Self::AuditionSliderSample { .. }
                 | Self::HsAudition(_)
                 | Self::HsAuditionMix { .. }
                 | Self::ScanLibrary
@@ -726,8 +764,13 @@ impl ProjectView {
 
     /// Whether a channel exists only once a pending import is done.
     pub fn pending_channel(&self, id: ChannelId) -> bool {
-        self.import.as_ref().is_some_and(|i| i.new_ids.contains(&id))
-            || self.hs_import.as_ref().is_some_and(|i| i.new_ids.contains(&id))
+        self.import
+            .as_ref()
+            .is_some_and(|i| i.new_ids.contains(&id))
+            || self
+                .hs_import
+                .as_ref()
+                .is_some_and(|i| i.new_ids.contains(&id))
     }
 
     fn new(
@@ -978,15 +1021,24 @@ struct Picker<'a> {
 
 impl Picker<'_> {
     fn add_filter(self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
-        Self { dialog: self.dialog.add_filter(name, extensions), ..self }
+        Self {
+            dialog: self.dialog.add_filter(name, extensions),
+            ..self
+        }
     }
 
     fn set_directory<P: AsRef<Path>>(self, path: P) -> Self {
-        Self { dialog: self.dialog.set_directory(path), ..self }
+        Self {
+            dialog: self.dialog.set_directory(path),
+            ..self
+        }
     }
 
     fn set_file_name(self, name: impl Into<String>) -> Self {
-        Self { dialog: self.dialog.set_file_name(name), ..self }
+        Self {
+            dialog: self.dialog.set_file_name(name),
+            ..self
+        }
     }
 
     fn pick_file(self) -> Option<PathBuf> {
@@ -1316,7 +1368,11 @@ impl State {
     /// The user saved or discarded before closing, so this run's copy goes (D-131).
     fn shut_down(&mut self) {
         if let Some(dir) = recovery_folder()
-            && let Some(file) = self.autosave.tracked.as_ref().filter(|_| self.autosave.ours)
+            && let Some(file) = self
+                .autosave
+                .tracked
+                .as_ref()
+                .filter(|_| self.autosave.ours)
         {
             recovery::remove(&dir, file);
         }
@@ -1325,7 +1381,11 @@ impl State {
 
     /// Trusts the servers of paths the user chose (D-127) and gives the open project
     /// the app's trust, which also follows changed folder settings.
-    fn trust<P: AsRef<Path>>(&mut self, chosen: impl IntoIterator<Item = P>, slot: &mut Option<Session>) {
+    fn trust<P: AsRef<Path>>(
+        &mut self,
+        chosen: impl IntoIterator<Item = P>,
+        slot: &mut Option<Session>,
+    ) {
         for path in chosen {
             self.settings.trust_chosen(path.as_ref());
         }
@@ -2263,6 +2323,158 @@ impl State {
                 session.edit(&Edit::Batch { edits })?;
                 return Ok(Some(Outcome::SelectChannel(first)));
             }
+            Job::UseSliderDefaultSample { sound, set, path } => {
+                let file = match path {
+                    Some(path) => path,
+                    None => {
+                        let Some(path) = self
+                            .dialog("Choose a slider sample")
+                            .add_filter("Audio", &["wav", "ogg", "mp3", "flac"])
+                            .pick_file()
+                        else {
+                            return Ok(None);
+                        };
+                        self.trust([&path], slot);
+                        path
+                    }
+                };
+                let session = active(slot)?;
+                let rel = session.import_slider_sample(&file)?;
+                let mut export = session.project.export.clone();
+                let group = export.slider_samples.for_sound_mut(sound);
+                let prev_vol = match set {
+                    None => match &group.all {
+                        hs_core::SliderSample::File { volume, .. } => *volume,
+                        _ => 1.0,
+                    },
+                    Some(s) => match group.get(s) {
+                        Some(hs_core::SliderSample::File { volume, .. }) => *volume,
+                        _ => 1.0,
+                    },
+                };
+                let next = hs_core::SliderSample::File {
+                    path: rel,
+                    volume: prev_vol,
+                };
+                match set {
+                    None => group.all = next,
+                    Some(s) => group.set(s, Some(next)),
+                }
+                session.edit(&Edit::SetExport { export })?;
+                return Ok(None);
+            }
+            Job::UseSliderBodySample {
+                file: diff_file,
+                slider_times,
+                sound,
+                path,
+            } => {
+                if slider_times.is_empty() {
+                    return Ok(None);
+                }
+                let picked = match path {
+                    Some(path) => path,
+                    None => {
+                        let Some(path) = self
+                            .dialog("Choose a slider body sample")
+                            .add_filter("Audio", &["wav", "ogg", "mp3", "flac"])
+                            .pick_file()
+                        else {
+                            return Ok(None);
+                        };
+                        self.trust([&path], slot);
+                        path
+                    }
+                };
+                let session = active(slot)?;
+                let rel = session.import_slider_sample(&picked)?;
+                let diff = session
+                    .project
+                    .diff(&diff_file)
+                    .ok_or("This difficulty no longer exists.")?;
+                let times: std::collections::BTreeSet<hs_core::Ms> =
+                    slider_times.into_iter().collect();
+                let mut removals: Vec<usize> = Vec::new();
+                let mut additions: Vec<hs_core::Override> = Vec::new();
+                for &slider_time in &times {
+                    let prev = diff
+                        .overrides
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(i, o)| match o {
+                            hs_core::Override::SliderBody {
+                                slider_time: t,
+                                sample_set,
+                                whistle,
+                                slide,
+                                whistle_sample,
+                            } if *t == slider_time => Some((
+                                i,
+                                *sample_set,
+                                *whistle,
+                                slide.clone(),
+                                whistle_sample.clone(),
+                            )),
+                            _ => None,
+                        });
+                    let (sample_set, mut whistle, mut slide, mut whistle_sample) =
+                        if let Some((idx, set, w, s, ws)) = prev {
+                            removals.push(idx);
+                            (set, w, s, ws)
+                        } else {
+                            (SampleSet::Auto, false, None, None)
+                        };
+                    match sound {
+                        hs_core::packing::SliderSound::Whistle => {
+                            let vol = match &whistle_sample {
+                                Some(hs_core::SliderSample::File { volume, .. }) => *volume,
+                                _ => 1.0,
+                            };
+                            whistle = true;
+                            whistle_sample = Some(hs_core::SliderSample::File {
+                                path: rel.clone(),
+                                volume: vol,
+                            });
+                        }
+                        _ => {
+                            let vol = match &slide {
+                                Some(hs_core::SliderSample::File { volume, .. }) => *volume,
+                                _ => 1.0,
+                            };
+                            slide = Some(hs_core::SliderSample::File {
+                                path: rel.clone(),
+                                volume: vol,
+                            });
+                        }
+                    }
+                    additions.push(hs_core::Override::SliderBody {
+                        slider_time,
+                        sample_set,
+                        whistle,
+                        slide,
+                        whistle_sample,
+                    });
+                }
+                removals.sort_unstable_by(|a, b| b.cmp(a));
+                let mut edits: Vec<Edit> = removals
+                    .into_iter()
+                    .map(|index| Edit::RemoveOverride {
+                        file: diff_file.clone(),
+                        index,
+                    })
+                    .collect();
+                edits.extend(additions.into_iter().map(|value| Edit::AddOverride {
+                    file: diff_file.clone(),
+                    value,
+                }));
+                session.edit(&Edit::Batch { edits })?;
+                return Ok(None);
+            }
+            Job::AuditionSliderSample { sample, set, sound } => {
+                active(slot)?.audition_slider_sample(&sample, set, sound)?;
+                return Ok(None);
+            }
             Job::ScanLibrary => {
                 self.library = Some(Arc::new(
                     self.settings
@@ -2277,8 +2489,9 @@ impl State {
             Job::BuildExport(request) => {
                 let session = active(slot)?;
                 let mut export = request.settings;
-                // Project settings owns this one (D-78); the export page only shows it.
+                // Project settings owns these (D-78, D-142); the export page only shows them.
                 export.addition_only_normal = session.project.export.addition_only_normal;
+                export.slider_samples = session.project.export.slider_samples.clone();
                 let mut edits = vec![Edit::SetExport { export }];
                 // D-94: the export view's include switches are the difficulties' own.
                 for (file, enabled) in request.included {

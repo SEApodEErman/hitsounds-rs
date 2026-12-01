@@ -83,7 +83,9 @@ impl SliderEndMute {
         let Some(red) = timeline.redline_at(t - 1.0) else {
             return false;
         };
-        if red.beat_length <= 0.0 || edge.object_duration_ms + 1e-6 < self.min_length_beats * red.beat_length {
+        if red.beat_length <= 0.0
+            || edge.object_duration_ms + 1e-6 < self.min_length_beats * red.beat_length
+        {
             return false;
         }
         match self.classify(t - red.time, red.beat_length) {
@@ -110,7 +112,10 @@ impl SliderEndMute {
             .iter()
             .map(|&d| grid(d))
             .min_by(|a, b| (a - offset_ms).abs().total_cmp(&(b - offset_ms).abs()))?;
-        all.into_iter().find(|&d| (grid(d) - snapped).abs() < SNAP_EPSILON_MS && (snapped - offset_ms).abs() < SNAP_EPSILON_MS * 4.0)
+        all.into_iter().find(|&d| {
+            (grid(d) - snapped).abs() < SNAP_EPSILON_MS
+                && (snapped - offset_ms).abs() < SNAP_EPSILON_MS * 4.0
+        })
     }
 }
 
@@ -120,11 +125,27 @@ mod tests {
     use crate::projection::Redline;
 
     fn tl() -> DiffTimeline {
-        DiffTimeline { redlines: vec![Redline { time: 0.0, beat_length: 500.0, meter: 4 }], ..Default::default() }
+        DiffTimeline {
+            redlines: vec![Redline {
+                time: 0.0,
+                beat_length: 500.0,
+                meter: 4,
+            }],
+            ..Default::default()
+        }
     }
 
     fn tail(time: i32, duration: f64, slides: u32) -> Edge {
-        Edge { time, kind: EdgeKind::SliderTail, object: 0, edge: slides as usize, slides, object_duration_ms: duration, point_set: osu_format::SampleSet::Auto }
+        Edge {
+            time,
+            kind: EdgeKind::SliderTail,
+            object: 0,
+            edge: slides as usize,
+            slides,
+            object_duration_ms: duration,
+            point_set: osu_format::SampleSet::Auto,
+            combo_number: 0,
+        }
     }
 
     #[test]
@@ -145,8 +166,14 @@ mod tests {
     #[test]
     fn short_and_repeating_sliders_are_kept() {
         let m = SliderEndMute::default();
-        assert!(!m.should_mute(&tail(1125, 125.0, 1), &tl()), "shorter than 1/2 beat");
-        assert!(!m.should_mute(&tail(1750, 750.0, 3), &tl()), "repeating slider");
+        assert!(
+            !m.should_mute(&tail(1125, 125.0, 1), &tl()),
+            "shorter than 1/2 beat"
+        );
+        assert!(
+            !m.should_mute(&tail(1750, 750.0, 3), &tl()),
+            "repeating slider"
+        );
     }
 
     #[test]

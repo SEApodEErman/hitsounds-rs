@@ -80,7 +80,7 @@ pub const WAVE_HEIGHT: f32 = 48.0;
 /// The waveform strip with the waveform hidden: just the Song / Stem switch (D-92).
 pub const WAVE_HIDDEN_HEIGHT: f32 = 30.0;
 pub const VOLUME_HEIGHT: f32 = 52.0;
-pub const OBJECTS_HEIGHT: f32 = 28.0;
+pub const OBJECTS_HEIGHT: f32 = 30.0;
 /// The gap between a Hit volume point and its value bubble or entry field (D-93).
 pub const BUBBLE_OFFSET: f32 = 10.0;
 /// The height of the field a double-click on a volume point opens (D-93).

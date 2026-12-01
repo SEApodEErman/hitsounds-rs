@@ -1,22 +1,51 @@
-//! Write and simulate slider tick and body samples (D-05).
+//! Write and simulate slider tick and body samples (D-05, D-142 to D-144).
 
 use hs_core::packing::{ResolvedPackage, SliderSound};
 use hs_core::projection::{DiffTimeline, EdgeKind, Target, Tick};
-use hs_core::{DiffProfile, Ms, Override};
+use hs_core::{DiffProfile, Ms, Override, SliderSample};
 use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
 use osu_format::{HitObject, HitObjectKind, Hitsound, SampleSet, TimingPoint, TimingPointChange};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) type Bodies = BTreeMap<usize, (SampleSet, bool)>;
+/// Per-slider body override resolved to a concrete hit-object index (D-05, D-144).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BodyOverride {
+    pub sample_set: SampleSet,
+    pub whistle: bool,
+    pub slide: Option<SliderSample>,
+    pub whistle_sample: Option<SliderSample>,
+}
+
+impl BodyOverride {
+    /// Whether this slider carries an explicit custom `sliderslide` or `sliderwhistle`
+    /// sample override (D-144).
+    pub fn has_custom_sample(&self) -> bool {
+        self.slide.is_some() || (self.whistle && self.whistle_sample.is_some())
+    }
+}
+
+pub(crate) type Bodies = BTreeMap<usize, BodyOverride>;
 const TICK_LOOKAHEAD_MS: f64 = 2.0;
 const TICK_REVERT_MS: f64 = 5.0;
+const MID_SLIDER_TAIL_GUARD_MS: f64 = 2.0;
 
 /// Direct exports are applied to files that may already contain the last export.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct History {
     pub tick_indices: BTreeSet<u32>,
     pub bodies: BTreeMap<String, Vec<BodyEdit>>,
+    /// Existing mid-slider greenlines whose `sample_index` was updated to keep a custom
+    /// `SliderBody` playing across SV changes (D-144).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mid_points: BTreeMap<String, Vec<MidPointEdit>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct MidPointEdit {
+    time: f64,
+    before: u32,
+    after: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +96,16 @@ impl History {
                         .position(|e| e.after == BodyFields::read(object))
                 {
                     edits.remove(i).before.write(object);
+                }
+            }
+        }
+        if let Some(edits) = self.mid_points.get(file) {
+            let mut remaining = edits.clone();
+            for point in points.iter_mut() {
+                if let Some(i) = remaining.iter().position(|e| {
+                    (e.time - point.time).abs() < 0.01 && e.after == point.sample_index
+                }) {
+                    point.sample_index = remaining.remove(i).before;
                 }
             }
         }
@@ -121,6 +160,14 @@ impl History {
             self.bodies.insert(file.to_owned(), edits);
         }
     }
+
+    pub fn remember_mid_points(&mut self, file: &str, edits: Vec<MidPointEdit>) {
+        if edits.is_empty() {
+            self.mid_points.remove(file);
+        } else {
+            self.mid_points.insert(file.to_owned(), edits);
+        }
+    }
 }
 
 pub(crate) fn bodies(profile: &DiffProfile, timeline: &DiffTimeline) -> Bodies {
@@ -138,10 +185,20 @@ pub(crate) fn bodies(profile: &DiffProfile, timeline: &DiffTimeline) -> Bodies {
             slider_time,
             sample_set,
             whistle,
-        } = *edit
+            slide,
+            whistle_sample,
+        } = edit
         {
-            for &object in heads.get(&slider_time).into_iter().flatten() {
-                result.insert(object, (sample_set, whistle));
+            for &object in heads.get(slider_time).into_iter().flatten() {
+                result.insert(
+                    object,
+                    BodyOverride {
+                        sample_set: *sample_set,
+                        whistle: *whistle,
+                        slide: slide.clone(),
+                        whistle_sample: whistle_sample.clone(),
+                    },
+                );
             }
         }
     }
@@ -155,15 +212,106 @@ pub(crate) fn apply(
     bodies: &Bodies,
     resolved: &[ResolvedPackage],
     indices: &[u32],
-) {
-    for (&object, &(set, whistle)) in bodies {
+) -> Vec<MidPointEdit> {
+    for (&object, body) in bodies {
         let o = &mut objects[object];
-        o.hit_sample.normal_set = set;
+        o.hit_sample.normal_set = body.sample_set;
         o.hit_sample.addition_set = SampleSet::Auto;
-        o.hitsound.set(Hitsound::Whistle, whistle);
+        o.hitsound.set(Hitsound::Whistle, body.whistle);
     }
+
+    // D-144: propagate an overridden slider's span index onto existing non-tick
+    // greenlines strictly inside `(edge_start + 5 ms, next_edge - 2 ms)` so mid-slider
+    // SV changes keep the custom slide/whistle playing.
+    let mut mid_edits = Vec::new();
+    let custom_objects: BTreeSet<usize> = bodies
+        .iter()
+        .filter(|(_, b)| b.has_custom_sample())
+        .map(|(&obj, _)| obj)
+        .collect();
+    if !custom_objects.is_empty() {
+        let mut by_obj: BTreeMap<usize, Vec<(usize, Ms)>> = BTreeMap::new();
+        for (edge_idx, edge) in timeline.edges.iter().enumerate() {
+            if custom_objects.contains(&edge.object) {
+                by_obj
+                    .entry(edge.object)
+                    .or_default()
+                    .push((edge_idx, edge.time));
+            }
+        }
+        let assigned_edge: BTreeMap<usize, u32> = resolved
+            .iter()
+            .zip(indices)
+            .filter_map(|(r, &idx)| match r.target {
+                Target::Edge(i) => Some((i, idx)),
+                Target::Tick(_) => None,
+            })
+            .collect();
+        for (_, mut edges) in by_obj {
+            edges.sort_by_key(|&(_, t)| t);
+            for window in edges.windows(2) {
+                let (start_edge, start_ms) = window[0];
+                let (_, end_ms) = window[1];
+                let span_index = assigned_edge.get(&start_edge).copied().unwrap_or_else(|| {
+                    active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
+                        .map_or(0, |p| p.sample_index)
+                });
+                if span_index == 0 {
+                    continue;
+                }
+                let lo = f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS;
+                let hi = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
+                if hi <= lo {
+                    continue;
+                }
+                let mut changed_any = false;
+                let last_before =
+                    active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned();
+                let end_has_own_point = points
+                    .iter()
+                    .any(|p| (p.time - f64::from(end_ms)).abs() <= HITSOUND_LOOKAHEAD_MS);
+                for point in points.iter_mut().filter(|p| {
+                    !p.uninherited
+                        && p.time > lo
+                        && p.time < hi
+                        && timeline
+                            .edges
+                            .iter()
+                            .all(|e| (f64::from(e.time) - p.time).abs() > HITSOUND_LOOKAHEAD_MS)
+                }) {
+                    if point.sample_index != span_index {
+                        mid_edits.push(MidPointEdit {
+                            time: point.time,
+                            before: point.sample_index,
+                            after: span_index,
+                        });
+                        point.sample_index = span_index;
+                        changed_any = true;
+                    }
+                }
+                if changed_any
+                    && !end_has_own_point
+                    && let Some(prev) = last_before
+                    && prev.sample_index != span_index
+                {
+                    let mut revert = TimingPointChange::hitsound(TimingPoint {
+                        time: f64::from(end_ms),
+                        sample_set: prev.sample_set,
+                        sample_index: prev.sample_index,
+                        volume: prev.volume,
+                        ..prev
+                    });
+                    revert.sample_set = false;
+                    revert.volume = false;
+                    revert.fuzziness = 0.0;
+                    TimingPointChange::apply_all(points, &[revert], false);
+                }
+            }
+        }
+    }
+
     if !resolved.iter().any(|r| matches!(r.target, Target::Tick(_))) {
-        return;
+        return mid_edits;
     }
     let baseline = points.clone();
     for (tick, hit, index) in assigned_ticks(timeline, resolved, indices) {
@@ -207,6 +355,7 @@ pub(crate) fn apply(
         }
         TimingPointChange::apply_all(points, &[exit], false);
     }
+    mid_edits
 }
 
 pub(crate) fn assigned_ticks<'a>(
@@ -275,6 +424,19 @@ pub(crate) fn slides(
     points: &[TimingPoint],
     general: SampleSet,
 ) -> Vec<(Ms, Ms, SliderPlaying)> {
+    slides_with_object(timeline, objects, points, general)
+        .into_iter()
+        .map(|(_, start, stop, playing)| (start, stop, playing))
+        .collect()
+}
+
+/// Same as [`slides`], keeping the owning slider's hit-object index for verification (D-144).
+pub(crate) fn slides_with_object(
+    timeline: &DiffTimeline,
+    objects: &[HitObject],
+    points: &[TimingPoint],
+    general: SampleSet,
+) -> Vec<(usize, Ms, Ms, SliderPlaying)> {
     let sorted;
     let points = if points.windows(2).all(|w| w[0].time <= w[1].time) {
         points
@@ -292,7 +454,7 @@ pub(crate) fn slides(
         .filter(|e| e.kind == EdgeKind::SliderTail)
         .map(|e| (e.object, e.time))
         .collect();
-    let mut spans: Vec<(Ms, Ms, SliderPlaying)> = Vec::new();
+    let mut spans: Vec<(usize, Ms, Ms, SliderPlaying)> = Vec::new();
     for edge in timeline
         .edges
         .iter()
@@ -353,13 +515,12 @@ pub(crate) fn slides(
         let first = spans.len();
         for (start, stop, sound) in segments {
             let has_previous = spans.len() > first;
-            if let Some(last) = spans
-                .last_mut()
-                .filter(|last| has_previous && last.1 == start && last.2 == sound)
-            {
-                last.1 = stop;
+            if let Some(last) = spans.last_mut().filter(|last| {
+                has_previous && last.0 == edge.object && last.2 == start && last.3 == sound
+            }) {
+                last.2 = stop;
             } else {
-                spans.push((start, stop, sound));
+                spans.push((edge.object, start, stop, sound));
             }
         }
     }

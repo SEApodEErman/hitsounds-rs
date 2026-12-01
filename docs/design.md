@@ -1542,7 +1542,8 @@ What building changed or settled (D-140):
 
 ## 14. Custom slider ticks, slides and whistles (D-142 to D-147)
 
-Status: **planned 2026-12-01, not built** (the roadmap tracks the phases). This section
+Status: **planned and built 2026-12-01** (the roadmap tracks the phases; build-time
+calls are summed up in §14.13). This section
 is the spec. §14.12 lists what the user already decided, so an implementing session
 doesn't ask again. As in §12 and §13, *Claude's call* marks a default the user didn't
 discuss; changing it is fine if building shows a better way, but record the change in
@@ -1909,3 +1910,29 @@ None. New questions go into decisions.md as OQ-14 onwards.
 | Sliders and ticks at index 0 | **Apply defaults at custom indices only** — leave index-0 sliders on the skin, matching D-39's blanking behaviour (D-143) |
 | Include `sliderwhistle` | **Yes** — support `sliderslide`, `sliderwhistle` and `slidertick` together (D-142, D-144) |
 | Objects lane look & slider body editing | **osu!-editor-style object strip** with **combo numbers** inside nodes, **projection state on the ring colour**, clickable + multi-selectable slider body capsules, and a **tiny 2-button Slide / Whistle popover** when dropping a file onto a slider body (D-147) |
+
+### 14.13 Built (2026-12-01)
+
+Build-time calls recorded while implementing Phases 1–5 (D-142 to D-147):
+
+- **Compact `PerSet<T>` storage (`hs-core/src/slider.rs`):** per-set overrides
+  (`normal`, `soft`, `drum`) are stored as `Option<Box<T>>` so `ExportSettings` and
+  `Edit::SetExport` stay small without changing the JSON representation.
+- **Saved-schema anti-leakage (`hs-export/src/plan.rs`):** `apply_body_anti_leakage`
+  checks both active per-slider `SliderBody` overrides and stale non-skin slider body
+  slots still present in `project.schema`, preventing normal sliders from matching an
+  old custom-slide index after overrides are cleared and re-exported.
+- **Mid-slider greenline restore & tail guard (`hs-export/src/slider.rs`):** mid-slider
+  custom-index edits are recorded in `Manifest.sliders.mid_points` (`MidPointEdit`) for
+  clean restore on re-export, skip greenlines within 5 ms of any timeline edge, and
+  revert at the slider tail when no tail greenline already sets the expected index.
+- **Preview sustained cache key (`hs-session/src/playback.rs`):** preview renders cache
+  by `(content, auto_fix, sustained)` (`end_ms.is_some()`) and pass `sustained` to
+  `auto_fix_with`, keeping preview and export byte-consistent for slow-attack loops
+  (D-145).
+- **osu!-style Objects lane (`hitsounds-rs`):** `OBJECTS_HEIGHT` is `30.0` (`theme.rs`)
+  so combo numbers, projection-state rings and slider capsules read cleanly without
+  crowding lanes; `Objects` builds `SliderSpan` records (`editor/model.rs`) from
+  `DiffTimeline`; the 2-button Slide / Whistle drop popover uses a non-movable
+  foreground `egui::Area` dismissed with `clicked_elsewhere()` while pausing timeline
+  presses beneath it.

@@ -9,12 +9,12 @@ use hs_core::packing::{
     self, CustomIndex, PackingError, ResolvedPackage, SliderSound, Source, SourceMix,
 };
 use hs_core::project::ExportSettings;
-use hs_core::projection::{self, DiffTimeline, HitKind, Projection, Target};
+use hs_core::projection::{self, DiffTimeline, EdgeKind, HitKind, Projection, Target};
 use hs_core::resolve::Playing;
-use hs_core::{DiffProfile, Ms, Project};
+use hs_core::{DiffProfile, Ms, Project, SliderSample};
 use osu_format::sample::sample_file_stem;
-use osu_format::{HitObject, SampleSet, TimingPoint};
-use std::collections::BTreeSet;
+use osu_format::{HitObject, Hitsound, SampleSet, TimingPoint};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// One difficulty projected and packed, before indices are assigned.
@@ -25,6 +25,12 @@ pub struct DiffPlan {
     /// One per sounding edge or custom tick, in time order.
     pub resolved: Vec<ResolvedPackage>,
     pub(crate) bodies: Bodies,
+    /// Empty slider edges promoted solely to carry an explicit per-slider custom
+    /// `SliderBody` sample; they keep the active greenline volume (D-144).
+    pub(crate) body_only_edges: BTreeSet<usize>,
+    /// `(set, sound)` pairs carrying at least one per-slider custom `SliderBody` sample
+    /// in this difficulty, used for cross-slider anti-leakage (D-144).
+    pub(crate) overridden_body_slots: BTreeSet<(SampleSet, SliderSound)>,
 }
 
 impl DiffPlan {
@@ -51,7 +57,7 @@ impl DiffPlan {
     ) -> Self {
         // The volume envelope scales each hit's greenline, never the mix (D-44).
         let envelope = project.volume_for(profile);
-        let resolved = packing::packages_for(project, &projection)
+        let mut resolved: Vec<ResolvedPackage> = packing::packages_for(project, &projection)
             .iter()
             .map(|p| match p.target {
                 Target::Edge(i) => packing::resolve(
@@ -62,7 +68,7 @@ impl DiffPlan {
                 Target::Tick(i) => {
                     let set = bodies
                         .get(&timeline.ticks[i].object)
-                        .map_or(SampleSet::Auto, |b| b.0);
+                        .map_or(SampleSet::Auto, |b| b.sample_set);
                     packing::resolve_tick(p, set)
                 }
             })
@@ -71,11 +77,97 @@ impl DiffPlan {
                 r
             })
             .collect();
+
+        // D-144: attach per-slider custom `SliderBody` samples directly to the slider's
+        // head and repeat edges. Empty edges with an explicit custom body sample get a
+        // skin-hitnormal + custom-body package preserving active greenline volume.
+        let mut body_only_edges = BTreeSet::new();
+        let mut overridden_body_slots = BTreeSet::new();
+        if !bodies.is_empty() {
+            let mut by_edge: BTreeMap<usize, usize> = resolved
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, r)| match r.target {
+                    Target::Edge(e) => Some((e, idx)),
+                    Target::Tick(_) => None,
+                })
+                .collect();
+            for (edge_idx, edge) in timeline.edges.iter().enumerate() {
+                if !matches!(edge.kind, EdgeKind::SliderHead | EdgeKind::SliderRepeat) {
+                    continue;
+                }
+                let Some(body) = bodies.get(&edge.object).filter(|b| b.has_custom_sample()) else {
+                    continue;
+                };
+                let body_set = effective_body_set(body.sample_set, edge.point_set);
+                let mut body_slots: Vec<(String, BTreeSet<SourceMix>)> = Vec::new();
+                if let Some(slide) = &body.slide
+                    && let Some(stem) = SliderSound::Slide.stem(body_set, 1)
+                {
+                    overridden_body_slots.insert((body_set, SliderSound::Slide));
+                    body_slots.push((
+                        stem,
+                        BTreeSet::from([slide.to_source_mix(body_set, SliderSound::Slide)]),
+                    ));
+                }
+                if body.whistle
+                    && let Some(whistle) = &body.whistle_sample
+                    && let Some(stem) = SliderSound::Whistle.stem(body_set, 1)
+                {
+                    overridden_body_slots.insert((body_set, SliderSound::Whistle));
+                    body_slots.push((
+                        stem,
+                        BTreeSet::from([whistle.to_source_mix(body_set, SliderSound::Whistle)]),
+                    ));
+                }
+                if body_slots.is_empty() {
+                    continue;
+                }
+                if let Some(&pkg_idx) = by_edge.get(&edge_idx) {
+                    for (stem, mixes) in body_slots {
+                        resolved[pkg_idx].requirement.slots.insert(stem, mixes);
+                    }
+                } else {
+                    let normal_set = effective_body_set(SampleSet::Auto, edge.point_set);
+                    let mut requirement = CustomIndex::default();
+                    if let Some(stem) = sample_file_stem(normal_set, Hitsound::Normal, 1) {
+                        requirement.slots.insert(
+                            stem,
+                            single(Source::Skin {
+                                set: normal_set,
+                                sound: Hitsound::Normal,
+                            }),
+                        );
+                    }
+                    for (stem, mixes) in body_slots {
+                        requirement.slots.insert(stem, mixes);
+                    }
+                    let pkg_idx = resolved.len();
+                    resolved.push(ResolvedPackage {
+                        time: edge.time,
+                        target: Target::Edge(edge_idx),
+                        normal_set,
+                        addition_set: normal_set,
+                        whistle: false,
+                        finish: false,
+                        clap: false,
+                        volume: 100,
+                        requirement,
+                    });
+                    by_edge.insert(edge_idx, pkg_idx);
+                    body_only_edges.insert(edge_idx);
+                }
+            }
+            resolved.sort_by_key(|r| (r.time, matches!(r.target, Target::Tick(_))));
+        }
+
         Self {
             timeline,
             projection,
             resolved,
             bodies,
+            body_only_edges,
+            overridden_body_slots,
         }
     }
 
@@ -95,7 +187,7 @@ impl DiffPlan {
                     finish: r.finish,
                     clap: r.clap,
                     index: Some(index),
-                    volume: Some(r.volume),
+                    volume: (!self.body_only_edges.contains(&edge)).then_some(r.volume),
                     reset: false,
                 }),
                 Target::Tick(_) => None,
@@ -106,6 +198,9 @@ impl DiffPlan {
             let Target::Edge(edge) = hit.target else {
                 continue;
             };
+            if self.body_only_edges.contains(&edge) {
+                continue;
+            }
             match (hit.kind, mute) {
                 (HitKind::Muted, Some(m)) => out.push(WrittenHit::muted(edge, m)),
                 (HitKind::Empty, _) => out.push(WrittenHit::reset(edge)),
@@ -117,6 +212,84 @@ impl DiffPlan {
     }
 }
 
+fn effective_body_set(body_set: SampleSet, point_set: SampleSet) -> SampleSet {
+    if body_set != SampleSet::Auto {
+        body_set
+    } else if point_set != SampleSet::Auto {
+        point_set
+    } else {
+        SampleSet::Soft
+    }
+}
+
+/// D-144 anti-leakage: whenever any difficulty in the export uses a per-slider custom
+/// `SliderBody` sample for `(set, sound)`, every non-overridden `SliderHead` /
+/// `SliderRepeat` playing under `(set, sound)` records its expected default slot in its
+/// requirement so `packing::optimize` cannot merge a custom-slide index onto a normal
+/// slider. Circles and spinner ends still share indices freely.
+pub(crate) fn apply_body_anti_leakage<'a>(
+    project: &Project,
+    plans: impl IntoIterator<Item = &'a mut DiffPlan>,
+) {
+    let mut plans: Vec<&mut DiffPlan> = plans.into_iter().collect();
+    let mut custom_slots: BTreeSet<(SampleSet, SliderSound)> = plans
+        .iter()
+        .flat_map(|p| p.overridden_body_slots.iter().copied())
+        .collect();
+    // Also protect against stale slider-body slots carried in the saved `project.schema`
+    // after a mapper clears a per-slider override, so normal sliders never match an old
+    // custom-slide index on re-export (D-144).
+    for entry in &project.schema {
+        for (slot, mixes) in &entry.slots {
+            if mixes.is_empty() || !CustomIndex::needs_file(slot, mixes) {
+                continue;
+            }
+            for set in [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum] {
+                for sound in [SliderSound::Slide, SliderSound::Whistle] {
+                    if sound.stem(set, 1).as_deref() == Some(slot.as_str()) {
+                        custom_slots.insert((set, sound));
+                    }
+                }
+            }
+        }
+    }
+    if custom_slots.is_empty() {
+        return;
+    }
+    for plan in &mut plans {
+        for r in &mut plan.resolved {
+            let Target::Edge(edge_idx) = r.target else {
+                continue;
+            };
+            let edge = plan.timeline.edges[edge_idx];
+            if !matches!(edge.kind, EdgeKind::SliderHead | EdgeKind::SliderRepeat) {
+                continue;
+            }
+            let body_set = plan
+                .bodies
+                .get(&edge.object)
+                .map_or(SampleSet::Auto, |b| b.sample_set);
+            let set = effective_body_set(body_set, edge.point_set);
+            for sound in [SliderSound::Slide, SliderSound::Whistle] {
+                if !custom_slots.contains(&(set, sound)) {
+                    continue;
+                }
+                let Some(stem) = sound.stem(set, 1) else {
+                    continue;
+                };
+                if r.requirement.slots.contains_key(&stem) {
+                    continue;
+                }
+                let default_sample = project.export.slider_samples.resolve(sound, set);
+                r.requirement.slots.insert(
+                    stem,
+                    BTreeSet::from([default_sample.to_source_mix(set, sound)]),
+                );
+            }
+        }
+    }
+}
+
 /// How many custom indices the enabled difficulties of `project` would need, packed as
 /// a first export would pack them. The MIDI import summary shows it (design.md §12.8);
 /// it reads nothing from disk and renders nothing.
@@ -124,11 +297,12 @@ pub fn custom_index_count<'a>(
     project: &Project,
     diffs: impl IntoIterator<Item = (&'a DiffProfile, &'a DiffTimeline)>,
 ) -> usize {
-    let plans: Vec<DiffPlan> = diffs
+    let mut plans: Vec<DiffPlan> = diffs
         .into_iter()
         .filter(|(profile, _)| profile.enabled)
         .map(|(profile, timeline)| DiffPlan::for_diff(project, profile, timeline.clone()))
         .collect();
+    apply_body_anti_leakage(project, &mut plans);
     build_schema(&plans, &[], &project.export, &BTreeSet::new()).len()
 }
 
@@ -285,13 +459,14 @@ fn preview_with_mapset(
     plan.projection.hits.retain(|h| {
         !(matches!(h.kind, HitKind::Matched | HitKind::Fallback) && h.channels.is_empty())
     });
-    let plan = DiffPlan::from_projection(
+    let mut plan = DiffPlan::from_projection(
         project,
         diff.map(|d| d.profile),
         plan.timeline,
         plan.projection,
         plan.bodies,
     );
+    apply_body_anti_leakage(project, [&mut plan]);
 
     let existing = project_dir
         .filter(|_| diff.is_some())
@@ -320,7 +495,14 @@ fn preview_with_mapset(
                 .restore(&diff.profile.file, &mut objects, &mut points);
         }
     }
-    apply_hits(&plan.timeline, &mut objects, &mut points, &hits, &schema, general_set);
+    apply_hits(
+        &plan.timeline,
+        &mut objects,
+        &mut points,
+        &hits,
+        &schema,
+        general_set,
+    );
     slider::apply(
         &plan.timeline,
         &mut objects,
@@ -374,30 +556,48 @@ fn preview_with_mapset(
         .collect();
     let slider_sound = |p: SliderPlaying, end_ms| {
         let slot = p.sound.stem(p.set, 1);
-        let mixes = schema
-            .iter()
-            .find(|c| c.index == Some(p.index))
-            .and_then(|c| c.slots.get(slot.as_deref()?));
-        let blank = match p.sound {
-            SliderSound::Tick => project.export.mute_slider_ticks,
-            _ => project.export.mute_slider_slides,
-        };
-        let content = if let Some(mixes) = mixes {
-            mixes.clone()
-        } else if let Some(path) = (p.index != 0).then(|| p.stem().and_then(&file)).flatten() {
-            single(Source::File { path })
-        } else if blank && p.index != 0 {
-            single(Source::Silent)
-        } else {
-            single(Source::SkinSlider {
-                set: p.set,
-                sound: p.sound,
+        let mixes = (p.index != 0)
+            .then(|| {
+                let slot_name = slot.as_deref()?;
+                schema
+                    .iter()
+                    .find(|c| c.index == Some(p.index))
+                    .and_then(|c| c.slots.get(slot_name))
+                    .filter(|m| !m.is_empty() && CustomIndex::needs_file(slot_name, m))
             })
+            .flatten();
+        let (content, generated) = if let Some(mixes) = mixes {
+            (mixes.clone(), true)
+        } else if let Some(path) = (p.index != 0).then(|| p.stem().and_then(&file)).flatten() {
+            (single(Source::File { path }), false)
+        } else if p.index != 0 {
+            match project.export.slider_samples.resolve(p.sound, p.set) {
+                SliderSample::SkinDefault => (
+                    single(Source::SkinSlider {
+                        set: p.set,
+                        sound: p.sound,
+                    }),
+                    false,
+                ),
+                SliderSample::Silent => (single(Source::Silent), false),
+                file_sample @ SliderSample::File { .. } => (
+                    BTreeSet::from([file_sample.to_source_mix(p.set, p.sound)]),
+                    true,
+                ),
+            }
+        } else {
+            (
+                single(Source::SkinSlider {
+                    set: p.set,
+                    sound: p.sound,
+                }),
+                false,
+            )
         };
         PreviewSound {
             content,
             gain: p.gain(),
-            generated: mixes.is_some(),
+            generated,
             end_ms,
         }
     };
@@ -495,14 +695,30 @@ mod tests {
         let mut ramped = project();
         // 100 % at 1000 ms, ramping to 50 % at 3000 ms (D-44).
         ramped.volume = hs_core::VolumeEnvelope::new(vec![
-            VolumePoint { time: 1000, volume: 100, curve: Curve::Linear },
-            VolumePoint { time: 3000, volume: 50, curve: Curve::Linear },
+            VolumePoint {
+                time: 1000,
+                volume: 100,
+                curve: Curve::Linear,
+            },
+            VolumePoint {
+                time: 3000,
+                volume: 50,
+                curve: Curve::Linear,
+            },
         ]);
-        let (a, b) = (DiffPlan::for_base(&flat, None), DiffPlan::for_base(&ramped, None));
+        let (a, b) = (
+            DiffPlan::for_base(&flat, None),
+            DiffPlan::for_base(&ramped, None),
+        );
         let volumes = |p: &DiffPlan| p.resolved.iter().map(|r| r.volume).collect::<Vec<_>>();
         assert_eq!(volumes(&a), vec![100, 100, 50]);
         assert_eq!(volumes(&b), vec![100, 75, 25], "greenlines follow the ramp");
-        let mixes = |p: &DiffPlan| p.resolved.iter().map(|r| r.requirement.clone()).collect::<Vec<_>>();
+        let mixes = |p: &DiffPlan| {
+            p.resolved
+                .iter()
+                .map(|r| r.requirement.clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(mixes(&a), mixes(&b), "the sample content is unchanged");
 
         // Preview hears the same scaling: the 2000 ms kick plays at 75 % x 0.8.
@@ -724,7 +940,14 @@ SampleSet: Normal
         let hits = plan.written_hits(Some(&profile), &indices);
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&timeline, &mut objects, &mut points, &hits, &schema, SampleSet::Soft);
+        apply_hits(
+            &timeline,
+            &mut objects,
+            &mut points,
+            &hits,
+            &schema,
+            SampleSet::Soft,
+        );
         assert_eq!(points.len(), 2, "{points:?}");
         assert_ne!(points[1].sample_index, 0);
 
@@ -742,7 +965,11 @@ SampleSet: Normal
         )
         .unwrap();
         assert_eq!(
-            hits[1].sounds.iter().map(|s| s.content.clone()).collect::<Vec<_>>(),
+            hits[1]
+                .sounds
+                .iter()
+                .map(|s| s.content.clone())
+                .collect::<Vec<_>>(),
             vec![BTreeSet::from([skin(SampleSet::Soft, Hitsound::Normal)])]
         );
     }

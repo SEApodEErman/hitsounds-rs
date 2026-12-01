@@ -1,6 +1,7 @@
 //! Per-difficulty profiles: which `.osu` they target and how they deviate from the base.
 
 use crate::mute::SliderEndMute;
+use crate::slider::SliderSample;
 use crate::{ChannelId, Ms};
 use osu_format::SampleSet;
 use serde::{Deserialize, Serialize};
@@ -45,8 +46,18 @@ pub enum Override {
         range: Option<TimeRange>,
     },
     /// Slider body sound for the slider starting at `slider_time`
-    /// (`sliderslide` always, plus `sliderwhistle` when `whistle`).
-    SliderBody { slider_time: Ms, sample_set: SampleSet, whistle: bool },
+    /// (`sliderslide` always, plus `sliderwhistle` when `whistle`, D-05, D-144).
+    /// `sample_set: SampleSet::Auto` keeps the difficulty's greenline set while still
+    /// allowing custom `slide` or `whistle_sample` overrides.
+    SliderBody {
+        slider_time: Ms,
+        sample_set: SampleSet,
+        whistle: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slide: Option<SliderSample>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whistle_sample: Option<SliderSample>,
+    },
 }
 
 /// What to do with events that land on a slider tick instead of a clickable edge.
@@ -120,12 +131,19 @@ impl DiffProfile {
             .overrides
             .iter()
             .rposition(|o| match o {
-                Override::MuteChannel { channel: c, range } => *c == channel && in_range(range, time),
-                Override::ReplaceChannel { from, to, range } => (*from == channel || *to == channel) && in_range(range, time),
+                Override::MuteChannel { channel: c, range } => {
+                    *c == channel && in_range(range, time)
+                }
+                Override::ReplaceChannel { from, to, range } => {
+                    (*from == channel || *to == channel) && in_range(range, time)
+                }
                 _ => false,
             })
             .map_or(0, |i| i + 1);
-        if let Some(rel) = self.overrides[tail_start..].iter().position(|o| *o == removal) {
+        if let Some(rel) = self.overrides[tail_start..]
+            .iter()
+            .position(|o| *o == removal)
+        {
             self.overrides.remove(tail_start + rel);
         } else if !self.overrides[tail_start..].contains(&addition) {
             self.overrides.push(addition);
@@ -141,12 +159,19 @@ impl DiffProfile {
             .overrides
             .iter()
             .rposition(|o| match o {
-                Override::MuteChannel { channel: c, range } => *c == channel && in_range(range, time),
-                Override::ReplaceChannel { from, to, range } => (*from == channel || *to == channel) && in_range(range, time),
+                Override::MuteChannel { channel: c, range } => {
+                    *c == channel && in_range(range, time)
+                }
+                Override::ReplaceChannel { from, to, range } => {
+                    (*from == channel || *to == channel) && in_range(range, time)
+                }
                 _ => false,
             })
             .map_or(0, |i| i + 1);
-        if let Some(rel) = self.overrides[tail_start..].iter().position(|o| *o == addition) {
+        if let Some(rel) = self.overrides[tail_start..]
+            .iter()
+            .position(|o| *o == addition)
+        {
             self.overrides.remove(tail_start + rel);
         } else if !self.overrides[tail_start..].contains(&removal) {
             self.overrides.push(removal);
@@ -154,12 +179,17 @@ impl DiffProfile {
     }
 
     /// Applies overrides to the base `(channel, time)` events.
-    pub fn apply_overrides(&self, base: impl IntoIterator<Item = (ChannelId, Ms)>) -> Vec<(ChannelId, Ms)> {
+    pub fn apply_overrides(
+        &self,
+        base: impl IntoIterator<Item = (ChannelId, Ms)>,
+    ) -> Vec<(ChannelId, Ms)> {
         let mut events: Vec<(ChannelId, Ms)> = base.into_iter().collect();
         for o in &self.overrides {
             match o {
                 Override::AddEvent { channel, time } => events.push((*channel, *time)),
-                Override::RemoveEvent { channel, time } => events.retain(|e| e != &(*channel, *time)),
+                Override::RemoveEvent { channel, time } => {
+                    events.retain(|e| e != &(*channel, *time))
+                }
                 Override::MuteChannel { channel, range } => {
                     events.retain(|(c, t)| !(c == channel && in_range(range, *t)))
                 }
@@ -187,12 +217,60 @@ mod tests {
     fn overrides_apply_in_order() {
         let mut d = DiffProfile::new("a.osu", "Hard");
         d.overrides = vec![
-            Override::ReplaceChannel { from: 1, to: 2, range: Some(TimeRange { start: 0, end: 1000 }) },
-            Override::RemoveEvent { channel: 3, time: 500 },
-            Override::AddEvent { channel: 4, time: 750 },
-            Override::MuteChannel { channel: 5, range: None },
+            Override::ReplaceChannel {
+                from: 1,
+                to: 2,
+                range: Some(TimeRange {
+                    start: 0,
+                    end: 1000,
+                }),
+            },
+            Override::RemoveEvent {
+                channel: 3,
+                time: 500,
+            },
+            Override::AddEvent {
+                channel: 4,
+                time: 750,
+            },
+            Override::MuteChannel {
+                channel: 5,
+                range: None,
+            },
         ];
         let out = d.apply_overrides([(1, 500), (1, 2000), (3, 500), (5, 100)]);
         assert_eq!(out, vec![(2, 500), (4, 750), (1, 2000)]);
+    }
+
+    #[test]
+    fn slider_body_override_json_round_trip() {
+        // Legacy format-2 SliderBody without custom sample fields still loads.
+        let legacy: Override = serde_json::from_str(
+            r#"{"op":"slider_body","slider_time":1000,"sample_set":"soft","whistle":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy,
+            Override::SliderBody {
+                slider_time: 1000,
+                sample_set: SampleSet::Soft,
+                whistle: true,
+                slide: None,
+                whistle_sample: None,
+            }
+        );
+
+        let custom = Override::SliderBody {
+            slider_time: 2500,
+            sample_set: SampleSet::Auto,
+            whistle: true,
+            slide: Some(SliderSample::Silent),
+            whistle_sample: Some(SliderSample::File {
+                path: "samples/w.wav".into(),
+                volume: 0.8,
+            }),
+        };
+        let json = serde_json::to_value(&custom).unwrap();
+        assert_eq!(serde_json::from_value::<Override>(json).unwrap(), custom);
     }
 }

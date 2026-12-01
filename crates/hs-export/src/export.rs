@@ -6,11 +6,11 @@
 //! (D-19). See docs/architecture.md, "Export pipeline".
 
 use crate::apply::apply_hits;
-use crate::checks::{SampleFix, SampleIssue, auto_fix, check_sample};
+use crate::checks::{SampleFix, SampleIssue, auto_fix_with, check_sample_with, is_sustained_stem};
 use crate::encode::{SourceKind, encode, extension};
 use crate::library::{SampleLibrary, describe};
 use crate::names::{SampleName, parse_sample_name};
-use crate::plan::{DiffPlan, build_schema};
+use crate::plan::{DiffPlan, apply_body_anti_leakage, build_schema};
 use crate::simulate::edge_sounds;
 use crate::slider::{self, SliderPlaying};
 use crate::wav::blank_wav;
@@ -19,11 +19,11 @@ use crate::write::{Change, commit, snapshot};
 use hs_core::import::general_sample_set;
 use hs_core::packing::{self, CustomIndex, SliderSound, Source, SourceMix};
 use hs_core::project::{SampleFormat, WriteMode};
-use hs_core::projection::{DiffTimeline, HitKind, Target, Warning};
+use hs_core::projection::{DiffTimeline, EdgeKind, HitKind, Target, Warning};
 use hs_core::resolve::Playing;
-use hs_core::{DiffProfile, Project};
+use hs_core::{DiffProfile, Project, SliderSample};
 use osu_format::sample::sample_file_stem;
-use osu_format::{Hitsound, OsuDocument};
+use osu_format::{Hitsound, OsuDocument, SampleSet};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -117,7 +117,10 @@ fn same_mapset_path(a: &Path, b: &Path) -> bool {
             .strip_prefix(r"\\?\UNC\")
             .map(|rest| format!(r"\\{rest}"))
             .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned());
-        let normalized = stripped.replace('/', "\\").trim_end_matches('\\').to_owned();
+        let normalized = stripped
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_owned();
         if cfg!(windows) {
             normalized.to_ascii_lowercase()
         } else {
@@ -294,9 +297,7 @@ pub(crate) fn existing_samples(
         (rank, f.to_ascii_lowercase())
     });
     for file in files {
-        if let Some(name) =
-            parse_sample_name(&file).filter(|name| !taking_over || !name.is_hit())
-        {
+        if let Some(name) = parse_sample_name(&file).filter(|name| !taking_over || !name.is_hit()) {
             samples.entry(name.stem.clone()).or_insert((file, name));
         }
     }
@@ -434,7 +435,12 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         if direct && !take_over {
             if let Some((points, objects)) = parsed {
                 retained_indices.extend(points.iter().map(|t| t.sample_index).filter(|&i| i != 0));
-                retained_indices.extend(objects.iter().map(|o| o.hit_sample.index).filter(|&i| i != 0));
+                retained_indices.extend(
+                    objects
+                        .iter()
+                        .map(|o| o.hit_sample.index)
+                        .filter(|&i| i != 0),
+                );
             } else {
                 retained_indices.extend(
                     out.inputs
@@ -591,6 +597,10 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             .filter_map(|name| parse_sample_name(name).map(|n| n.index)),
     );
 
+    // D-144: attach default slider slots to non-overridden sliders when any difficulty
+    // overrides that `(set, sound)`, so custom slider indices cannot leak onto normal sliders.
+    apply_body_anti_leakage(project, prepared.iter_mut().map(|p| &mut p.plan));
+
     // One custom-index schema for the whole mapset (findings 8).
     let schema = build_schema(
         prepared.iter().map(|p| &p.plan),
@@ -603,7 +613,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     // Keyed by file stem (`soft-hitclap2`). The extension follows the export format and
     // is chosen when the file is rendered (D-69).
     let mut needed: BTreeMap<String, BTreeSet<SourceMix>> = BTreeMap::new();
-    let mut blanks: BTreeSet<String> = BTreeSet::new();
+    let mut default_sliders: BTreeMap<String, BTreeSet<SourceMix>> = BTreeMap::new();
     let mut used_indices: BTreeSet<u32> = BTreeSet::new();
 
     for p in &prepared {
@@ -630,10 +640,17 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         previous_sliders.restore(file, &mut objects, &mut points);
         let body_fields: Vec<_> = objects.iter().map(slider::BodyFields::read).collect();
         let general_set = general_sample_set(&p.doc);
-        apply_hits(&p.plan.timeline, &mut objects, &mut points, &hits, &schema, general_set);
+        apply_hits(
+            &p.plan.timeline,
+            &mut objects,
+            &mut points,
+            &hits,
+            &schema,
+            general_set,
+        );
         let expected_edges = edge_sounds(&p.plan.timeline, &objects, &points, general_set);
         if direct && p.profile.is_some() {
-            slider::apply(
+            let mid_edits = slider::apply(
                 &p.plan.timeline,
                 &mut objects,
                 &mut points,
@@ -642,6 +659,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 &indices,
             );
             out.sliders.remember_bodies(file, &body_fields, &objects);
+            out.sliders.remember_mid_points(file, mid_edits);
         } else if !p.plan.bodies.is_empty() {
             out.warnings.push(format!("{file}: hitsound-only circles carry edge and tick hitsounds. Slider body settings apply to direct export."));
         }
@@ -698,7 +716,19 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             let Target::Edge(edge) = r.target else {
                 continue;
             };
-            if sounds[edge] != expected_sounds(r, index) {
+            let expected = expected_sounds(r, index);
+            let ok = if p.plan.body_only_edges.contains(&edge) {
+                // D-144: empty slider heads promoted solely for a custom SliderBody
+                // preserve the active greenline volume.
+                sounds[edge].len() == expected.len()
+                    && sounds[edge]
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.set == b.set && a.sound == b.sound && a.index == b.index)
+            } else {
+                sounds[edge] == expected
+            };
+            if !ok {
                 mismatches += 1;
                 if mismatches <= 3 {
                     out.problems.push(format!(
@@ -779,27 +809,118 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 needed.insert(stem, mixes.clone());
             }
         }
-        let mut blank = |p: SliderPlaying| {
-            if p.index != 0
-                && let Some(stem) = p.stem()
-            {
-                blanks.insert(stem);
+        let mut record_default_slider = |playing: SliderPlaying| {
+            if playing.index == 0 {
+                return;
+            }
+            let Some(stem) = playing.stem() else {
+                return;
+            };
+            match settings.slider_samples.resolve(playing.sound, playing.set) {
+                SliderSample::SkinDefault => {}
+                sample @ (SliderSample::Silent | SliderSample::File { .. }) => {
+                    default_sliders.entry(stem).or_insert_with(|| {
+                        BTreeSet::from([sample.to_source_mix(playing.set, playing.sound)])
+                    });
+                }
             }
         };
-        if direct && settings.mute_slider_slides {
-            for (_, _, sound) in slider::slides(tl, &written_objects, &written_points, general_set)
-            {
-                blank(sound);
+        if direct {
+            let slide_spans =
+                slider::slides_with_object(tl, &written_objects, &written_points, general_set);
+            for &(_, _, _, playing) in &slide_spans {
+                if playing.index == 0 {
+                    continue;
+                }
+                let Some(slot) = playing.sound.stem(playing.set, 1) else {
+                    continue;
+                };
+                let mixes = schema
+                    .iter()
+                    .find(|c| c.index == Some(playing.index))
+                    .and_then(|c| c.slots.get(&slot));
+                if let Some(mixes) =
+                    mixes.filter(|m| !m.is_empty() && CustomIndex::needs_file(&slot, m))
+                    && let Some(stem) = playing.stem()
+                {
+                    needed.insert(stem, mixes.clone());
+                } else {
+                    record_default_slider(playing);
+                }
             }
-        }
-        if direct && settings.mute_slider_ticks {
             for &tick in &tl.ticks {
-                blank(slider::tick_at(
+                record_default_slider(slider::tick_at(
                     tick,
                     &written_objects,
                     &written_points,
                     general_set,
                 ));
+            }
+            // D-144: verify every custom SliderBody span resolved to its intended sample.
+            let slider_ends: BTreeMap<usize, hs_core::Ms> = tl
+                .edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::SliderTail)
+                .map(|e| (e.object, e.time))
+                .collect();
+            let slider_heads: BTreeMap<usize, hs_core::Ms> = tl
+                .edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::SliderHead)
+                .map(|e| (e.object, e.time))
+                .collect();
+            for (&object, body) in &p.plan.bodies {
+                if !body.has_custom_sample() {
+                    continue;
+                }
+                let (Some(&head_time), Some(&tail_time)) =
+                    (slider_heads.get(&object), slider_ends.get(&object))
+                else {
+                    continue;
+                };
+                let checks = [
+                    body.slide.as_ref().map(|s| (SliderSound::Slide, s)),
+                    body.whistle
+                        .then_some(body.whistle_sample.as_ref())
+                        .flatten()
+                        .map(|s| (SliderSound::Whistle, s)),
+                ];
+                for (sound, sample) in checks.into_iter().flatten() {
+                    let spans: Vec<_> = slide_spans
+                        .iter()
+                        .filter(|&&(obj, start, _, pl)| {
+                            obj == object
+                                && pl.sound == sound
+                                && start
+                                    < tail_time
+                                        - osu_format::timing::HITSOUND_LOOKAHEAD_MS as hs_core::Ms
+                        })
+                        .collect();
+                    let ok = !spans.is_empty()
+                        && spans.iter().all(|&&(_, _, _, pl)| {
+                            if body.sample_set != SampleSet::Auto && pl.set != body.sample_set {
+                                return false;
+                            }
+                            if pl.index == 0 {
+                                return false;
+                            }
+                            let expected = BTreeSet::from([sample.to_source_mix(pl.set, sound)]);
+                            let Some(slot) = sound.stem(pl.set, 1) else {
+                                return false;
+                            };
+                            if !CustomIndex::needs_file(&slot, &expected) {
+                                return pl.stem().is_none_or(|st| !needed.contains_key(&st));
+                            }
+                            pl.stem()
+                                .and_then(|st| needed.get(&st))
+                                .is_some_and(|got| got == &expected)
+                        });
+                    if !ok {
+                        out.problems.push(format!(
+                            "{file}: custom slider body at {head_time} ms did not resolve to its assigned sample"
+                        ));
+                    }
+                }
             }
         }
 
@@ -860,11 +981,14 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     out.schema = packing::prune_schema(schema, &used_indices);
 
     // Render the sample files.
-    for (stem, mixes) in &needed {
+    let mut render_slot = |stem: &str,
+                           mixes: &BTreeSet<SourceMix>,
+                           samples: &mut Vec<SampleFile>,
+                           problems: &mut Vec<String>| {
         let silent = mixes.iter().all(|m| m.source == Source::Silent);
         if silent {
-            out.samples.push(blank_sample(stem, "silence".into(), vec![]));
-            continue;
+            samples.push(blank_sample(stem, "silence".into(), vec![]));
+            return;
         }
         let single = single_source(mixes, library);
         let format = if single.is_some() {
@@ -872,19 +996,20 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         } else {
             settings.mixed_format
         };
+        let sustained = is_sustained_stem(stem);
         match library.render(mixes) {
             Ok(mut buf) => {
                 let fixes = if settings.auto_fix {
-                    auto_fix(&mut buf)
+                    auto_fix_with(&mut buf, sustained)
                 } else {
                     Vec::new()
                 };
                 if settings.auto_fix && buf.peak() == 0.0 {
-                    out.samples.push(blank_sample(stem, describe(mixes), fixes));
-                    continue;
+                    samples.push(blank_sample(stem, describe(mixes), fixes));
+                    return;
                 }
-                match sample_file(stem, &buf, single, format, &fixes) {
-                    Ok((name, bytes, issues, copied)) => out.samples.push(SampleFile {
+                match sample_file(stem, &buf, single, format, &fixes, sustained) {
+                    Ok((name, bytes, issues, copied)) => samples.push(SampleFile {
                         name,
                         size: bytes.len(),
                         bytes,
@@ -896,26 +1021,34 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                         issues,
                         fixes,
                     }),
-                    Err(e) => out.problems.push(format!("{stem}: {e}")),
+                    Err(e) => problems.push(format!("{stem}: {e}")),
                 }
             }
-            Err(e) => out.problems.push(format!("{stem}: {e}")),
+            Err(e) => problems.push(format!("{stem}: {e}")),
         }
+    };
+    for (stem, mixes) in &needed {
+        render_slot(stem, mixes, &mut out.samples, &mut out.problems);
     }
 
-    // Blank slider samples, unless a file of that name is already there.
-    for stem in &blanks {
-        let name = format!("{stem}.wav");
+    // Default slider samples at custom indices (D-142, D-143), unless already provided
+    // by `needed` (custom tick or per-slider `SliderBody`) or protected/foreign.
+    for (stem, mixes) in &default_sliders {
+        let lower_stem = stem.to_ascii_lowercase();
+        let protected = ["wav", "ogg", "mp3"]
+            .iter()
+            .any(|ext| protected_audio.contains(&format!("{lower_stem}.{ext}")));
+        let wav_name = format!("{stem}.wav");
         if needed.contains_key(stem)
-            || protected_audio.contains(&name.to_ascii_lowercase())
-            || parse_sample_name(&name).is_some_and(|n| retained_indices.contains(&n.index))
+            || protected
+            || parse_sample_name(&wav_name).is_some_and(|n| retained_indices.contains(&n.index))
         {
             continue;
         }
         if !take_over && foreign.iter().any(|f| f.name.stem == *stem) {
             continue;
         }
-        out.samples.push(blank_sample(stem, "silence".into(), vec![]));
+        render_slot(stem, mixes, &mut out.samples, &mut out.problems);
     }
 
     // Files that are not ours.
@@ -1047,7 +1180,9 @@ pub fn silent_notes(project: &Project) -> Vec<String> {
 
 /// Lower-cased file name without its extension.
 fn file_stem(name: &str) -> String {
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_ascii_lowercase()
+    name.rsplit_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .to_ascii_lowercase()
 }
 
 /// The 44-byte silent file, which the ranking criteria require as WAV in every format.
@@ -1101,7 +1236,13 @@ fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option
     }
     let bytes = std::fs::read(&path).ok()?;
     let kind = SourceKind::of(&path, &bytes);
-    Some(Single { path, bytes, kind, full_gain: mix.gain_pct == 100, keysound })
+    Some(Single {
+        path,
+        bytes,
+        kind,
+        full_gain: mix.gain_pct == 100,
+        keysound,
+    })
 }
 
 /// Picks the bytes and name of one sample file (D-69): the source copied unchanged
@@ -1114,9 +1255,17 @@ fn sample_file(
     single: Option<Single>,
     format: SampleFormat,
     fixes: &[SampleFix],
+    sustained: bool,
 ) -> Result<(String, Vec<u8>, Vec<SampleIssue>, bool), String> {
     let mut format = format;
-    if let Some(Single { path, bytes, kind, full_gain, keysound }) = single {
+    if let Some(Single {
+        path,
+        bytes,
+        kind,
+        full_gain,
+        keysound,
+    }) = single
+    {
         if keysound && format == SampleFormat::Source && kind != SourceKind::Wav16 {
             format = SampleFormat::Wav16;
         }
@@ -1129,7 +1278,7 @@ fn sample_file(
             let issues = if buf.frames() == 0 && bytes.len() == 44 {
                 Vec::new()
             } else {
-                let mut issues = check_sample(buf, false);
+                let mut issues = check_sample_with(buf, false, sustained);
                 too_small(&bytes, &mut issues);
                 issues
             };
@@ -1147,16 +1296,16 @@ fn sample_file(
         let shift = onset_shift_ms(buf, &decoded);
         // Frame count must stay exact (within 1 frame); allow modest lossy MDCT onset
         // threshold jitter on soft attacks while still catching framing/delay bugs.
-        if decoded.frames().abs_diff(buf.frames()) > 1 || shift > 5.0 {
+        if decoded.frames().abs_diff(buf.frames()) > 1 || (!sustained && shift > 5.0) {
             return Err(format!(
                 "the encoded OGG plays {} frames (expected {}) with its onset moved {shift:.1} ms",
                 decoded.frames(),
                 buf.frames()
             ));
         }
-        check_sample(&decoded, false)
+        check_sample_with(&decoded, false, sustained)
     } else {
-        check_sample(buf, false)
+        check_sample_with(buf, false, sustained)
     };
     too_small(&bytes, &mut issues);
     Ok((format!("{stem}.{ext}"), bytes, issues, false))
@@ -1587,6 +1736,8 @@ mod tests {
                 slider_time: 2000,
                 sample_set: SampleSet::Drum,
                 whistle: true,
+                slide: None,
+                whistle_sample: None,
             });
             project.diffs.push(diff);
             let library = SampleLibrary::new(&root, None);
@@ -1610,7 +1761,7 @@ mod tests {
     #[test]
     fn direct_export_writes_and_verifies_ticks_bodies_and_backups() {
         let mut fixture = Fixture::new();
-        fixture.project.export.mute_slider_ticks = true;
+        fixture.project.export.slider_samples.tick.all = SliderSample::Silent;
         let plan = fixture.plan();
         assert!(plan.problems.is_empty(), "{:?}", plan.problems);
         assert_eq!(fs::read_to_string(fixture.map()).unwrap(), MAP);
@@ -1688,7 +1839,11 @@ mod tests {
         let kept = fixture.plan();
         assert!(kept.problems.is_empty(), "{:?}", kept.problems);
         assert_eq!(kept.diffs[0].stats.greenlines_removed, 0);
-        assert!(kept.diffs[0].updated.contains("\r\n3000,-100,4,2,0,75,0,1\r\n"));
+        assert!(
+            kept.diffs[0]
+                .updated
+                .contains("\r\n3000,-100,4,2,0,75,0,1\r\n")
+        );
     }
 
     #[test]
@@ -1758,6 +1913,7 @@ mod tests {
                 slides: 0,
                 object_duration_ms: 0.0,
                 point_set: SampleSet::Auto,
+                combo_number: (i + 1) as u32,
             });
         }
         assert_eq!(
@@ -1794,7 +1950,11 @@ mod tests {
                 (2500, osu_format::HitObjectKind::Circle)
             ]
         );
-        assert!(objects.iter().all(|o| o.hit_sample.normal_set == SampleSet::Drum));
+        assert!(
+            objects
+                .iter()
+                .all(|o| o.hit_sample.normal_set == SampleSet::Drum)
+        );
         let sample = &plan.samples[0].name;
         assert!(mapset.join(sample).is_file(), "{sample}");
         let manifest = Manifest::load(&fixture.root);
@@ -1951,11 +2111,18 @@ mod tests {
                 0.8 * (-t * 40.0).exp() * (2.0 * std::f32::consts::PI * 180.0 * t).sin()
             })
             .collect();
-        AudioBuffer { sample_rate: 44_100, channels: 1, samples }
+        AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples,
+        }
     }
 
     fn by_ext<'a>(plan: &'a ExportPlan, ext: &str) -> Vec<&'a SampleFile> {
-        plan.samples.iter().filter(|s| s.name.ends_with(ext)).collect()
+        plan.samples
+            .iter()
+            .filter(|s| s.name.ends_with(ext))
+            .collect()
     }
 
     #[test]
@@ -1964,7 +2131,10 @@ mod tests {
         fs::write(fixture.root.join("kick.wav"), encode_pcm16(&tone())).unwrap();
         let wav = fixture.plan();
         assert!(wav.problems.is_empty(), "{:?}", wav.problems);
-        assert!(by_ext(&wav, ".ogg").is_empty(), "16-bit WAV stays the default");
+        assert!(
+            by_ext(&wav, ".ogg").is_empty(),
+            "16-bit WAV stays the default"
+        );
         execute(&wav, &fixture.root).unwrap();
         fixture.project.schema = wav.schema.clone();
 
@@ -1986,14 +2156,23 @@ mod tests {
         // cannot shadow the OGG (osu! looks for .wav first).
         for sample in by_ext(&wav, ".wav").into_iter().filter(|s| s.size > 44) {
             let stem = file_stem(&sample.name);
-            assert!(encoded.iter().any(|s| file_stem(&s.name) == stem), "{stem} was rewritten");
+            assert!(
+                encoded.iter().any(|s| file_stem(&s.name) == stem),
+                "{stem} was rewritten"
+            );
             assert!(ogg.stale.contains(&sample.name), "{} is stale", sample.name);
         }
         execute(&ogg, &fixture.root).unwrap();
         for sample in &encoded {
             let stem = file_stem(&sample.name);
             assert!(fixture.project.mapset_dir.join(&sample.name).is_file());
-            assert!(!fixture.project.mapset_dir.join(format!("{stem}.wav")).exists());
+            assert!(
+                !fixture
+                    .project
+                    .mapset_dir
+                    .join(format!("{stem}.wav"))
+                    .exists()
+            );
         }
     }
 
@@ -2004,7 +2183,9 @@ mod tests {
         fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
         let source = crate::encode::encode_vorbis(&tone()).unwrap();
         fs::write(fixture.root.join("kick.ogg"), &source).unwrap();
-        fixture.project.channels[0].sample = SampleSource::File { path: "kick.ogg".into() };
+        fixture.project.channels[0].sample = SampleSource::File {
+            path: "kick.ogg".into(),
+        };
         fixture.project.export.single_format = SampleFormat::Source;
         let plan = fixture.plan();
         assert!(plan.problems.is_empty(), "{:?}", plan.problems);
@@ -2029,7 +2210,11 @@ mod tests {
         // is re-encoded, and an OGG source stays OGG.
         let mut late = tone();
         late.samples.splice(0..0, std::iter::repeat_n(0.0, 882));
-        fs::write(fixture.root.join("kick.ogg"), crate::encode::encode_vorbis(&late).unwrap()).unwrap();
+        fs::write(
+            fixture.root.join("kick.ogg"),
+            crate::encode::encode_vorbis(&late).unwrap(),
+        )
+        .unwrap();
         fixture.library.clear();
         let plan = fixture.plan();
         assert!(plan.problems.is_empty(), "{:?}", plan.problems);
@@ -2062,12 +2247,18 @@ mod tests {
             assert!(plan.problems.is_empty(), "{:?}", plan.problems);
             let wav = by_ext(&plan, ".wav");
             assert_eq!(wav.len(), 1, "{path}");
-            assert_eq!(crate::wav::wav_encoding(&wav[0].bytes), Some(expect), "{path}");
+            assert_eq!(
+                crate::wav::wav_encoding(&wav[0].bytes),
+                Some(expect),
+                "{path}"
+            );
         }
         // A 16-bit kit key is still copied byte for byte.
         let pcm = encode_pcm16(&tone());
         fs::write(fixture.root.join("samples/kits/Piano/C5.wav"), &pcm).unwrap();
-        fixture.project.channels[0].sample = SampleSource::File { path: "samples/kits/Piano/C5.wav".into() };
+        fixture.project.channels[0].sample = SampleSource::File {
+            path: "samples/kits/Piano/C5.wav".into(),
+        };
         fixture.library.clear();
         assert_eq!(by_ext(&fixture.plan(), ".wav")[0].bytes, pcm);
     }
@@ -2078,11 +2269,17 @@ mod tests {
         fixture.project.diffs[0].overrides.clear();
         fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
         fs::write(fixture.root.join("kick.wav"), encode_pcm16(&tone())).unwrap();
-        fs::write(fixture.root.join("clap.ogg"), crate::encode::encode_vorbis(&tone()).unwrap()).unwrap();
+        fs::write(
+            fixture.root.join("clap.ogg"),
+            crate::encode::encode_vorbis(&tone()).unwrap(),
+        )
+        .unwrap();
         // A quieter clap on the kick's hit: its slot holds one source at 50 % of the
         // hit's greenline volume (the kick sets that volume).
         let mut clap = Channel::new(0, "Clap", SampleSet::Soft, Hitsound::Clap);
-        clap.sample = SampleSource::File { path: "clap.ogg".into() };
+        clap.sample = SampleSource::File {
+            path: "clap.ogg".into(),
+        };
         clap.volume = 0.5;
         clap.add_event(1000);
         fixture.project.add_channel(clap);
@@ -2090,9 +2287,236 @@ mod tests {
         fixture.project.export.mixed_format = SampleFormat::Wav16;
         let plan = fixture.plan();
         assert!(plan.problems.is_empty(), "{:?}", plan.problems);
-        let clap = plan.samples.iter().find(|s| s.name.starts_with("soft-hitclap")).unwrap();
+        let clap = plan
+            .samples
+            .iter()
+            .find(|s| s.name.starts_with("soft-hitclap"))
+            .unwrap();
         assert!(clap.content.contains("50%"), "{}", clap.content);
-        assert!(clap.name.ends_with(".ogg"), "single source, so the OGG source keeps OGG: {}", clap.name);
-        assert!(!clap.content.contains("copied"), "its gain is baked in, so it is re-encoded");
+        assert!(
+            clap.name.ends_with(".ogg"),
+            "single source, so the OGG source keeps OGG: {}",
+            clap.name
+        );
+        assert!(
+            !clap.content.contains("copied"),
+            "its gain is baked in, so it is re-encoded"
+        );
+    }
+
+    #[test]
+    fn custom_slider_defaults_render_at_custom_indices_and_match_preview() {
+        use crate::plan::{PreviewDiff, preview};
+        let mut fixture = Fixture::new();
+        // Two sliders: one at 2000 (head gets kick -> custom index), plus a tick at 2500.
+        // Put a custom slide loop (slow swell > 5 ms peak) as mapset default, and a
+        // per-set Normal override, plus a custom tick default.
+        let mut swell = AudioBuffer::silent(44_100, 1, 2205); // 50 ms
+        for i in 0..swell.samples.len() {
+            swell.samples[i] = (i as f32 / swell.samples.len() as f32) * 0.5;
+        }
+        let swell_wav = encode_pcm16(&swell);
+        let tick_wav = encode_pcm16(&tone());
+        fs::write(fixture.root.join("slide_loop.wav"), &swell_wav).unwrap();
+        fs::write(fixture.root.join("tick_def.wav"), &tick_wav).unwrap();
+
+        fixture.project.channels[0].add_event(2000);
+        fixture.project.diffs[0].overrides.clear();
+        fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+        fixture.project.export.single_format = SampleFormat::Source;
+        fixture.project.export.slider_samples.slide.all = SliderSample::File {
+            path: "slide_loop.wav".into(),
+            volume: 1.0,
+        };
+        fixture.project.export.slider_samples.tick.all = SliderSample::File {
+            path: "tick_def.wav".into(),
+            volume: 0.75,
+        };
+
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let slide = plan
+            .samples
+            .iter()
+            .find(|s| s.name.contains("-sliderslide"))
+            .expect("default custom sliderslide exported");
+        assert!(
+            slide.issues.is_empty(),
+            "sustained slide skips LatePeak: {:?}",
+            slide.issues
+        );
+        assert!(
+            slide.fixes.is_empty(),
+            "sustained slide skips TrimmedLeadingSilence: {:?}",
+            slide.fixes
+        );
+        assert_eq!(slide.bytes, swell_wav, "100% WAV copied unchanged (D-69)");
+
+        let tick = plan
+            .samples
+            .iter()
+            .find(|s| s.name.contains("-slidertick"))
+            .expect("default custom slidertick exported");
+        assert!(tick.content.contains("75%"), "baked gain: {}", tick.content);
+
+        // Preview resolves the exact same custom slide and tick samples.
+        let doc = OsuDocument::parse(MAP);
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let objs = doc.hit_objects().unwrap();
+        let pts = doc.timing_points().unwrap();
+        let preview_hits = preview(
+            &fixture.project,
+            Some(&PreviewDiff {
+                profile: &fixture.project.diffs[0],
+                timeline: &tl,
+                objects: &objs,
+                points: &pts,
+                general_set: SampleSet::Soft,
+            }),
+        )
+        .unwrap();
+        let has_slide = preview_hits.iter().flat_map(|h| &h.sounds).any(|s| {
+            s.end_ms.is_some()
+                && s.content.iter().any(|m| {
+                    m.source
+                        == Source::File {
+                            path: "slide_loop.wav".into(),
+                        }
+                })
+        });
+        assert!(has_slide, "preview hears custom default sliderslide");
+        let has_tick = preview_hits.iter().flat_map(|h| &h.sounds).any(|s| {
+            s.end_ms.is_none()
+                && s.content.iter().any(|m| {
+                    m.source
+                        == Source::File {
+                            path: "tick_def.wav".into(),
+                        }
+                        && m.gain_pct == 75
+                })
+        });
+        assert!(has_tick, "preview hears custom default slidertick at 75%");
+    }
+
+    #[test]
+    fn per_slider_custom_body_isolates_from_normal_sliders_and_handles_empty_head_and_mid_sv() {
+        let map = "osu file format v14\n\n[General]\nSampleSet: Soft\n\n[Difficulty]\nSliderMultiplier: 1\nSliderTickRate: 1\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n2250,-50,4,2,0,70,0,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:\n256,192,4000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:\n256,192,6000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:\n";
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let mapset = root.join("mapset");
+        fs::create_dir_all(&mapset).unwrap();
+        fs::write(mapset.join("Hard.osu"), map).unwrap();
+        fs::write(root.join("kick.wav"), encode_pcm16(&tone())).unwrap();
+        fs::write(root.join("synth.wav"), encode_pcm16(&tone())).unwrap();
+
+        let mut project = Project::new("test", &mapset);
+        let mut kick = Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal);
+        kick.sample = SampleSource::File {
+            path: "kick.wav".into(),
+        };
+        // Circle at 1000, overridden slider at 2000, normal slider at 4000; slider at 6000 has an EMPTY head.
+        kick.events = vec![1000, 2000, 4000];
+        project.add_channel(kick);
+        let mut diff = DiffProfile::new("Hard.osu", "Hard");
+        diff.overrides.push(Override::SliderBody {
+            slider_time: 2000,
+            sample_set: SampleSet::Auto,
+            whistle: true,
+            slide: Some(SliderSample::File {
+                path: "synth.wav".into(),
+                volume: 0.8,
+            }),
+            whistle_sample: Some(SliderSample::File {
+                path: "synth.wav".into(),
+                volume: 0.6,
+            }),
+        });
+        diff.overrides.push(Override::SliderBody {
+            slider_time: 6000,
+            sample_set: SampleSet::Auto,
+            whistle: false,
+            slide: Some(SliderSample::File {
+                path: "synth.wav".into(),
+                volume: 1.0,
+            }),
+            whistle_sample: None,
+        });
+        project.diffs.push(diff);
+
+        let mut library = SampleLibrary::new(&root, None);
+        let first = plan(&project, &root, &mut library);
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+
+        // Verify indices: slider at 2000 and normal slider at 4000 MUST get distinct indices
+        // so synth.wav never leaks onto the 4000 slider.
+        let doc = OsuDocument::parse(&first.diffs[0].updated);
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let objs = doc.hit_objects().unwrap();
+        let pts = doc.timing_points().unwrap();
+        let slides = slider::slides_with_object(&tl, &objs, &pts, SampleSet::Soft);
+        let idx_at = |obj: usize, sound: SliderSound| {
+            slides
+                .iter()
+                .find(|&&(o, _, _, p)| o == obj && p.sound == sound)
+                .map(|&(_, _, _, p)| p)
+                .unwrap()
+        };
+        let s2000 = idx_at(1, SliderSound::Slide);
+        let w2000 = idx_at(1, SliderSound::Whistle);
+        let s4000 = idx_at(2, SliderSound::Slide);
+        let s6000 = idx_at(3, SliderSound::Slide);
+        assert_ne!(
+            s2000.index, s4000.index,
+            "custom slider must not leak onto normal slider"
+        );
+        assert_eq!(s2000.index, w2000.index);
+        assert_ne!(
+            s6000.index, 0,
+            "empty-head overridden slider gets a custom index"
+        );
+        assert_eq!(
+            s6000.volume, 100,
+            "empty-head slider keeps active greenline volume"
+        );
+        // Mid-slider SV greenline at 2250 inherited slider 2000's custom index.
+        let sv = pts.iter().find(|p| (p.time - 2250.0).abs() < 0.1).unwrap();
+        assert_eq!(sv.sample_index, s2000.index);
+        assert!((sv.beat_length - (-50.0)).abs() < 1e-6, "SV preserved");
+
+        // Circle at 1000 shares an index with either the 2000 or 4000 slider (total edge
+        // indices <= 3, not 4).
+        assert!(
+            first.schema.len() <= 3,
+            "circle still shares index: {:?}",
+            first.schema
+        );
+
+        // Execute, then clear the 2000 override and re-export: stale slider files go away
+        // and the mid-slider SV greenline restores its original index.
+        execute(&first, &root).unwrap();
+        project.schema = first.schema.clone();
+        project.diffs[0].overrides.clear();
+        let second = plan(&project, &root, &mut library);
+        assert!(second.problems.is_empty(), "{:?}", second.problems);
+        assert!(
+            second
+                .samples
+                .iter()
+                .all(|s| !s.name.contains("-sliderslide") && !s.name.contains("-sliderwhistle")),
+            "custom slider samples cleared: {:?}",
+            second.samples.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+        assert!(
+            second.stale.iter().any(|s| s.contains("-sliderslide")),
+            "previous sliderslide marked stale: {:?}",
+            second.stale
+        );
+        let doc2 = OsuDocument::parse(&second.diffs[0].updated);
+        let pts2 = doc2.timing_points().unwrap();
+        let sv2 = pts2.iter().find(|p| (p.time - 2250.0).abs() < 0.1).unwrap();
+        assert_eq!(
+            sv2.sample_index, 0,
+            "mid-slider greenline restored on re-export"
+        );
     }
 }

@@ -22,6 +22,7 @@ pub mod paths;
 pub mod project;
 pub mod projection;
 pub mod resolve;
+pub mod slider;
 pub mod volume;
 
 pub use channel::{Channel, ChannelId, SampleSource};
@@ -30,6 +31,7 @@ pub use edit::{ChannelProps, DiffProps, Edit, EditError, History};
 pub use instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
 pub use project::{Project, ProjectError, StemOrigin};
 pub use mute::SliderEndMute;
+pub use slider::{PerSet, SliderDefaults, SliderSample};
 pub use volume::{Curve, VolumeEnvelope, VolumePoint};
 pub use projection::{DiffTimeline, Edge, EdgeKind, HitKind, ProjectedHit, Projection, Target, Warning};
 

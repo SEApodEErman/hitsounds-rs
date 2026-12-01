@@ -28,9 +28,17 @@ use std::path::PathBuf;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
     /// osu! default sound from the user's skin folder.
-    Skin { set: SampleSet, sound: Hitsound },
-    SkinSlider { set: SampleSet, sound: SliderSound },
-    File { path: PathBuf },
+    Skin {
+        set: SampleSet,
+        sound: Hitsound,
+    },
+    SkinSlider {
+        set: SampleSet,
+        sound: SliderSound,
+    },
+    File {
+        path: PathBuf,
+    },
     /// 44-byte silent file.
     Silent,
 }
@@ -45,11 +53,15 @@ pub enum SliderSound {
 
 impl SliderSound {
     pub fn stem(self, set: SampleSet, index: u32) -> Option<String> {
-        slider_file_stem(set, match self {
-            Self::Slide => "sliderslide",
-            Self::Whistle => "sliderwhistle",
-            Self::Tick => "slidertick",
-        }, index)
+        slider_file_stem(
+            set,
+            match self {
+                Self::Slide => "sliderslide",
+                Self::Whistle => "sliderwhistle",
+                Self::Tick => "slidertick",
+            },
+            index,
+        )
     }
 }
 
@@ -98,7 +110,11 @@ impl CustomIndex {
 
     /// Every non-empty slot of `other` is exactly ours.
     pub fn fits(&self, other: &CustomIndex) -> bool {
-        other.slots.iter().filter(|(_, v)| !v.is_empty()).all(|(k, v)| self.get(k) == Some(v))
+        other
+            .slots
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .all(|(k, v)| self.get(k) == Some(v))
     }
 
     /// No slot where both are non-empty and differ.
@@ -112,7 +128,10 @@ impl CustomIndex {
 
     pub fn merge_with(&mut self, other: &CustomIndex) {
         for (k, v) in &other.slots {
-            self.slots.entry(k.clone()).or_default().extend(v.iter().cloned());
+            self.slots
+                .entry(k.clone())
+                .or_default()
+                .extend(v.iter().cloned());
         }
         if self.index.is_none() {
             self.index = other.index;
@@ -121,12 +140,21 @@ impl CustomIndex {
 
     /// Whether `slot` needs a file in the beatmap folder. A slot whose only content
     /// is the matching skin sound at full gain needs none: osu! falls back to the skin
-    /// when the indexed file is missing.
+    /// when the indexed file is missing (D-144 extends this to `SkinSlider`).
     pub fn needs_file(slot: &str, mixes: &BTreeSet<SourceMix>) -> bool {
         match mixes.iter().collect::<Vec<_>>().as_slice() {
-            [SourceMix { source: Source::Skin { set, sound }, gain_pct: 100 }] => {
-                sample_file_stem(*set, *sound, 1).as_deref() != Some(slot)
-            }
+            [
+                SourceMix {
+                    source: Source::Skin { set, sound },
+                    gain_pct: 100,
+                },
+            ] => sample_file_stem(*set, *sound, 1).as_deref() != Some(slot),
+            [
+                SourceMix {
+                    source: Source::SkinSlider { set, sound },
+                    gain_pct: 100,
+                },
+            ] => sound.stem(*set, 1).as_deref() != Some(slot),
             _ => true,
         }
     }
@@ -156,12 +184,17 @@ pub struct ResolvedPackage {
 /// relative to it, as for any channel, so a lone note costs no extra file. A note
 /// whose key the source lacks makes no sound (D-99).
 pub fn packages_for(project: &Project, projection: &Projection) -> Vec<Package> {
-    sounding(projection).map(|hit| package(project, hit)).collect()
+    sounding(projection)
+        .map(|hit| package(project, hit))
+        .collect()
 }
 
 /// The hits of a projection that play something.
 fn sounding(projection: &Projection) -> impl Iterator<Item = &ProjectedHit> {
-    projection.hits.iter().filter(|h| matches!(h.kind, HitKind::Matched | HitKind::Fallback))
+    projection
+        .hits
+        .iter()
+        .filter(|h| matches!(h.kind, HitKind::Matched | HitKind::Fallback))
 }
 
 fn package(project: &Project, hit: &ProjectedHit) -> Package {
@@ -170,9 +203,17 @@ fn package(project: &Project, hit: &ProjectedHit) -> Package {
         let (Some(ch), Some(priority)) = (project.channel(id), project.priority(id)) else {
             continue;
         };
-        let sample = |source, volume| PackedSample { priority, set: ch.sample_set, sound: ch.hitsound, source, volume };
+        let sample = |source, volume| PackedSample {
+            priority,
+            set: ch.sample_set,
+            sound: ch.hitsound,
+            source,
+            volume,
+        };
         if ch.is_instrument() {
-            let Some(instrument) = &ch.instrument else { continue };
+            let Some(instrument) = &ch.instrument else {
+                continue;
+            };
             for &(c, t) in &hit.events {
                 if c != id {
                     continue;
@@ -185,13 +226,20 @@ fn package(project: &Project, hit: &ProjectedHit) -> Package {
             }
         } else {
             let source = match &ch.sample {
-                SampleSource::SkinDefault => Source::Skin { set: ch.sample_set, sound: ch.hitsound },
+                SampleSource::SkinDefault => Source::Skin {
+                    set: ch.sample_set,
+                    sound: ch.hitsound,
+                },
                 SampleSource::File { path } => Source::File { path: path.clone() },
             };
             samples.push(sample(source, ch.volume));
         }
     }
-    Package { time: hit.time, target: hit.target, samples }
+    Package {
+        time: hit.time,
+        target: hit.target,
+        samples,
+    }
 }
 
 /// A moment where channels of different sample sets play the same kind of sound, so
@@ -222,13 +270,17 @@ pub fn set_clashes(project: &Project, projection: &Projection) -> Vec<SetClash> 
         let package = package(project, hit);
         for additions in [false, true] {
             let group = || {
-                package
-                    .samples
-                    .iter()
-                    .filter(move |s| s.set != SampleSet::Auto && (s.sound != Hitsound::Normal) == additions)
+                package.samples.iter().filter(move |s| {
+                    s.set != SampleSet::Auto && (s.sound != Hitsound::Normal) == additions
+                })
             };
-            let Some(top) = group().min_by_key(|s| s.priority) else { continue };
-            let mut merged: Vec<usize> = group().filter(|s| s.set != top.set).map(|s| s.priority).collect();
+            let Some(top) = group().min_by_key(|s| s.priority) else {
+                continue;
+            };
+            let mut merged: Vec<usize> = group()
+                .filter(|s| s.set != top.set)
+                .map(|s| s.priority)
+                .collect();
             merged.sort_unstable();
             merged.dedup();
             if let (Some(winner), false) = (id(top.priority), merged.is_empty()) {
@@ -238,7 +290,12 @@ pub fn set_clashes(project: &Project, projection: &Projection) -> Vec<SetClash> 
                     target: package.target,
                     additions,
                     winner,
-                    events: hit.events.iter().filter(|(c, _)| merged.contains(c)).copied().collect(),
+                    events: hit
+                        .events
+                        .iter()
+                        .filter(|(c, _)| merged.contains(c))
+                        .copied()
+                        .collect(),
                     merged,
                 });
             }
@@ -256,8 +313,17 @@ fn top_set<'a>(samples: impl Iterator<Item = &'a PackedSample>) -> Option<Sample
 
 /// Applies the hierarchy rule and volume balancing to one package. `point_set` is the
 /// set the difficulty's greenlines give the edge ([`crate::projection::Edge::point_set`]).
-pub fn resolve(package: &Package, addition_only_normal: AdditionOnlyNormal, point_set: SampleSet) -> ResolvedPackage {
-    let normals = || package.samples.iter().filter(|s| s.sound == Hitsound::Normal);
+pub fn resolve(
+    package: &Package,
+    addition_only_normal: AdditionOnlyNormal,
+    point_set: SampleSet,
+) -> ResolvedPackage {
+    let normals = || {
+        package
+            .samples
+            .iter()
+            .filter(|s| s.sound == Hitsound::Normal)
+    };
     let additions = || package.samples.iter().filter(|s| s.sound.is_addition());
 
     // With no hitnormal channel, the hitnormal takes the difficulty's set (D-91) or the
@@ -278,16 +344,37 @@ pub fn resolve(package: &Package, addition_only_normal: AdditionOnlyNormal, poin
         }
     };
     for s in package.samples.iter() {
-        let slot_set = if s.sound == Hitsound::Normal { normal_set } else { addition_set };
-        put(slot_set, s.sound, SourceMix { source: s.source.clone(), gain_pct: relative_gain(s.volume, max_vol) });
+        let slot_set = if s.sound == Hitsound::Normal {
+            normal_set
+        } else {
+            addition_set
+        };
+        put(
+            slot_set,
+            s.sound,
+            SourceMix {
+                source: s.source.clone(),
+                gain_pct: relative_gain(s.volume, max_vol),
+            },
+        );
     }
     if normals().next().is_none() {
         // Hitnormal always plays in standard/catch; decide what it is.
         let source = match addition_only_normal {
             AdditionOnlyNormal::Silent => Source::Silent,
-            _ => Source::Skin { set: normal_set, sound: Hitsound::Normal },
+            _ => Source::Skin {
+                set: normal_set,
+                sound: Hitsound::Normal,
+            },
         };
-        put(normal_set, Hitsound::Normal, SourceMix { source, gain_pct: 100 });
+        put(
+            normal_set,
+            Hitsound::Normal,
+            SourceMix {
+                source,
+                gain_pct: 100,
+            },
+        );
     }
 
     let has = |h: Hitsound| package.samples.iter().any(|s| s.sound == h);
@@ -305,7 +392,12 @@ pub fn resolve(package: &Package, addition_only_normal: AdditionOnlyNormal, poin
 }
 
 fn max_volume(package: &Package) -> f32 {
-    package.samples.iter().map(|s| s.volume).fold(0.0_f32, f32::max).max(1e-6)
+    package
+        .samples
+        .iter()
+        .map(|s| s.volume)
+        .fold(0.0_f32, f32::max)
+        .max(1e-6)
 }
 
 fn relative_gain(volume: f32, max_volume: f32) -> u8 {
@@ -326,11 +418,17 @@ pub fn resolve_tick(package: &Package, body_set: SampleSet) -> ResolvedPackage {
         body_set
     };
     let max = max_volume(package);
-    let slot = SliderSound::Tick.stem(normal_set, 1).expect("tick set is concrete");
-    let mixes = package.samples.iter().map(|s| SourceMix {
-        source: s.source.clone(),
-        gain_pct: relative_gain(s.volume, max),
-    }).collect();
+    let slot = SliderSound::Tick
+        .stem(normal_set, 1)
+        .expect("tick set is concrete");
+    let mixes = package
+        .samples
+        .iter()
+        .map(|s| SourceMix {
+            source: s.source.clone(),
+            gain_pct: relative_gain(s.volume, max),
+        })
+        .collect();
     ResolvedPackage {
         time: package.time,
         target: package.target,
@@ -340,7 +438,10 @@ pub fn resolve_tick(package: &Package, body_set: SampleSet) -> ResolvedPackage {
         finish: false,
         clap: false,
         volume: point_volume(max),
-        requirement: CustomIndex { index: None, slots: BTreeMap::from([(slot, mixes)]) },
+        requirement: CustomIndex {
+            index: None,
+            slots: BTreeMap::from([(slot, mixes)]),
+        },
     }
 }
 
@@ -374,17 +475,29 @@ pub fn build_schema(
     match previous {
         None => give_indices(optimize(requirements), first_index, reserved),
         Some(prev) if allow_growth => {
-            let all: Vec<CustomIndex> = prev.iter().cloned().map(unreserve).chain(requirements.iter().cloned()).collect();
+            let all: Vec<CustomIndex> = prev
+                .iter()
+                .cloned()
+                .map(unreserve)
+                .chain(requirements.iter().cloned())
+                .collect();
             give_indices(optimize(&all), first_index, reserved)
         }
-        Some(prev) => give_indices(prev.iter().cloned().map(unreserve).collect(), first_index, reserved),
+        Some(prev) => give_indices(
+            prev.iter().cloned().map(unreserve).collect(),
+            first_index,
+            reserved,
+        ),
     }
 }
 
 /// Drops schema entries no package was assigned to, so their numbers can be reused
 /// and no file is kept alive for them (RC: no unused files).
 pub fn prune_schema(schema: Vec<CustomIndex>, used: &BTreeSet<u32>) -> Vec<CustomIndex> {
-    schema.into_iter().filter(|c| c.index.is_some_and(|i| used.contains(&i))).collect()
+    schema
+        .into_iter()
+        .filter(|c| c.index.is_some_and(|i| used.contains(&i)))
+        .collect()
 }
 
 fn optimize(indices: &[CustomIndex]) -> Vec<CustomIndex> {
@@ -399,9 +512,9 @@ fn optimize(indices: &[CustomIndex]) -> Vec<CustomIndex> {
     // removed simultaneously.
     let mut i = 0;
     while i < out.len() {
-        let needed = indices
-            .iter()
-            .any(|req| out[i].fits(req) && out.iter().enumerate().all(|(j, o)| j == i || !o.fits(req)));
+        let needed = indices.iter().any(|req| {
+            out[i].fits(req) && out.iter().enumerate().all(|(j, o)| j == i || !o.fits(req))
+        });
         if needed {
             i += 1;
         } else {
@@ -411,8 +524,16 @@ fn optimize(indices: &[CustomIndex]) -> Vec<CustomIndex> {
     out
 }
 
-fn give_indices(mut indices: Vec<CustomIndex>, first: u32, reserved: &BTreeSet<u32>) -> Vec<CustomIndex> {
-    let mut used: BTreeSet<u32> = indices.iter().filter_map(|c| c.index).chain(reserved.iter().copied()).collect();
+fn give_indices(
+    mut indices: Vec<CustomIndex>,
+    first: u32,
+    reserved: &BTreeSet<u32>,
+) -> Vec<CustomIndex> {
+    let mut used: BTreeSet<u32> = indices
+        .iter()
+        .filter_map(|c| c.index)
+        .chain(reserved.iter().copied())
+        .collect();
     let mut next = first.max(1);
     for ci in indices.iter_mut().filter(|c| c.index.is_none()) {
         while used.contains(&next) {
@@ -426,7 +547,10 @@ fn give_indices(mut indices: Vec<CustomIndex>, first: u32, reserved: &BTreeSet<u
 
 /// Picks an index for each package of one difficulty, preferring long runs of the
 /// same index (fewer greenline changes).
-pub fn assign(packages: &[ResolvedPackage], schema: &[CustomIndex]) -> Result<Vec<u32>, PackingError> {
+pub fn assign(
+    packages: &[ResolvedPackage],
+    schema: &[CustomIndex],
+) -> Result<Vec<u32>, PackingError> {
     let mut out = Vec::with_capacity(packages.len());
     let mut i = 0;
     while i < packages.len() {
@@ -434,13 +558,18 @@ pub fn assign(packages: &[ResolvedPackage], schema: &[CustomIndex]) -> Result<Ve
         // (`count > bestCount`), so ties resolve to the lower schema position.
         let mut best: Option<(&CustomIndex, usize)> = None;
         for c in schema {
-            let run = packages[i..].iter().take_while(|p| c.fits(&p.requirement)).count();
+            let run = packages[i..]
+                .iter()
+                .take_while(|p| c.fits(&p.requirement))
+                .count();
             if run > best.map_or(0, |(_, r)| r) {
                 best = Some((c, run));
             }
         }
         let Some((ci, run)) = best else {
-            return Err(PackingError::SchemaTooSmall { time: packages[i].time });
+            return Err(PackingError::SchemaTooSmall {
+                time: packages[i].time,
+            });
         };
         let index = ci.index.expect("schema indices are assigned");
         out.extend(std::iter::repeat_n(index, run));
@@ -486,7 +615,10 @@ mod tests {
             warnings: Vec::new(),
         };
         let clashes = set_clashes(&p, &projection);
-        let summary: Vec<_> = clashes.iter().map(|c| (c.time, c.additions, c.winner, c.merged.clone())).collect();
+        let summary: Vec<_> = clashes
+            .iter()
+            .map(|c| (c.time, c.additions, c.winner, c.merged.clone()))
+            .collect();
         assert_eq!(
             summary,
             [
@@ -498,7 +630,15 @@ mod tests {
         );
         // Only the merged channels' events, for the editor's marks (D-134).
         let events: Vec<_> = clashes.iter().map(|c| c.events.clone()).collect();
-        assert_eq!(events, [vec![(ids[1], 9)], vec![(ids[3], 19)], vec![(ids[4], 49)], vec![(ids[3], 49)]]);
+        assert_eq!(
+            events,
+            [
+                vec![(ids[1], 9)],
+                vec![(ids[3], 19)],
+                vec![(ids[4], 49)],
+                vec![(ids[3], 49)]
+            ]
+        );
     }
 
     fn sample(priority: usize, set: SampleSet, sound: Hitsound, file: &str) -> PackedSample {
@@ -512,16 +652,23 @@ mod tests {
     }
 
     fn pkg(time: Ms, samples: Vec<PackedSample>) -> Package {
-        Package { time, target: Target::Edge(0), samples }
+        Package {
+            time,
+            target: Target::Edge(0),
+            samples,
+        }
     }
 
     #[test]
     fn lower_hitnormal_mixes_into_upper_set() {
         // normal-hitnormal is above soft-hitnormal: both end up in normal-hitnormal.
-        let p = pkg(0, vec![
-            sample(0, SampleSet::Normal, Hitsound::Normal, "kick.wav"),
-            sample(1, SampleSet::Soft, Hitsound::Normal, "pad.wav"),
-        ]);
+        let p = pkg(
+            0,
+            vec![
+                sample(0, SampleSet::Normal, Hitsound::Normal, "kick.wav"),
+                sample(1, SampleSet::Soft, Hitsound::Normal, "pad.wav"),
+            ],
+        );
         let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
         assert_eq!(r.normal_set, SampleSet::Normal);
         let slot = &r.requirement.slots["normal-hitnormal"];
@@ -532,13 +679,19 @@ mod tests {
     #[test]
     fn addition_clash_uses_top_addition_set() {
         // drum-hitclap above soft-hitwhistle: additions become drum, whistle goes to drum-hitwhistle.
-        let p = pkg(0, vec![
-            sample(0, SampleSet::Soft, Hitsound::Normal, "n.wav"),
-            sample(1, SampleSet::Drum, Hitsound::Clap, "snare.wav"),
-            sample(2, SampleSet::Soft, Hitsound::Whistle, "hat.wav"),
-        ]);
+        let p = pkg(
+            0,
+            vec![
+                sample(0, SampleSet::Soft, Hitsound::Normal, "n.wav"),
+                sample(1, SampleSet::Drum, Hitsound::Clap, "snare.wav"),
+                sample(2, SampleSet::Soft, Hitsound::Whistle, "hat.wav"),
+            ],
+        );
         let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
-        assert_eq!((r.normal_set, r.addition_set), (SampleSet::Soft, SampleSet::Drum));
+        assert_eq!(
+            (r.normal_set, r.addition_set),
+            (SampleSet::Soft, SampleSet::Drum)
+        );
         assert!(r.clap && r.whistle && !r.finish);
         assert!(r.requirement.slots.contains_key("drum-hitwhistle"));
         assert!(r.requirement.slots.contains_key("drum-hitclap"));
@@ -546,7 +699,10 @@ mod tests {
 
     #[test]
     fn addition_only_gets_skin_normal_of_addition_set() {
-        let p = pkg(0, vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")]);
+        let p = pkg(
+            0,
+            vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")],
+        );
         let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
         assert_eq!(r.normal_set, SampleSet::Drum);
         let normal = &r.requirement.slots["drum-hitnormal"];
@@ -556,51 +712,86 @@ mod tests {
     #[test]
     fn addition_only_with_several_additions_adds_one_skin_hitnormal() {
         // OQ-1: several additions at once must not stack hitnormals.
-        let p = pkg(0, vec![
-            sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav"),
-            sample(1, SampleSet::Soft, Hitsound::Whistle, "hat.wav"),
-            sample(2, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
-        ]);
+        let p = pkg(
+            0,
+            vec![
+                sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav"),
+                sample(1, SampleSet::Soft, Hitsound::Whistle, "hat.wav"),
+                sample(2, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
+            ],
+        );
         let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
-        let normal_slots: Vec<_> = r.requirement.slots.iter().filter(|(k, _)| k.ends_with("-hitnormal")).collect();
+        let normal_slots: Vec<_> = r
+            .requirement
+            .slots
+            .iter()
+            .filter(|(k, _)| k.ends_with("-hitnormal"))
+            .collect();
         assert_eq!(normal_slots.len(), 1);
         let (key, mixes) = normal_slots[0];
         assert_eq!(key, "drum-hitnormal");
         assert_eq!(mixes.len(), 1);
-        assert!(!CustomIndex::needs_file(key, mixes), "plain skin hitnormal needs no file");
+        assert!(
+            !CustomIndex::needs_file(key, mixes),
+            "plain skin hitnormal needs no file"
+        );
     }
 
     #[test]
     fn addition_only_takes_the_fixed_hitnormal_set() {
         // D-78: a normal-set crash over a soft-hitnormal project default.
-        let p = pkg(0, vec![
-            sample(0, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
-            sample(1, SampleSet::Soft, Hitsound::Clap, "snare.wav"),
-        ]);
+        let p = pkg(
+            0,
+            vec![
+                sample(0, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
+                sample(1, SampleSet::Soft, Hitsound::Clap, "snare.wav"),
+            ],
+        );
         let r = resolve(&p, AdditionOnlyNormal::SkinSoft, SampleSet::Auto);
-        assert_eq!((r.normal_set, r.addition_set), (SampleSet::Soft, SampleSet::Normal));
+        assert_eq!(
+            (r.normal_set, r.addition_set),
+            (SampleSet::Soft, SampleSet::Normal)
+        );
         let normal = &r.requirement.slots["soft-hitnormal"];
-        assert!(!CustomIndex::needs_file("soft-hitnormal", normal), "plain skin hitnormal needs no file");
+        assert!(
+            !CustomIndex::needs_file("soft-hitnormal", normal),
+            "plain skin hitnormal needs no file"
+        );
         assert!(!r.requirement.slots.contains_key("normal-hitnormal"));
         assert!(r.requirement.slots.contains_key("normal-hitfinish"));
-        assert!(r.requirement.slots.contains_key("normal-hitclap"), "additions still share the top addition set");
+        assert!(
+            r.requirement.slots.contains_key("normal-hitclap"),
+            "additions still share the top addition set"
+        );
     }
 
     #[test]
     fn addition_only_takes_the_difficultys_set() {
         // D-91: a lone drum clap on a soft greenline plays over soft-hitnormal.
-        let p = pkg(0, vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")]);
+        let p = pkg(
+            0,
+            vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")],
+        );
         let r = resolve(&p, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
-        assert_eq!((r.normal_set, r.addition_set), (SampleSet::Soft, SampleSet::Drum));
+        assert_eq!(
+            (r.normal_set, r.addition_set),
+            (SampleSet::Soft, SampleSet::Drum)
+        );
         let normal = &r.requirement.slots["soft-hitnormal"];
-        assert!(!CustomIndex::needs_file("soft-hitnormal", normal), "plain skin hitnormal needs no file");
+        assert!(
+            !CustomIndex::needs_file("soft-hitnormal", normal),
+            "plain skin hitnormal needs no file"
+        );
         assert!(r.requirement.slots.contains_key("drum-hitclap"));
 
         // A real hitnormal channel still wins.
-        let with_kick = pkg(0, vec![
-            sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav"),
-            sample(1, SampleSet::Normal, Hitsound::Normal, "kick.wav"),
-        ]);
+        let with_kick = pkg(
+            0,
+            vec![
+                sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav"),
+                sample(1, SampleSet::Normal, Hitsound::Normal, "kick.wav"),
+            ],
+        );
         let r = resolve(&with_kick, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
         assert_eq!(r.normal_set, SampleSet::Normal);
 
@@ -611,24 +802,55 @@ mod tests {
 
     #[test]
     fn a_fixed_hitnormal_set_leaves_real_hitnormals_alone() {
-        let p = pkg(0, vec![
-            sample(0, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
-            sample(1, SampleSet::Drum, Hitsound::Normal, "kick.wav"),
-        ]);
+        let p = pkg(
+            0,
+            vec![
+                sample(0, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
+                sample(1, SampleSet::Drum, Hitsound::Normal, "kick.wav"),
+            ],
+        );
         let r = resolve(&p, AdditionOnlyNormal::SkinSoft, SampleSet::Auto);
-        assert_eq!((r.normal_set, r.addition_set), (SampleSet::Drum, SampleSet::Normal));
+        assert_eq!(
+            (r.normal_set, r.addition_set),
+            (SampleSet::Drum, SampleSet::Normal)
+        );
         let normal = &r.requirement.slots["drum-hitnormal"];
-        assert_eq!(normal.len(), 1, "no skin hitnormal is added under a real one");
+        assert_eq!(
+            normal.len(),
+            1,
+            "no skin hitnormal is added under a real one"
+        );
     }
 
     #[test]
     fn compatible_requirements_share_an_index() {
-        let a = resolve(&pkg(0, vec![sample(0, SampleSet::Soft, Hitsound::Normal, "kick.wav")]), AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
-        let b = resolve(&pkg(10, vec![
-            sample(0, SampleSet::Soft, Hitsound::Normal, "kick.wav"),
-            sample(1, SampleSet::Soft, Hitsound::Clap, "snare.wav"),
-        ]), AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
-        let c = resolve(&pkg(20, vec![sample(0, SampleSet::Soft, Hitsound::Normal, "other.wav")]), AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
+        let a = resolve(
+            &pkg(
+                0,
+                vec![sample(0, SampleSet::Soft, Hitsound::Normal, "kick.wav")],
+            ),
+            AdditionOnlyNormal::AdditionsSet,
+            SampleSet::Auto,
+        );
+        let b = resolve(
+            &pkg(
+                10,
+                vec![
+                    sample(0, SampleSet::Soft, Hitsound::Normal, "kick.wav"),
+                    sample(1, SampleSet::Soft, Hitsound::Clap, "snare.wav"),
+                ],
+            ),
+            AdditionOnlyNormal::AdditionsSet,
+            SampleSet::Auto,
+        );
+        let c = resolve(
+            &pkg(
+                20,
+                vec![sample(0, SampleSet::Soft, Hitsound::Normal, "other.wav")],
+            ),
+            AdditionOnlyNormal::AdditionsSet,
+            SampleSet::Auto,
+        );
         let reqs: Vec<_> = [&a, &b, &c].iter().map(|r| r.requirement.clone()).collect();
         let schema = build_schema(&reqs, None, false, 1, &BTreeSet::new());
         assert_eq!(schema.len(), 2);
@@ -659,7 +881,12 @@ mod tests {
         }
 
         fn n(time: Ms, key: u8, volume: f32) -> Note {
-            Note { time, key, length: 400, volume }
+            Note {
+                time,
+                key,
+                length: 400,
+                volume,
+            }
         }
 
         /// Packages of the base layer with a Piano channel (volume 0.8) holding `notes`.
@@ -682,25 +909,47 @@ mod tests {
 
         #[test]
         fn a_chord_is_one_package_with_one_sample_per_note() {
-            let pkgs = packages(vec![n(1000, 60, 1.0), n(1000, 64, 0.5), n(1000, 67, 0.5), n(2000, 60, 1.0)]);
+            let pkgs = packages(vec![
+                n(1000, 60, 1.0),
+                n(1000, 64, 0.5),
+                n(1000, 67, 0.5),
+                n(2000, 60, 1.0),
+            ]);
             assert_eq!(pkgs.len(), 2);
             let chord = &pkgs[0];
-            assert_eq!(chord.samples.iter().map(file).collect::<Vec<_>>(), vec!["C5.wav", "E5.wav", "G5.wav"]);
-            assert!(chord.samples.iter().all(|s| (s.set, s.sound) == (SampleSet::Soft, Hitsound::Whistle)));
-            assert_eq!(chord.samples.iter().map(|s| s.volume).collect::<Vec<_>>(), vec![0.8, 0.4, 0.4]);
+            assert_eq!(
+                chord.samples.iter().map(file).collect::<Vec<_>>(),
+                vec!["C5.wav", "E5.wav", "G5.wav"]
+            );
+            assert!(
+                chord
+                    .samples
+                    .iter()
+                    .all(|s| (s.set, s.sound) == (SampleSet::Soft, Hitsound::Whistle))
+            );
+            assert_eq!(
+                chord.samples.iter().map(|s| s.volume).collect::<Vec<_>>(),
+                vec![0.8, 0.4, 0.4]
+            );
 
             // All on the channel's slot, with the quieter notes at half the loudest.
             let r = resolve(chord, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
             assert_eq!(r.volume, 80);
             let whistle = &r.requirement.slots["soft-hitwhistle"];
-            assert_eq!(whistle.iter().map(|m| m.gain_pct).collect::<Vec<_>>(), vec![100, 50, 50]);
+            assert_eq!(
+                whistle.iter().map(|m| m.gain_pct).collect::<Vec<_>>(),
+                vec![100, 50, 50]
+            );
         }
 
         #[test]
         fn gains_quantise_to_the_step() {
             let pkgs = packages(vec![n(1000, 60, 1.0), n(1000, 64, 0.33)]);
             let r = resolve(&pkgs[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft);
-            let gains: Vec<u8> = r.requirement.slots["soft-hitwhistle"].iter().map(|m| m.gain_pct).collect();
+            let gains: Vec<u8> = r.requirement.slots["soft-hitwhistle"]
+                .iter()
+                .map(|m| m.gain_pct)
+                .collect();
             assert_eq!(gains, vec![100, 35], "33 % rounds to the 5 % step");
         }
 
@@ -720,7 +969,10 @@ mod tests {
         #[test]
         fn a_missing_key_makes_no_sound() {
             let pkgs = packages(vec![n(1000, 61, 1.0), n(1000, 60, 1.0)]);
-            assert_eq!(pkgs[0].samples.iter().map(file).collect::<Vec<_>>(), vec!["C5.wav"]);
+            assert_eq!(
+                pkgs[0].samples.iter().map(file).collect::<Vec<_>>(),
+                vec!["C5.wav"]
+            );
         }
 
         #[test]
@@ -739,14 +991,61 @@ mod tests {
                     slides: 0,
                     object_duration_ms: 0.0,
                     point_set: SampleSet::Soft,
+                    combo_number: 1,
                 }],
                 ..crate::DiffTimeline::default()
             };
-            let projection = projection::project(&p, &crate::DiffProfile::new("a.osu", "A"), &timeline);
+            let projection =
+                projection::project(&p, &crate::DiffProfile::new("a.osu", "A"), &timeline);
             let pkgs = packages_for(&p, &projection);
-            assert_eq!(pkgs[0].samples.iter().map(file).collect::<Vec<_>>(), vec!["C5.wav", "E5.wav"]);
-            assert!(projection.warnings.iter().any(|w| matches!(w, crate::Warning::Orphaned { time: 1400, .. })));
+            assert_eq!(
+                pkgs[0].samples.iter().map(file).collect::<Vec<_>>(),
+                vec!["C5.wav", "E5.wav"]
+            );
+            assert!(
+                projection
+                    .warnings
+                    .iter()
+                    .any(|w| matches!(w, crate::Warning::Orphaned { time: 1400, .. }))
+            );
         }
+    }
+
+    #[test]
+    fn needs_file_skips_matching_skin_slider_at_full_gain() {
+        let mix = |source, gain_pct| BTreeSet::from([SourceMix { source, gain_pct }]);
+        let matching = mix(
+            Source::SkinSlider {
+                set: SampleSet::Soft,
+                sound: SliderSound::Slide,
+            },
+            100,
+        );
+        assert!(!CustomIndex::needs_file("soft-sliderslide", &matching));
+        assert!(CustomIndex::needs_file("normal-sliderslide", &matching));
+        assert!(CustomIndex::needs_file("soft-sliderwhistle", &matching));
+
+        let quiet = mix(
+            Source::SkinSlider {
+                set: SampleSet::Soft,
+                sound: SliderSound::Slide,
+            },
+            80,
+        );
+        assert!(CustomIndex::needs_file("soft-sliderslide", &quiet));
+        assert!(CustomIndex::needs_file(
+            "soft-sliderslide",
+            &mix(Source::Silent, 100)
+        ));
+        assert!(CustomIndex::needs_file(
+            "soft-sliderslide",
+            &mix(
+                Source::File {
+                    path: "samples/s.wav".into()
+                },
+                100
+            ),
+        ));
     }
 
     #[test]
@@ -755,7 +1054,11 @@ mod tests {
         quiet.volume = 0.4;
         let mut loud = sample(0, SampleSet::Soft, Hitsound::Normal, "kick.wav");
         loud.volume = 0.8;
-        let r = resolve(&pkg(0, vec![loud, quiet]), AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
+        let r = resolve(
+            &pkg(0, vec![loud, quiet]),
+            AdditionOnlyNormal::AdditionsSet,
+            SampleSet::Auto,
+        );
         assert_eq!(r.volume, 80);
         let clap = r.requirement.slots["soft-hitclap"].iter().next().unwrap();
         assert_eq!(clap.gain_pct, 50);
@@ -788,14 +1091,23 @@ mod tests {
         ];
         let schema = build_schema(&reqs, None, true, 1, &BTreeSet::new());
         for r in &reqs {
-            assert!(schema.iter().any(|c| c.fits(r)), "uncovered requirement: {r:?}");
+            assert!(
+                schema.iter().any(|c| c.fits(r)),
+                "uncovered requirement: {r:?}"
+            );
         }
     }
 
     #[test]
     fn build_schema_without_growth_still_renumbers_reserved_and_unassigned() {
-        let prev = CustomIndex { index: Some(2), ..CustomIndex::default() };
-        let unassigned = CustomIndex { index: None, ..CustomIndex::default() };
+        let prev = CustomIndex {
+            index: Some(2),
+            ..CustomIndex::default()
+        };
+        let unassigned = CustomIndex {
+            index: None,
+            ..CustomIndex::default()
+        };
         let reserved: BTreeSet<u32> = [2].into_iter().collect();
         let schema = build_schema(&[], Some(&[prev, unassigned]), false, 1, &reserved);
         assert!(schema.iter().all(|c| c.index.is_some()));

@@ -242,29 +242,33 @@ can be added on top.
   plan on the planning mapset (`HITSOUNDS_RS_UNMIX_MAPSET`, `HITSOUNDS_RS_IMPORT_OSU`).
 - [ ] The user's hands-on pass with a real hitsounded set, then keysounds on top.
 
-## Custom slider ticks, slides and whistles (D-142 to D-147)
+## Custom slider ticks, slides and whistles ✅ (D-142 to D-147)
 Spec: [design.md](design.md) §14; §14.12 lists what the user already decided; no planning
 questions are open.
 
-- [ ] **Phase 1, core model (`hs-core`).** `SliderSample`, `PerSet`, `SliderDefaults`,
-  project format 3 upgrading legacy `mute_slider_slides` / `mute_slider_ticks` (D-142,
-  D-146), extended `Override::SliderBody` (D-144), `CustomIndex::needs_file` for
-  `SkinSlider`, `Edge.combo_number` in `DiffTimeline` (D-147), unit and JSON round-trip
-  tests.
-- [ ] **Phase 2, packing, export and preview (`hs-export`).** Mapset/sample-set default
+- [x] **Phase 1, core model (`hs-core`).** `SliderSample`, `PerSet`, `SliderDefaults`
+  (`slider.rs`), project format 3 upgrading legacy `mute_slider_slides` /
+  `mute_slider_ticks` (D-142, D-146), extended `Override::SliderBody` (D-144),
+  `CustomIndex::needs_file` for `SkinSlider`, `Edge.combo_number` in `DiffTimeline`
+  (D-147), unit and JSON round-trip tests.
+- [x] **Phase 2, packing, export and preview (`hs-export`).** Mapset/sample-set default
   slider rendering at custom indices and preview parity (D-142, D-143); per-slider
-  `SliderBody` slot packing with anti-leakage, empty-head handling, mid-slider index
-  propagation and `slider::slides` verification (D-144); sustained-sample `checks.rs`
-  rule (D-145); full export, preview and re-export tests.
-- [ ] **Phase 3, session (`hs-session`).** Copy-into-`samples/` helper and `NetworkTrust`
-  for slider samples, `hs_import.rs` migration, audition and preview cache invalidation.
-- [ ] **Phase 4, UI (`hitsounds-rs`).** Project settings *Slider sounds*, Export view
+  `SliderBody` slot packing with anti-leakage (including stale saved-schema protection),
+  empty-head handling, mid-slider index propagation with manifest restoration and
+  `slider::slides` verification (D-144); sustained-sample `checks.rs` rule (D-145); full
+  export, preview and re-export tests.
+- [x] **Phase 3, session (`hs-session`).** Copy-into-`samples/` helper and `NetworkTrust`
+  for slider samples (`import_slider_sample`), `hs_import.rs` migration, audition
+  (`audition_slider_sample`) and sustained-aware preview cache (`auto_fix_with`).
+- [x] **Phase 4, UI (`hitsounds-rs`).** Project settings *Slider sounds*, Export view
   summary, osu!-style Objects lane (combo numbers, projection-state rings, clickable &
   multi-selectable slider bodies, 2-button Slide/Whistle drop popover, D-147),
   Difficulty review single/batch Selected slider body inspector, with kittest.
-- [ ] **Phase 5, docs and QA.** Update `decisions.md`, `project-format.md`,
-  `findings.md` and `roadmap.md`; on-screen QA pass on a synthetic mapset; optional
-  follow-up to import consistent non-blank slider samples in hitsound import.
+- [x] **Phase 5, docs and verification.** Updated `decisions.md`, `project-format.md`,
+  `findings.md`, `design.md` and `roadmap.md`; `cargo clippy --workspace --all-targets
+  -- -D warnings` and `cargo test --workspace` pass.
+- [ ] In-game verification in osu!stable of mid-slider SV greenlines keeping a custom
+  `sliderslide` playing seamlessly (D-144), plus a hands-on pass on a real mapset.
 
 ## Later (post-MVP)
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).

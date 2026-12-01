@@ -1295,7 +1295,245 @@ fn project_settings(
                 "osu! always plays a hitnormal. When a whistle, finish or clap has no hitnormal channel under it, this one plays, in preview and export. The difficulty's set is the one its greenlines give the object, so a lone drum clap on a soft map plays over soft-hitnormal. The base layer borrows the first difficulty's greenlines.",
             );
         });
+        widgets::section(ui, "Slider sounds", |ui| {
+            slider_defaults_section(ui, &project.project.export, emit);
+        });
     });
+}
+
+/// Default slide, whistle and tick sounds at custom indices (D-142, D-143).
+fn slider_defaults_section(ui: &mut Ui, export: &ExportSettings, emit: Emit<'_>) {
+    use hs_core::packing::SliderSound;
+    use osu_format::SampleSet;
+
+    widgets::help(
+        ui,
+        "Applies wherever a slider plays on a custom index (sliders on index 0 keep the skin's sound). Custom ticks from Difficulty review, Slider ticks override this.",
+    );
+    for (sound, label) in [
+        (SliderSound::Slide, "Slider slide"),
+        (SliderSound::Whistle, "Slider whistle"),
+        (SliderSound::Tick, "Slider tick"),
+    ] {
+        ui.push_id(("slider-default", sound), |ui| {
+            let group = export.slider_samples.for_sound(sound);
+            slider_sample_row(ui, label, sound, None, &group.all, false, export, emit);
+            let override_count = [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum]
+                .into_iter()
+                .filter(|&set| group.get(set).is_some())
+                .count();
+            let header = if override_count == 0 {
+                "Per sample set (Normal / Soft / Drum)".to_owned()
+            } else {
+                format!("Per sample set ({override_count} overridden)")
+            };
+            egui::CollapsingHeader::new(t::meta(header, t::MUTED))
+                .id_salt(("per-set", sound))
+                .default_open(false)
+                .show(ui, |ui| {
+                    for (set, set_label) in [
+                        (SampleSet::Normal, "Normal"),
+                        (SampleSet::Soft, "Soft"),
+                        (SampleSet::Drum, "Drum"),
+                    ] {
+                        ui.push_id(set, |ui| {
+                            let current = group.get(set);
+                            slider_sample_row(
+                                ui,
+                                set_label,
+                                sound,
+                                Some(set),
+                                current.unwrap_or(&group.all),
+                                current.is_none(),
+                                export,
+                                emit,
+                            );
+                        });
+                    }
+                });
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DefaultMode {
+    SameAsAll,
+    SkinDefault,
+    Silent,
+    File,
+}
+
+impl DefaultMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::SameAsAll => "Same as all",
+            Self::SkinDefault => "Skin default",
+            Self::Silent => "Silent (blank)",
+            Self::File => "Custom file",
+        }
+    }
+}
+
+fn emit_slider_default(
+    export: &ExportSettings,
+    sound: hs_core::packing::SliderSound,
+    set: Option<osu_format::SampleSet>,
+    next: Option<hs_core::SliderSample>,
+    emit: Emit<'_>,
+) {
+    let mut updated = export.clone();
+    let group = updated.slider_samples.for_sound_mut(sound);
+    match set {
+        None => {
+            group.all = next.unwrap_or(hs_core::SliderSample::SkinDefault);
+        }
+        Some(s) => group.set(s, next),
+    }
+    emit(Intent::Job(Job::Edit(Edit::SetExport { export: updated })));
+}
+
+#[expect(clippy::too_many_arguments)]
+fn slider_sample_row(
+    ui: &mut Ui,
+    label: &str,
+    sound: hs_core::packing::SliderSound,
+    set: Option<osu_format::SampleSet>,
+    sample: &hs_core::SliderSample,
+    same_as_all: bool,
+    export: &ExportSettings,
+    emit: Emit<'_>,
+) {
+    let mode = if set.is_some() && same_as_all {
+        DefaultMode::SameAsAll
+    } else {
+        match sample {
+            hs_core::SliderSample::SkinDefault => DefaultMode::SkinDefault,
+            hs_core::SliderSample::Silent => DefaultMode::Silent,
+            hs_core::SliderSample::File { .. } => DefaultMode::File,
+        }
+    };
+    let mut picked = mode;
+    widgets::field(ui, label, |ui| {
+        egui::ComboBox::from_id_salt(("mode", sound, set))
+            .selected_text(picked.label())
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                if set.is_some() {
+                    ui.selectable_value(
+                        &mut picked,
+                        DefaultMode::SameAsAll,
+                        DefaultMode::SameAsAll.label(),
+                    );
+                }
+                ui.selectable_value(
+                    &mut picked,
+                    DefaultMode::SkinDefault,
+                    DefaultMode::SkinDefault.label(),
+                );
+                ui.selectable_value(
+                    &mut picked,
+                    DefaultMode::Silent,
+                    DefaultMode::Silent.label(),
+                );
+                ui.selectable_value(&mut picked, DefaultMode::File, DefaultMode::File.label());
+            });
+    });
+    if picked != mode {
+        match picked {
+            DefaultMode::SameAsAll => emit_slider_default(export, sound, set, None, emit),
+            DefaultMode::SkinDefault => emit_slider_default(
+                export,
+                sound,
+                set,
+                Some(hs_core::SliderSample::SkinDefault),
+                emit,
+            ),
+            DefaultMode::Silent => emit_slider_default(
+                export,
+                sound,
+                set,
+                Some(hs_core::SliderSample::Silent),
+                emit,
+            ),
+            DefaultMode::File => emit(Intent::Job(Job::UseSliderDefaultSample {
+                sound,
+                set,
+                path: None,
+            })),
+        }
+    }
+    if mode == DefaultMode::File
+        && let hs_core::SliderSample::File { path, volume } = sample
+    {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        ui.horizontal(|ui| {
+            ui.add_space(t::FIELD_LABEL_WIDTH + t::GAP);
+            if ui
+                .button(t::icon(icons::PLAY).size(12.0))
+                .on_hover_text("Play sample")
+                .clicked()
+            {
+                emit(Intent::Job(Job::AuditionSliderSample {
+                    sample: sample.clone(),
+                    set: set.unwrap_or(osu_format::SampleSet::Soft),
+                    sound,
+                }));
+            }
+            ui.add(egui::Label::new(t::meta(&name, t::TEXT)).truncate())
+                .on_hover_text(path.display().to_string());
+            if ui.button("Choose…").clicked() {
+                emit(Intent::Job(Job::UseSliderDefaultSample {
+                    sound,
+                    set,
+                    path: None,
+                }));
+            }
+            let pct = ((*volume * 100.0).round() as u8).clamp(5, 100);
+            let mut next_pct = pct;
+            let drag = ui.add(
+                egui::DragValue::new(&mut next_pct)
+                    .range(5..=100)
+                    .suffix("%")
+                    .update_while_editing(false),
+            );
+            if drag.changed() && next_pct != pct {
+                emit_slider_default(
+                    export,
+                    sound,
+                    set,
+                    Some(hs_core::SliderSample::File {
+                        path: path.clone(),
+                        volume: f32::from(next_pct) / 100.0,
+                    }),
+                    emit,
+                );
+            }
+            if ui
+                .button(t::icon(icons::X).size(12.0))
+                .on_hover_text(if set.is_some() {
+                    "Reset to Same as all"
+                } else {
+                    "Clear to Skin default"
+                })
+                .clicked()
+            {
+                emit_slider_default(
+                    export,
+                    sound,
+                    set,
+                    if set.is_some() {
+                        None
+                    } else {
+                        Some(hs_core::SliderSample::SkinDefault)
+                    },
+                    emit,
+                );
+            }
+        });
+    }
 }
 
 /// The project's one stem (D-22, D-34): separated in the app (D-70) or imported.

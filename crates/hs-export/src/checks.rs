@@ -42,11 +42,30 @@ fn frames_to_ms(buf: &AudioBuffer, frames: usize) -> f64 {
 /// Time until the signal first reaches half of its peak level.
 pub fn impact_delay_ms(buf: &AudioBuffer) -> f64 {
     let peak = buf.peak();
-    buf.first_frame_above(peak * IMPACT_SHARE).map_or(0.0, |f| frames_to_ms(buf, f))
+    buf.first_frame_above(peak * IMPACT_SHARE)
+        .map_or(0.0, |f| frames_to_ms(buf, f))
+}
+
+/// Continuous looping slider body sounds (`sliderslide`, `sliderwhistle`) skip onset
+/// delay checks and leading-silence trimming (D-145). `slidertick` is percussive and
+/// keeps all checks.
+pub fn is_sustained_stem(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    lower.contains("-sliderslide") || lower.contains("-sliderwhistle")
 }
 
 /// Checks one rendered sample. `is_silent_slot` = intentionally silent (write the blank file).
 pub fn check_sample(buf: &AudioBuffer, is_silent_slot: bool) -> Vec<SampleIssue> {
+    check_sample_with(buf, is_silent_slot, false)
+}
+
+/// Checks one rendered sample, optionally skipping the onset delay check for sustained
+/// looping slider sounds (`sliderslide` / `sliderwhistle`, D-145).
+pub fn check_sample_with(
+    buf: &AudioBuffer,
+    is_silent_slot: bool,
+    sustained: bool,
+) -> Vec<SampleIssue> {
     let mut issues = Vec::new();
     if buf.peak() == 0.0 {
         if !is_silent_slot {
@@ -58,9 +77,11 @@ pub fn check_sample(buf: &AudioBuffer, is_silent_slot: bool) -> Vec<SampleIssue>
     if ms < MIN_LENGTH_MS {
         issues.push(SampleIssue::TooShort { ms });
     }
-    let delay = impact_delay_ms(buf);
-    if delay > MAX_PEAK_DELAY_MS {
-        issues.push(SampleIssue::LatePeak { ms: delay });
+    if !sustained {
+        let delay = impact_delay_ms(buf);
+        if delay > MAX_PEAK_DELAY_MS {
+            issues.push(SampleIssue::LatePeak { ms: delay });
+        }
     }
     issues
 }
@@ -68,22 +89,33 @@ pub fn check_sample(buf: &AudioBuffer, is_silent_slot: bool) -> Vec<SampleIssue>
 /// Applies the fixes that cannot change how a sample sounds: cut silence in front of
 /// a late impact, and pad a short file with silence up to 25 ms.
 pub fn auto_fix(buf: &mut AudioBuffer) -> Vec<SampleFix> {
+    auto_fix_with(buf, false)
+}
+
+/// [`auto_fix`], optionally preserving leading frames on sustained looping slider sounds
+/// (`sliderslide` / `sliderwhistle`, D-145).
+pub fn auto_fix_with(buf: &mut AudioBuffer, sustained: bool) -> Vec<SampleFix> {
     let mut fixes = Vec::new();
     let peak = buf.peak();
     if peak == 0.0 {
         return fixes;
     }
-    if impact_delay_ms(buf) > MAX_PEAK_DELAY_MS
+    if !sustained
+        && impact_delay_ms(buf) > MAX_PEAK_DELAY_MS
         && let Some(lead) = buf.first_frame_above(peak * SILENCE_SHARE)
         && lead > 0
     {
-        fixes.push(SampleFix::TrimmedLeadingSilence { ms: frames_to_ms(buf, lead) });
+        fixes.push(SampleFix::TrimmedLeadingSilence {
+            ms: frames_to_ms(buf, lead),
+        });
         buf.trim_start(lead);
     }
     if buf.duration_ms() < MIN_LENGTH_MS {
         let frames = (MIN_LENGTH_MS * f64::from(buf.sample_rate) / 1000.0).ceil() as usize;
         buf.pad_to(frames);
-        fixes.push(SampleFix::PaddedTo { ms: buf.duration_ms() });
+        fixes.push(SampleFix::PaddedTo {
+            ms: buf.duration_ms(),
+        });
     }
     fixes
 }
@@ -108,7 +140,10 @@ mod tests {
         let fixes = auto_fix(&mut b);
         assert_eq!(
             fixes,
-            vec![SampleFix::TrimmedLeadingSilence { ms: 10.0 }, SampleFix::PaddedTo { ms: 25.0 }]
+            vec![
+                SampleFix::TrimmedLeadingSilence { ms: 10.0 },
+                SampleFix::PaddedTo { ms: 25.0 }
+            ]
         );
         assert_eq!(b.samples[0], 1.0);
         assert!(check_sample(&b, false).is_empty());
@@ -117,11 +152,18 @@ mod tests {
     #[test]
     fn slow_attack_without_silence_is_reported_but_not_cut() {
         // Ramps up over 20 ms: late, but there is no silence to remove.
-        let mut b = AudioBuffer { sample_rate: 1000, channels: 1, samples: (1..=40).map(|i| (i as f32 / 20.0).min(1.0)).collect() };
+        let mut b = AudioBuffer {
+            sample_rate: 1000,
+            channels: 1,
+            samples: (1..=40).map(|i| (i as f32 / 20.0).min(1.0)).collect(),
+        };
         let before = b.clone();
         assert!(auto_fix(&mut b).is_empty());
         assert_eq!(b, before);
-        assert!(matches!(check_sample(&b, false).as_slice(), [SampleIssue::LatePeak { .. }]));
+        assert!(matches!(
+            check_sample(&b, false).as_slice(),
+            [SampleIssue::LatePeak { .. }]
+        ));
     }
 
     #[test]
@@ -129,5 +171,38 @@ mod tests {
         let b = AudioBuffer::silent(44_100, 1, 100);
         assert_eq!(check_sample(&b, false), vec![SampleIssue::SilentNotBlank]);
         assert!(check_sample(&b, true).is_empty());
+    }
+
+    #[test]
+    fn sustained_slider_sounds_skip_late_peak_and_trim_but_still_pad() {
+        assert!(is_sustained_stem("soft-sliderslide2"));
+        assert!(is_sustained_stem("normal-sliderwhistle10"));
+        assert!(!is_sustained_stem("soft-slidertick2"));
+        assert!(!is_sustained_stem("soft-hitwhistle2"));
+
+        // Slow swell (peak at 20 ms) and short (15 ms): sustained skips LatePeak and trim,
+        // still flags TooShort and pads to 25 ms.
+        let mut slide = AudioBuffer::silent(1000, 1, 15);
+        slide.samples[10] = 1.0;
+        assert_eq!(
+            check_sample_with(&slide, false, true),
+            vec![SampleIssue::TooShort { ms: 15.0 }]
+        );
+        let fixes = auto_fix_with(&mut slide, true);
+        assert_eq!(fixes, vec![SampleFix::PaddedTo { ms: 25.0 }]);
+        assert_eq!(
+            slide.samples[0], 0.0,
+            "leading frames preserved for loop alignment"
+        );
+        assert!(check_sample_with(&slide, false, true).is_empty());
+
+        // Same buffer as a percussive slidertick still warns and trims.
+        let mut tick = AudioBuffer::silent(1000, 1, 15);
+        tick.samples[10] = 1.0;
+        assert!(
+            check_sample_with(&tick, false, false).contains(&SampleIssue::LatePeak { ms: 10.0 })
+        );
+        let tick_fixes = auto_fix_with(&mut tick, false);
+        assert!(tick_fixes.contains(&SampleFix::TrimmedLeadingSilence { ms: 10.0 }));
     }
 }

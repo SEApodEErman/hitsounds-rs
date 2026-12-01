@@ -681,7 +681,7 @@ impl Editor {
             });
         if self.timeline.rail.drop.take().is_some() {
             emit(Intent::Notice(
-                "Drop samples on a sample channel, on Add channel, or on a Browser folder".into(),
+                "Drop samples on a sample channel, on Add channel, on a slider body, or on a Browser folder".into(),
             ));
         }
         if let Some(picker) = &mut self.presets {
