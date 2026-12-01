@@ -233,7 +233,7 @@ pub(crate) struct SliderPlaying {
 
 impl SliderPlaying {
     pub fn gain(self) -> f32 {
-        self.volume.min(100) as f32 / 100.0
+        self.volume.clamp(8, 100) as f32 / 100.0
     }
 
     pub fn stem(self) -> Option<String> {
@@ -275,6 +275,17 @@ pub(crate) fn slides(
     points: &[TimingPoint],
     general: SampleSet,
 ) -> Vec<(Ms, Ms, SliderPlaying)> {
+    let sorted;
+    let points = if points.windows(2).all(|w| w[0].time <= w[1].time) {
+        points
+    } else {
+        sorted = {
+            let mut v = points.to_vec();
+            v.sort_by(|a, b| a.time.total_cmp(&b.time));
+            v
+        };
+        &sorted
+    };
     let ends: BTreeMap<_, _> = timeline
         .edges
         .iter()

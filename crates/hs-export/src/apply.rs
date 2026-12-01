@@ -99,6 +99,9 @@ pub fn apply_hits(
                 obj.hit_sample.addition_set = hit.addition_set;
                 obj.hit_sample.index = 0;
                 obj.hit_sample.volume = 0;
+                // D-08: clear any pre-existing filename (osu!catch & editor compose play
+                // `filename` instead of hitsounds whenever non-empty).
+                obj.hit_sample.filename.clear();
             }
             EdgeKind::SliderHead | EdgeKind::SliderRepeat | EdgeKind::SliderTail => {
                 let edges = obj.slides.max(1) as usize + 1;
@@ -148,6 +151,13 @@ pub fn apply_hits(
     for hit in resets {
         let edge = timeline.edges[hit.edge];
         let time = f64::from(edge.time);
+        // Never overwrite a coinciding sounding hit's greenline with index 0.
+        if changes
+            .iter()
+            .any(|c| c.index && (c.point.time - time).abs() <= c.fuzziness)
+        {
+            continue;
+        }
         let Some(point) = active_point(points, time + LOOKAHEAD_MS) else {
             continue;
         };
@@ -185,11 +195,18 @@ pub fn apply_hits(
 
         // The merge leaves out a hit's greenline when the point before it already gives
         // its index and volume. This reset's greenline now sits between them, so the
-        // next hit gets its own greenline back; later hits inherit from that one as
-        // they did before. The resets after this one see it, since they come later.
-        let next = changes.partition_point(|c| c.point.time <= time);
-        if let Some(hit_change) = changes.get(next) {
-            merge(points, std::slice::from_ref(hit_change));
+        // next hit that actually sets an index gets its greenline back (skipping any
+        // intervening muted slider ends whose `index == false`); later hits inherit from
+        // that one as they did before.
+        let start = changes.partition_point(|c| c.point.time <= time);
+        if let Some(next_idx) = changes[start..].iter().position(|c| c.index) {
+            let next_time = changes[start + next_idx].point.time;
+            for hit_change in changes[start + next_idx..]
+                .iter()
+                .take_while(|c| c.point.time == next_time)
+            {
+                merge(points, std::slice::from_ref(hit_change));
+            }
         }
     }
 }

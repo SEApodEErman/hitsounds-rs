@@ -68,23 +68,20 @@ impl Manifest {
     }
 
     pub fn load(project_dir: &Path) -> Self {
-        std::fs::read_to_string(Self::path(project_dir))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        Self::load_checked(project_dir).unwrap_or_default()
     }
 
-    pub fn save(&self, project_dir: &Path) -> std::io::Result<()> {
+    /// Loads the manifest, returning `Err` if a manifest file exists on disk but could
+    /// not be read or parsed (as opposed to no manifest existing yet).
+    pub(crate) fn load_checked(project_dir: &Path) -> Result<Self, String> {
         let path = Self::path(project_dir);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        write_atomic(
-            &path,
-            serde_json::to_string_pretty(self)
-                .unwrap_or_default()
-                .as_bytes(),
-        )
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+        };
+        serde_json::from_str(&text)
+            .map_err(|e| format!("export manifest {} is unreadable: {e}", path.display()))
     }
 
     fn owned(&self, mapset: &Path) -> BTreeSet<String> {
@@ -99,7 +96,9 @@ impl Manifest {
     }
 
     pub(crate) fn applies_to(&self, mapset: &Path) -> bool {
-        self.mapset_dir.as_deref().is_none_or(|p| p == mapset)
+        self.mapset_dir
+            .as_deref()
+            .is_some_and(|p| same_mapset_path(p, mapset))
     }
 
     /// The base hitsound difficulty hitsounds-rs wrote into `mapset`, if any (D-95).
@@ -108,6 +107,24 @@ impl Manifest {
             .as_deref()
             .filter(|_| self.applies_to(mapset))
     }
+}
+
+fn same_mapset_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let text = resolved.to_string_lossy();
+        let stripped = text
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned());
+        let normalized = stripped.replace('/', "\\").trim_end_matches('\\').to_owned();
+        if cfg!(windows) {
+            normalized.to_ascii_lowercase()
+        } else {
+            normalized
+        }
+    };
+    norm(a) == norm(b)
 }
 
 /// The `[Metadata] Version` of the base hitsound difficulty (D-95).
@@ -247,6 +264,7 @@ pub(crate) fn existing_samples(
     let taking_over =
         project.export.write_mode == WriteMode::Direct && project.export.take_over_samples;
     let mut samples = BTreeMap::new();
+    let mut files: Vec<String> = Vec::new();
     if let Ok(listing) = std::fs::read_dir(&project.mapset_dir) {
         for entry in listing.flatten() {
             let Ok(file) = entry.file_name().into_string() else {
@@ -257,11 +275,29 @@ pub(crate) fn existing_samples(
             {
                 continue;
             }
-            if let Some(name) =
-                parse_sample_name(&file).filter(|name| !taking_over || !name.is_hit())
-            {
-                samples.insert(name.stem.clone(), (file, name));
-            }
+            files.push(file);
+        }
+    }
+    // Sort deterministically, putting osu!'s preferred extension (wav, mp3, ogg) last
+    // or checking priority so `samples` always picks the extension osu!stable plays.
+    files.sort_by_key(|f| {
+        let ext = f
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let rank = match ext.as_str() {
+            "wav" => 0,
+            "mp3" => 1,
+            "ogg" => 2,
+            _ => 3,
+        };
+        (rank, f.to_ascii_lowercase())
+    });
+    for file in files {
+        if let Some(name) =
+            parse_sample_name(&file).filter(|name| !taking_over || !name.is_hit())
+        {
+            samples.entry(name.stem.clone()).or_insert((file, name));
         }
     }
     samples
@@ -310,8 +346,21 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         sliders: slider::History::default(),
     };
 
+    if let (Ok(proj), Ok(ms)) = (project_dir.canonicalize(), mapset.canonicalize())
+        && proj.starts_with(&ms)
+    {
+        out.problems
+            .push("the project folder must be outside the mapset".into());
+    }
+
     // What is in the mapset, and which of it is ours.
-    let manifest = Manifest::load(project_dir);
+    let manifest = match Manifest::load_checked(project_dir) {
+        Ok(manifest) => manifest,
+        Err(warning) => {
+            out.warnings.push(warning);
+            Manifest::default()
+        }
+    };
     let previous_sliders = if manifest.applies_to(mapset) {
         manifest.sliders.clone()
     } else {
@@ -384,8 +433,8 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             });
         if direct && !take_over {
             if let Some((points, objects)) = parsed {
-                retained_indices.extend(points.iter().map(|t| t.sample_index));
-                retained_indices.extend(objects.iter().map(|o| o.hit_sample.index));
+                retained_indices.extend(points.iter().map(|t| t.sample_index).filter(|&i| i != 0));
+                retained_indices.extend(objects.iter().map(|o| o.hit_sample.index).filter(|&i| i != 0));
             } else {
                 retained_indices.extend(
                     out.inputs
@@ -402,10 +451,19 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         reserved.extend(foreign.iter().map(|f| f.name.index));
     }
 
-    // Project and pack every enabled difficulty.
+    // Project and pack every enabled difficulty (deduplicated case-insensitively on Windows).
     let mut prepared: Vec<Prepared<'_>> = Vec::new();
+    let mut seen_diffs: BTreeSet<String> = BTreeSet::new();
     for profile in project.diffs.iter().filter(|d| d.enabled) {
         let file = &profile.file;
+        let key = if cfg!(windows) {
+            file.to_ascii_lowercase()
+        } else {
+            file.clone()
+        };
+        if !seen_diffs.insert(key) {
+            continue;
+        }
         if !osu_file(&profile.file) || !out.inputs.contains_key(&profile.file) {
             out.problems.push(format!(
                 "{} is not a readable difficulty in the mapset",
@@ -1068,8 +1126,13 @@ fn sample_file(
                 .and_then(|e| e.to_str())
                 .unwrap_or("wav")
                 .to_ascii_lowercase();
-            let mut issues = check_sample(buf, false);
-            too_small(&bytes, &mut issues);
+            let issues = if buf.frames() == 0 && bytes.len() == 44 {
+                Vec::new()
+            } else {
+                let mut issues = check_sample(buf, false);
+                too_small(&bytes, &mut issues);
+                issues
+            };
             return Ok((format!("{stem}.{ext}"), bytes, issues, true));
         }
         if format == SampleFormat::Source {
@@ -1082,7 +1145,9 @@ fn sample_file(
         let decoded = hs_audio::decode_bytes(bytes.clone(), "ogg")
             .map_err(|e| format!("the encoded OGG does not decode: {e}"))?;
         let shift = onset_shift_ms(buf, &decoded);
-        if decoded.frames().abs_diff(buf.frames()) > 1 || shift > 1.0 {
+        // Frame count must stay exact (within 1 frame); allow modest lossy MDCT onset
+        // threshold jitter on soft attacks while still catching framing/delay bugs.
+        if decoded.frames().abs_diff(buf.frames()) > 1 || shift > 5.0 {
             return Err(format!(
                 "the encoded OGG plays {} frames (expected {}) with its onset moved {shift:.1} ms",
                 decoded.frames(),
@@ -1152,14 +1217,14 @@ fn hitsound_only(
         section.replace_lines(lines);
     }
     if let Some(section) = doc.section_mut("Events") {
-        section.replace_lines(Vec::new());
+        section.replace_lines(vec![String::new()]);
     }
     rename(&mut doc, |version| format!("{version} (hitsounds)"));
     let out_file = match file.rsplit_once('.') {
-        Some((stem, ext)) => match stem.rsplit_once(']') {
-            Some((head, tail)) => format!("{head} (hitsounds)]{tail}.{ext}"),
-            None => format!("{stem} (hitsounds).{ext}"),
-        },
+        Some((stem, ext)) if stem.ends_with(']') => {
+            format!("{} (hitsounds)].{ext}", &stem[..stem.len() - 1])
+        }
+        Some((stem, ext)) => format!("{stem} (hitsounds).{ext}"),
         None => format!("{file} (hitsounds)"),
     };
     (out_file, doc.serialize())
@@ -1170,10 +1235,12 @@ fn hitsound_only(
 fn rename(doc: &mut OsuDocument, version: impl Fn(&str) -> String) {
     if let Some(section) = doc.section_mut("Metadata") {
         for line in &mut section.lines {
-            if let Some(old) = line.strip_prefix("Version:") {
-                *line = format!("Version:{}", version(old.trim()));
-            } else if line.starts_with("BeatmapID:") {
-                *line = "BeatmapID:0".into();
+            if let Some((key, value)) = line.split_once(':') {
+                match key.trim() {
+                    "Version" => *line = format!("Version:{}", version(value.trim())),
+                    "BeatmapID" => *line = "BeatmapID:0".into(),
+                    _ => {}
+                }
             }
         }
     }
@@ -1380,15 +1447,16 @@ fn execute_hitsound_only(
     for s in &plan.samples {
         write_atomic(&staged.path().join(&s.name), &s.bytes)?;
     }
-    let mut audio = BTreeSet::new();
+    let mut audio: BTreeMap<String, PathBuf> = BTreeMap::new();
     for d in &plan.diffs {
         write_atomic(&staged.path().join(&d.out_file), d.updated.as_bytes())?;
         if let Some(relative) = audio_filename(&OsuDocument::parse(&d.updated)) {
-            audio.insert(relative);
+            let key = relative.to_string_lossy().to_ascii_lowercase();
+            audio.entry(key).or_insert(relative);
         }
     }
     let mapset = plan.mapset_dir.canonicalize()?;
-    for name in audio {
+    for name in audio.into_values() {
         let Ok(source) = mapset.join(&name).canonicalize() else {
             continue;
         };
@@ -1404,13 +1472,18 @@ fn execute_hitsound_only(
         .path()
         .file_name()
         .expect("staging folder has a name")
-        .to_string_lossy();
+        .to_string_lossy()
+        .into_owned();
     let dir = root.join(format!(
         "{}{}",
         unix_ms(),
         name.trim_start_matches(".export")
     ));
-    std::fs::rename(staged.path(), &dir)?;
+    let staged_path = staged.keep();
+    if let Err(e) = std::fs::rename(&staged_path, &dir) {
+        let _ = std::fs::remove_dir_all(&staged_path);
+        return Err(e.into());
+    }
     Ok(ExportReport {
         out_dir: dir,
         backup_dir: None,

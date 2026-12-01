@@ -38,7 +38,13 @@ pub fn parse_sample_name(file_name: &str) -> Option<SampleName> {
     let index = if number.is_empty() {
         1
     } else if number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0') {
-        number.parse().ok()?
+        let n: u32 = number.parse().ok()?;
+        // Index 1 never carries a numeric suffix (findings §2); `soft-hitclap1.wav` is
+        // not a gameplay hitsound.
+        if n < 2 {
+            return None;
+        }
+        n
     } else {
         return None;
     };
@@ -55,6 +61,7 @@ mod tests {
         assert_eq!((n.stem.as_str(), n.kind, n.index, n.is_hit()), ("soft-hitclap3", "hitclap", 3, true));
         let n = parse_sample_name("drum-sliderslide.wav").unwrap();
         assert_eq!((n.kind, n.index, n.is_hit()), ("sliderslide", 1, false));
+        assert!(parse_sample_name("soft-hitclap1.wav").is_none(), "index 1 has no numeric suffix");
     }
 
     #[test]

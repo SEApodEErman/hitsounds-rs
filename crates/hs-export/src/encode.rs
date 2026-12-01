@@ -88,16 +88,16 @@ pub fn encode(buf: &AudioBuffer, format: SampleFormat) -> Result<Vec<u8>, String
 /// Mapping Tools' C# encoder needs a 1024-frame lead-in to get there; libvorbis doesn't,
 /// and [`tests`] check it.
 pub fn encode_vorbis(buf: &AudioBuffer) -> Result<Vec<u8>, vorbis_rs::VorbisError> {
-    let channels = usize::from(buf.channels.max(1));
     let rate = NonZeroU32::new(buf.sample_rate).unwrap_or(NonZeroU32::MIN);
     let count = NonZeroU8::new(buf.channels.clamp(1, 255) as u8).unwrap_or(NonZeroU8::MIN);
+    let channels = usize::from(count.get());
     let mut encoder = vorbis_rs::VorbisEncoderBuilder::new_with_serial(rate, count, Vec::new(), OGG_SERIAL)
         .bitrate_management_strategy(vorbis_rs::VorbisBitrateManagementStrategy::QualityVbr {
             target_quality: VORBIS_QUALITY,
         })
         .build()?;
     let mut planes: Vec<Vec<f32>> = vec![Vec::with_capacity(BLOCK_FRAMES); channels];
-    for frame in buf.samples.chunks(channels) {
+    for frame in buf.samples.chunks_exact(channels) {
         for (plane, sample) in planes.iter_mut().zip(frame) {
             plane.push(sample.clamp(-1.0, 1.0));
         }

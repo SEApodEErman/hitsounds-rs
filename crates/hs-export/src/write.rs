@@ -131,8 +131,10 @@ impl<'a> Change<'a> {
         }
         if let Some(before) = &self.before {
             write_atomic(&self.path, before)
-        } else {
+        } else if self.after.is_some() {
             fs::remove_file(&self.path)
+        } else {
+            Ok(())
         }
     }
 }

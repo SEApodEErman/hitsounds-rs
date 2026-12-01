@@ -22,8 +22,8 @@ pub enum RenderError {
     Untrusted(String),
 }
 
-/// Extensions osu! accepts for samples, in lookup order.
-pub const SAMPLE_EXTENSIONS: [&str; 3] = ["wav", "ogg", "mp3"];
+/// Extensions osu! accepts for indexed samples, in osu!stable lookup order (findings §2).
+pub const SAMPLE_EXTENSIONS: [&str; 3] = ["wav", "mp3", "ogg"];
 
 /// Rendered sample files are written at this rate.
 pub const RENDER_RATE: u32 = 44_100;
