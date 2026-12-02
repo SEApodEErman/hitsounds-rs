@@ -1984,6 +1984,19 @@ impl Session {
         Ok(CompletedExport { report, warning })
     }
 
+    /// Direct-export backups stored in `<project>/backups/`, newest first (D-149).
+    pub fn backups(&self) -> Vec<hs_export::BackupEntry> {
+        hs_export::list_backups(self.root())
+    }
+
+    /// Restores one backup into the mapset and reloads the mapset state (D-149).
+    pub fn restore_backup(&mut self, backup_id: &str) -> Result<hs_export::RestoreReport, String> {
+        let report = hs_export::restore_backup(self.root(), &self.project.mapset_dir, backup_id)
+            .map_err(err)?;
+        self.refresh()?;
+        Ok(report)
+    }
+
     /// Applies the listening levels to playback (D-77). Monitoring only.
     pub fn set_levels(&self, levels: &crate::settings::Levels) -> Result<(), String> {
         let (music, hitsounds, auditions) = levels.gains();
@@ -2678,5 +2691,62 @@ mod tests {
         let untrusted = Path::new(r"\\hitsounds-rs-test.invalid\share\slide.wav");
         let err = session.import_slider_sample(untrusted).unwrap_err();
         assert!(err.contains("network location"), "{err}");
+    }
+
+    #[test]
+    fn restore_backup_reloads_mapset_and_updates_backup_list() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let diff_path = dir.join("A - B (me) [Hard].osu");
+        let original = std::fs::read_to_string(&diff_path).unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        assert!(session.backups().is_empty());
+
+        let sample_path = root.path().join("clap.wav");
+        let frames = 2205;
+        let pcm: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let s = (i as f32 * 0.1).sin() * 0.6;
+                [s, s]
+            })
+            .collect();
+        std::fs::write(
+            &sample_path,
+            hs_export::wav::encode_pcm16(&hs_audio::AudioBuffer {
+                sample_rate: 44_100,
+                channels: 2,
+                samples: pcm,
+            }),
+        )
+        .unwrap();
+        let mut clap = hs_core::Channel::new(
+            0,
+            "Clap",
+            osu_format::SampleSet::Soft,
+            osu_format::Hitsound::Clap,
+        );
+        clap.sample = hs_core::SampleSource::File { path: sample_path };
+        session
+            .edit(&Edit::AddChannel {
+                props: hs_core::ChannelProps::from(&clap),
+                index: None,
+                events: vec![1000],
+                notes: Vec::new(),
+            })
+            .unwrap();
+
+        let plan = session.plan_export();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        session.export().unwrap();
+        assert_ne!(std::fs::read_to_string(&diff_path).unwrap(), original);
+        let backups = session.backups();
+        assert_eq!(backups.len(), 1);
+
+        let restored = session.restore_backup(&backups[0].id).unwrap();
+        assert_eq!(restored.diffs_restored, 1);
+        assert_eq!(std::fs::read_to_string(&diff_path).unwrap(), original);
+        assert!(session.pending_export().is_err());
+        assert_eq!(session.backups().len(), 2);
     }
 }

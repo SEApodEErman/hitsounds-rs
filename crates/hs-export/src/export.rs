@@ -249,7 +249,7 @@ struct Prepared<'a> {
     plan: DiffPlan,
 }
 
-fn osu_file(file: &str) -> bool {
+pub(crate) fn osu_file(file: &str) -> bool {
     let mut parts = Path::new(file).components();
     matches!(parts.next(), Some(Component::Normal(part)) if part == file)
         && parts.next().is_none()
@@ -1459,7 +1459,7 @@ fn base_document(template: &OsuDocument, timeline: &DiffTimeline) -> OsuDocument
     doc
 }
 
-fn unix_ms() -> u128 {
+pub(crate) fn unix_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -1643,7 +1643,7 @@ fn execute_hitsound_only(
     })
 }
 
-fn audio_filename(doc: &OsuDocument) -> Option<PathBuf> {
+pub(crate) fn audio_filename(doc: &OsuDocument) -> Option<PathBuf> {
     let value = doc.value("General", "AudioFilename")?.trim_matches('"');
     let path = Path::new(value);
     (!value.is_empty() && path.components().all(|c| matches!(c, Component::Normal(_))))

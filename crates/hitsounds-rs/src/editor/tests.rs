@@ -97,6 +97,7 @@ impl Fixture {
             hs_import: None,
             midi_changed: Arc::default(),
             links: Vec::new(),
+            backups: Vec::new(),
         };
         Self {
             timeline: Timeline::default(),

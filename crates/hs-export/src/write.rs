@@ -91,6 +91,23 @@ impl<'a> Change<'a> {
         })
     }
 
+    pub(crate) fn prepare_if_changed(
+        path: PathBuf,
+        after: Option<&'a [u8]>,
+    ) -> io::Result<Option<Self>> {
+        let before = read_optional(&path)?;
+        if before.as_deref() == after {
+            return Ok(None);
+        }
+        let staged = after.map(|bytes| stage(&path, bytes)).transpose()?;
+        Ok(Some(Self {
+            path,
+            before,
+            after,
+            staged,
+        }))
+    }
+
     pub(crate) fn backup(&self, dir: &Path) -> io::Result<()> {
         if let Some(bytes) = &self.before {
             let file = self

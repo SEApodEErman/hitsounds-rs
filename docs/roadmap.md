@@ -271,6 +271,9 @@ questions are open.
 - [x] Verified in osu!stable that mid-slider SV greenlines keeping both the custom index
   and resolved sample set let a custom `sliderslide` loop seamlessly (D-144), and fixed
   mid-slider `sample_set` propagation/restore for `SampleSet::Auto` custom-body sliders.
+- [x] **In-app backup restore (D-149):** list and atomically restore direct-export backups
+  from the Export view (and the Export complete screen) with inline confirmation,
+  pre-restore safety backup, generated-file cleanup, manifest update, and mapset reload.
 - [ ] Hands-on pass on a real mapset for custom slider sounds and the osu!-style Objects
   timeline.
 

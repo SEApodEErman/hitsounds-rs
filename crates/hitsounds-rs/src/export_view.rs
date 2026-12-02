@@ -5,12 +5,12 @@ use eframe::egui::{self, Align, Button, Context, Frame, Layout, ScrollArea, Ui, 
 use egui_phosphor::regular as icons;
 use hs_core::project::{AdditionOnlyNormal, ExportSettings, SampleFormat, WriteMode};
 use hs_export::{
-    ExportPlan, SampleFix, SampleIssue,
+    BackupEntry, ExportPlan, SampleFix, SampleIssue,
     export::{DiffExport, DiffStats},
 };
 use hs_session::CompletedExport;
 use similar::{ChangeTag, TextDiff};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct ExportReview {
     mode: WriteMode,
@@ -153,6 +153,8 @@ pub struct ExportPage {
     comparison: Option<LineDiff>,
     completed: Option<CompletedExport>,
     error: Option<String>,
+    /// Backup id awaiting inline confirmation before restoring (D-149).
+    confirm_restore: Option<String>,
 }
 
 impl ExportPage {
@@ -166,6 +168,7 @@ impl ExportPage {
             comparison: None,
             completed: None,
             error: None,
+            confirm_restore: None,
         }
     }
 
@@ -224,11 +227,19 @@ impl ExportPage {
         self.completed = Some(report);
         self.review = None;
         self.comparison = None;
+        self.confirm_restore = None;
+    }
+
+    pub fn restored(&mut self) {
+        self.completed = None;
+        self.confirm_restore = None;
+        self.invalidate();
     }
 
     pub fn fail(&mut self, error: String) {
         self.review = None;
         self.comparison = None;
+        self.confirm_restore = None;
         self.error = Some(error);
     }
 
@@ -246,14 +257,26 @@ impl ExportPage {
         now: f64,
         busy: Option<&str>,
         reduced: bool,
+        backups: &[BackupEntry],
         emit: views::Emit<'_>,
     ) {
+        if self
+            .confirm_restore
+            .as_deref()
+            .is_some_and(|id| !backups.iter().any(|b| b.id == id))
+        {
+            self.confirm_restore = None;
+        }
+        let locked = matches!(busy, Some("Writing export" | "Restoring backup"));
         egui::TopBottomPanel::top("export-title")
             .frame(Frame::new().fill(t::CHROME).inner_margin(t::SPACE))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .button((t::icon(icons::ARROW_LEFT), "Back to editor"))
+                        .add_enabled(
+                            !locked,
+                            Button::new((t::icon(icons::ARROW_LEFT), "Back to editor")),
+                        )
                         .clicked()
                     {
                         emit(Intent::CloseExport);
@@ -272,23 +295,32 @@ impl ExportPage {
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
                     let before = self.request();
-                    ui.add_enabled_ui(busy != Some("Writing export"), |ui| {
+                    ui.add_enabled_ui(!locked, |ui| {
                         options(ui, &mut self.options, &mut self.included)
                     });
                     if self.request() != before {
                         self.completed = None;
+                        self.confirm_restore = None;
                         self.invalidate();
                         // Coalesce consecutive changes from a number drag.
                         self.build_at = now + t::OPTION_DEBOUNCE;
                         ctx.request_repaint_after(Duration::from_secs_f64(t::OPTION_DEBOUNCE));
                     }
+                    backups_section(ui, backups, busy.is_none(), &mut self.confirm_restore, emit);
                 });
             });
         egui::CentralPanel::default()
             .frame(Frame::new().fill(t::BASE).inner_margin(t::GUTTER))
             .show(ctx, |ui| {
                 if let Some(report) = &self.completed {
-                    done(ui, report);
+                    done(
+                        ui,
+                        report,
+                        backups,
+                        busy.is_none(),
+                        &mut self.confirm_restore,
+                        emit,
+                    );
                 } else if let Some(error) = &self.error {
                     ui.label(t::display("Export needs attention", t::HEADING_SIZE));
                     ui.colored_label(t::ERROR, error);
@@ -715,7 +747,14 @@ fn show_diff(ui: &mut Ui, diff: &LineDiff) {
         });
 }
 
-fn done(ui: &mut Ui, completed: &CompletedExport) {
+fn done(
+    ui: &mut Ui,
+    completed: &CompletedExport,
+    backups: &[BackupEntry],
+    ready: bool,
+    confirm_restore: &mut Option<String>,
+    emit: views::Emit<'_>,
+) {
     let report = &completed.report;
     ui.label(t::display("Export complete", t::HEADING_SIZE));
     ui.label(t::muted(format!(
@@ -727,10 +766,259 @@ fn done(ui: &mut Ui, completed: &CompletedExport) {
     if let Some(backup) = &report.backup_dir {
         ui.label(t::meta("Backup folder", t::DIM));
         views::path_label(ui, backup);
+        if let Some(entry) = backup
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|id| backups.iter().find(|b| b.id == id))
+        {
+            ui.add_space(t::SMALL);
+            if confirm_restore.as_deref() == Some(entry.id.as_str()) {
+                restore_confirm_inline(ui, entry, ready, confirm_restore, emit);
+            } else if ui
+                .add_enabled(
+                    ready,
+                    Button::new((
+                        t::icon(icons::ARROW_COUNTER_CLOCKWISE),
+                        "Restore this backup…",
+                    )),
+                )
+                .clicked()
+            {
+                *confirm_restore = Some(entry.id.clone());
+            }
+        }
     }
     if let Some(warning) = &completed.warning {
         ui.colored_label(t::WARNING, warning);
     }
+}
+
+/// Lists direct-export backups and lets the user restore one into the mapset (D-149).
+fn backups_section(
+    ui: &mut Ui,
+    backups: &[BackupEntry],
+    ready: bool,
+    confirm_restore: &mut Option<String>,
+    emit: views::Emit<'_>,
+) {
+    const VISIBLE: usize = 5;
+    let heading = if backups.is_empty() {
+        "Backups".to_owned()
+    } else {
+        format!("Backups ({})", backups.len())
+    };
+    widgets::section(ui, &heading, |ui| {
+        if backups.is_empty() {
+            widgets::help(
+                ui,
+                "Direct exports back up every changed file before writing, so you can restore them here.",
+            );
+            return;
+        }
+        let now_ms = now_unix_ms();
+        let tz_offset = local_utc_offset_secs();
+        let (recent, older) = backups.split_at(backups.len().min(VISIBLE));
+        for entry in recent {
+            backup_row(ui, entry, now_ms, tz_offset, ready, confirm_restore, emit);
+        }
+        if !older.is_empty() {
+            ui.collapsing(format!("Older backups ({})", older.len()), |ui| {
+                for entry in older {
+                    backup_row(ui, entry, now_ms, tz_offset, ready, confirm_restore, emit);
+                }
+            });
+        }
+    });
+}
+
+fn backup_row(
+    ui: &mut Ui,
+    entry: &BackupEntry,
+    now_ms: u64,
+    tz_offset_secs: i64,
+    ready: bool,
+    confirm_restore: &mut Option<String>,
+    emit: views::Emit<'_>,
+) {
+    ui.push_id(&entry.id, |ui| {
+        ui.horizontal(|ui| {
+            let summary = backup_summary(entry);
+            let stamp = format_backup_time(entry.created_ms, now_ms, tz_offset_secs);
+            ui.vertical(|ui| {
+                let title = ui.label(t::meta(&stamp, t::TEXT));
+                let sub = ui.label(t::meta(&summary, t::DIM));
+                let tooltip = backup_tooltip(entry);
+                title.on_hover_text(&tooltip);
+                sub.on_hover_text(tooltip);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let confirming = confirm_restore.as_deref() == Some(entry.id.as_str());
+                if !confirming
+                    && ui
+                        .add_enabled(ready, Button::new("Restore…"))
+                        .on_hover_text("Restore these backed-up files into the mapset")
+                        .clicked()
+                {
+                    *confirm_restore = Some(entry.id.clone());
+                }
+            });
+        });
+        if confirm_restore.as_deref() == Some(entry.id.as_str()) {
+            restore_confirm_inline(ui, entry, ready, confirm_restore, emit);
+        }
+        ui.add_space(t::SMALL);
+    });
+}
+
+fn restore_confirm_inline(
+    ui: &mut Ui,
+    entry: &BackupEntry,
+    ready: bool,
+    confirm_restore: &mut Option<String>,
+    emit: views::Emit<'_>,
+) {
+    Frame::new()
+        .fill(t::RAISED)
+        .stroke(t::stroke(t::EDGE))
+        .inner_margin(t::SPACE)
+        .corner_radius(t::CARD_RADIUS)
+        .show(ui, |ui| {
+            ui.label(t::muted(format!(
+                "Restore {} into the mapset and remove files from later exports? Current files are backed up first.",
+                backup_summary(entry)
+            )));
+            ui.add_space(t::SMALL);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled_ui(ready, |ui| t::primary(ui, "Restore backup"))
+                    .inner
+                    .clicked()
+                {
+                    let id = entry.id.clone();
+                    *confirm_restore = None;
+                    emit(Intent::Job(Job::RestoreBackup(id)));
+                }
+                if ui.button("Cancel").clicked() {
+                    *confirm_restore = None;
+                }
+            });
+        });
+}
+
+fn backup_summary(entry: &BackupEntry) -> String {
+    let mut parts = Vec::new();
+    if !entry.diffs.is_empty() {
+        parts.push(plural(entry.diffs.len(), "difficulty", "difficulties"));
+    }
+    if !entry.samples.is_empty() {
+        parts.push(plural(entry.samples.len(), "sample", "samples"));
+    }
+    parts.join(" · ")
+}
+
+fn backup_tooltip(entry: &BackupEntry) -> String {
+    const LIMIT: usize = 12;
+    let total = entry.diffs.len() + entry.samples.len();
+    let lines: Vec<&str> = entry
+        .diffs
+        .iter()
+        .chain(&entry.samples)
+        .take(LIMIT)
+        .map(String::as_str)
+        .collect();
+    let extra = total.saturating_sub(lines.len());
+    let mut out = lines.join("\n");
+    if extra > 0 {
+        out.push_str(&format!("\n… and {extra} more"));
+    }
+    out
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn format_backup_time(created_ms: u64, now_ms: u64, tz_offset_secs: i64) -> String {
+    if created_ms == 0 {
+        return "Unknown time".into();
+    }
+    let local_secs = (created_ms / 1000) as i64 + tz_offset_secs;
+    let days = local_secs.div_euclid(86_400);
+    let secs_of_day = local_secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let date = format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}");
+    if now_ms >= created_ms {
+        let age_secs = (now_ms - created_ms) / 1000;
+        let rel = if age_secs < 60 {
+            Some("just now".to_owned())
+        } else if age_secs < 3600 {
+            Some(format!("{}m ago", age_secs / 60))
+        } else if age_secs < 86_400 {
+            Some(format!("{}h ago", age_secs / 3600))
+        } else if age_secs < 7 * 86_400 {
+            Some(format!("{}d ago", age_secs / 86_400))
+        } else {
+            None
+        };
+        if let Some(rel) = rel {
+            return format!("{date} · {rel}");
+        }
+    }
+    date
+}
+
+/// Howard Hinnant's civil-from-days algorithm (days since 1970-01-01 -> `(Y, M, D)`).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + i64::from(m <= 2), m as u32, d as u32)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+#[cfg(windows)]
+fn local_utc_offset_secs() -> i64 {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let utc_secs = (now_unix_ms() / 1000) as i64;
+    let mut local = unsafe { std::mem::zeroed() };
+    // SAFETY: `GetLocalTime` only writes the SYSTEMTIME struct it is given.
+    unsafe { GetLocalTime(&mut local) };
+    let local_days = days_from_civil(
+        i64::from(local.wYear),
+        u32::from(local.wMonth),
+        u32::from(local.wDay),
+    );
+    let local_secs = local_days * 86_400
+        + i64::from(local.wHour) * 3600
+        + i64::from(local.wMinute) * 60
+        + i64::from(local.wSecond);
+    // Round to nearest minute so sub-second read skew never shifts the offset.
+    let diff = local_secs - utc_secs;
+    ((diff + if diff >= 0 { 30 } else { -30 }) / 60) * 60
+}
+
+#[cfg(not(windows))]
+fn local_utc_offset_secs() -> i64 {
+    0
 }
 
 #[cfg(test)]
@@ -871,5 +1159,76 @@ mod tests {
             Some(Job::BuildExport(request))
                 if request.included == [("easy.osu".to_owned(), true), ("hard.osu".to_owned(), false)]
         ));
+    }
+
+    #[test]
+    fn backup_timestamp_formats_civil_dates_and_relative_age() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
+        assert_eq!(civil_from_days(days_from_civil(2026, 12, 2)), (2026, 12, 2));
+        let created = (days_from_civil(2026, 12, 2) * 86_400 + 6 * 3600 + 15 * 60) as u64 * 1000;
+        let now = created + 120_000;
+        assert_eq!(
+            format_backup_time(created, now, 8 * 3600),
+            "2026-12-02 14:15 · 2m ago"
+        );
+    }
+
+    #[test]
+    fn restore_backup_button_requires_inline_confirmation() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let backups = vec![BackupEntry {
+            id: "1796191800000-abc".into(),
+            path: "backups/1796191800000-abc".into(),
+            created_ms: 1_796_191_800_000,
+            diffs: vec!["Hard.osu".into()],
+            samples: vec!["soft-hitclap.wav".into()],
+        }];
+        let emitted: Rc<RefCell<Vec<String>>> = Rc::default();
+        let emitted_ui = Rc::clone(&emitted);
+        let confirm: Rc<RefCell<Option<String>>> = Rc::default();
+        let confirm_ui = Rc::clone(&confirm);
+        let mut themed = false;
+
+        let mut harness = Harness::builder()
+            .with_size(vec2(360.0, 320.0))
+            .build_ui(move |ui| {
+                // Fonts set in one frame take effect from the next.
+                if !themed {
+                    t::install(ui.ctx());
+                    themed = true;
+                    return;
+                }
+                let mut c = confirm_ui.borrow_mut();
+                backups_section(ui, &backups, true, &mut c, &mut |intent| {
+                    if let Intent::Job(Job::RestoreBackup(id)) = intent {
+                        emitted_ui.borrow_mut().push(id);
+                    }
+                });
+            });
+        harness.run();
+
+        // First click opens inline confirmation without restoring yet.
+        harness.get_by_label("Restore…").click();
+        harness.run();
+        assert!(emitted.borrow().is_empty());
+        assert_eq!(confirm.borrow().as_deref(), Some("1796191800000-abc"));
+
+        // Cancel dismisses confirmation cleanly.
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(confirm.borrow().is_none());
+        assert!(emitted.borrow().is_empty());
+
+        // Clicking Restore… then Restore backup emits the restore job.
+        harness.get_by_label("Restore…").click();
+        harness.run();
+        harness.get_by_label("Restore backup").click();
+        harness.run();
+        assert_eq!(emitted.borrow().as_slice(), ["1796191800000-abc"]);
+        assert!(confirm.borrow().is_none());
     }
 }

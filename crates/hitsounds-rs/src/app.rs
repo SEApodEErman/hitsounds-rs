@@ -628,6 +628,12 @@ impl Studio {
                             export.finish(result);
                         }
                     }
+                    Some(Outcome::BackupRestored(report)) => {
+                        self.announce(restore_notice(&report), false, now);
+                        if let Some(export) = self.export.as_mut() {
+                            export.restored();
+                        }
+                    }
                     Some(Outcome::Separate(request)) => self.start_separation(*request, ctx, now),
                     Some(Outcome::MapsetMoved { file, moved }) => {
                         self.open_picker(Purpose::Relocate { file, moved }, ctx);
@@ -662,7 +668,12 @@ impl Studio {
                 if let Some(export) = self.export.as_mut()
                     && matches!(
                         job,
-                        Some("Building export preview" | "Comparing .osu lines" | "Writing export")
+                        Some(
+                            "Building export preview"
+                                | "Comparing .osu lines"
+                                | "Writing export"
+                                | "Restoring backup"
+                        )
                     )
                 {
                     export.fail(error.clone());
@@ -822,7 +833,11 @@ impl Studio {
                     self.export = Some(ExportPage::new(options, included));
                 }
             }
-            Intent::CloseExport if self.busy != Some("Writing export") => self.export = None,
+            Intent::CloseExport
+                if !matches!(self.busy, Some("Writing export" | "Restoring backup")) =>
+            {
+                self.export = None
+            }
             Intent::HideExportDiff => {
                 if let Some(export) = self.export.as_mut() {
                     export.hide_diff();
@@ -836,7 +851,9 @@ impl Studio {
                             self.after_save = Some(departure);
                             self.start(Job::Save, now);
                         }
-                        Decision::Discard if self.ready() || matches!(departure, Departure::Exit) => {
+                        Decision::Discard
+                            if self.ready() || matches!(departure, Departure::Exit) =>
+                        {
                             self.dialog = None;
                             self.depart(departure, ctx, now);
                         }
@@ -862,6 +879,11 @@ impl Studio {
                     if self.refresh_at.is_none()
                         && self.export.as_ref().is_some_and(ExportPage::can_write)
                     {
+                        self.start(job, now);
+                    }
+                }
+                Job::RestoreBackup(_) => {
+                    if self.refresh_at.is_none() {
                         self.start(job, now);
                     }
                 }
@@ -1325,7 +1347,8 @@ impl eframe::App for Studio {
             emit,
         );
         if let Some(export) = self.export.as_mut() {
-            export.show(ctx, now, self.busy, reduced, emit);
+            let backups = active.as_deref().map_or(&[][..], |v| v.backups.as_slice());
+            export.show(ctx, now, self.busy, reduced, backups, emit);
         } else if let (Some(state), Some(view)) = (self.state.as_ref(), active.as_deref()) {
             self.editor
                 .show(ctx, state, view, &self.clock, ready, reduced, emit);
@@ -1474,6 +1497,52 @@ struct SavedWindow {
     fullscreen: bool,
     maximized: bool,
     inner_size_points: Option<egui::Vec2>,
+}
+
+fn restore_notice(report: &hs_export::RestoreReport) -> String {
+    if !report.changed() {
+        return "Mapset already matches this backup".into();
+    }
+    let mut parts = Vec::new();
+    if report.diffs_restored > 0 {
+        parts.push(format!(
+            "{} {}",
+            report.diffs_restored,
+            if report.diffs_restored == 1 {
+                "difficulty"
+            } else {
+                "difficulties"
+            }
+        ));
+    }
+    if report.samples_restored > 0 {
+        parts.push(format!(
+            "{} {}",
+            report.samples_restored,
+            if report.samples_restored == 1 {
+                "sample"
+            } else {
+                "samples"
+            }
+        ));
+    }
+    let mut text = if parts.is_empty() {
+        "Backup restored".into()
+    } else {
+        format!("Restored {} from backup", parts.join(" and "))
+    };
+    if report.files_removed > 0 {
+        text.push_str(&format!(
+            " ({} generated {} removed)",
+            report.files_removed,
+            if report.files_removed == 1 {
+                "file"
+            } else {
+                "files"
+            }
+        ));
+    }
+    text
 }
 
 #[cfg(debug_assertions)]

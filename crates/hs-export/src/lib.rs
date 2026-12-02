@@ -11,6 +11,7 @@
 //! This is the only crate that writes into a mapset.
 
 pub mod apply;
+pub mod backup;
 pub mod checks;
 pub mod encode;
 pub mod export;
@@ -23,6 +24,7 @@ pub mod wav;
 mod write;
 
 pub use apply::{WrittenHit, apply_hits};
+pub use backup::{BackupEntry, RestoreReport, list_backups, restore_backup};
 pub use checks::{
     SampleFix, SampleIssue, auto_fix, auto_fix_with, check_sample, check_sample_with,
     is_sustained_stem,

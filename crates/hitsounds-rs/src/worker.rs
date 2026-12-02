@@ -231,6 +231,8 @@ pub enum Job {
     BuildExport(ExportRequest),
     ReadDiff(String),
     WriteExport,
+    /// Restore a direct-export backup into the mapset (D-149).
+    RestoreBackup(String),
 }
 
 impl Job {
@@ -344,6 +346,7 @@ impl Job {
             Self::BuildExport(_) => "Building export preview",
             Self::ReadDiff(_) => "Comparing .osu lines",
             Self::WriteExport => "Writing export",
+            Self::RestoreBackup(_) => "Restoring backup",
         }
     }
 
@@ -474,6 +477,8 @@ pub struct ProjectView {
     pub midi_changed: Arc<AtomicBool>,
     /// The linked MIDI files' names, by link index, for the menus (§12.12).
     pub links: Vec<String>,
+    /// Direct-export backups in `<project>/backups/`, newest first (D-149).
+    pub backups: Vec<hs_export::BackupEntry>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -831,6 +836,7 @@ impl ProjectView {
                     )
                 })
                 .collect(),
+            backups: session.backups(),
         }
     }
 }
@@ -851,6 +857,7 @@ pub enum Outcome {
     ExportPreview(Box<ExportReview>),
     ExportDiff(LineDiff),
     Exported(hs_session::CompletedExport),
+    BackupRestored(hs_export::RestoreReport),
     /// Start this separation on its own thread.
     Separate(Box<Request>),
     /// A project was just created; the shell may offer to separate its drums.
@@ -2529,6 +2536,10 @@ impl State {
             Job::WriteExport => {
                 let result = active(slot)?.export()?;
                 return Ok(Some(Outcome::Exported(result)));
+            }
+            Job::RestoreBackup(id) => {
+                let report = active(slot)?.restore_backup(&id)?;
+                return Ok(Some(Outcome::BackupRestored(report)));
             }
         };
         Ok(Some(Outcome::Notice(message.into())))
