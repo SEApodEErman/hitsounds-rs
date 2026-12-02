@@ -657,6 +657,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 &p.plan.bodies,
                 &p.plan.resolved,
                 &indices,
+                general_set,
             );
             out.sliders.remember_bodies(file, &body_fields, &objects);
             out.sliders.remember_mid_points(file, mid_edits);
@@ -2518,5 +2519,74 @@ mod tests {
             sv2.sample_index, 0,
             "mid-slider greenline restored on re-export"
         );
+    }
+
+    #[test]
+    fn auto_set_custom_slider_propagates_and_restores_mid_slider_sample_set() {
+        // Head is Soft (from [TimingPoints] at 0), mid-slider SV greenline at 2250 switches
+        // sample_set to Normal (1). Empty tail at 3000 and circle at 3500 follow it.
+        let map = "osu file format v14\n\n[General]\nSampleSet: Soft\n\n[Difficulty]\nSliderMultiplier: 1\nSliderTickRate: 1\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n2250,-50,4,1,0,70,0,0\n\n[HitObjects]\n256,192,2000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:\n256,192,3500,1,0,0:0:0:0:\n";
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let mapset = root.join("mapset");
+        fs::create_dir_all(&mapset).unwrap();
+        fs::write(mapset.join("Hard.osu"), map).unwrap();
+        fs::write(root.join("synth.wav"), encode_pcm16(&tone())).unwrap();
+
+        let mut project = Project::new("test", &mapset);
+        let mut diff = DiffProfile::new("Hard.osu", "Hard");
+        diff.overrides.push(Override::SliderBody {
+            slider_time: 2000,
+            sample_set: SampleSet::Auto,
+            whistle: false,
+            slide: Some(SliderSample::File {
+                path: "synth.wav".into(),
+                volume: 1.0,
+            }),
+            whistle_sample: None,
+        });
+        project.diffs.push(diff);
+
+        let mut library = SampleLibrary::new(&root, None);
+        let first = plan(&project, &root, &mut library);
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+
+        let doc = OsuDocument::parse(&first.diffs[0].updated);
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let objs = doc.hit_objects().unwrap();
+        let pts = doc.timing_points().unwrap();
+        let slides = slider::slides_with_object(&tl, &objs, &pts, SampleSet::Soft);
+        let slider_spans: Vec<_> = slides
+            .iter()
+            .filter(|&&(o, start, _, _)| o == 0 && start < 2995)
+            .collect();
+        assert_eq!(
+            slider_spans.len(),
+            1,
+            "custom slider stays one seamless span across mid-slider SV: {slider_spans:?}"
+        );
+        assert_eq!(slider_spans[0].1, 2000);
+        assert_eq!(slider_spans[0].2, 2995);
+        assert_eq!(slider_spans[0].3.set, SampleSet::Soft);
+        let sv = pts.iter().find(|p| (p.time - 2250.0).abs() < 0.1).unwrap();
+        assert_eq!(sv.sample_set, SampleSet::Soft);
+        assert_eq!(sv.sample_index, slider_spans[0].3.index);
+        assert!((sv.beat_length - (-50.0)).abs() < 1e-6);
+        // Empty slider tail and post-slider circle still resolve to Normal.
+        let edges = edge_sounds(&tl, &objs, &pts, SampleSet::Soft);
+        assert_eq!(edges[1][0].set, SampleSet::Normal);
+        assert_eq!(edges[2][0].set, SampleSet::Normal);
+
+        // Execute, clear override, and re-export: mid-slider SV restores Normal + index 0.
+        execute(&first, &root).unwrap();
+        project.schema = first.schema.clone();
+        project.diffs[0].overrides.clear();
+        let second = plan(&project, &root, &mut library);
+        assert!(second.problems.is_empty(), "{:?}", second.problems);
+        let doc2 = OsuDocument::parse(&second.diffs[0].updated);
+        let pts2 = doc2.timing_points().unwrap();
+        let sv2 = pts2.iter().find(|p| (p.time - 2250.0).abs() < 0.1).unwrap();
+        assert_eq!(sv2.sample_set, SampleSet::Normal);
+        assert_eq!(sv2.sample_index, 0);
     }
 }

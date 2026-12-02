@@ -46,6 +46,10 @@ pub(crate) struct MidPointEdit {
     time: f64,
     before: u32,
     after: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before_set: Option<SampleSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_set: Option<SampleSet>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,9 +107,15 @@ impl History {
             let mut remaining = edits.clone();
             for point in points.iter_mut() {
                 if let Some(i) = remaining.iter().position(|e| {
-                    (e.time - point.time).abs() < 0.01 && e.after == point.sample_index
+                    (e.time - point.time).abs() < 0.01
+                        && e.after == point.sample_index
+                        && e.after_set.is_none_or(|set| set == point.sample_set)
                 }) {
-                    point.sample_index = remaining.remove(i).before;
+                    let edit = remaining.remove(i);
+                    point.sample_index = edit.before;
+                    if let Some(before_set) = edit.before_set {
+                        point.sample_set = before_set;
+                    }
                 }
             }
         }
@@ -212,6 +222,7 @@ pub(crate) fn apply(
     bodies: &Bodies,
     resolved: &[ResolvedPackage],
     indices: &[u32],
+    general: SampleSet,
 ) -> Vec<MidPointEdit> {
     for (&object, body) in bodies {
         let o = &mut objects[object];
@@ -220,9 +231,11 @@ pub(crate) fn apply(
         o.hitsound.set(Hitsound::Whistle, body.whistle);
     }
 
-    // D-144: propagate an overridden slider's span index onto existing non-tick
-    // greenlines strictly inside `(edge_start + 5 ms, next_edge - 2 ms)` so mid-slider
-    // SV changes keep the custom slide/whistle playing.
+    // D-144: propagate an overridden slider's span index (and, when the slider uses
+    // SampleSet::Auto, its resolved sample set) onto existing non-tick greenlines
+    // strictly inside `(edge_start + 5 ms, next_edge - 2 ms)` so mid-slider SV changes
+    // keep the custom slide/whistle playing seamlessly without restarting or falling
+    // back to another sample set.
     let mut mid_edits = Vec::new();
     let custom_objects: BTreeSet<usize> = bodies
         .iter()
@@ -247,24 +260,30 @@ pub(crate) fn apply(
                 Target::Tick(_) => None,
             })
             .collect();
-        for (_, mut edges) in by_obj {
+        for (object, mut edges) in by_obj {
+            let propagate_set = bodies
+                .get(&object)
+                .is_some_and(|b| b.sample_set == SampleSet::Auto);
             edges.sort_by_key(|&(_, t)| t);
             for window in edges.windows(2) {
                 let (start_edge, start_ms) = window[0];
                 let (_, end_ms) = window[1];
-                let span_index = assigned_edge.get(&start_edge).copied().unwrap_or_else(|| {
-                    active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
-                        .map_or(0, |p| p.sample_index)
-                });
+                let start_point = active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS);
+                let span_index = assigned_edge
+                    .get(&start_edge)
+                    .copied()
+                    .unwrap_or_else(|| start_point.map_or(0, |p| p.sample_index));
                 if span_index == 0 {
                     continue;
                 }
+                let span_set = set_at(SampleSet::Auto, start_point, general);
                 let lo = f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS;
                 let hi = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
                 if hi <= lo {
                     continue;
                 }
-                let mut changed_any = false;
+                let mut changed_index = false;
+                let mut changed_set = false;
                 let last_before =
                     active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned();
                 let end_has_own_point = points
@@ -279,32 +298,48 @@ pub(crate) fn apply(
                             .iter()
                             .all(|e| (f64::from(e.time) - p.time).abs() > HITSOUND_LOOKAHEAD_MS)
                 }) {
-                    if point.sample_index != span_index {
+                    let index_diff = point.sample_index != span_index;
+                    let set_diff =
+                        propagate_set && set_at(SampleSet::Auto, Some(point), general) != span_set;
+                    if index_diff || set_diff {
                         mid_edits.push(MidPointEdit {
                             time: point.time,
                             before: point.sample_index,
                             after: span_index,
+                            before_set: set_diff.then_some(point.sample_set),
+                            after_set: set_diff.then_some(span_set),
                         });
-                        point.sample_index = span_index;
-                        changed_any = true;
+                        if index_diff {
+                            point.sample_index = span_index;
+                            changed_index = true;
+                        }
+                        if set_diff {
+                            point.sample_set = span_set;
+                            changed_set = true;
+                        }
                     }
                 }
-                if changed_any
+                if (changed_index || changed_set)
                     && !end_has_own_point
                     && let Some(prev) = last_before
-                    && prev.sample_index != span_index
                 {
-                    let mut revert = TimingPointChange::hitsound(TimingPoint {
-                        time: f64::from(end_ms),
-                        sample_set: prev.sample_set,
-                        sample_index: prev.sample_index,
-                        volume: prev.volume,
-                        ..prev
-                    });
-                    revert.sample_set = false;
-                    revert.volume = false;
-                    revert.fuzziness = 0.0;
-                    TimingPointChange::apply_all(points, &[revert], false);
+                    let need_index = changed_index && prev.sample_index != span_index;
+                    let need_set =
+                        changed_set && set_at(SampleSet::Auto, Some(&prev), general) != span_set;
+                    if need_index || need_set {
+                        let mut revert = TimingPointChange::hitsound(TimingPoint {
+                            time: f64::from(end_ms),
+                            sample_set: prev.sample_set,
+                            sample_index: prev.sample_index,
+                            volume: prev.volume,
+                            ..prev
+                        });
+                        revert.sample_set = need_set;
+                        revert.index = need_index;
+                        revert.volume = false;
+                        revert.fuzziness = 0.0;
+                        TimingPointChange::apply_all(points, &[revert], false);
+                    }
                 }
             }
         }

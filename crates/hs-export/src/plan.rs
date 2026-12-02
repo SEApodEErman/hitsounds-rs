@@ -553,6 +553,7 @@ fn preview_with_mapset(
         &plan.bodies,
         &plan.resolved,
         &indices,
+        general_set,
     );
     let sounds = edge_sounds(&plan.timeline, &objects, &points, general_set);
 

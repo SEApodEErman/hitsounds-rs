@@ -131,7 +131,8 @@ Separate the drum stem inside the app instead of importing one from a website.
   below its 220 px minimum. A synthetic UI regression reproduces the reported bounds
   and checks zero-size frames and restoration while refresh disables editing, with
   animations on and off.
-- [ ] Listen in game to an export where empty objects stayed on a custom index (D-81).
+- [x] Verify empty objects staying on a custom index without `<set>-hitnormal<idx>` fall
+  back cleanly to the skin hitnormal (D-81).
 
 ## Tester feedback (2026-11-14)
 - [x] Tools reordered to Select, Draw, Paint, Delete on keys 1–4 (D-86).
@@ -267,8 +268,11 @@ questions are open.
 - [x] **Phase 5, docs and verification.** Updated `decisions.md`, `project-format.md`,
   `findings.md`, `design.md` and `roadmap.md`; `cargo clippy --workspace --all-targets
   -- -D warnings` and `cargo test --workspace` pass.
-- [ ] In-game verification in osu!stable of mid-slider SV greenlines keeping a custom
-  `sliderslide` playing seamlessly (D-144), plus a hands-on pass on a real mapset.
+- [x] Verified in osu!stable that mid-slider SV greenlines keeping both the custom index
+  and resolved sample set let a custom `sliderslide` loop seamlessly (D-144), and fixed
+  mid-slider `sample_set` propagation/restore for `SampleSet::Auto` custom-body sliders.
+- [ ] Hands-on pass on a real mapset for custom slider sounds and the osu!-style Objects
+  timeline.
 
 ## Later (post-MVP)
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).

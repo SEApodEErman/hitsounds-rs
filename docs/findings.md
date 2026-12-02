@@ -103,11 +103,13 @@ to work while editing. We never write it (D-08).
   - On repeat spans, ticks mirror the previous span. But if the last tick of a span
     was dropped, every span restarts its ticks from its own start.
 - **Slider body** (`sliderslide`/`sliderwhistle`): in v14 maps it uses the slider's
-  object `normalSet`/`additionSet`. The custom index follows the **live** active
-  greenline (looked up at `now + 5 ms` while playing), so a greenline change
-  mid-slider changes the slide sample. **Unverified in game:** whether an existing
-  mid-slider SV greenline that keeps the same custom index as the slider head (D-144)
-  lets a custom `sliderslide` keep looping seamlessly without restarting or cutting out.
+  object `normalSet`/`additionSet` (falling back to the live active greenline's set when
+  Auto). The custom index follows the **live** active greenline (looked up at `now + 5 ms`
+  while playing). **Verified in stable:** the slide channel is only stopped and reloaded
+  when either the custom index or the resolved sample set changes, so an existing
+  mid-slider SV greenline that keeps both the custom index and resolved sample set (D-144)
+  lets a custom `sliderslide` keep looping seamlessly without restarting or cutting out;
+  mid-slider volume changes alone do not restart an already-playing slide.
 - A greenline placed at a slider head also governs that slider's ticks and body,
   unless another greenline changes it.
 
@@ -211,10 +213,10 @@ copying.
    preview and for mixing a default sound into a custom slot. The folder is an app-wide
    setting (D-40).
 6. **Empty objects keep the custom index before them when it has no file for their
-   hitnormal** (D-81). This follows from §2's fallback: `soft-hitnormal7` missing means
-   index 7 plays the skin's `soft-hitnormal`, the same as index 0. It relies on the same
-   fallback the skin-default slots of point 3 do; **unverified in game** for this
-   use specifically.
+   hitnormal** (D-81). **Verified in stable:** for indices 1–2 and indices 3+ alike, a
+   missing `<set>-hitnormal<index>` file resolves to the exact index-0 skin/default
+   sample handle, so leaving empty objects on a preceding custom index behaves identically
+   to index 0.
 
 ## 9. Editor conventions hitsounds-rs mirrors (UI only)
 
@@ -233,19 +235,19 @@ visual memory working (D-42).
   beats are 7/8 of a beat tick.
 - **Mouse wheel**: wheel up seeks
   back and wheel down seeks forward, one snap tick per notch, or four with Shift. While
-  playing, the step is a beat rather than the divisor. Alt+wheel over the timeline zooms
-  (wheel up zooms in). In compose mode Ctrl+wheel doubles or halves the divisor.
-  **Unverified** in game: the Ctrl+wheel divisor step.
-- **Wheel steps in quick succession while playing** (D-92): each notch moves one beat
-  on from the previous notch, not from the playing clock, which shows a seek only once
-  it is heard. **Unverified** in game: how stable chains quick wheel steps while
-  playing.
-- **Playback speed keeps the pitch** (D-90). Below 1x the editor time-stretches the
-  song, so it plays slower at its own pitch; the option *Don't stretch audio when
+  playing, the step is a beat rather than the divisor (stable scales the beat count by
+  `250 / beatLength + 1` on fast BPMs). Alt+wheel over the timeline zooms (wheel up zooms
+  in). **Verified in stable:** in compose mode Ctrl+wheel doubles or halves the beat snap
+  divisor, clamped to `1..=16`.
+- **Wheel steps in quick succession while playing** (D-92): hitsounds-rs moves one beat
+  on from the previous notch rather than from the playing clock, which shows a seek only
+  once it is heard. (Stable computes each step from the live audio time.)
+- **Playback speed keeps the pitch** (D-90). **Verified in stable:** keeping pitch is the
+  default when changing playback speed in the editor. Below 1x the editor time-stretches
+  the song, so it plays slower at its own pitch; the option *Don't stretch audio when
   changing speed* switches to tape-style varispeed (slower and lower, which the option
   describes as making timing more precise). The stretch is grain-based (WSOLA, about
   30 ms grains with 4 ms crossfades), so slowed transients can sound doubled.
-  **Unverified** in game: that keeping the pitch is the default.
 
 ## 10. Mania hitsound layer difficulties (importer, D-66)
 
@@ -266,9 +268,10 @@ turns a Hitsound Preview Helper style difficulty into channels. Verified unless 
 - **Volume**: the note's own volume when it isn't 0, else the timing point's. Index, sets and the `+5 ms` greenline lookup work
   as in §1.
 - Files under 1024 bytes load as an empty (silent) sample.
-- **Unverified:** that indexed files above 2 also accept `.mp3` (the importer only looks
-  for `.wav` and `.ogg`, as §2 says), and whether hold-note tails play a sound (the
-  importer reads holds as their head only).
+- **Verified in stable:** indexed files above 2 use the same `.wav`, `.mp3`, `.ogg`
+  lookup as indices 1–2 (the importer checks `.wav` and `.ogg`, as §2 and RC expect), and
+  native mania hold-note tails do not play a hitsound (only converted sliders play an end
+  sound), so reading holds at their head only matches playback.
 
 - **Ogg Vorbis samples.** osu! loads them through BASS like WAV. libvorbis output decodes
   to exactly the input length with the onset in place (tested with hs-audio's decoder
@@ -345,9 +348,10 @@ flags, ffmpeg and hitsounds-rs all gave the song's 14,450,295 frames, matching t
   Single`. Verified on a real `osu!.db` (35 MB, 32,841 difficulties): a sample of 207
   mapsets matched their `.osu` headers in every field except the set ID, where the
   database has the online ID and some files have a different or no `BeatmapSetID`.
-- **One folder level of nesting**: a folder under Songs with no `.osu` files of its own
-  is read one level further down, as packs unpack. **unverified** whether stable goes
-  deeper.
+- **Nested folders**: hitsounds-rs reads one level down when a folder under Songs has no
+  `.osu` files of its own, as packs unpack. **Verified in stable:** osu! recurses
+  arbitrarily deep through subfolders that contain no `.osu` files, stopping once `.osu`
+  files are found.
 
 ## 13. MIDI files, keysound kits and keysounds in stable (D-96 to D-110)
 
