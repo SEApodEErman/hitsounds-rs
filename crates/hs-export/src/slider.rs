@@ -261,20 +261,22 @@ pub(crate) fn apply(
             })
             .collect();
         let edges_sorted = timeline.edges.windows(2).all(|w| w[0].time <= w[1].time);
-        let no_edge_near = |t: f64| -> bool {
+        let no_other_edge_near = |t: f64, end_ms: Ms| -> bool {
+            let interferes = |e: &hs_core::projection::Edge| {
+                e.time != end_ms
+                    && t >= f64::from(e.time) - MID_SLIDER_TAIL_GUARD_MS
+                    && t <= f64::from(e.time) + HITSOUND_LOOKAHEAD_MS
+            };
             if edges_sorted {
                 let lo = timeline
                     .edges
                     .partition_point(|e| f64::from(e.time) < t - HITSOUND_LOOKAHEAD_MS);
                 timeline.edges[lo..]
                     .iter()
-                    .take_while(|e| f64::from(e.time) <= t + HITSOUND_LOOKAHEAD_MS)
-                    .all(|e| (f64::from(e.time) - t).abs() > HITSOUND_LOOKAHEAD_MS)
+                    .take_while(|e| f64::from(e.time) <= t + MID_SLIDER_TAIL_GUARD_MS)
+                    .all(|e| !interferes(e))
             } else {
-                timeline
-                    .edges
-                    .iter()
-                    .all(|e| (f64::from(e.time) - t).abs() > HITSOUND_LOOKAHEAD_MS)
+                timeline.edges.iter().all(|e| !interferes(e))
             }
         };
         for (object, mut edges) in by_obj {
@@ -311,17 +313,16 @@ pub(crate) fn apply(
                 } else {
                     active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
                 };
+                let end_lo = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
+                let end_hi = f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS;
                 let end_has_own_point = if pts_sorted {
-                    let e_lo = points
-                        .partition_point(|p| p.time < f64::from(end_ms) - HITSOUND_LOOKAHEAD_MS);
+                    let e_lo = points.partition_point(|p| p.time < end_lo);
                     points[e_lo..]
                         .iter()
-                        .take_while(|p| p.time <= f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS)
-                        .any(|p| (p.time - f64::from(end_ms)).abs() <= HITSOUND_LOOKAHEAD_MS)
+                        .take_while(|p| p.time <= end_hi)
+                        .any(|p| p.time >= end_lo && p.time <= end_hi)
                 } else {
-                    points
-                        .iter()
-                        .any(|p| (p.time - f64::from(end_ms)).abs() <= HITSOUND_LOOKAHEAD_MS)
+                    points.iter().any(|p| p.time >= end_lo && p.time <= end_hi)
                 };
                 let slice = if pts_sorted {
                     let p_lo = points.partition_point(|p| p.time <= lo);
@@ -330,9 +331,12 @@ pub(crate) fn apply(
                 } else {
                     points.as_mut_slice()
                 };
-                for point in slice.iter_mut().filter(|p| {
-                    !p.uninherited && p.time > lo && p.time < hi && no_edge_near(p.time)
-                }) {
+                // Propagate onto both greenlines and mid-slider BPM redlines (editing only
+                // sample_index / sample_set per D-19; BPM, meter, SV and kiai are untouched).
+                for point in slice
+                    .iter_mut()
+                    .filter(|p| p.time > lo && p.time < hi && no_other_edge_near(p.time, end_ms))
+                {
                     let index_diff = point.sample_index != span_index;
                     let set_diff =
                         propagate_set && set_at(SampleSet::Auto, Some(point), general) != span_set;

@@ -84,6 +84,7 @@ pub fn apply_hits(
     schema: &[CustomIndex],
     general_set: SampleSet,
 ) {
+    let fallback_volume = points.first().map_or(100, |p| p.volume);
     let mut changes = Vec::with_capacity(hits.len());
     for hit in hits {
         let edge = timeline.edges[hit.edge];
@@ -121,14 +122,21 @@ pub fn apply_hits(
             continue;
         }
         // Slider edges have no per-edge index/volume, so the greenline carries them for
-        // every edge type (Mapping Tools convention). Its sample set is left alone (D-79).
+        // every edge type (Mapping Tools convention). Its sample set is left alone (D-79);
+        // when inserting before the map's first timing point (`previous == None`), seed the
+        // fallback point with the difficulty's own set and volume instead of `hit.normal_set`.
+        let fallback_set = if edge.point_set != SampleSet::Auto {
+            edge.point_set
+        } else {
+            general_set
+        };
         let point = TimingPoint {
             time: f64::from(edge.time),
             beat_length: -100.0,
             meter: 4,
-            sample_set: hit.normal_set,
+            sample_set: fallback_set,
             sample_index: hit.index.unwrap_or(0),
-            volume: hit.volume.unwrap_or(100),
+            volume: hit.volume.unwrap_or(fallback_volume),
             uninherited: false,
             effects: 0,
         };

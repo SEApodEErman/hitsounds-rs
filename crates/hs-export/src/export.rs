@@ -813,8 +813,10 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 tick_circles.push((tick.time, expected));
                 sample_file_stem(hit.normal_set, Hitsound::Normal, index)
             };
+            let tick_slot = SliderSound::Tick.stem(hit.normal_set, 1);
             if let Some(stem) = stem
-                && let Some(mixes) = hit.requirement.slots.values().next()
+                && let Some(slot) = tick_slot.as_deref()
+                && let Some(mixes) = hit.requirement.slots.get(slot)
             {
                 needed.insert(stem, mixes.clone());
             }
@@ -849,11 +851,13 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                     .iter()
                     .find(|c| c.index == Some(playing.index))
                     .and_then(|c| c.slots.get(&slot));
-                if let Some(mixes) =
-                    mixes.filter(|m| !m.is_empty() && CustomIndex::needs_file(&slot, m))
-                    && let Some(stem) = playing.stem()
-                {
-                    needed.insert(stem, mixes.clone());
+                if let Some(mixes) = mixes {
+                    if !mixes.is_empty()
+                        && CustomIndex::needs_file(&slot, mixes)
+                        && let Some(stem) = playing.stem()
+                    {
+                        needed.insert(stem, mixes.clone());
+                    }
                 } else {
                     record_default_slider(playing);
                 }
@@ -867,6 +871,11 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 ));
             }
             // D-144: verify every custom SliderBody span resolved to its intended sample.
+            // A tail greenline within `apply_hits`'s 2 ms fuzziness activates up to
+            // `HITSOUND_LOOKAHEAD_MS + 2` ms before `tail_time`, matching `slider::apply`'s
+            // mid-slider tail guard.
+            const TAIL_VERIFY_GUARD_MS: hs_core::Ms =
+                osu_format::timing::HITSOUND_LOOKAHEAD_MS as hs_core::Ms + 2;
             let slider_ends: BTreeMap<usize, hs_core::Ms> = tl
                 .edges
                 .iter()
@@ -888,6 +897,9 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 else {
                     continue;
                 };
+                if tail_time <= head_time {
+                    continue;
+                }
                 let checks = [
                     body.slide.as_ref().map(|s| (SliderSound::Slide, s)),
                     body.whistle
@@ -896,38 +908,66 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                         .map(|s| (SliderSound::Whistle, s)),
                 ];
                 for (sound, sample) in checks.into_iter().flatten() {
-                    let spans: Vec<_> = slide_spans
+                    let mut spans: Vec<_> = slide_spans
                         .iter()
                         .filter(|&&(obj, start, _, pl)| {
                             obj == object
                                 && pl.sound == sound
-                                && start
-                                    < tail_time
-                                        - osu_format::timing::HITSOUND_LOOKAHEAD_MS as hs_core::Ms
+                                && start < tail_time - TAIL_VERIFY_GUARD_MS
                         })
                         .collect();
-                    let ok = !spans.is_empty()
-                        && spans.iter().all(|&&(_, _, _, pl)| {
+                    if spans.is_empty() {
+                        spans = slide_spans
+                            .iter()
+                            .filter(|&&(obj, start, _, pl)| {
+                                obj == object && pl.sound == sound && start == head_time
+                            })
+                            .collect();
+                    }
+                    let mismatch = if spans.is_empty() {
+                        Some("no playing slider segment".to_owned())
+                    } else {
+                        spans.iter().find_map(|&&(_, start, _, pl)| {
                             if body.sample_set != SampleSet::Auto && pl.set != body.sample_set {
-                                return false;
+                                return Some(format!(
+                                    "at {start} ms resolved set {:?} instead of {:?}",
+                                    pl.set, body.sample_set
+                                ));
                             }
                             if pl.index == 0 {
-                                return false;
+                                return Some(format!("at {start} ms fell back to skin index 0"));
                             }
                             let expected = BTreeSet::from([sample.to_source_mix(pl.set, sound)]);
                             let Some(slot) = sound.stem(pl.set, 1) else {
-                                return false;
+                                return Some(format!("at {start} ms had invalid set {:?}", pl.set));
                             };
                             if !CustomIndex::needs_file(&slot, &expected) {
-                                return pl.stem().is_none_or(|st| !needed.contains_key(&st));
+                                return pl.stem().and_then(|st| {
+                                    (needed.contains_key(&st) || default_sliders.contains_key(&st))
+                                        .then(|| {
+                                            format!(
+                                                "at {start} ms wrote {st} instead of skin default"
+                                            )
+                                        })
+                                });
                             }
-                            pl.stem()
+                            let ok = pl
+                                .stem()
                                 .and_then(|st| needed.get(&st))
-                                .is_some_and(|got| got == &expected)
-                        });
-                    if !ok {
+                                .is_some_and(|got| got == &expected);
+                            (!ok).then(|| {
+                                format!(
+                                    "at {start} ms played {:?} idx {} ({})",
+                                    pl.set,
+                                    pl.index,
+                                    pl.stem().unwrap_or_default()
+                                )
+                            })
+                        })
+                    };
+                    if let Some(reason) = mismatch {
                         out.problems.push(format!(
-                            "{file}: custom slider body at {head_time} ms did not resolve to its assigned sample"
+                            "{file}: custom slider body at {head_time} ms did not resolve to its assigned sample ({reason})"
                         ));
                     }
                 }
@@ -2597,5 +2637,109 @@ mod tests {
         let sv2 = pts2.iter().find(|p| (p.time - 2250.0).abs() < 0.1).unwrap();
         assert_eq!(sv2.sample_set, SampleSet::Normal);
         assert_eq!(sv2.sample_index, 0);
+    }
+
+    #[test]
+    fn custom_slider_body_handles_zero_ms_redlines_tail_fuzz_ticks_short_and_skin_override() {
+        // Exercises six tricky custom-slider edge cases in one map:
+        // 1. Slider at 0 ms before the first timing point (at 100 ms, Soft) with a Drum head hit.
+        // 2. Slider at 1000..2000 crossing an uninherited BPM redline at 1500 ms.
+        // 3. Slider at 3000..4000 with an SV greenline at 3996.5 (tail - 3.5 ms) and another
+        //    slider at 5000..6000 with an existing tail greenline at 5998.5 (tail - 1.5 ms).
+        // 4. Slider at 7000..8000 carrying both a custom body and a custom tick at 7500 ms.
+        // 5. Short 5 ms slider at 9000..9005 (length 1 px at SM=1, beat=500 -> 5 ms).
+        // 6. Slider at 10000..11000 overriding project Silent default back to SkinDefault.
+        let map = "\
+osu file format v14
+
+[General]
+SampleSet: Soft
+
+[Difficulty]
+SliderMultiplier: 1
+SliderTickRate: 1
+
+[TimingPoints]
+100,500,4,2,0,70,1,0
+1500,500,4,1,0,70,1,0
+3996.5,-50,4,2,0,70,0,0
+5998.5,-50,4,2,0,70,0,0
+
+[HitObjects]
+256,192,0,2,0,L|356:192,1,10,0|0,0:0|0:0,0:0:0:0:
+256,192,1000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:
+256,192,3000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:
+256,192,5000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:
+256,192,7000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:
+256,192,9000,2,0,L|257:192,1,1,0|0,0:0|0:0,0:0:0:0:
+256,192,10000,2,0,L|456:192,1,200,0|0,0:0|0:0,0:0:0:0:
+256,192,12000,1,0,0:0:0:0:
+";
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let mapset = root.join("mapset");
+        fs::create_dir_all(&mapset).unwrap();
+        fs::write(mapset.join("Hard.osu"), map).unwrap();
+        fs::write(root.join("kick.wav"), encode_pcm16(&tone())).unwrap();
+        fs::write(root.join("slide.wav"), encode_pcm16(&tone())).unwrap();
+
+        let mut project = Project::new("test", &mapset);
+        project.export.slider_samples.slide.all = SliderSample::Silent;
+
+        let mut ch = Channel::new(0, "DrumKick", SampleSet::Drum, Hitsound::Normal);
+        ch.sample = SampleSource::File {
+            path: "kick.wav".into(),
+        };
+        // Hits the 0 ms slider head (Drum normal vs Soft mapset set), the 7500 ms slider tick,
+        // and the 6000 ms slider tail (editing 5998.5 in place via 2 ms fuzziness).
+        ch.events = vec![0, 6000, 7500];
+        project.add_channel(ch);
+
+        let mut diff = DiffProfile::new("Hard.osu", "Hard");
+        let custom_slide = SliderSample::File {
+            path: "slide.wav".into(),
+            volume: 1.0,
+        };
+        for t in [0, 1000, 3000, 5000, 7000, 9000] {
+            diff.overrides.push(Override::SliderBody {
+                slider_time: t,
+                sample_set: SampleSet::Auto,
+                whistle: false,
+                slide: Some(custom_slide.clone()),
+                whistle_sample: None,
+            });
+        }
+        diff.overrides.push(Override::SliderBody {
+            slider_time: 10000,
+            sample_set: SampleSet::Auto,
+            whistle: false,
+            slide: Some(SliderSample::SkinDefault),
+            whistle_sample: None,
+        });
+        project.diffs.push(diff);
+
+        let mut library = SampleLibrary::new(&root, None);
+        let first = plan(&project, &root, &mut library);
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+
+        // Mid-slider redline at 1500 kept uninherited=true and BPM=500 while adopting custom index.
+        let doc = OsuDocument::parse(&first.diffs[0].updated);
+        let pts = doc.timing_points().unwrap();
+        let red = pts.iter().find(|p| (p.time - 1500.0).abs() < 0.1).unwrap();
+        assert!(red.uninherited);
+        assert!((red.beat_length - 500.0).abs() < 1e-6);
+        assert_ne!(red.sample_index, 0);
+
+        // Execute, clear overrides, re-export: mid-slider redline restores index 0 and Normal set.
+        execute(&first, &root).unwrap();
+        project.schema = first.schema.clone();
+        project.diffs[0].overrides.clear();
+        let second = plan(&project, &root, &mut library);
+        assert!(second.problems.is_empty(), "{:?}", second.problems);
+        let doc2 = OsuDocument::parse(&second.diffs[0].updated);
+        let pts2 = doc2.timing_points().unwrap();
+        let red2 = pts2.iter().find(|p| (p.time - 1500.0).abs() < 0.1).unwrap();
+        assert_eq!(red2.sample_index, 0);
+        assert_eq!(red2.sample_set, SampleSet::Normal);
     }
 }

@@ -157,6 +157,37 @@ impl DiffPlan {
                     body_only_edges.insert(edge_idx);
                 }
             }
+            // Also attach custom body slots to any custom slider tick on an overridden
+            // slider so its 5 ms tick greenline keeps the slider body seamless (D-144).
+            for r in &mut resolved {
+                let Target::Tick(tick_idx) = r.target else {
+                    continue;
+                };
+                let obj = timeline.ticks[tick_idx].object;
+                let Some(body) = bodies.get(&obj).filter(|b| b.has_custom_sample()) else {
+                    continue;
+                };
+                let body_set = effective_body_set(body.sample_set, r.normal_set);
+                if let Some(slide) = &body.slide
+                    && let Some(stem) = SliderSound::Slide.stem(body_set, 1)
+                {
+                    overridden_body_slots.insert((body_set, SliderSound::Slide));
+                    r.requirement.slots.insert(
+                        stem,
+                        BTreeSet::from([slide.to_source_mix(body_set, SliderSound::Slide)]),
+                    );
+                }
+                if body.whistle
+                    && let Some(whistle) = &body.whistle_sample
+                    && let Some(stem) = SliderSound::Whistle.stem(body_set, 1)
+                {
+                    overridden_body_slots.insert((body_set, SliderSound::Whistle));
+                    r.requirement.slots.insert(
+                        stem,
+                        BTreeSet::from([whistle.to_source_mix(body_set, SliderSound::Whistle)]),
+                    );
+                }
+            }
             resolved.sort_by_key(|r| (r.time, matches!(r.target, Target::Tick(_))));
         }
 
@@ -257,18 +288,27 @@ pub(crate) fn apply_body_anti_leakage<'a>(
     }
     for plan in &mut plans {
         for r in &mut plan.resolved {
-            let Target::Edge(edge_idx) = r.target else {
-                continue;
+            let set = match r.target {
+                Target::Edge(edge_idx) => {
+                    let edge = plan.timeline.edges[edge_idx];
+                    if !matches!(edge.kind, EdgeKind::SliderHead | EdgeKind::SliderRepeat) {
+                        continue;
+                    }
+                    let body_set = plan
+                        .bodies
+                        .get(&edge.object)
+                        .map_or(SampleSet::Auto, |b| b.sample_set);
+                    effective_body_set(body_set, edge.point_set)
+                }
+                Target::Tick(tick_idx) => {
+                    let obj = plan.timeline.ticks[tick_idx].object;
+                    let body_set = plan
+                        .bodies
+                        .get(&obj)
+                        .map_or(SampleSet::Auto, |b| b.sample_set);
+                    effective_body_set(body_set, r.normal_set)
+                }
             };
-            let edge = plan.timeline.edges[edge_idx];
-            if !matches!(edge.kind, EdgeKind::SliderHead | EdgeKind::SliderRepeat) {
-                continue;
-            }
-            let body_set = plan
-                .bodies
-                .get(&edge.object)
-                .map_or(SampleSet::Auto, |b| b.sample_set);
-            let set = effective_body_set(body_set, edge.point_set);
             for sound in [SliderSound::Slide, SliderSound::Whistle] {
                 if !custom_slots.contains(&(set, sound)) {
                     continue;
