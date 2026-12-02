@@ -6,6 +6,8 @@ This is the ground truth hitsounds-rs's model is built on. Each fact has a sourc
 own playback behaviour. See [references.md](references.md). Anything marked **unverified** still needs an
 in-game test before code relies on it.
 
+**Contents:** §1 The sample model · §2 Filenames and lookup · §3 What each object type can carry · §4 Timing point merge semantics · §5 Mapping Tools Hitsound Studio pipeline · §6 Mapping Tools Hitsound Copier · §7 Ranking Criteria rules · §8 What this means for hitsounds-rs · §9 Editor conventions · §10 Mania hitsound layer diffs (D-66) · §11 Song decode timing · §12 Songs folder & `osu!.db` (D-82) · §13 MIDI files, kits & keysounds (D-96–D-110) · §14 Merged hitsound files (D-135–D-139)
+
 ---
 
 ## 1. The sample model

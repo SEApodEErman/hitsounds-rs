@@ -1,16 +1,24 @@
 # hitsounds-rs: notes for Claude
 
-- **The app is a Windows-only egui app** (`crates/hitsounds-rs`, D-48 to D-65). Before UI
-  work, read `docs/design.md` (start at §11, "Where we left off") and the roadmap. The
-  bar is flagship polish (D-55).
-- **Keysounds, piano roll and MIDI import** (issue #2, D-96 to D-110) are built to
-  `docs/design.md` §12. Read all of it before working on them. §12.18 lists what the
-  user already decided; don't ask again. Never put paths from the user's machine (such
-  as their keysound library) in docs or tests; the user supplies them.
-- A DAW-style osu!stable hitsounding tool. Read `docs/decisions.md` before changing
-  behaviour, and cite decision IDs (`D-09`) in code comments where a rule comes from one.
-- osu! semantics live in `docs/findings.md`. If you change a rule, update findings and
-  mark anything not verified in game as **unverified**.
+- **The app is a Windows-only egui app** (`crates/hitsounds-rs`, D-48 to D-65). Docs are
+  split by topic behind compact index files (`docs/design.md`, `docs/decisions.md`,
+  `docs/roadmap.md`) so you only read the area you are changing. Before UI work, check
+  `docs/design.md` and read the relevant `docs/design/<topic>.md` (start at
+  `docs/design/handoff.md` for general workspace context) and `docs/roadmap.md`. The bar
+  is flagship polish (D-55).
+- **Feature specs live in `docs/design/<topic>.md`** (e.g. `keysounds.md` for issue #2,
+  D-96 to D-110; `hitsound-import.md`; `custom-sliders.md`; `localization.md`). Read the
+  relevant spec before working on that feature; each ends with a *Settled in planning*
+  table of things the user already decided — don't ask again. Never put paths from the
+  user's machine (such as their keysound library) in docs or tests; the user supplies them.
+- A DAW-style osu!stable hitsounding tool. Check `docs/decisions.md` (and open only the
+  relevant `docs/decisions/<topic>.md`, or grep `D-xx` in `docs/decisions/`) before
+  changing behaviour, and cite decision IDs (`D-09`) in code comments where a rule comes
+  from one. Add new features as separate files under `docs/decisions/`, `docs/design/`
+  and `docs/roadmap/` with one row in each index.
+- osu! semantics live in `docs/findings.md` (see its top Contents line to jump to the
+  relevant §). If you change a rule, update findings and mark anything not verified in
+  game as **unverified**.
 - Keep `osu-format` and `hs-core` pure (no audio, no GUI, no I/O beyond explicit
   load/save). `hs-separate` (drum separation, D-70 to D-73) is pure the same way: audio
   in, drums out, loading only ONNX Runtime and the model from given paths. Never commit
