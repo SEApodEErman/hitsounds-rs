@@ -11,8 +11,7 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
-use hs_core::{Curve, EdgeKind, HitKind, Ms, Override, SliderSample, Target, VolumeEnvelope};
-use std::collections::HashMap;
+use hs_core::{Curve, EdgeKind, HitKind, Ms, Target, VolumeEnvelope};
 
 /// One visible snap step, gathered once per frame for the ruler, the grid and the pads.
 struct Step {
@@ -548,12 +547,26 @@ pub fn issue_color(kind: IssueKind) -> Color32 {
     }
 }
 
-fn slider_sample_stem(sample: &SliderSample) -> Option<String> {
-    match sample {
-        SliderSample::File { path, .. } => {
-            path.file_stem().map(|s| s.to_string_lossy().into_owned())
-        }
-        _ => None,
+/// Unit vertices for a flat-sided octagon, used to batch crowded object nodes into a
+/// single `Mesh` without invoking egui's circle tessellator hundreds of times per frame.
+const OCT_DIRS: [(f32, f32); 8] = [
+    (0.923_879_5, 0.382_683_43),
+    (0.382_683_43, 0.923_879_5),
+    (-0.382_683_43, 0.923_879_5),
+    (-0.923_879_5, 0.382_683_43),
+    (-0.923_879_5, -0.382_683_43),
+    (-0.382_683_43, -0.923_879_5),
+    (0.382_683_43, -0.923_879_5),
+    (0.923_879_5, -0.382_683_43),
+];
+
+fn add_oct(mesh: &mut Mesh, center: Pos2, radius: f32, color: Color32) {
+    let base = mesh.vertices.len() as u32;
+    for &(dx, dy) in &OCT_DIRS {
+        mesh.colored_vertex(pos2(center.x + dx * radius, center.y + dy * radius), color);
+    }
+    for i in 1..7u32 {
+        mesh.add_triangle(base, base + i, base + i + 1);
     }
 }
 
@@ -564,7 +577,7 @@ fn object_lane(
     painter: &Painter,
     g: Geometry,
     state: &Timeline,
-    canvas: &Canvas<'_>,
+    _canvas: &Canvas<'_>,
     objects: &Objects,
     from: f64,
     until: f64,
@@ -572,40 +585,19 @@ fn object_lane(
     let p = painter.with_clip_rect(g.objects);
     let y = g.objects.center().y;
     let x = |ms| state.viewport.x(g.plot, f64::from(ms));
-
-    // Index active SliderBody overrides for this difficulty by slider head time.
-    let mut body_overrides: HashMap<Ms, (&Override, Option<String>)> = HashMap::new();
-    if let Some(diff) = canvas
-        .view
-        .layer
-        .file
-        .as_deref()
-        .and_then(|f| canvas.view.project.diff(f))
-    {
-        for ov in &diff.overrides {
-            if let Override::SliderBody {
-                slider_time,
-                whistle,
-                slide,
-                whistle_sample,
-                ..
-            } = ov
-            {
-                let label = (*whistle)
-                    .then(|| whistle_sample.as_ref().and_then(slider_sample_stem))
-                    .flatten()
-                    .or_else(|| slide.as_ref().and_then(slider_sample_stem));
-                body_overrides.insert(*slider_time, (ov, label));
-            }
-        }
-    }
+    let dense_view = state.viewport.scale < 0.045;
 
     // 1. Slider body capsules (drawn underneath ticks and object nodes).
+    // At zoomed-out scales, batch compact slider bodies into one Mesh to avoid
+    // tessellating hundreds of rounded rectangles per frame (D-55, D-147).
+    let body_slot = p.add(Shape::Noop);
+    let mut body_mesh = Mesh::default();
     let capsule_half = 8.5_f32;
     let first_slider = objects
         .sliders
-        .partition_point(|s| f64::from(s.end) < from - 1000.0);
-    for span in &objects.sliders[first_slider..] {
+        .partition_point(|s| f64::from(s.start) < from - f64::from(objects.max_slider_len));
+    let mut last_body_end = f32::NEG_INFINITY;
+    for (offset, span) in objects.sliders[first_slider..].iter().enumerate() {
         if f64::from(span.start) > until {
             break;
         }
@@ -614,53 +606,15 @@ fn object_lane(
         }
         let x0 = x(span.start);
         let x1 = x(span.end);
-        let rect = Rect::from_min_max(
-            pos2(x0 - capsule_half, y - capsule_half),
-            pos2(x1 + capsule_half, y + capsule_half),
-        );
         let selected = state.slider_bodies.contains(&span.start);
         let drop_hot = state.drop_slider == Some(span.start);
-        let ov_entry = body_overrides.get(&span.start);
-        let live_play = objects.slider_plays.get(&span.start);
-        let (has_custom, is_silent, has_whistle, body_label) = match ov_entry {
-            Some((
-                Override::SliderBody {
-                    whistle,
-                    slide,
-                    whistle_sample,
-                    ..
-                },
-                label,
-            )) => {
-                let custom = matches!(slide, Some(SliderSample::File { .. }))
-                    || (*whistle && matches!(whistle_sample, Some(SliderSample::File { .. })));
-                let silent = matches!(slide, Some(SliderSample::Silent))
-                    && (!*whistle || matches!(whistle_sample, None | Some(SliderSample::Silent)));
-                (custom, silent, *whistle, label.clone())
-            }
-            _ => match live_play {
-                Some(play) => {
-                    let stem = |s: &hs_export::ResolvedSliderSample| match s {
-                        hs_export::ResolvedSliderSample::File { path, .. } => {
-                            path.file_stem().map(|n| n.to_string_lossy().into_owned())
-                        }
-                        _ => None,
-                    };
-                    let w_stem = play.whistle_sample.as_ref().and_then(stem);
-                    let s_stem = stem(&play.slide);
-                    let custom = w_stem.is_some() || s_stem.is_some();
-                    let silent =
-                        matches!(play.slide, hs_export::ResolvedSliderSample::Silent { .. })
-                            && (!play.whistle
-                                || matches!(
-                                    play.whistle_sample,
-                                    None | Some(hs_export::ResolvedSliderSample::Silent { .. })
-                                ));
-                    (custom, silent, play.whistle, w_stem.or(s_stem))
-                }
-                None => (false, false, false, None),
-            },
-        };
+        let visual = objects.slider_visuals.get(first_slider + offset);
+        let has_override = visual.is_some_and(|v| v.has_override);
+        let has_custom = visual.is_some_and(|v| v.has_custom);
+        let is_silent = visual.is_some_and(|v| v.is_silent);
+        let has_whistle = visual.is_some_and(|v| v.has_whistle);
+        let body_label = visual.and_then(|v| v.label.as_deref());
+
         let fill = if drop_hot {
             t::ACCENT_SURFACE
         } else if selected {
@@ -669,25 +623,66 @@ fn object_lane(
             t::DIFFICULTY.gamma_multiply(0.24)
         } else if is_silent {
             t::STAGE
-        } else if ov_entry.is_some() {
+        } else if has_override {
             t::RAISED.gamma_multiply(1.15)
         } else {
             t::RAISED
         };
-        let stroke = if drop_hot {
-            Stroke::new(2.0_f32, t::ACCENT)
+        let stroke_color = if drop_hot {
+            t::ACCENT
         } else if selected {
-            Stroke::new(2.0_f32, t::TEXT)
+            t::TEXT
         } else if has_custom {
-            Stroke::new(1.3_f32, t::DIFFICULTY.gamma_multiply(0.9))
+            t::DIFFICULTY.gamma_multiply(0.9)
         } else if is_silent {
-            Stroke::new(1.0_f32, t::DIM.gamma_multiply(0.5))
-        } else if ov_entry.is_some() {
-            Stroke::new(1.2_f32, t::DIFFICULTY.gamma_multiply(0.65))
+            t::DIM.gamma_multiply(0.5)
+        } else if has_override {
+            t::DIFFICULTY.gamma_multiply(0.65)
         } else {
-            Stroke::new(1.0_f32, t::EDGE_STRONG)
+            t::EDGE_STRONG
         };
-        p.rect(rect, 9, fill, stroke, StrokeKind::Inside);
+
+        let compact_body = (dense_view || (x1 - x0) < 6.0) && !selected && !drop_hot;
+        if compact_body {
+            if x1 <= last_body_end + 1.0 && !has_custom && !has_override {
+                continue;
+            }
+            let rect = Rect::from_min_max(pos2(x0 - 4.0, y - 7.5), pos2(x1 + 4.0, y + 7.5));
+            body_mesh.add_colored_rect(rect, fill);
+            compact_outline(&mut body_mesh, rect, stroke_color);
+            if has_whistle && (x1 - x0) > 3.0 {
+                body_mesh.add_colored_rect(
+                    Rect::from_min_max(
+                        pos2(x0 + 1.0, rect.top() + 1.5),
+                        pos2(x1 - 1.0, rect.top() + 3.0),
+                    ),
+                    t::TICK_HIT.gamma_multiply(0.85),
+                );
+            }
+            last_body_end = last_body_end.max(x1);
+            continue;
+        }
+
+        let rect = Rect::from_min_max(
+            pos2(x0 - capsule_half, y - capsule_half),
+            pos2(x1 + capsule_half, y + capsule_half),
+        );
+        let stroke_w = if drop_hot || selected {
+            2.0_f32
+        } else if has_custom {
+            1.3_f32
+        } else if has_override {
+            1.2_f32
+        } else {
+            1.0_f32
+        };
+        p.rect(
+            rect,
+            9,
+            fill,
+            Stroke::new(stroke_w, stroke_color),
+            StrokeKind::Inside,
+        );
 
         // Subtle whistle indicator line along the top of the body when whistle is enabled.
         let inner_w = x1 - x0 - 20.0;
@@ -703,24 +698,35 @@ fn object_lane(
             && inner_w >= 34.0
         {
             let max_chars = ((inner_w / 5.5) as usize).max(3);
-            let shown = if label.chars().count() > max_chars {
-                let mut s: String = label.chars().take(max_chars.saturating_sub(1)).collect();
-                s.push('…');
-                s
+            if label.chars().count() > max_chars {
+                let mut shown: String = label.chars().take(max_chars.saturating_sub(1)).collect();
+                shown.push('…');
+                p.text(
+                    pos2((x0 + x1) * 0.5, y),
+                    Align2::CENTER_CENTER,
+                    shown,
+                    FontId::proportional(10.0),
+                    t::TEXT.gamma_multiply(0.92),
+                );
             } else {
-                label
-            };
-            p.text(
-                pos2((x0 + x1) * 0.5, y),
-                Align2::CENTER_CENTER,
-                shown,
-                FontId::proportional(10.0),
-                t::TEXT.gamma_multiply(0.92),
-            );
+                p.text(
+                    pos2((x0 + x1) * 0.5, y),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(10.0),
+                    t::TEXT.gamma_multiply(0.92),
+                );
+            }
         }
+        last_body_end = last_body_end.max(x1);
+    }
+    if !body_mesh.is_empty() {
+        p.set(body_slot, Shape::mesh(body_mesh));
     }
 
     // 2. Slider ticks along the body.
+    let node_slot = p.add(Shape::Noop);
+    let mut node_mesh = Mesh::default();
     let mut last_x = f32::NEG_INFINITY;
     for i in grid::visible(&objects.timeline.ticks, from, until, |tick| tick.time) {
         let tx = x(objects.timeline.ticks[i].time);
@@ -734,7 +740,14 @@ fn object_lane(
         } else {
             t::DIM.gamma_multiply(0.45)
         };
-        p.circle_filled(pos2(tx, y + 6.5), if selected { 3.2 } else { 2.0 }, color);
+        if selected {
+            p.circle_filled(pos2(tx, y + 6.5), 3.2, color);
+        } else {
+            node_mesh.add_colored_rect(
+                Rect::from_center_size(pos2(tx, y + 6.5), vec2(3.5, 3.5)),
+                color,
+            );
+        }
         last_x = tx;
     }
 
@@ -742,16 +755,18 @@ fn object_lane(
     // combo numbers inside circles & slider heads, projection state on outer ring (D-147).
     let edges = &objects.timeline.edges;
     let visible = grid::visible(edges, from, until, |edge| edge.time);
+    let min_node_gap = if dense_view { 3.5 } else { 2.5 };
     last_x = f32::NEG_INFINITY;
     for i in visible {
         let edge = edges[i];
         let ex = x(edge.time);
         let selected = state.object == Some(Target::Edge(i));
-        if ex - last_x < 2.5 && !selected {
+        let kind = objects.edges[i];
+        let notable = selected || matches!(kind, HitKind::Empty | HitKind::Fallback);
+        if ex - last_x < min_node_gap && !notable {
             continue;
         }
         let pos = pos2(ex, y);
-        let kind = objects.edges[i];
         let color = hit_color(kind);
         let crowded = (ex - last_x) < 13.0;
         let base_r = match edge.kind {
@@ -772,6 +787,15 @@ fn object_lane(
             }
             EdgeKind::SpinnerEnd => 7.0,
         };
+        if (dense_view || crowded) && !selected {
+            add_oct(&mut node_mesh, pos, base_r, color);
+            add_oct(&mut node_mesh, pos, (base_r - 2.0).max(1.5), t::STAGE);
+            if edge.kind == EdgeKind::SliderRepeat {
+                node_mesh.add_colored_rect(Rect::from_center_size(pos, vec2(3.0, 3.0)), color);
+            }
+            last_x = ex;
+            continue;
+        }
         let r = if selected { base_r + 1.0 } else { base_r };
         let fill = if selected { t::RAISED } else { t::STAGE };
         let ring = Stroke::new(if selected { 2.5_f32 } else { 2.0_f32 }, color);
@@ -791,6 +815,9 @@ fn object_lane(
             p.circle_filled(pos, 1.8, color);
         }
         last_x = ex;
+    }
+    if !node_mesh.is_empty() {
+        p.set(node_slot, Shape::mesh(node_mesh));
     }
 
     // 4. Objects-lane box selection marquee for multi-selecting slider bodies (D-147).
@@ -826,10 +853,10 @@ fn hit_row(
     };
     let x = |ms| state.viewport.x(g.plot, f64::from(ms));
     let width = |time: Ms| state.pad_width(view, f64::from(time)).unwrap_or(MARK_WIDTH);
-    // D-55: at song scale the markers occupy only a few pixels. A single mesh per
-    // visible row avoids thousands of rounded-rectangle tessellations per frame.
+    // D-55: at song scale (or narrow markers) a single mesh per visible row avoids
+    // thousands of rounded-rectangle tessellations per frame.
     let dense = state.viewport.scale < 0.045;
-    let batch = dense.then(|| painter.add(Shape::Noop));
+    let batch = painter.add(Shape::Noop);
     let mut mesh = Mesh::default();
     let erasing = state.erasing();
     let moving = state.move_delta().is_some();
@@ -854,6 +881,7 @@ fn hit_row(
         }
     }
     last_x = f32::NEG_INFINITY;
+    let pad_height = t::ROW_HEIGHT - t::PAD_INSET * 2.0;
     for &time in &lane.hits[grid::visible(&lane.hits, from, until, |t| *t)] {
         let x = x(time);
         let key = (channel.id, time);
@@ -878,16 +906,24 @@ fn hit_row(
         if dense && !selected && !doomed && pulse == 0.0 {
             compact_hit(&mut mesh, pos2(x, y), color, outline);
         } else {
-            let look = if doomed {
-                Look::Doomed
-            } else if selected {
-                Look::Selected
-            } else if outline {
-                Look::Added
+            let w = width(time);
+            if !doomed && !selected && !outline && pulse == 0.0 && w < 8.0 {
+                mesh.add_colored_rect(
+                    Rect::from_center_size(pos2(x, y), vec2(w, pad_height)),
+                    color,
+                );
             } else {
-                Look::Solid
-            };
-            hit(painter, pos2(x, y), width(time), color, look, pulse);
+                let look = if doomed {
+                    Look::Doomed
+                } else if selected {
+                    Look::Selected
+                } else if outline {
+                    Look::Added
+                } else {
+                    Look::Solid
+                };
+                hit(painter, pos2(x, y), w, color, look, pulse);
+            }
         }
         if view.layer.orphans.contains(&key) {
             painter.circle_filled(pos2(x, y - 12.0), 1.8, t::ORPHAN_HIT);
@@ -897,15 +933,12 @@ fn hit_row(
         }
         // A pending MIDI or hitsound import's hits (§12.9, §13.5).
         if let Some(grouped) = view.ghost(&key) {
-            let rect = Rect::from_center_size(
-                pos2(x, y),
-                vec2(width(time).max(3.0), t::ROW_HEIGHT - t::PAD_INSET * 2.0),
-            );
+            let rect = Rect::from_center_size(pos2(x, y), vec2(width(time).max(3.0), pad_height));
             ghost(painter, rect, color, grouped);
         }
         last_x = x;
     }
-    if let Some(batch) = batch {
+    if !mesh.is_empty() {
         painter.set(batch, Shape::mesh(mesh));
     }
 }

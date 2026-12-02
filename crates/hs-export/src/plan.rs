@@ -2,7 +2,6 @@
 //! sound like. Export and preview both go through here.
 
 use crate::apply::{WrittenHit, apply_hits};
-use crate::library::find_sample;
 use crate::simulate::edge_sounds;
 use crate::slider::{self, Bodies, SliderPlaying};
 use hs_core::packing::{
@@ -11,10 +10,10 @@ use hs_core::packing::{
 use hs_core::project::ExportSettings;
 use hs_core::projection::{self, DiffTimeline, EdgeKind, HitKind, Projection, Target};
 use hs_core::resolve::Playing;
-use hs_core::{DiffProfile, Ms, Project, SliderSample};
+use hs_core::{ChannelId, DiffProfile, Ms, Project, SliderSample};
 use osu_format::sample::sample_file_stem;
 use osu_format::{HitObject, Hitsound, SampleSet, TimingPoint};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// One difficulty projected and packed, before indices are assigned.
@@ -360,6 +359,13 @@ pub(crate) fn build_schema<'a>(
 /// The content of the sample osu! would load for `playing`: the schema's mix if the
 /// export writes a file for that slot, else the skin's own sound.
 pub fn sound_content(playing: &Playing, schema: &[CustomIndex]) -> BTreeSet<SourceMix> {
+    sound_content_lookup(playing, |idx| schema.iter().find(|c| c.index == Some(idx)))
+}
+
+fn sound_content_lookup<'a>(
+    playing: &Playing,
+    find_index: impl FnOnce(u32) -> Option<&'a CustomIndex>,
+) -> BTreeSet<SourceMix> {
     let skin = || {
         BTreeSet::from([SourceMix {
             source: Source::Skin {
@@ -375,9 +381,7 @@ pub fn sound_content(playing: &Playing, schema: &[CustomIndex]) -> BTreeSet<Sour
     if playing.index == 0 {
         return skin();
     }
-    schema
-        .iter()
-        .find(|c| c.index == Some(playing.index))
+    find_index(playing.index)
         .and_then(|c| c.slots.get(&slot))
         .filter(|mixes| !mixes.is_empty() && CustomIndex::needs_file(&slot, mixes))
         .cloned()
@@ -481,48 +485,71 @@ fn preview_with_mapset(
     base_sets: Option<&DiffTimeline>,
     project_dir: Option<&Path>,
 ) -> Result<(Vec<PreviewHit>, BTreeMap<Ms, SliderBodyPlay>), PackingError> {
-    let mut plan = match diff {
-        Some(d) => DiffPlan::for_diff(project, d.profile, d.timeline.clone()),
-        None => DiffPlan::for_base(project, base_sets),
+    let (timeline, mut projection, bodies) = match diff {
+        Some(d) => (
+            d.timeline.clone(),
+            projection::project(project, d.profile, d.timeline),
+            slider::bodies(d.profile, d.timeline),
+        ),
+        None => {
+            let (timeline, projection) = projection::base_view(project, base_sets);
+            (timeline, projection, Bodies::new())
+        }
     };
 
-    // Monitoring: drop inaudible channels, and whole hits that become empty.
-    let mut silenced = BTreeSet::new();
-    for hit in &mut plan.projection.hits {
-        if matches!(hit.kind, HitKind::Matched | HitKind::Fallback) {
-            hit.channels.retain(|&c| project.audible(c));
-            if hit.channels.is_empty() {
-                silenced.insert(match hit.target {
-                    Target::Edge(i) => (false, i),
-                    Target::Tick(i) => (true, i),
-                });
+    // Monitoring: drop inaudible channels, and whole hits that become empty, BEFORE
+    // resolving packages so `DiffPlan::from_projection` runs only once (D-14a).
+    let any_solo = project.channels.iter().any(|c| c.solo);
+    let all_audible = !any_solo && project.channels.iter().all(|c| !c.muted);
+    let mut silenced = HashSet::new();
+    if !all_audible {
+        let audible: HashSet<ChannelId> = project
+            .channels
+            .iter()
+            .filter(|c| !c.muted && (!any_solo || c.solo))
+            .map(|c| c.id)
+            .collect();
+        for hit in &mut projection.hits {
+            if matches!(hit.kind, HitKind::Matched | HitKind::Fallback) {
+                hit.channels.retain(|c| audible.contains(c));
+                if hit.channels.is_empty() {
+                    silenced.insert(match hit.target {
+                        Target::Edge(i) => (false, i),
+                        Target::Tick(i) => (true, i),
+                    });
+                }
             }
         }
+        projection.hits.retain(|h| {
+            !(matches!(h.kind, HitKind::Matched | HitKind::Fallback) && h.channels.is_empty())
+        });
     }
-    plan.projection.hits.retain(|h| {
-        !(matches!(h.kind, HitKind::Matched | HitKind::Fallback) && h.channels.is_empty())
-    });
     let mut plan = DiffPlan::from_projection(
         project,
         diff.map(|d| d.profile),
-        plan.timeline,
-        plan.projection,
-        plan.bodies,
+        timeline,
+        projection,
+        bodies,
     );
     apply_body_anti_leakage(project, [&mut plan]);
 
-    let existing = project_dir
+    let manifest = project_dir
         .filter(|_| diff.is_some())
-        .map(|dir| crate::export::existing_samples(project, dir));
+        .map(crate::Manifest::load);
+    let existing = manifest
+        .as_ref()
+        .map(|m| crate::export::existing_samples(project, m));
     let reserved = existing
         .as_ref()
-        .map(|files| files.values().map(|(_, name)| name.index).collect())
+        .map(|files| files.values().map(|entry| entry.name.index).collect())
         .unwrap_or_default();
     let settings = ExportSettings {
         allow_growth: true,
         ..project.export.clone()
     };
     let schema = build_schema([&plan], &[], &settings, &reserved);
+    let schema_by_index: HashMap<u32, &CustomIndex> =
+        schema.iter().filter_map(|c| Some((c.index?, c))).collect();
     let indices = packing::assign(&plan.resolved, &schema)?;
     let hits = plan.written_hits(diff.map(|d| d.profile), &indices);
 
@@ -530,13 +557,12 @@ fn preview_with_mapset(
         Some(d) => (d.objects.to_vec(), d.points.to_vec(), d.general_set),
         None => base_scratch(&plan.timeline),
     };
-    if let Some((dir, diff)) = project_dir.zip(diff) {
-        let manifest = crate::Manifest::load(dir);
-        if manifest.applies_to(&project.mapset_dir) {
-            manifest
-                .sliders
-                .restore(&diff.profile.file, &mut objects, &mut points);
-        }
+    if let Some((manifest, diff)) = manifest.as_ref().zip(diff)
+        && manifest.applies_to(&project.mapset_dir)
+    {
+        manifest
+            .sliders
+            .restore(&diff.profile.file, &mut objects, &mut points);
     }
     apply_hits(
         &plan.timeline,
@@ -557,14 +583,11 @@ fn preview_with_mapset(
     );
     let sounds = edge_sounds(&plan.timeline, &objects, &points, general_set);
 
-    let file = |stem: String| {
-        existing
-            .as_ref()
-            .and_then(|files| files.get(&stem))
-            .and_then(|(name, _)| {
-                find_sample(&project.mapset_dir, &stem)
-                    .or_else(|| Some(project.mapset_dir.join(name)))
-            })
+    let file = |stem: &str| {
+        existing.as_ref().and_then(|files| {
+            let entry = files.get(stem)?;
+            Some((project.mapset_dir.join(&entry.file), entry.len))
+        })
     };
     let mut preview: Vec<_> = plan
         .timeline
@@ -578,13 +601,14 @@ fn preview_with_mapset(
             sounds: playing
                 .iter()
                 .map(|p| {
-                    let mut content = sound_content(p, &schema);
+                    let mut content =
+                        sound_content_lookup(p, |idx| schema_by_index.get(&idx).copied());
                     let generated = sample_file_stem(p.set, p.sound, 1)
                         .is_some_and(|slot| CustomIndex::needs_file(&slot, &content));
                     if p.index != 0
                         && !generated
-                        && let Some(path) =
-                            sample_file_stem(p.set, p.sound, p.index).and_then(&file)
+                        && let Some((path, _)) =
+                            sample_file_stem(p.set, p.sound, p.index).and_then(|s| file(&s))
                     {
                         content = single(Source::File { path });
                     }
@@ -603,9 +627,8 @@ fn preview_with_mapset(
         let mixes = (p.index != 0)
             .then(|| {
                 let slot_name = slot.as_deref()?;
-                schema
-                    .iter()
-                    .find(|c| c.index == Some(p.index))
+                schema_by_index
+                    .get(&p.index)
                     .and_then(|c| c.slots.get(slot_name))
                     .filter(|m| !m.is_empty() && CustomIndex::needs_file(slot_name, m))
             })
@@ -639,8 +662,11 @@ fn preview_with_mapset(
                 _ => ResolvedSliderSample::Skin,
             };
             (mixes.clone(), true, resolved)
-        } else if let Some(path) = (p.index != 0).then(|| p.stem().and_then(&file)).flatten() {
-            let is_silent = std::fs::metadata(&path).is_ok_and(|m| m.len() < 1024);
+        } else if let Some((path, len)) = (p.index != 0)
+            .then(|| p.stem().and_then(|s| file(&s)))
+            .flatten()
+        {
+            let is_silent = len < 1024;
             let resolved = if is_silent {
                 ResolvedSliderSample::Silent {
                     from: SliderSampleOrigin::Mapset,
@@ -704,9 +730,20 @@ fn preview_with_mapset(
             resolved,
         )
     };
+    let sorted_points;
+    let tick_points = if points.windows(2).all(|w| w[0].time <= w[1].time) {
+        points.as_slice()
+    } else {
+        sorted_points = {
+            let mut v = points.clone();
+            v.sort_by(|a, b| a.time.total_cmp(&b.time));
+            v
+        };
+        sorted_points.as_slice()
+    };
     for (i, &tick) in plan.timeline.ticks.iter().enumerate() {
         if !silenced.contains(&(true, i)) {
-            let playing = slider::tick_at(tick, &objects, &points, general_set);
+            let playing = slider::tick_at_sorted(tick, &objects, tick_points, general_set);
             preview.push(PreviewHit {
                 time: tick.time,
                 sounds: vec![slider_sound(None, playing, None).0],

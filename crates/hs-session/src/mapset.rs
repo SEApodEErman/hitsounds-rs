@@ -25,7 +25,10 @@ impl Difficulty {
         if !matches!(doc.value("General", "Mode"), None | Some("0") | Some("2")) {
             return Ok(None);
         }
-        let timeline = DiffTimeline::from_document(&doc).map_err(|e| e.to_string())?;
+        let points = doc.timing_points().map_err(|e| e.to_string())?;
+        let objects = doc.hit_objects().map_err(|e| e.to_string())?;
+        let timeline =
+            DiffTimeline::from_parts(&doc, &points, &objects).map_err(|e| e.to_string())?;
         Ok(Some(Self {
             label: doc
                 .value("Metadata", "Version")
@@ -58,8 +61,8 @@ impl Difficulty {
                 (audio.is_file() && audio.starts_with(&dir)).then_some(audio)
             }),
             timeline,
-            objects: doc.hit_objects().map_err(|e| e.to_string())?,
-            points: doc.timing_points().map_err(|e| e.to_string())?,
+            objects,
+            points,
             general_set: hs_core::import::general_sample_set(&doc),
         }))
     }

@@ -3,7 +3,7 @@
 use hs_core::packing::{ResolvedPackage, SliderSound};
 use hs_core::projection::{DiffTimeline, EdgeKind, Target, Tick};
 use hs_core::{DiffProfile, Ms, Override, SliderSample};
-use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
+use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point, active_point_sorted};
 use osu_format::{HitObject, HitObjectKind, Hitsound, SampleSet, TimingPoint, TimingPointChange};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -260,6 +260,23 @@ pub(crate) fn apply(
                 Target::Tick(_) => None,
             })
             .collect();
+        let edges_sorted = timeline.edges.windows(2).all(|w| w[0].time <= w[1].time);
+        let no_edge_near = |t: f64| -> bool {
+            if edges_sorted {
+                let lo = timeline
+                    .edges
+                    .partition_point(|e| f64::from(e.time) < t - HITSOUND_LOOKAHEAD_MS);
+                timeline.edges[lo..]
+                    .iter()
+                    .take_while(|e| f64::from(e.time) <= t + HITSOUND_LOOKAHEAD_MS)
+                    .all(|e| (f64::from(e.time) - t).abs() > HITSOUND_LOOKAHEAD_MS)
+            } else {
+                timeline
+                    .edges
+                    .iter()
+                    .all(|e| (f64::from(e.time) - t).abs() > HITSOUND_LOOKAHEAD_MS)
+            }
+        };
         for (object, mut edges) in by_obj {
             let propagate_set = bodies
                 .get(&object)
@@ -268,7 +285,12 @@ pub(crate) fn apply(
             for window in edges.windows(2) {
                 let (start_edge, start_ms) = window[0];
                 let (_, end_ms) = window[1];
-                let start_point = active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS);
+                let pts_sorted = points.windows(2).all(|w| w[0].time <= w[1].time);
+                let start_point = if pts_sorted {
+                    active_point_sorted(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
+                } else {
+                    active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
+                };
                 let span_index = assigned_edge
                     .get(&start_edge)
                     .copied()
@@ -284,19 +306,32 @@ pub(crate) fn apply(
                 }
                 let mut changed_index = false;
                 let mut changed_set = false;
-                let last_before =
-                    active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned();
-                let end_has_own_point = points
-                    .iter()
-                    .any(|p| (p.time - f64::from(end_ms)).abs() <= HITSOUND_LOOKAHEAD_MS);
-                for point in points.iter_mut().filter(|p| {
-                    !p.uninherited
-                        && p.time > lo
-                        && p.time < hi
-                        && timeline
-                            .edges
-                            .iter()
-                            .all(|e| (f64::from(e.time) - p.time).abs() > HITSOUND_LOOKAHEAD_MS)
+                let last_before = if pts_sorted {
+                    active_point_sorted(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
+                } else {
+                    active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
+                };
+                let end_has_own_point = if pts_sorted {
+                    let e_lo = points
+                        .partition_point(|p| p.time < f64::from(end_ms) - HITSOUND_LOOKAHEAD_MS);
+                    points[e_lo..]
+                        .iter()
+                        .take_while(|p| p.time <= f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS)
+                        .any(|p| (p.time - f64::from(end_ms)).abs() <= HITSOUND_LOOKAHEAD_MS)
+                } else {
+                    points
+                        .iter()
+                        .any(|p| (p.time - f64::from(end_ms)).abs() <= HITSOUND_LOOKAHEAD_MS)
+                };
+                let slice = if pts_sorted {
+                    let p_lo = points.partition_point(|p| p.time <= lo);
+                    let p_hi = points.partition_point(|p| p.time < hi);
+                    &mut points[p_lo..p_hi]
+                } else {
+                    points.as_mut_slice()
+                };
+                for point in slice.iter_mut().filter(|p| {
+                    !p.uninherited && p.time > lo && p.time < hi && no_edge_near(p.time)
                 }) {
                     let index_diff = point.sample_index != span_index;
                     let set_diff =
@@ -451,6 +486,21 @@ pub(crate) fn tick_at(
     }
 }
 
+pub(crate) fn tick_at_sorted(
+    tick: Tick,
+    objects: &[HitObject],
+    points: &[TimingPoint],
+    general: SampleSet,
+) -> SliderPlaying {
+    let point = active_point_sorted(points, f64::from(tick.time) + TICK_LOOKAHEAD_MS);
+    SliderPlaying {
+        set: set_at(objects[tick.object].hit_sample.normal_set, point, general),
+        sound: SliderSound::Tick,
+        index: point.map_or(0, |p| p.sample_index),
+        volume: point.map_or(100, |p| p.volume),
+    }
+}
+
 /// While a slider plays, its slide and whistle follow the live control point, keeping
 /// the owning slider's hit-object index for verification and playback inspection (D-144, D-148).
 pub(crate) fn slides_with_object(
@@ -487,7 +537,7 @@ pub(crate) fn slides_with_object(
         };
         let object = &objects[edge.object];
         let mut start = edge.time;
-        let start_point = active_point(points, f64::from(start) + HITSOUND_LOOKAHEAD_MS);
+        let start_point = active_point_sorted(points, f64::from(start) + HITSOUND_LOOKAHEAD_MS);
         let after = points.partition_point(|p| p.time <= f64::from(start) + HITSOUND_LOOKAHEAD_MS);
         let mut point = start_point;
         let mut segments: Vec<(Ms, Ms, SliderPlaying)> = Vec::new();

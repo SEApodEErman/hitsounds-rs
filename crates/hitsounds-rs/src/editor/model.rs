@@ -2,8 +2,8 @@
 
 use super::grid::BeatGrid;
 use hs_core::{
-    ChannelId, DiffTimeline, HitKind, Ms, NoteKey, Project, ProjectedHit, Projection, Target,
-    Warning,
+    ChannelId, DiffTimeline, HitKind, Ms, NoteKey, Override, Project, ProjectedHit, Projection,
+    SliderSample, Target, Warning,
 };
 use hs_session::{Session, Waveform};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -153,12 +153,29 @@ pub struct SliderSpan {
     pub end: Ms,
 }
 
+/// Precomputed display metadata for one slider body on the Objects lane, built on the
+/// worker so `object_lane` allocates nothing and scans no overrides per frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SliderVisual {
+    pub has_override: bool,
+    pub has_custom: bool,
+    pub is_silent: bool,
+    pub has_whistle: bool,
+    pub label: Option<String>,
+}
+
 pub struct Objects {
     pub timeline: DiffTimeline,
     pub edges: Vec<HitKind>,
     pub ticks: Vec<bool>,
-    /// Sorted by `start`.
+    /// Sorted by `(start, end)`.
     pub sliders: Vec<SliderSpan>,
+    /// Parallel to `sliders`, precomputed from diff overrides and `slider_plays`.
+    pub slider_visuals: Vec<SliderVisual>,
+    /// Longest slider duration in `sliders`, for exact monotonic visibility slicing.
+    pub max_slider_len: Ms,
+    /// Maps `HitObject` index (`edge.object`) to its index in `sliders`.
+    object_to_slider: HashMap<usize, usize>,
     /// Resolved live playback of every slider body in this difficulty, keyed by head
     /// time (D-148).
     pub slider_plays: BTreeMap<Ms, hs_export::SliderBodyPlay>,
@@ -173,7 +190,9 @@ impl Objects {
     }
 
     pub fn slider_for_object(&self, object: usize) -> Option<&SliderSpan> {
-        self.sliders.iter().find(|s| s.object == object)
+        self.object_to_slider
+            .get(&object)
+            .and_then(|&idx| self.sliders.get(idx))
     }
 
     pub fn slider_at_edge(&self, edge_index: usize) -> Option<&SliderSpan> {
@@ -187,20 +206,102 @@ impl Objects {
     }
 
     pub fn slider_by_time(&self, start: Ms) -> Option<&SliderSpan> {
-        self.sliders.iter().find(|s| s.start == start)
+        let i = self.sliders.partition_point(|s| s.start < start);
+        self.sliders.get(i).filter(|s| s.start == start)
+    }
+
+    /// Rebuilds [`Self::slider_visuals`] from the difficulty's `SliderBody` overrides and
+    /// [`Self::slider_plays`].
+    pub fn rebuild_slider_visuals(&mut self, diff: Option<&hs_core::DiffProfile>) {
+        let mut overrides: HashMap<Ms, &Override> = HashMap::new();
+        if let Some(diff) = diff {
+            for ov in &diff.overrides {
+                if let Override::SliderBody { slider_time, .. } = ov {
+                    overrides.insert(*slider_time, ov);
+                }
+            }
+        }
+        let sample_stem = |sample: &SliderSample| match sample {
+            SliderSample::File { path, .. } => {
+                path.file_stem().map(|s| s.to_string_lossy().into_owned())
+            }
+            _ => None,
+        };
+        let resolved_stem = |sample: &hs_export::ResolvedSliderSample| match sample {
+            hs_export::ResolvedSliderSample::File { path, .. } => {
+                path.file_stem().map(|s| s.to_string_lossy().into_owned())
+            }
+            _ => None,
+        };
+        self.slider_visuals.clear();
+        self.slider_visuals.reserve(self.sliders.len());
+        for span in &self.sliders {
+            let visual = match overrides.get(&span.start) {
+                Some(Override::SliderBody {
+                    whistle,
+                    slide,
+                    whistle_sample,
+                    ..
+                }) => {
+                    let has_custom = matches!(slide, Some(SliderSample::File { .. }))
+                        || (*whistle && matches!(whistle_sample, Some(SliderSample::File { .. })));
+                    let is_silent = matches!(slide, Some(SliderSample::Silent))
+                        && (!*whistle
+                            || matches!(whistle_sample, None | Some(SliderSample::Silent)));
+                    let label = (*whistle)
+                        .then(|| whistle_sample.as_ref().and_then(sample_stem))
+                        .flatten()
+                        .or_else(|| slide.as_ref().and_then(sample_stem));
+                    SliderVisual {
+                        has_override: true,
+                        has_custom,
+                        is_silent,
+                        has_whistle: *whistle,
+                        label,
+                    }
+                }
+                _ => match self.slider_plays.get(&span.start) {
+                    Some(play) => {
+                        let w_stem = play.whistle_sample.as_ref().and_then(resolved_stem);
+                        let s_stem = resolved_stem(&play.slide);
+                        let has_custom = w_stem.is_some() || s_stem.is_some();
+                        let is_silent =
+                            matches!(play.slide, hs_export::ResolvedSliderSample::Silent { .. })
+                                && (!play.whistle
+                                    || matches!(
+                                        play.whistle_sample,
+                                        None | Some(hs_export::ResolvedSliderSample::Silent { .. })
+                                    ));
+                        SliderVisual {
+                            has_override: false,
+                            has_custom,
+                            is_silent,
+                            has_whistle: play.whistle,
+                            label: w_stem.or(s_stem),
+                        }
+                    }
+                    None => SliderVisual::default(),
+                },
+            };
+            self.slider_visuals.push(visual);
+        }
     }
 }
 
 impl Layer {
     /// `set_clashes` lists where sample sets merge (D-125), as App settings asks.
+    /// Reuses cached non-active difficulty badge counts across layer switches and
+    /// non-mutating jobs.
     pub fn from_session(
         session: &Session,
         view: &hs_session::Workspace<'_>,
         set_clashes: bool,
+        cached_badges: &mut Option<BTreeMap<String, usize>>,
     ) -> Self {
         // The project as shown, with a pending MIDI import in it (§12.9).
+        let shown = session.shown();
         let mut layer = Self::new(
-            session.shown(),
+            shown,
             view.active_diff,
             BeatGrid::new(view.redlines.to_vec()),
             view.events.as_deref(),
@@ -208,29 +309,49 @@ impl Layer {
         );
         if let Some(objects) = &mut layer.objects {
             objects.slider_plays = session.slider_plays().clone();
+            let diff = view.active_diff.and_then(|f| shown.diff(f));
+            objects.rebuild_slider_visuals(diff);
         }
         layer.add_sound_issues(&session.instruments.missing_keys, session.cut_short());
         if set_clashes && let Some(projection) = &view.projection {
-            layer.add_set_clashes(
-                session.shown(),
-                &hs_core::packing::set_clashes(session.shown(), projection),
-            );
+            layer.add_set_clashes(shown, &hs_core::packing::set_clashes(shown, projection));
         }
-        for diff in &session.shown().diffs {
-            if Some(diff.file.as_str()) == view.active_diff {
-                layer.badges.insert(diff.file.clone(), layer.issues.len());
-            } else if let Some(projection) = session.projection_for(&diff.file) {
-                layer.badges.insert(
-                    diff.file.clone(),
-                    issue_count(
-                        session.shown(),
-                        diff,
-                        &projection,
-                        &session.instruments.missing_keys,
-                        set_clashes,
-                    ),
-                );
+        let base_badges = cached_badges.get_or_insert_with(|| {
+            let mut badges = BTreeMap::new();
+            for diff in &shown.diffs {
+                if Some(diff.file.as_str()) == view.active_diff {
+                    if let Some(projection) = &view.projection {
+                        badges.insert(
+                            diff.file.clone(),
+                            issue_count(
+                                shown,
+                                diff,
+                                projection,
+                                &session.instruments.missing_keys,
+                                set_clashes,
+                            ),
+                        );
+                    }
+                } else if let Some(projection) = session.projection_for(&diff.file) {
+                    badges.insert(
+                        diff.file.clone(),
+                        issue_count(
+                            shown,
+                            diff,
+                            &projection,
+                            &session.instruments.missing_keys,
+                            set_clashes,
+                        ),
+                    );
+                }
             }
+            badges
+        });
+        layer.badges.clone_from(base_badges);
+        if let Some(active) = view.active_diff
+            && shown.diff(active).is_some()
+        {
+            layer.badges.insert(active.to_owned(), layer.issues.len());
         }
         layer
     }
@@ -344,13 +465,28 @@ impl Layer {
                 })
                 .collect();
             sliders.sort_by_key(|s| (s.start, s.end));
-            Objects {
+            let max_slider_len = sliders
+                .iter()
+                .map(|s| s.end.saturating_sub(s.start))
+                .max()
+                .unwrap_or(0);
+            let object_to_slider = sliders
+                .iter()
+                .enumerate()
+                .map(|(idx, s)| (s.object, idx))
+                .collect();
+            let mut objects = Objects {
                 timeline: timeline.clone(),
                 edges,
                 ticks,
                 sliders,
+                slider_visuals: Vec::new(),
+                max_slider_len,
+                object_to_slider,
                 slider_plays: BTreeMap::new(),
-            }
+            };
+            objects.rebuild_slider_visuals(file.and_then(|f| project.diff(f)));
+            objects
         });
 
         Self {
@@ -409,13 +545,18 @@ impl Layer {
         if self.objects.is_none() {
             return;
         }
-        let name = |id: ChannelId| project.channel(id).map_or("A channel", |c| &c.name);
+        let channel_of = |id: ChannelId| {
+            self.rows
+                .get(&id)
+                .and_then(|&row| project.channels.get(row))
+        };
+        let name = |id: ChannelId| channel_of(id).map_or("A channel", |c| c.name.as_str());
         for clash in clashes {
             let channel = clash.merged.first().copied();
             let merged: Vec<String> = clash
                 .merged
                 .iter()
-                .filter_map(|&id| project.channel(id))
+                .filter_map(|&id| channel_of(id))
                 .map(|c| {
                     format!(
                         "{} ({})",
@@ -425,7 +566,7 @@ impl Layer {
                     )
                 })
                 .collect();
-            let set = project.channel(clash.winner).map_or_else(String::new, |c| {
+            let set = channel_of(clash.winner).map_or_else(String::new, |c| {
                 format!("{:?}", c.sample_set).to_lowercase()
             });
             let kind = if clash.additions {

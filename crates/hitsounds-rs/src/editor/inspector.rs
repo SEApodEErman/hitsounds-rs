@@ -347,14 +347,12 @@ impl Inspector {
                         }
                     });
             });
-            let shown: Vec<Issue> = view
-                .layer
-                .issues
-                .iter()
-                .copied()
-                .filter(|issue| self.filter.is_none_or(|kind| kind == issue.kind))
-                .collect();
-            if shown.is_empty() {
+            let group = self.filter.map(|kind| {
+                let idx = IssueKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+                view.layer.issue_groups[idx].as_slice()
+            });
+            let total = group.map_or(view.layer.issues.len(), |g| g.len());
+            if total == 0 {
                 widgets::help(ui, "No issues of this kind.");
                 return;
             }
@@ -368,18 +366,22 @@ impl Inspector {
                         .id_salt("issue-list")
                         .max_height(t::DIFF_VIEW_HEIGHT)
                         .auto_shrink([false, true])
-                        .show_rows(ui, 22.0, shown.len(), |ui, range| {
+                        .show_rows(ui, 22.0, total, |ui, range| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            for issue in &shown[range] {
+                            for pos in range {
+                                let issue = match group {
+                                    Some(indices) => view.layer.issues[indices[pos]],
+                                    None => view.layer.issues[pos],
+                                };
                                 let colour = issue_color(issue.kind);
                                 let (bar, beat) = view.layer.grid.bar_beat(f64::from(issue.time));
                                 // The current issue is tinted in the difficulty colour, so the
                                 // list shows where N and Shift+N have taken you.
-                                let current = timeline.issue == Some(*issue);
+                                let current = timeline.issue == Some(issue);
                                 let response = ui.add_enabled(
                                     ready,
                                     Button::new((
-                                        t::icon(issue_mark(*issue)).size(12.0).color(colour),
+                                        t::icon(issue_mark(issue)).size(12.0).color(colour),
                                         t::meta(timecode(f64::from(issue.time)), t::TEXT),
                                         RichText::new(issue.kind.label())
                                             .size(12.0)
@@ -402,7 +404,7 @@ impl Inspector {
                                         _ => response,
                                     };
                                 if response.clicked() {
-                                    timeline.select_issue(view, *issue, emit);
+                                    timeline.select_issue(view, issue, emit);
                                 }
                             }
                         });
@@ -441,35 +443,63 @@ impl Inspector {
                             ui,
                             "None yet. Place, move or delete hits while this difficulty is open and they are listed here.",
                         );
-                    }
-                    for (index, value) in profile.overrides.iter().enumerate() {
-                        ui.push_id(index, |ui| {
-                            let (label, time) = override_label(view, value);
-                            ui.horizontal(|ui| {
-                                let width = ui.available_width() - t::CONTROL_HEIGHT - t::GAP;
-                                let jump = ui.add(
-                                    Button::new(RichText::new(label).size(12.0))
-                                        .frame_when_inactive(false)
-                                        .truncate()
-                                        .min_size(vec2(width.max(60.0), 22.0)),
-                                );
-                                if widgets::describe(jump, "Jump to this change", "").clicked() {
-                                    timeline.jump(view, time);
-                                    seek(emit, f64::from(time));
-                                }
-                                if t::icon_button(ui, icons::X, "Undo this change for the difficulty")
-                                    .clicked()
-                                {
-                                    edit(
-                                        emit,
-                                        Edit::RemoveOverride {
-                                            file: profile.file.clone(),
-                                            index,
-                                        },
-                                    );
-                                }
+                    } else {
+                        egui::Frame::new()
+                            .fill(t::INSET)
+                            .stroke(t::stroke(t::EDGE))
+                            .corner_radius(t::CONTROL_RADIUS)
+                            .inner_margin(2)
+                            .show(ui, |ui| {
+                                ScrollArea::vertical()
+                                    .id_salt("override-list")
+                                    .max_height(t::DIFF_VIEW_HEIGHT)
+                                    .auto_shrink([false, true])
+                                    .show_rows(ui, 22.0, profile.overrides.len(), |ui, range| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        for index in range {
+                                            let value = &profile.overrides[index];
+                                            ui.push_id(index, |ui| {
+                                                let (label, time) = override_label(view, value);
+                                                ui.horizontal(|ui| {
+                                                    let width = ui.available_width()
+                                                        - t::CONTROL_HEIGHT
+                                                        - t::GAP;
+                                                    let jump = ui.add(
+                                                        Button::new(RichText::new(label).size(12.0))
+                                                            .frame_when_inactive(false)
+                                                            .truncate()
+                                                            .min_size(vec2(width.max(60.0), 22.0)),
+                                                    );
+                                                    if widgets::describe(
+                                                        jump,
+                                                        "Jump to this change",
+                                                        "",
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        timeline.jump(view, time);
+                                                        seek(emit, f64::from(time));
+                                                    }
+                                                    if t::icon_button(
+                                                        ui,
+                                                        icons::X,
+                                                        "Undo this change for the difficulty",
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        edit(
+                                                            emit,
+                                                            Edit::RemoveOverride {
+                                                                file: profile.file.clone(),
+                                                                index,
+                                                            },
+                                                        );
+                                                    }
+                                                });
+                                            });
+                                        }
+                                    });
                             });
-                        });
                     }
                 },
             );
@@ -1917,8 +1947,10 @@ fn selected_slider_bodies(
 
 fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
     let name = |id: ChannelId| {
-        view.project
-            .channel(id)
+        view.layer
+            .rows
+            .get(&id)
+            .and_then(|&row| view.project.channels.get(row))
             .map_or("Removed channel", |channel| channel.name.as_str())
     };
     let at = |time: Ms| timecode(f64::from(time));

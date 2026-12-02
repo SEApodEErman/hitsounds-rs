@@ -28,7 +28,10 @@ impl TimingPoint {
     pub fn parse(line: &str, line_no: usize) -> Result<Self> {
         let f: Vec<&str> = line.split(',').map(str::trim).collect();
         if f.len() < 2 {
-            return Err(invalid(line_no, "timing point needs at least time,beatLength"));
+            return Err(invalid(
+                line_no,
+                "timing point needs at least time,beatLength",
+            ));
         }
         let num = |i: usize, default: f64| -> Result<f64> {
             match f.get(i) {
@@ -123,7 +126,21 @@ pub fn remove_redundant(points: &mut Vec<TimingPoint>) -> usize {
 /// osu! resolves an object's hitsound greenline at `object_time + 5 ms`, so callers
 /// resolving hitsounds should pass `object_time + HITSOUND_LOOKAHEAD_MS`.
 pub fn active_point(points: &[TimingPoint], time: f64) -> Option<&TimingPoint> {
-    points.iter().rev().find(|p| p.time <= time).or(points.first())
+    points
+        .iter()
+        .rev()
+        .find(|p| p.time <= time)
+        .or(points.first())
+}
+
+/// Binary-search equivalent of [`active_point`] when `points` is already sorted by `time`.
+pub fn active_point_sorted(points: &[TimingPoint], time: f64) -> Option<&TimingPoint> {
+    let pos = points.partition_point(|p| p.time <= time);
+    if pos > 0 {
+        Some(&points[pos - 1])
+    } else {
+        points.first()
+    }
 }
 
 /// Offset osu! uses when looking up the greenline that controls a hitsound.
@@ -161,11 +178,133 @@ impl TimingPointChange {
 
     /// Applies `changes` in time order. With `all_after`, flagged fields are also
     /// propagated to every later point (Hitsound Copier's "overwrite everything").
-    pub fn apply_all(points: &mut Vec<TimingPoint>, changes: &[TimingPointChange], all_after: bool) {
+    pub fn apply_all(
+        points: &mut Vec<TimingPoint>,
+        changes: &[TimingPointChange],
+        all_after: bool,
+    ) {
+        if changes.is_empty() {
+            return;
+        }
         let mut sorted: Vec<&TimingPointChange> = changes.iter().collect();
         sorted.sort_by(|a, b| a.point.time.total_cmp(&b.point.time));
+        if !all_after
+            && points.windows(2).all(|w| w[0].time <= w[1].time)
+            && sorted.iter().all(|c| c.fuzziness >= 0.0)
+        {
+            if sorted.len() == 1 {
+                sorted[0].apply_sorted_one(points);
+            } else {
+                Self::apply_sorted_fast(points, &sorted);
+            }
+            return;
+        }
         for change in sorted {
             change.apply(points, all_after);
+        }
+    }
+
+    /// Binary-search in-place application of a single change onto an already-sorted `points`.
+    fn apply_sorted_one(&self, points: &mut Vec<TimingPoint>) {
+        let t = self.point.time;
+        let fuzz = self.fuzziness;
+        let previous = points.partition_point(|p| p.time < t).checked_sub(1);
+        let lo = points.partition_point(|p| p.time < t - fuzz);
+        let hi = points.partition_point(|p| p.time <= t + fuzz);
+        let mut touched = false;
+        for p in &mut points[lo..hi] {
+            if (p.time - t).abs() <= fuzz {
+                self.write_fields(p);
+                touched = true;
+            }
+        }
+        if !touched {
+            let mut new = previous.map_or_else(|| self.point.clone(), |j| points[j].clone());
+            new.time = t;
+            if new.uninherited {
+                new.uninherited = false;
+                new.beat_length = -100.0;
+            }
+            self.write_fields(&mut new);
+            let redundant = previous.is_some_and(|j| new.same_effect(&points[j]));
+            if !redundant {
+                let pos = points.partition_point(|p| {
+                    p.time < new.time || (p.time == new.time && (p.uninherited || !new.uninherited))
+                });
+                points.insert(pos, new);
+            }
+        }
+    }
+
+    /// Linear-time gap-buffer application when `points` and `sorted` are both in ascending
+    /// time order and `all_after` is false. Identical semantics to calling [`Self::apply`]
+    /// for each change in `sorted`.
+    fn apply_sorted_fast(points: &mut Vec<TimingPoint>, sorted: &[&TimingPointChange]) {
+        let mut left: Vec<TimingPoint> = Vec::with_capacity(points.len() + sorted.len());
+        let mut right_rev: Vec<TimingPoint> = std::mem::take(points);
+        right_rev.reverse();
+
+        for &change in sorted {
+            let t = change.point.time;
+            let fuzz = change.fuzziness;
+            let hi_bound = t + fuzz;
+            while let Some(next) = right_rev.last() {
+                if next.time <= hi_bound {
+                    left.push(right_rev.pop().expect("checked Some"));
+                } else {
+                    break;
+                }
+            }
+
+            // `left` is sorted ascending by `time` and holds every point with `time <= t + fuzz`.
+            let prev_end = left.partition_point(|p| p.time < t);
+            let previous = prev_end.checked_sub(1);
+
+            let lo = left.partition_point(|p| p.time < t - fuzz);
+            let hi = left.partition_point(|p| p.time <= hi_bound);
+            let mut touched = false;
+            for p in &mut left[lo..hi] {
+                if (p.time - t).abs() <= fuzz {
+                    change.write_fields(p);
+                    touched = true;
+                }
+            }
+
+            if !touched {
+                let mut new = previous.map_or_else(|| change.point.clone(), |j| left[j].clone());
+                new.time = t;
+                if new.uninherited {
+                    new.uninherited = false;
+                    new.beat_length = -100.0;
+                }
+                change.write_fields(&mut new);
+                let redundant = previous.is_some_and(|j| new.same_effect(&left[j]));
+                if !redundant {
+                    let pos = left.partition_point(|p| {
+                        p.time < new.time
+                            || (p.time == new.time && (p.uninherited || !new.uninherited))
+                    });
+                    left.insert(pos, new);
+                }
+            }
+        }
+
+        left.extend(right_rev.into_iter().rev());
+        *points = left;
+    }
+
+    fn write_fields(&self, p: &mut TimingPoint) {
+        if self.sample_set {
+            p.sample_set = self.point.sample_set;
+        }
+        if self.index {
+            p.sample_index = self.point.sample_index;
+        }
+        if self.volume {
+            p.volume = self.point.volume;
+        }
+        if self.kiai {
+            p.effects = (p.effects & !TimingPoint::KIAI) | (self.point.effects & TimingPoint::KIAI);
         }
     }
 
@@ -193,26 +332,11 @@ impl TimingPointChange {
             adding = Some(new);
         }
 
-        let write = |p: &mut TimingPoint| {
-            if self.sample_set {
-                p.sample_set = self.point.sample_set;
-            }
-            if self.index {
-                p.sample_index = self.point.sample_index;
-            }
-            if self.volume {
-                p.volume = self.point.volume;
-            }
-            if self.kiai {
-                p.effects = (p.effects & !TimingPoint::KIAI) | (self.point.effects & TimingPoint::KIAI);
-            }
-        };
-
         for &i in &at_offset {
-            write(&mut points[i]);
+            self.write_fields(&mut points[i]);
         }
         if let Some(mut new) = adding {
-            write(&mut new);
+            self.write_fields(&mut new);
             let redundant = previous.is_some_and(|j| new.same_effect(&points[j]));
             if !redundant {
                 insert_sorted(points, new);
@@ -220,7 +344,7 @@ impl TimingPointChange {
         }
         if all_after {
             for p in points.iter_mut().filter(|p| p.time > t) {
-                write(p);
+                self.write_fields(p);
             }
         }
     }
@@ -230,7 +354,9 @@ impl TimingPointChange {
 fn insert_sorted(points: &mut Vec<TimingPoint>, point: TimingPoint) {
     let pos = points
         .iter()
-        .position(|p| p.time > point.time || (p.time == point.time && !p.uninherited && point.uninherited))
+        .position(|p| {
+            p.time > point.time || (p.time == point.time && !p.uninherited && point.uninherited)
+        })
         .unwrap_or(points.len());
     points.insert(pos, point);
 }
@@ -245,7 +371,10 @@ mod tests {
 
     #[test]
     fn parse_serialize_round_trip() {
-        for line in ["1000,461.538461538462,4,2,0,70,1,0", "1500,-50,4,3,5,40,0,1"] {
+        for line in [
+            "1000,461.538461538462,4,2,0,70,1,0",
+            "1500,-50,4,3,5,40,0,1",
+        ] {
             assert_eq!(tp(line).serialize(), line);
         }
     }
@@ -259,7 +388,10 @@ mod tests {
         let new = &points[2];
         assert_eq!(new.time, 2000.0);
         assert_eq!(new.beat_length, -50.0, "SV of previous greenline kept");
-        assert_eq!((new.sample_set, new.sample_index, new.volume), (SampleSet::Drum, 7, 40));
+        assert_eq!(
+            (new.sample_set, new.sample_index, new.volume),
+            (SampleSet::Drum, 7, 40)
+        );
     }
 
     #[test]
@@ -276,25 +408,28 @@ mod tests {
     fn remove_redundant_keeps_redlines_and_every_real_change() {
         let mut points: Vec<_> = [
             "0,500,4,2,1,70,1,0",
-            "0,-100,4,2,1,70,0,0",    // same as the redline: removed
-            "100,-100,4,2,1,70,0,0",  // removed
-            "200,-50,4,2,1,70,0,0",   // SV change: kept
-            "300,-50,4,2,1,70,0,0",   // removed
-            "400,-50,4,2,1,70,0,1",   // kiai on: kept
-            "500,-50,4,2,1,70,0,0",   // kiai off: kept
-            "600,-50,4,2,2,70,0,0",   // index: kept
-            "700,-50,4,3,2,70,0,0",   // set: kept
-            "800,-50,4,3,2,60,0,0",   // volume: kept
-            "900,400,4,3,2,60,1,0",   // redline with the same fields: kept
-            "900,-100,4,3,2,60,0,0",  // removed
-            "850,-100,4,1,0,10,0,0",  // out of order: kept
+            "0,-100,4,2,1,70,0,0",   // same as the redline: removed
+            "100,-100,4,2,1,70,0,0", // removed
+            "200,-50,4,2,1,70,0,0",  // SV change: kept
+            "300,-50,4,2,1,70,0,0",  // removed
+            "400,-50,4,2,1,70,0,1",  // kiai on: kept
+            "500,-50,4,2,1,70,0,0",  // kiai off: kept
+            "600,-50,4,2,2,70,0,0",  // index: kept
+            "700,-50,4,3,2,70,0,0",  // set: kept
+            "800,-50,4,3,2,60,0,0",  // volume: kept
+            "900,400,4,3,2,60,1,0",  // redline with the same fields: kept
+            "900,-100,4,3,2,60,0,0", // removed
+            "850,-100,4,1,0,10,0,0", // out of order: kept
         ]
         .into_iter()
         .map(tp)
         .collect();
         assert_eq!(remove_redundant(&mut points), 4);
         let times: Vec<_> = points.iter().map(|p| p.time).collect();
-        assert_eq!(times, vec![0.0, 200.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 850.0]);
+        assert_eq!(
+            times,
+            vec![0.0, 200.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 850.0]
+        );
     }
 
     #[test]
@@ -317,7 +452,10 @@ mod tests {
                 active_point(&cleaned, f64::from(t)).unwrap(),
             );
             assert!(a.same_effect(b) || a == b, "differs at {t} ms");
-            assert_eq!((a.sample_set, a.sample_index, a.volume), (b.sample_set, b.sample_index, b.volume));
+            assert_eq!(
+                (a.sample_set, a.sample_index, a.volume),
+                (b.sample_set, b.sample_index, b.volume)
+            );
         }
     }
 
@@ -335,7 +473,10 @@ mod tests {
         let p = tp(line);
         assert!(!p.uninherited);
         assert!((p.sv_multiplier() - 2.0).abs() < 1e-9);
-        assert_eq!(crate::OsuDocument::parse(&format!("[TimingPoints]\n{line}\n")).serialize(), format!("[TimingPoints]\n{line}\n"));
+        assert_eq!(
+            crate::OsuDocument::parse(&format!("[TimingPoints]\n{line}\n")).serialize(),
+            format!("[TimingPoints]\n{line}\n")
+        );
 
         let red = tp("0,500,4,2,0,50");
         assert!(red.uninherited);
@@ -345,5 +486,48 @@ mod tests {
         assert_eq!(tp("0,-2000,4,0,0,100,0,0").sv_multiplier(), 0.1);
         assert!(TimingPoint::parse("NaN,500,4,1,0,100,1,0", 0).is_err());
         assert!(TimingPoint::parse("0,inf,4,1,0,100,1,0", 0).is_err());
+    }
+
+    #[test]
+    fn sorted_fast_apply_matches_sequential_apply() {
+        let base: Vec<_> = [
+            "0,500,4,2,0,70,1,0",
+            "1000,-50,4,2,0,70,0,0",
+            "2000,400,4,1,0,80,1,0",
+            "3000,-25,4,3,2,60,0,1",
+        ]
+        .into_iter()
+        .map(tp)
+        .collect();
+        let changes: Vec<_> = [
+            "0,-100,4,2,3,75,0,0",    // hits redline at 0 -> inserts greenline at 0
+            "500,-100,4,3,4,65,0,0",  // new greenline between 0 and 1000
+            "1001,-100,4,1,5,55,0,0", // edits existing greenline at 1000 within fuzziness
+            "1001,-100,4,1,5,55,0,0", // duplicate redundant
+            "2000,-100,4,2,6,90,0,0", // hits redline at 2000 -> inserts greenline at 2000
+            "2500,-100,4,2,6,90,0,0", // redundant with 2000 greenline
+            "3500,-100,4,3,7,50,0,0", // after last point, inherits SV=-25 & kiai=1
+        ]
+        .into_iter()
+        .map(|line| TimingPointChange::hitsound(tp(line)))
+        .collect();
+
+        let mut fast = base.clone();
+        TimingPointChange::apply_all(&mut fast, &changes, false);
+
+        let mut seq = base.clone();
+        for c in &changes {
+            c.apply(&mut seq, false);
+        }
+        assert_eq!(fast, seq);
+
+        // Single-change fast path matches sequential apply as well.
+        for c in &changes {
+            let mut single_fast = base.clone();
+            TimingPointChange::apply_all(&mut single_fast, std::slice::from_ref(c), false);
+            let mut single_seq = base.clone();
+            c.apply(&mut single_seq, false);
+            assert_eq!(single_fast, single_seq);
+        }
     }
 }

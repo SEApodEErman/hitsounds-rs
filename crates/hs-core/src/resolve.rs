@@ -5,7 +5,7 @@
 
 use crate::projection::{DiffTimeline, EdgeKind};
 use osu_format::sample::sample_file_stem;
-use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
+use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point_sorted};
 use osu_format::{HitObject, HitSample, Hitsound, HitsoundFlags, SampleSet, TimingPoint};
 
 /// The sounds of each edge of `timeline`, in edge order.
@@ -39,15 +39,29 @@ pub fn edge_sounds(
             let Some(obj) = objects.get(edge.object) else {
                 return Vec::new();
             };
-            let Some(point) = active_point(points, f64::from(edge.time) + HITSOUND_LOOKAHEAD_MS) else {
+            let Some(point) =
+                active_point_sorted(points, f64::from(edge.time) + HITSOUND_LOOKAHEAD_MS)
+            else {
                 return Vec::new();
             };
-            let (flags, normal, addition, sample): (HitsoundFlags, SampleSet, SampleSet, &HitSample) = match edge.kind {
-                EdgeKind::Circle | EdgeKind::SpinnerEnd => {
-                    (obj.hitsound, obj.hit_sample.normal_set, obj.hit_sample.addition_set, &obj.hit_sample)
-                }
+            let (flags, normal, addition, sample): (
+                HitsoundFlags,
+                SampleSet,
+                SampleSet,
+                &HitSample,
+            ) = match edge.kind {
+                EdgeKind::Circle | EdgeKind::SpinnerEnd => (
+                    obj.hitsound,
+                    obj.hit_sample.normal_set,
+                    obj.hit_sample.addition_set,
+                    &obj.hit_sample,
+                ),
                 EdgeKind::SliderHead | EdgeKind::SliderRepeat | EdgeKind::SliderTail => {
-                    let flags = obj.edge_sounds.get(edge.edge).copied().unwrap_or(obj.hitsound);
+                    let flags = obj
+                        .edge_sounds
+                        .get(edge.edge)
+                        .copied()
+                        .unwrap_or(obj.hitsound);
                     let (n, a) = obj
                         .edge_sets
                         .get(edge.edge)
@@ -93,14 +107,44 @@ pub fn playing(
     point: &TimingPoint,
     general_set: SampleSet,
 ) -> Vec<Playing> {
-    let point_set = if point.sample_set == SampleSet::Auto { general_set } else { point.sample_set };
-    let normal = if normal_set == SampleSet::Auto { point_set } else { normal_set };
-    let addition = if addition_set == SampleSet::Auto { normal } else { addition_set };
-    let index = if sample.index == 0 { point.sample_index } else { sample.index };
-    let volume = if sample.volume == 0 { point.volume } else { sample.volume };
+    let point_set = if point.sample_set == SampleSet::Auto {
+        general_set
+    } else {
+        point.sample_set
+    };
+    let normal = if normal_set == SampleSet::Auto {
+        point_set
+    } else {
+        normal_set
+    };
+    let addition = if addition_set == SampleSet::Auto {
+        normal
+    } else {
+        addition_set
+    };
+    let index = if sample.index == 0 {
+        point.sample_index
+    } else {
+        sample.index
+    };
+    let volume = if sample.volume == 0 {
+        point.volume
+    } else {
+        sample.volume
+    };
 
-    let mut out = vec![Playing { set: normal, sound: Hitsound::Normal, index, volume }];
-    out.extend(flags.additions().map(|sound| Playing { set: addition, sound, index, volume }));
+    let mut out = vec![Playing {
+        set: normal,
+        sound: Hitsound::Normal,
+        index,
+        volume,
+    }];
+    out.extend(flags.additions().map(|sound| Playing {
+        set: addition,
+        sound,
+        index,
+        volume,
+    }));
     out
 }
 
@@ -148,26 +192,62 @@ mod tests {
 
     #[test]
     fn additions_inherit_normal_set_and_point_index() {
-        let p = playing(HitsoundFlags(8), SampleSet::Drum, SampleSet::Auto, &HitSample::default(), &point(SampleSet::Soft, 3), SampleSet::Normal);
+        let p = playing(
+            HitsoundFlags(8),
+            SampleSet::Drum,
+            SampleSet::Auto,
+            &HitSample::default(),
+            &point(SampleSet::Soft, 3),
+            SampleSet::Normal,
+        );
         assert_eq!(p.len(), 2);
-        assert_eq!((p[1].set, p[1].sound, p[1].index), (SampleSet::Drum, Hitsound::Clap, 3));
+        assert_eq!(
+            (p[1].set, p[1].sound, p[1].index),
+            (SampleSet::Drum, Hitsound::Clap, 3)
+        );
     }
 
     #[test]
     fn gain_matches_stable_scaling() {
-        let p = Playing { set: SampleSet::Soft, sound: Hitsound::Normal, index: 1, volume: 5 };
-        assert!((p.gain() - 0.08 * 0.8).abs() < 1e-6, "5 % is floored to 8 %");
-        let clap = Playing { sound: Hitsound::Clap, volume: 100, ..p };
+        let p = Playing {
+            set: SampleSet::Soft,
+            sound: Hitsound::Normal,
+            index: 1,
+            volume: 5,
+        };
+        assert!(
+            (p.gain() - 0.08 * 0.8).abs() < 1e-6,
+            "5 % is floored to 8 %"
+        );
+        let clap = Playing {
+            sound: Hitsound::Clap,
+            volume: 100,
+            ..p
+        };
         assert!((clap.gain() - 0.85).abs() < 1e-6);
     }
 
     #[test]
     fn missing_custom_file_falls_back_to_skin() {
-        let p = Playing { set: SampleSet::Soft, sound: Hitsound::Clap, index: 4, volume: 50 };
-        assert_eq!(locate(&p, |s| s == "soft-hitclap4"), Some(Location::Beatmap("soft-hitclap4".into())));
-        assert_eq!(locate(&p, |_| false), Some(Location::Skin("soft-hitclap".into())));
+        let p = Playing {
+            set: SampleSet::Soft,
+            sound: Hitsound::Clap,
+            index: 4,
+            volume: 50,
+        };
+        assert_eq!(
+            locate(&p, |s| s == "soft-hitclap4"),
+            Some(Location::Beatmap("soft-hitclap4".into()))
+        );
+        assert_eq!(
+            locate(&p, |_| false),
+            Some(Location::Skin("soft-hitclap".into()))
+        );
         let zero = Playing { index: 0, ..p };
-        assert_eq!(locate(&zero, |_| true), Some(Location::Skin("soft-hitclap".into())));
+        assert_eq!(
+            locate(&zero, |_| true),
+            Some(Location::Skin("soft-hitclap".into()))
+        );
     }
 
     #[test]
@@ -182,6 +262,9 @@ mod tests {
         let sounds = edge_sounds(&tl, &objects, &points, SampleSet::Normal);
         assert_eq!(sounds[0][0].set, SampleSet::Drum);
         assert_eq!(sounds[0][0].index, 7);
-        assert!((sounds[0][0].gain() - 0.8).abs() < 1e-6, "volume > 100 is capped at 100 %");
+        assert!(
+            (sounds[0][0].gain() - 0.8).abs() < 1e-6,
+            "volume > 100 is capped at 100 %"
+        );
     }
 }

@@ -46,151 +46,185 @@ pub fn show(
                 ui.spacing_mut().item_spacing.x = t::SMALL;
                 listening(ui, levels, height, ready, emit);
                 master(ui, view, clock, height);
-                for (row, channel) in view.project.channels.iter().enumerate() {
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(t::STRIP_WIDTH, height), Sense::click());
-                    let color = t::channel_color(&channel.color);
-                    let active = selected == Some(channel.id);
-                    let p = ui.painter().with_clip_rect(rect);
-                    p.rect(
-                        rect,
-                        t::CONTROL_RADIUS,
-                        if active { t::RAISED } else { t::SURFACE },
-                        t::stroke(if active { color } else { t::EDGE }),
-                        StrokeKind::Inside,
-                    );
-                    p.rect_filled(
-                        Rect::from_min_max(
-                            rect.left_top() + vec2(4.0, 4.0),
-                            pos2(rect.right() - 4.0, rect.top() + 7.0),
-                        ),
-                        1,
-                        color,
-                    );
-                    p.text(
-                        pos2(rect.left() + 7.0, rect.top() + 12.0),
-                        Align2::LEFT_TOP,
-                        (row + 1).to_string(),
-                        FontId::monospace(t::META_SIZE),
-                        t::DIM,
-                    );
-                    let mut job = LayoutJob::simple_singleline(
-                        channel.name.clone(),
-                        FontId::proportional(t::META_SIZE + 1.0),
-                        t::TEXT,
-                    );
-                    job.wrap = TextWrapping::truncate_at_width((rect.width() - 10.0).max(0.0));
-                    let galley = p.layout_job(job);
-                    p.galley(pos2(rect.left() + 6.0, rect.top() + 26.0), galley, t::TEXT);
-                    if ready && response.clicked() {
-                        emit(Intent::SelectChannel(channel.id));
-                    }
+                let total = view.project.channels.len();
+                if total == 0 {
+                    ui.add_space(t::SPACE);
+                    ui.label(t::muted("Add a channel to see its mixer strip."));
+                } else {
+                    let pitch = t::STRIP_WIDTH + t::SMALL;
+                    let origin_x = ui.cursor().left();
+                    let clip = ui.clip_rect();
+                    let first = ((clip.left() - origin_x) / pitch).floor().max(0.0) as usize;
+                    let first = first.min(total);
+                    let last = (((clip.right() - origin_x) / pitch).ceil().max(0.0) as usize + 1)
+                        .min(total);
+                    if first >= last {
+                        ui.allocate_exact_size(
+                            vec2((total as f32 * pitch - t::SMALL).max(0.0), height),
+                            Sense::hover(),
+                        );
+                    } else {
+                        if first > 0 {
+                            ui.allocate_exact_size(
+                                vec2((first as f32 * pitch - t::SMALL).max(0.0), height),
+                                Sense::hover(),
+                            );
+                        }
+                        for (offset, channel) in
+                            view.project.channels[first..last].iter().enumerate()
+                        {
+                            let row = first + offset;
+                            let (rect, response) = ui
+                                .allocate_exact_size(vec2(t::STRIP_WIDTH, height), Sense::click());
+                            let color = t::channel_color(&channel.color);
+                            let active = selected == Some(channel.id);
+                            let p = ui.painter().with_clip_rect(rect);
+                            p.rect(
+                                rect,
+                                t::CONTROL_RADIUS,
+                                if active { t::RAISED } else { t::SURFACE },
+                                t::stroke(if active { color } else { t::EDGE }),
+                                StrokeKind::Inside,
+                            );
+                            p.rect_filled(
+                                Rect::from_min_max(
+                                    rect.left_top() + vec2(4.0, 4.0),
+                                    pos2(rect.right() - 4.0, rect.top() + 7.0),
+                                ),
+                                1,
+                                color,
+                            );
+                            p.text(
+                                pos2(rect.left() + 7.0, rect.top() + 12.0),
+                                Align2::LEFT_TOP,
+                                (row + 1).to_string(),
+                                FontId::monospace(t::META_SIZE),
+                                t::DIM,
+                            );
+                            let mut job = LayoutJob::simple_singleline(
+                                channel.name.clone(),
+                                FontId::proportional(t::META_SIZE + 1.0),
+                                t::TEXT,
+                            );
+                            job.wrap =
+                                TextWrapping::truncate_at_width((rect.width() - 10.0).max(0.0));
+                            let galley = p.layout_job(job);
+                            p.galley(pos2(rect.left() + 6.0, rect.top() + 26.0), galley, t::TEXT);
+                            if ready && response.clicked() {
+                                emit(Intent::SelectChannel(channel.id));
+                            }
 
-                    let foot = rect.bottom() - 54.0;
-                    let lane = Rect::from_min_max(
-                        pos2(rect.left() + 6.0, rect.top() + 44.0),
-                        pos2(rect.right() - 6.0, foot),
-                    );
-                    let (fader, shown, commit) = widgets::fader(
-                        ui,
-                        lane,
-                        Id::new(("mixer-fader", channel.id)),
-                        channel.volume.clamp(0.0, 1.0),
-                        1.0,
-                        color,
-                    );
-                    fader.widget_info(|| {
-                        WidgetInfo::labeled(
-                            WidgetType::Slider,
-                            ready,
-                            format!("Fader of {}", channel.name),
-                        )
-                    });
-                    if fader.contains_pointer() || fader.dragged() {
-                        widgets::hint(
-                            ui.ctx(),
-                            Hint::new(format!("{} volume {:.0}%", channel.name, shown * 100.0))
-                                .key("Drag", "Change")
-                                .key("Double-click", "Reset"),
-                        );
-                    }
-                    if ready && let Some(volume) = commit {
-                        let mut props = ChannelProps::from(channel);
-                        props.volume = volume;
-                        edit(
-                            emit,
-                            Edit::SetChannel {
-                                id: channel.id,
-                                props,
-                            },
-                        );
-                    }
-                    p.text(
-                        pos2(rect.center().x, foot + 3.0),
-                        Align2::CENTER_TOP,
-                        format!("{:.0}%", shown * 100.0),
-                        FontId::monospace(t::META_SIZE),
-                        t::MUTED,
-                    );
-                    for (i, (label, on, colour, hint)) in [
-                        (
-                            "M",
-                            channel.muted,
-                            t::ERROR,
-                            "Mute while listening. Export is not affected",
-                        ),
-                        (
-                            "S",
-                            channel.solo,
-                            t::WARNING,
-                            "Solo: listen to this channel alone",
-                        ),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        let cell = Rect::from_min_size(
-                            pos2(rect.left() + 7.0 + i as f32 * 28.0, foot + 18.0),
-                            vec2(26.0, 16.0),
-                        );
-                        let button = toggle(
-                            ui,
-                            &p,
-                            cell,
-                            Id::new(("mixer-toggle", channel.id, label)),
-                            label,
-                            on,
-                            colour,
-                        );
-                        if ready && widgets::describe(button, hint, "").clicked() {
-                            edit(
-                                emit,
-                                Edit::SetMonitor {
-                                    id: channel.id,
-                                    muted: channel.muted != (i == 0),
-                                    solo: channel.solo != (i == 1),
-                                },
+                            let foot = rect.bottom() - 54.0;
+                            let lane = Rect::from_min_max(
+                                pos2(rect.left() + 6.0, rect.top() + 44.0),
+                                pos2(rect.right() - 6.0, foot),
+                            );
+                            let (fader, shown, commit) = widgets::fader(
+                                ui,
+                                lane,
+                                Id::new(("mixer-fader", channel.id)),
+                                channel.volume.clamp(0.0, 1.0),
+                                1.0,
+                                color,
+                            );
+                            fader.widget_info(|| {
+                                WidgetInfo::labeled(
+                                    WidgetType::Slider,
+                                    ready,
+                                    format!("Fader of {}", channel.name),
+                                )
+                            });
+                            if fader.contains_pointer() || fader.dragged() {
+                                widgets::hint(
+                                    ui.ctx(),
+                                    Hint::new(format!(
+                                        "{} volume {:.0}%",
+                                        channel.name,
+                                        shown * 100.0
+                                    ))
+                                    .key("Drag", "Change")
+                                    .key("Double-click", "Reset"),
+                                );
+                            }
+                            if ready && let Some(volume) = commit {
+                                let mut props = ChannelProps::from(channel);
+                                props.volume = volume;
+                                edit(
+                                    emit,
+                                    Edit::SetChannel {
+                                        id: channel.id,
+                                        props,
+                                    },
+                                );
+                            }
+                            p.text(
+                                pos2(rect.center().x, foot + 3.0),
+                                Align2::CENTER_TOP,
+                                format!("{:.0}%", shown * 100.0),
+                                FontId::monospace(t::META_SIZE),
+                                t::MUTED,
+                            );
+                            for (i, (label, on, colour, hint)) in [
+                                (
+                                    "M",
+                                    channel.muted,
+                                    t::ERROR,
+                                    "Mute while listening. Export is not affected",
+                                ),
+                                (
+                                    "S",
+                                    channel.solo,
+                                    t::WARNING,
+                                    "Solo: listen to this channel alone",
+                                ),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let cell = Rect::from_min_size(
+                                    pos2(rect.left() + 7.0 + i as f32 * 28.0, foot + 18.0),
+                                    vec2(26.0, 16.0),
+                                );
+                                let button = toggle(
+                                    ui,
+                                    &p,
+                                    cell,
+                                    Id::new(("mixer-toggle", channel.id, label)),
+                                    label,
+                                    on,
+                                    colour,
+                                );
+                                if ready && widgets::describe(button, hint, "").clicked() {
+                                    edit(
+                                        emit,
+                                        Edit::SetMonitor {
+                                            id: channel.id,
+                                            muted: channel.muted != (i == 0),
+                                            solo: channel.solo != (i == 1),
+                                        },
+                                    );
+                                }
+                            }
+                            p.text(
+                                pos2(rect.center().x, rect.bottom() - 6.0),
+                                Align2::CENTER_BOTTOM,
+                                format!(
+                                    "{} {}",
+                                    set_name(channel.sample_set).chars().next().unwrap_or('?'),
+                                    sound_name(channel.hitsound)
+                                ),
+                                FontId::proportional(t::META_SIZE),
+                                t::DIM,
+                            );
+                        }
+                        if last < total {
+                            let rem = total - last;
+                            ui.allocate_exact_size(
+                                vec2((rem as f32 * pitch - t::SMALL).max(0.0), height),
+                                Sense::hover(),
                             );
                         }
                     }
-                    p.text(
-                        pos2(rect.center().x, rect.bottom() - 6.0),
-                        Align2::CENTER_BOTTOM,
-                        format!(
-                            "{} {}",
-                            set_name(channel.sample_set)
-                                .chars()
-                                .next()
-                                .unwrap_or('?'),
-                            sound_name(channel.hitsound)
-                        ),
-                        FontId::proportional(t::META_SIZE),
-                        t::DIM,
-                    );
-                }
-                if view.project.channels.is_empty() {
-                    ui.add_space(t::SPACE);
-                    ui.label(t::muted("Add a channel to see its mixer strip."));
                 }
             });
         });

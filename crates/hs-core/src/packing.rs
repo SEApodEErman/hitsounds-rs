@@ -16,12 +16,13 @@
 
 use crate::project::AdditionOnlyNormal;
 use crate::projection::{HitKind, ProjectedHit, Projection, Target};
-use crate::{ChannelId, Ms, Project, SampleSource};
+use crate::{Channel, ChannelId, Ms, Project, SampleSource};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
 use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// Audio identity of something that can be mixed into a sample file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -184,8 +185,9 @@ pub struct ResolvedPackage {
 /// relative to it, as for any channel, so a lone note costs no extra file. A note
 /// whose key the source lacks makes no sound (D-99).
 pub fn packages_for(project: &Project, projection: &Projection) -> Vec<Package> {
+    let channels = channel_index(project);
     sounding(projection)
-        .map(|hit| package(project, hit))
+        .map(|hit| package(&channels, hit))
         .collect()
 }
 
@@ -197,10 +199,19 @@ fn sounding(projection: &Projection) -> impl Iterator<Item = &ProjectedHit> {
         .filter(|h| matches!(h.kind, HitKind::Matched | HitKind::Fallback))
 }
 
-fn package(project: &Project, hit: &ProjectedHit) -> Package {
+fn channel_index(project: &Project) -> HashMap<ChannelId, (usize, &Channel)> {
+    project
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(priority, ch)| (ch.id, (priority, ch)))
+        .collect()
+}
+
+fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit) -> Package {
     let mut samples = Vec::new();
     for &id in &hit.channels {
-        let (Some(ch), Some(priority)) = (project.channel(id), project.priority(id)) else {
+        let Some(&(priority, ch)) = channels.get(&id) else {
             continue;
         };
         let sample = |source, volume| PackedSample {
@@ -265,9 +276,10 @@ pub struct SetClash {
 /// sound: a note on a key its kit lacks takes part in nothing.
 pub fn set_clashes(project: &Project, projection: &Projection) -> Vec<SetClash> {
     let id = |priority: usize| project.channels.get(priority).map(|c| c.id);
+    let channels = channel_index(project);
     let mut clashes = Vec::new();
     for hit in sounding(projection) {
-        let package = package(project, hit);
+        let package = package(&channels, hit);
         for additions in [false, true] {
             let group = || {
                 package.samples.iter().filter(move |s| {
@@ -500,28 +512,342 @@ pub fn prune_schema(schema: Vec<CustomIndex>, used: &BTreeSet<u32>) -> Vec<Custo
         .collect()
 }
 
+const STANDARD_SLOTS: [&str; 21] = [
+    "normal-hitnormal",
+    "normal-hitwhistle",
+    "normal-hitfinish",
+    "normal-hitclap",
+    "normal-sliderslide",
+    "normal-sliderwhistle",
+    "normal-slidertick",
+    "soft-hitnormal",
+    "soft-hitwhistle",
+    "soft-hitfinish",
+    "soft-hitclap",
+    "soft-sliderslide",
+    "soft-sliderwhistle",
+    "soft-slidertick",
+    "drum-hitnormal",
+    "drum-hitwhistle",
+    "drum-hitfinish",
+    "drum-hitclap",
+    "drum-sliderslide",
+    "drum-sliderwhistle",
+    "drum-slidertick",
+];
+
+fn standard_slot(name: &str) -> Option<usize> {
+    let (base, rest) = match name.split_once('-') {
+        Some(("normal", r)) => (0usize, r),
+        Some(("soft", r)) => (7usize, r),
+        Some(("drum", r)) => (14usize, r),
+        _ => return None,
+    };
+    let sound = match rest {
+        "hitnormal" => 0,
+        "hitwhistle" => 1,
+        "hitfinish" => 2,
+        "hitclap" => 3,
+        "sliderslide" => 4,
+        "sliderwhistle" => 5,
+        "slidertick" => 6,
+        _ => return None,
+    };
+    Some(base + sound)
+}
+
+/// Bitmask + interned-ID view of a [`CustomIndex`], turning repeated `BTreeMap<String,
+/// BTreeSet<SourceMix>>` comparisons during packing and assignment into integer ops.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CompactIndex {
+    mask: u32,
+    slots: [u32; 21],
+    /// Non-standard slot names (empty for all normal osu! slots), sorted by slot ID.
+    extra: Vec<(u32, u32)>,
+}
+
+impl CompactIndex {
+    #[inline]
+    fn fits(&self, req: &Self) -> bool {
+        if (self.mask & req.mask) != req.mask {
+            return false;
+        }
+        let mut m = req.mask;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            if self.slots[bit] != req.slots[bit] {
+                return false;
+            }
+            m &= m - 1;
+        }
+        if !req.extra.is_empty() {
+            return req.extra.iter().all(|&(k, v)| {
+                self.extra
+                    .binary_search_by_key(&k, |&(ek, _)| ek)
+                    .is_ok_and(|i| self.extra[i].1 == v)
+            });
+        }
+        true
+    }
+
+    #[inline]
+    fn can_merge(&self, other: &Self) -> bool {
+        let mut overlap = self.mask & other.mask;
+        while overlap != 0 {
+            let bit = overlap.trailing_zeros() as usize;
+            if self.slots[bit] != other.slots[bit] {
+                return false;
+            }
+            overlap &= overlap - 1;
+        }
+        if !self.extra.is_empty() && !other.extra.is_empty() {
+            for &(k, v) in &other.extra {
+                if let Ok(i) = self.extra.binary_search_by_key(&k, |&(ek, _)| ek)
+                    && self.extra[i].1 != v
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn merge_with(&mut self, other: &Self) {
+        let mut add = other.mask & !self.mask;
+        while add != 0 {
+            let bit = add.trailing_zeros() as usize;
+            self.slots[bit] = other.slots[bit];
+            add &= add - 1;
+        }
+        self.mask |= other.mask;
+        if !other.extra.is_empty() {
+            for &(k, v) in &other.extra {
+                if let Err(i) = self.extra.binary_search_by_key(&k, |&(ek, _)| ek) {
+                    self.extra.insert(i, (k, v));
+                }
+            }
+        }
+    }
+}
+
+struct CompactPool<'a> {
+    /// Fast path: maps raw `OsStr` -> canonical source ID, avoiding repeated Windows
+    /// `Path::components()` parsing when identical `PathBuf`s are cloned across hits.
+    os_to_source_id: HashMap<&'a OsStr, u32>,
+    /// Canonical path map preserving `Path::eq` equivalence (e.g. `/` vs `\\`) on misses.
+    path_to_source_id: HashMap<&'a Path, u32>,
+    next_source_id: u32,
+    mix_to_id: HashMap<Vec<(u32, u8)>, u32>,
+    id_to_mix: Vec<&'a BTreeSet<SourceMix>>,
+    mix_scratch: Vec<(u32, u8)>,
+    extra_name_to_id: HashMap<&'a str, u32>,
+    extra_id_to_name: Vec<&'a str>,
+}
+
+impl<'a> CompactPool<'a> {
+    fn new() -> Self {
+        Self {
+            os_to_source_id: HashMap::new(),
+            path_to_source_id: HashMap::new(),
+            next_source_id: 32,
+            mix_to_id: HashMap::new(),
+            id_to_mix: Vec::new(),
+            mix_scratch: Vec::new(),
+            extra_name_to_id: HashMap::new(),
+            extra_id_to_name: Vec::new(),
+        }
+    }
+
+    fn intern_source(&mut self, source: &'a Source) -> u32 {
+        match source {
+            Source::Silent => 0,
+            Source::Skin { set, sound } => {
+                let s = match set {
+                    SampleSet::Auto => 0,
+                    SampleSet::Normal => 1,
+                    SampleSet::Soft => 2,
+                    SampleSet::Drum => 3,
+                };
+                let h = match sound {
+                    Hitsound::Normal => 0,
+                    Hitsound::Whistle => 1,
+                    Hitsound::Finish => 2,
+                    Hitsound::Clap => 3,
+                };
+                1 + s * 4 + h
+            }
+            Source::SkinSlider { set, sound } => {
+                let s = match set {
+                    SampleSet::Auto => 0,
+                    SampleSet::Normal => 1,
+                    SampleSet::Soft => 2,
+                    SampleSet::Drum => 3,
+                };
+                let k = match sound {
+                    SliderSound::Slide => 0,
+                    SliderSound::Whistle => 1,
+                    SliderSound::Tick => 2,
+                };
+                17 + s * 3 + k
+            }
+            Source::File { path } => {
+                let raw = path.as_os_str();
+                if let Some(&id) = self.os_to_source_id.get(raw) {
+                    return id;
+                }
+                let p = path.as_path();
+                let id = match self.path_to_source_id.get(p) {
+                    Some(&id) => id,
+                    None => {
+                        let id = self.next_source_id;
+                        self.next_source_id += 1;
+                        self.path_to_source_id.insert(p, id);
+                        id
+                    }
+                };
+                self.os_to_source_id.insert(raw, id);
+                id
+            }
+        }
+    }
+
+    fn intern(&mut self, ci: &'a CustomIndex) -> CompactIndex {
+        let mut mask = 0u32;
+        let mut slots = [0u32; 21];
+        let mut extra = Vec::new();
+        for (name, mixes) in &ci.slots {
+            if mixes.is_empty() {
+                continue;
+            }
+            self.mix_scratch.clear();
+            for m in mixes {
+                let sid = self.intern_source(&m.source);
+                self.mix_scratch.push((sid, m.gain_pct));
+            }
+            if self.mix_scratch.len() > 1 {
+                self.mix_scratch.sort_unstable();
+            }
+            let id = match self.mix_to_id.get(self.mix_scratch.as_slice()) {
+                Some(&id) => id,
+                None => {
+                    let id = (self.id_to_mix.len() + 1) as u32;
+                    self.id_to_mix.push(mixes);
+                    self.mix_to_id.insert(self.mix_scratch.clone(), id);
+                    id
+                }
+            };
+            if let Some(slot) = standard_slot(name) {
+                mask |= 1u32 << slot;
+                slots[slot] = id;
+            } else {
+                let key = match self.extra_name_to_id.get(name.as_str()) {
+                    Some(&k) => k,
+                    None => {
+                        let k = self.extra_id_to_name.len() as u32;
+                        self.extra_id_to_name.push(name.as_str());
+                        self.extra_name_to_id.insert(name.as_str(), k);
+                        k
+                    }
+                };
+                extra.push((key, id));
+            }
+        }
+        if extra.len() > 1 {
+            extra.sort_unstable_by_key(|&(k, _)| k);
+        }
+        CompactIndex { mask, slots, extra }
+    }
+
+    fn materialize(&self, compact: &CompactIndex, index: Option<u32>) -> CustomIndex {
+        let mut slots = BTreeMap::new();
+        let mut m = compact.mask;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            let mix_id = compact.slots[bit] as usize;
+            slots.insert(
+                STANDARD_SLOTS[bit].to_owned(),
+                self.id_to_mix[mix_id - 1].clone(),
+            );
+            m &= m - 1;
+        }
+        for &(key, mix_id) in &compact.extra {
+            slots.insert(
+                self.extra_id_to_name[key as usize].to_owned(),
+                self.id_to_mix[mix_id as usize - 1].clone(),
+            );
+        }
+        CustomIndex { index, slots }
+    }
+}
+
 fn optimize(indices: &[CustomIndex]) -> Vec<CustomIndex> {
-    let mut out: Vec<CustomIndex> = Vec::new();
-    for ci in indices {
-        match out.iter_mut().find(|c| c.can_merge(ci)) {
-            Some(target) => target.merge_with(ci),
-            None => out.push(ci.clone()),
-        }
+    if indices.is_empty() {
+        return Vec::new();
     }
-    // Drop indices one at a time so two indices sharing a requirement aren't both
-    // removed simultaneously.
-    let mut i = 0;
-    while i < out.len() {
-        let needed = indices.iter().any(|req| {
-            out[i].fits(req) && out.iter().enumerate().all(|(j, o)| j == i || !o.fits(req))
-        });
-        if needed {
-            i += 1;
+    let mut pool = CompactPool::new();
+    let compact: Vec<CompactIndex> = indices.iter().map(|ci| pool.intern(ci)).collect();
+
+    let mut out_compact: Vec<CompactIndex> = Vec::new();
+    let mut out_index: Vec<Option<u32>> = Vec::new();
+    let mut seen_keys: HashSet<&CompactIndex> = HashSet::new();
+    let mut unique_reqs: Vec<&CompactIndex> = Vec::new();
+
+    for (idx, ci) in compact.iter().enumerate() {
+        let orig_index = indices[idx].index;
+        let is_new = seen_keys.insert(ci);
+        if is_new {
+            unique_reqs.push(ci);
+        } else if orig_index.is_none() {
+            // A duplicate requirement with no pre-assigned index is already satisfied by
+            // the index its earlier copy merged into; since merged indices only gain slots,
+            // no earlier index can become mergeable later, so merging again is a no-op.
+            continue;
+        }
+        if let Some(pos) = out_compact.iter().position(|c| c.can_merge(ci)) {
+            out_compact[pos].merge_with(ci);
+            if out_index[pos].is_none() {
+                out_index[pos] = orig_index;
+            }
         } else {
-            out.remove(i);
+            out_compact.push(ci.clone());
+            out_index.push(orig_index);
         }
     }
-    out
+
+    // Drop redundant indices one at a time in index order so two indices sharing a
+    // requirement aren't both removed simultaneously. Precomputing `fit_count` turns the
+    // O(M^2 * R) loop into O(M * R_unique).
+    let mut fit_count: Vec<u32> = vec![0; unique_reqs.len()];
+    for out in &out_compact {
+        for (r, req) in unique_reqs.iter().enumerate() {
+            if out.fits(req) {
+                fit_count[r] += 1;
+            }
+        }
+    }
+    let mut alive = vec![true; out_compact.len()];
+    for i in 0..out_compact.len() {
+        let needed = unique_reqs
+            .iter()
+            .enumerate()
+            .any(|(r, req)| fit_count[r] == 1 && out_compact[i].fits(req));
+        if !needed {
+            alive[i] = false;
+            for (r, req) in unique_reqs.iter().enumerate() {
+                if out_compact[i].fits(req) {
+                    fit_count[r] -= 1;
+                }
+            }
+        }
+    }
+
+    out_compact
+        .iter()
+        .zip(out_index)
+        .zip(alive)
+        .filter(|&(_, keep)| keep)
+        .map(|((ci, idx), _)| pool.materialize(ci, idx))
+        .collect()
 }
 
 fn give_indices(
@@ -551,27 +877,38 @@ pub fn assign(
     packages: &[ResolvedPackage],
     schema: &[CustomIndex],
 ) -> Result<Vec<u32>, PackingError> {
+    let mut pool = CompactPool::new();
+    let schema_compact: Vec<(CompactIndex, u32)> = schema
+        .iter()
+        .map(|c| {
+            (
+                pool.intern(c),
+                c.index.expect("schema indices are assigned"),
+            )
+        })
+        .collect();
+    let reqs: Vec<CompactIndex> = packages
+        .iter()
+        .map(|p| pool.intern(&p.requirement))
+        .collect();
+
     let mut out = Vec::with_capacity(packages.len());
     let mut i = 0;
-    while i < packages.len() {
+    while i < reqs.len() {
         // The first schema entry with the longest run wins, as in MT `MatchPackages`
         // (`count > bestCount`), so ties resolve to the lower schema position.
-        let mut best: Option<(&CustomIndex, usize)> = None;
-        for c in schema {
-            let run = packages[i..]
-                .iter()
-                .take_while(|p| c.fits(&p.requirement))
-                .count();
+        let mut best: Option<(u32, usize)> = None;
+        for (c, index) in &schema_compact {
+            let run = reqs[i..].iter().take_while(|req| c.fits(req)).count();
             if run > best.map_or(0, |(_, r)| r) {
-                best = Some((c, run));
+                best = Some((*index, run));
             }
         }
-        let Some((ci, run)) = best else {
+        let Some((index, run)) = best else {
             return Err(PackingError::SchemaTooSmall {
                 time: packages[i].time,
             });
         };
-        let index = ci.index.expect("schema indices are assigned");
         out.extend(std::iter::repeat_n(index, run));
         i += run;
     }
@@ -1112,5 +1449,38 @@ mod tests {
         let schema = build_schema(&[], Some(&[prev, unassigned]), false, 1, &reserved);
         assert!(schema.iter().all(|c| c.index.is_some()));
         assert!(schema.iter().all(|c| c.index != Some(2)));
+    }
+
+    #[test]
+    fn compact_pool_deduplicates_equivalent_paths() {
+        let mut a = CustomIndex::default();
+        a.slots.insert(
+            "soft-hitnormal".into(),
+            BTreeSet::from([SourceMix {
+                source: Source::File {
+                    path: "samples/kick.wav".into(),
+                },
+                gain_pct: 100,
+            }]),
+        );
+        let mut b = CustomIndex::default();
+        b.slots.insert(
+            "soft-hitnormal".into(),
+            BTreeSet::from([SourceMix {
+                source: Source::File {
+                    path: "samples\\kick.wav".into(),
+                },
+                gain_pct: 100,
+            }]),
+        );
+        let schema = build_schema(&[a, b], None, true, 1, &BTreeSet::new());
+        #[cfg(windows)]
+        assert_eq!(
+            schema.len(),
+            1,
+            "slash and backslash paths merge on Windows"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(schema.len(), 2);
     }
 }

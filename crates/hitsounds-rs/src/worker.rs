@@ -383,6 +383,55 @@ impl Job {
                 | Self::Separate
         )
     }
+
+    fn invalidates_guides(&self) -> bool {
+        matches!(
+            self,
+            Self::Create
+                | Self::CreateFrom(_)
+                | Self::ImportHitsounds(_)
+                | Self::ChangeMapset
+                | Self::SetMapset(_)
+                | Self::Open
+                | Self::OpenRecent(_)
+                | Self::OpenRelocated { .. }
+                | Self::Close
+                | Self::Recover(_)
+                | Self::Refresh { .. }
+                | Self::History { .. }
+                | Self::RestoreBackup(_)
+        )
+    }
+
+    fn invalidates_backups(&self) -> bool {
+        matches!(
+            self,
+            Self::Create
+                | Self::CreateFrom(_)
+                | Self::ImportHitsounds(_)
+                | Self::Open
+                | Self::OpenRecent(_)
+                | Self::OpenRelocated { .. }
+                | Self::Close
+                | Self::Recover(_)
+                | Self::Refresh { .. }
+                | Self::WriteExport
+                | Self::RestoreBackup(_)
+        )
+    }
+
+    fn invalidates_badges(&self) -> bool {
+        self.changes_project_view()
+            && !matches!(
+                self,
+                Self::SelectLayer(_)
+                    | Self::Save
+                    | Self::Monitor(_)
+                    | Self::BuildExport(_)
+                    | Self::WriteExport
+                    | Self::CheckMidiLinks
+            )
+    }
 }
 
 /// A reload in words: what changed, and what was left alone (§12.12).
@@ -466,7 +515,7 @@ pub struct ProjectView {
     pub layer: Layer,
     pub mapset_changed: Arc<AtomicBool>,
     /// Every difficulty's object times, for the piano roll's guides (D-97).
-    pub guides: BTreeMap<String, Vec<hs_core::Ms>>,
+    pub guides: Arc<BTreeMap<String, Vec<hs_core::Ms>>>,
     /// Notes whose key their source has no sample for (D-99).
     pub missing_keys: BTreeMap<ChannelId, Vec<NoteKey>>,
     /// A MIDI import waiting in the import tab (D-101). `project` already shows it.
@@ -478,7 +527,7 @@ pub struct ProjectView {
     /// The linked MIDI files' names, by link index, for the menus (§12.12).
     pub links: Vec<String>,
     /// Direct-export backups in `<project>/backups/`, newest first (D-149).
-    pub backups: Vec<hs_export::BackupEntry>,
+    pub backups: Arc<Vec<hs_export::BackupEntry>>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -787,15 +836,22 @@ impl ProjectView {
                 .is_some_and(|i| i.new_ids.contains(&id))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "passes the worker's cached view data so unchanged fields aren't rebuilt per edit"
+    )]
     fn new(
         session: &Session,
         set_clashes: bool,
         mapset_changed: Arc<AtomicBool>,
         midi_changed: Arc<AtomicBool>,
         waveform: Arc<Wave>,
+        guides: Arc<BTreeMap<String, Vec<hs_core::Ms>>>,
+        backups: Arc<Vec<hs_export::BackupEntry>>,
+        diff_badges: &mut Option<BTreeMap<String, usize>>,
     ) -> Self {
         let view = session.workspace();
-        let layer = Layer::from_session(session, &view, set_clashes);
+        let layer = Layer::from_session(session, &view, set_clashes, diff_badges);
         Self {
             file: session.file().to_path_buf(),
             project: session.shown().clone(),
@@ -814,7 +870,7 @@ impl ProjectView {
             waveform,
             layer,
             mapset_changed,
-            guides: session.object_times(),
+            guides,
             missing_keys: session.instruments.missing_keys.clone(),
             import: session
                 .import
@@ -836,7 +892,7 @@ impl ProjectView {
                     )
                 })
                 .collect(),
-            backups: session.backups(),
+            backups,
         }
     }
 }
@@ -928,6 +984,15 @@ impl Worker {
                     if job.changes_project_view() {
                         state.project_view = None;
                     }
+                    if job.invalidates_guides() {
+                        state.guides = None;
+                    }
+                    if job.invalidates_backups() {
+                        state.backups = None;
+                    }
+                    if job.invalidates_badges() {
+                        state.diff_badges = None;
+                    }
                     // D-127: paths the user chose in the UI are trusted before the
                     // job uses them, and what a dialog picked once it returns.
                     state.trust(job.chosen_paths(), &mut session);
@@ -1018,6 +1083,9 @@ struct State {
     /// Set by the session when a linked MIDI file changes (D-104).
     midi_changed: Arc<AtomicBool>,
     waveform: Option<(u32, Monitor, Arc<Wave>)>,
+    guides: Option<Arc<BTreeMap<String, Vec<hs_core::Ms>>>>,
+    backups: Option<Arc<Vec<hs_export::BackupEntry>>>,
+    diff_badges: Option<BTreeMap<String, usize>>,
     project_view: Option<Arc<ProjectView>>,
     library: Option<Arc<Vec<LibraryFolder>>>,
     /// The Songs folder of the standard osu! install, looked up once (D-82).
@@ -1232,6 +1300,9 @@ impl State {
             mapset_changed: Arc::default(),
             midi_changed: Arc::default(),
             waveform: None,
+            guides: None,
+            backups: None,
+            diff_badges: None,
             project_view: None,
             library: None,
             detected_songs: detect_songs_dir(),
@@ -1273,12 +1344,23 @@ impl State {
                 .expect("waveform cache is populated")
                 .2
                 .clone();
+            let guides = Arc::clone(
+                self.guides
+                    .get_or_insert_with(|| Arc::new(session.object_times())),
+            );
+            let backups = Arc::clone(
+                self.backups
+                    .get_or_insert_with(|| Arc::new(session.backups())),
+            );
             self.project_view = Some(Arc::new(ProjectView::new(
                 session,
                 self.settings.value.warns_set_clashes(),
                 self.mapset_changed.clone(),
                 self.midi_changed.clone(),
                 wave,
+                guides,
+                backups,
+                &mut self.diff_badges,
             )));
         }
         let settings = self.settings.value.clone();
@@ -1439,6 +1521,9 @@ impl State {
         self.mapset_changed = changed;
         self.midi_changed = midi;
         self.waveform = None;
+        self.guides = None;
+        self.backups = None;
+        self.diff_badges = None;
         // Each session opens its own audio engine, so it starts at the app's levels.
         let _ = session.set_levels(&self.settings.value.levels);
         let _ = session.set_keep_pitch(self.settings.value.keeps_pitch());
@@ -1496,33 +1581,36 @@ impl State {
     fn open(&mut self, slot: &mut Option<Session>, path: &Path) -> Result<Option<Outcome>, String> {
         let picked = self.picked.take();
         self.trust(picked, slot);
-        if let Some(moved) = hs_session::moved_mapset(path, &self.settings.value.network_trust()) {
-            let found = songs_cache()
-                .and_then(|cache| SongIndex::load(&cache))
-                .filter(|index| Some(&index.root) == self.songs_dir().0.as_ref())
-                .and_then(|index| index.relocate(&moved.mapset_dir, &moved.diff_files));
-            let Some(found) = found else {
-                return Ok(Some(Outcome::MapsetMoved {
-                    file: path.to_path_buf(),
-                    moved,
-                }));
-            };
-            self.open_relocated(slot, path, &found)?;
-            return Ok(Some(Outcome::Notice(format!(
-                "The mapset moved, so the project now uses {}. Save to keep it.",
-                found.display()
-            ))));
-        }
         let changed = Arc::default();
         let midi = Arc::default();
-        let session = Session::open(
+        match Session::open_or_moved(
             self.watcher(Arc::clone(&changed), Arc::clone(&midi)),
             path,
             self.settings.value.skin_dir.clone(),
             &self.settings.value.network_trust(),
-        )?;
-        self.set_project(slot, session, changed, midi);
-        Ok(None)
+        )? {
+            hs_session::OpenOutcome::Moved(moved) => {
+                let found = songs_cache()
+                    .and_then(|cache| SongIndex::load(&cache))
+                    .filter(|index| Some(&index.root) == self.songs_dir().0.as_ref())
+                    .and_then(|index| index.relocate(&moved.mapset_dir, &moved.diff_files));
+                let Some(found) = found else {
+                    return Ok(Some(Outcome::MapsetMoved {
+                        file: path.to_path_buf(),
+                        moved,
+                    }));
+                };
+                self.open_relocated(slot, path, &found)?;
+                Ok(Some(Outcome::Notice(format!(
+                    "The mapset moved, so the project now uses {}. Save to keep it.",
+                    found.display()
+                ))))
+            }
+            hs_session::OpenOutcome::Opened(session) => {
+                self.set_project(slot, *session, changed, midi);
+                Ok(None)
+            }
+        }
     }
 
     fn open_relocated(
@@ -1713,6 +1801,9 @@ impl State {
             Job::Close => {
                 *slot = None;
                 self.waveform = None;
+                self.guides = None;
+                self.backups = None;
+                self.diff_badges = None;
                 self.midi_changed = Arc::default();
                 "Project closed"
             }

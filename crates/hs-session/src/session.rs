@@ -178,6 +178,13 @@ pub struct MovedMapset {
     pub diff_files: Vec<String>,
 }
 
+/// Outcome of [`Session::open_or_moved`]: either the opened session, or a missing/untrusted
+/// mapset that the shell should locate first (D-82, D-127), without parsing `project.json` twice.
+pub enum OpenOutcome {
+    Opened(Box<Session>),
+    Moved(MovedMapset),
+}
+
 /// `Some` when the project at `path` reads but its mapset folder is missing, so the
 /// shell can look for the mapset before opening it (D-82). Any other problem is left
 /// for [`Session::open`] to report. A mapset on a network server `trust` doesn't
@@ -185,9 +192,13 @@ pub struct MovedMapset {
 pub fn moved_mapset(path: &Path, trust: &NetworkTrust) -> Option<MovedMapset> {
     let file = path.canonicalize().ok()?;
     let project = Project::load(&file).ok()?;
+    moved_mapset_for(&file, &project, trust)
+}
+
+fn moved_mapset_for(file: &Path, project: &Project, trust: &NetworkTrust) -> Option<MovedMapset> {
     let mapset_dir = file.parent()?.join(&project.mapset_dir);
     let mut trust = trust.clone();
-    trust.trust(&file);
+    trust.trust(file);
     (!trust.allows(&mapset_dir) || !mapset_dir.is_dir()).then(|| MovedMapset {
         name: project.name.clone(),
         mapset_dir: project.mapset_dir.clone(),
@@ -257,6 +268,23 @@ impl Session {
         Self::open_at(on_change, path, skin_dir, None, trust)
     }
 
+    /// Opens a project in a single `project.json` parse, returning [`OpenOutcome::Moved`]
+    /// if its mapset folder is missing or untrusted (D-82, D-127).
+    pub fn open_or_moved(
+        on_change: OnMapsetChange,
+        path: &Path,
+        skin_dir: Option<PathBuf>,
+        trust: &NetworkTrust,
+    ) -> Result<OpenOutcome, String> {
+        let file = path.canonicalize().map_err(err)?;
+        let project = Project::load(&file).map_err(err)?;
+        if let Some(moved) = moved_mapset_for(&file, &project, trust) {
+            return Ok(OpenOutcome::Moved(moved));
+        }
+        Self::open_loaded(on_change, file, project, skin_dir, None, trust)
+            .map(|s| OpenOutcome::Opened(Box::new(s)))
+    }
+
     /// Opens a project whose mapset folder moved, with the mapset at `mapset` (D-82).
     /// The new folder is an unsaved change, so saving the project keeps it.
     pub fn open_relocated(
@@ -277,7 +305,18 @@ impl Session {
         trust: &NetworkTrust,
     ) -> Result<Self, String> {
         let file = path.canonicalize().map_err(err)?;
-        let mut project = Project::load(&file).map_err(err)?;
+        let project = Project::load(&file).map_err(err)?;
+        Self::open_loaded(on_change, file, project, skin_dir, relocated, trust)
+    }
+
+    fn open_loaded(
+        on_change: OnMapsetChange,
+        file: PathBuf,
+        mut project: Project,
+        skin_dir: Option<PathBuf>,
+        relocated: Option<&Path>,
+        trust: &NetworkTrust,
+    ) -> Result<Self, String> {
         let root = file.parent().ok_or("Project file has no parent folder.")?;
         let mut trust = trust.clone();
         trust.trust(root);
@@ -509,13 +548,10 @@ impl Session {
             .and_then(|file| self.mapset.diffs.get(file));
         let reference = self.mapset.reference();
         let timing = difficulty.or(reference);
+        let events = profile.map(|p| p.apply_overrides(shown.base_events()));
         let last_event = shown
             .base_events()
-            .chain(
-                profile
-                    .into_iter()
-                    .flat_map(|d| d.apply_overrides(shown.base_events())),
-            )
+            .chain(events.iter().flatten().copied())
             .map(|(_, t)| t)
             .max()
             .unwrap_or_default();
@@ -550,7 +586,7 @@ impl Session {
             projection: profile
                 .zip(difficulty)
                 .map(|(p, d)| project(shown, p, &d.timeline)),
-            events: profile.map(|p| p.apply_overrides(shown.base_events())),
+            events,
             length_ms: self
                 .playback
                 .length_ms()

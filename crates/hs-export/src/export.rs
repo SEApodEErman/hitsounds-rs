@@ -259,15 +259,21 @@ pub(crate) fn osu_file(file: &str) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("osu"))
 }
 
+pub(crate) struct ExistingSample {
+    pub file: String,
+    pub len: u64,
+    pub name: SampleName,
+}
+
 pub(crate) fn existing_samples(
     project: &Project,
-    project_dir: &Path,
-) -> BTreeMap<String, (String, SampleName)> {
-    let ours = Manifest::load(project_dir).owned(&project.mapset_dir);
+    manifest: &Manifest,
+) -> BTreeMap<String, ExistingSample> {
+    let ours = manifest.owned(&project.mapset_dir);
     let taking_over =
         project.export.write_mode == WriteMode::Direct && project.export.take_over_samples;
     let mut samples = BTreeMap::new();
-    let mut files: Vec<String> = Vec::new();
+    let mut files: Vec<(String, u64)> = Vec::new();
     if let Ok(listing) = std::fs::read_dir(&project.mapset_dir) {
         for entry in listing.flatten() {
             let Ok(file) = entry.file_name().into_string() else {
@@ -278,12 +284,13 @@ pub(crate) fn existing_samples(
             {
                 continue;
             }
-            files.push(file);
+            let len = entry.metadata().map_or(0, |m| m.len());
+            files.push((file, len));
         }
     }
-    // Sort deterministically, putting osu!'s preferred extension (wav, mp3, ogg) last
-    // or checking priority so `samples` always picks the extension osu!stable plays.
-    files.sort_by_key(|f| {
+    // Sort deterministically, putting osu!'s preferred extension (wav, mp3, ogg) first
+    // so `or_insert` always picks the extension osu!stable plays.
+    files.sort_by_key(|(f, _)| {
         let ext = f
             .rsplit_once('.')
             .map(|(_, e)| e.to_ascii_lowercase())
@@ -296,9 +303,11 @@ pub(crate) fn existing_samples(
         };
         (rank, f.to_ascii_lowercase())
     });
-    for file in files {
+    for (file, len) in files {
         if let Some(name) = parse_sample_name(&file).filter(|name| !taking_over || !name.is_hit()) {
-            samples.entry(name.stem.clone()).or_insert((file, name));
+            samples
+                .entry(name.stem.clone())
+                .or_insert(ExistingSample { file, len, name });
         }
     }
     samples

@@ -1374,9 +1374,10 @@ impl Timeline {
         let objects = canvas.view.layer.objects.as_ref()?;
         let time = self.viewport.time(g.plot, point.x);
         let pad_px = 6.0_f32;
-        let first = objects
-            .sliders
-            .partition_point(|s| f64::from(s.end) < time - 1000.0);
+        let pad_ms = f64::from(pad_px) / self.viewport.scale.max(1e-6);
+        let first = objects.sliders.partition_point(|s| {
+            f64::from(s.start) < time - f64::from(objects.max_slider_len) - pad_ms
+        });
         for span in &objects.sliders[first..] {
             let x0 = self.viewport.x(g.plot, f64::from(span.start)) - pad_px;
             let x1 = self.viewport.x(g.plot, f64::from(span.end)) + pad_px;

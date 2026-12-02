@@ -8,8 +8,8 @@
 
 use crate::diff::TickPolicy;
 use crate::{ChannelId, DiffProfile, Ms, Project};
-use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
-use osu_format::{HitObjectKind, OsuDocument, SampleSet};
+use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point_sorted};
+use osu_format::{HitObject, HitObjectKind, OsuDocument, SampleSet, TimingPoint};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -83,9 +83,20 @@ impl DiffTimeline {
     /// * on later spans ticks mirror the previous span, unless the last tick of a span
     ///   was skipped - then each span restarts its ticks from its own start.
     pub fn from_document(doc: &OsuDocument) -> osu_format::Result<Self> {
-        let mut points = doc.timing_points()?;
-        points.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let points = doc.timing_points()?;
         let objects = doc.hit_objects()?;
+        Self::from_parts(doc, &points, &objects)
+    }
+
+    /// Builds the timeline from already-parsed timing points and hit objects, avoiding a
+    /// duplicate `.osu` parse when callers also keep the raw lists.
+    pub fn from_parts(
+        doc: &OsuDocument,
+        raw_points: &[TimingPoint],
+        objects: &[HitObject],
+    ) -> osu_format::Result<Self> {
+        let mut points = raw_points.to_vec();
+        points.sort_by(|a, b| a.time.total_cmp(&b.time));
         let multiplier: f64 = doc
             .value("Difficulty", "SliderMultiplier")
             .and_then(|v| v.parse().ok())
@@ -153,8 +164,8 @@ impl DiffTimeline {
                         combo = combo.saturating_add(1);
                     }
                     let t = f64::from(o.time);
-                    let beat = active_point(&reds, t).map_or(500.0, |p| p.beat_length);
-                    let sv = active_point(&points, t).map_or(1.0, |p| p.sv_multiplier());
+                    let beat = active_point_sorted(&reds, t).map_or(500.0, |p| p.beat_length);
+                    let sv = active_point_sorted(&points, t).map_or(1.0, |p| p.sv_multiplier());
                     let px_per_beat = 100.0 * multiplier * sv;
                     let span = o.length / px_per_beat * beat;
                     let slides = o.slides.max(1) as usize;
@@ -252,22 +263,24 @@ impl DiffTimeline {
     /// osu! does (D-91). `Auto` when the timeline has no timing points (the base layer).
     pub fn point_set_at(&self, time: Ms) -> SampleSet {
         let t = f64::from(time) + HITSOUND_LOOKAHEAD_MS;
-        self.sample_sets
-            .iter()
-            .rev()
-            .find(|(at, _)| *at <= t)
-            .or(self.sample_sets.first())
-            .map_or(SampleSet::Auto, |&(_, set)| set)
+        let pos = self.sample_sets.partition_point(|&(at, _)| at <= t);
+        if pos > 0 {
+            self.sample_sets[pos - 1].1
+        } else {
+            self.sample_sets
+                .first()
+                .map_or(SampleSet::Auto, |&(_, set)| set)
+        }
     }
 
     /// The redline governing `time`.
     pub fn redline_at(&self, time: f64) -> Option<Redline> {
-        self.redlines
-            .iter()
-            .rev()
-            .find(|r| r.time <= time)
-            .or(self.redlines.first())
-            .copied()
+        let pos = self.redlines.partition_point(|r| r.time <= time);
+        if pos > 0 {
+            Some(self.redlines[pos - 1])
+        } else {
+            self.redlines.first().copied()
+        }
     }
 }
 
@@ -434,8 +447,10 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
     let mut on_tick: Vec<Vec<(ChannelId, Ms)>> = vec![Vec::new(); timeline.ticks.len()];
     let mut orphans: Vec<(Ms, ChannelId)> = Vec::new();
 
+    let valid_channels: std::collections::HashSet<ChannelId> =
+        project.channels.iter().map(|c| c.id).collect();
     for (channel, t) in events {
-        if project.channel(channel).is_none() {
+        if !valid_channels.contains(&channel) {
             // An override that still names a deleted channel (ids are never reused).
             continue;
         }

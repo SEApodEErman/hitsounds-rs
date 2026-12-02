@@ -129,17 +129,19 @@ pub struct Clock {
     pub length_ms: f64,
 }
 
-type Renders = HashMap<(BTreeSet<SourceMix>, bool, bool), Result<Arc<AudioBuffer>, String>>;
+type RenderKey = (BTreeSet<SourceMix>, bool, bool);
+type Renders = HashMap<RenderKey, (u64, Result<Arc<AudioBuffer>, String>)>;
 
 /// Bound the in-memory preview render cache so long editing sessions with many
 /// volume/layer edits don't grow unboundedly.
-const MAX_RENDERS: usize = 512;
+const MAX_RENDERS: usize = 1024;
 
 pub struct Playback {
     engine: Result<Engine, String>,
     original: Track,
     stem: Track,
     renders: Renders,
+    render_gen: u64,
     preview_warnings: BTreeSet<String>,
     /// Song times where a playback of the preview takes over a ringing one of the same
     /// file, as stable does past 8 at once (OQ-11, design.md §12.8).
@@ -158,6 +160,7 @@ impl Playback {
             original: Track::default(),
             stem: Track::default(),
             renders: HashMap::new(),
+            render_gen: 0,
             preview_warnings: BTreeSet::new(),
             cut_short: Vec::new(),
             waveform_version: 0,
@@ -265,7 +268,7 @@ impl Playback {
 
     /// Drops renders that failed, so they're tried again once their files exist.
     pub fn forget_failures(&mut self) {
-        self.renders.retain(|_, render| render.is_ok());
+        self.renders.retain(|_, (_, render)| render.is_ok());
     }
 
     pub fn set_schedule(
@@ -287,30 +290,40 @@ impl Playback {
             }
         };
         let Ok(engine) = &self.engine else { return };
-        let mut schedule = Vec::new();
-        let mut used = std::collections::HashSet::new();
+        self.render_gen = self.render_gen.wrapping_add(1);
+        let epoch = self.render_gen;
+        let mut schedule = Vec::with_capacity(hits.len());
         let rate = engine.sample_rate();
         for hit in hits {
             for sound in hit.sounds {
                 let sustained = sound.end_ms.is_some();
-                let key = (sound.content, fix && sound.generated, sustained);
-                used.insert(key.clone());
-                let buffer = self.renders.entry(key.clone()).or_insert_with(|| {
-                    let mut audio = library.render(&key.0).map_err(|e| e.to_string())?;
-                    if key.1 && audio.frames() > 0 {
-                        auto_fix_with(&mut audio, key.2);
-                    }
-                    conform(&audio, rate, 2)
-                        .map(Arc::new)
-                        .map_err(|e| e.to_string())
-                });
-                match buffer {
+                let do_fix = fix && sound.generated;
+                let max_voices = voice_limit(&sound.content);
+                let key = (sound.content, do_fix, sustained);
+                let result =
+                    if let Some((last_gen, cached)) = self.renders.get_mut(&key) {
+                        *last_gen = epoch;
+                        cached
+                    } else {
+                        let rendered = library.render(&key.0).map_err(|e| e.to_string()).and_then(
+                            |mut audio| {
+                                if do_fix && audio.frames() > 0 {
+                                    auto_fix_with(&mut audio, sustained);
+                                }
+                                conform(&audio, rate, 2)
+                                    .map(Arc::new)
+                                    .map_err(|e| e.to_string())
+                            },
+                        );
+                        &self.renders.entry(key).or_insert((epoch, rendered)).1
+                    };
+                match result {
                     Ok(buf) if buf.frames() > 0 => schedule.push(Scheduled {
                         time_ms: f64::from(hit.time),
                         end_ms: sound.end_ms.map(f64::from),
                         buffer: buf.clone(),
                         gain: sound.gain,
-                        max_voices: voice_limit(&key.0),
+                        max_voices,
                     }),
                     Ok(_) => {}
                     Err(e) => {
@@ -320,7 +333,7 @@ impl Playback {
             }
         }
         if self.renders.len() > MAX_RENDERS {
-            self.renders.retain(|k, _| used.contains(k));
+            self.renders.retain(|_, (last_gen, _)| *last_gen == epoch);
         }
         schedule.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
         self.cut_short = hs_audio::cut_short(&schedule)
@@ -433,6 +446,7 @@ mod tests {
             original: Track::default(),
             stem: Track::default(),
             renders: HashMap::new(),
+            render_gen: 0,
             preview_warnings: BTreeSet::new(),
             cut_short: Vec::new(),
             waveform_version: 0,

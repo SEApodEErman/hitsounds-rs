@@ -11,8 +11,9 @@
 use hs_core::packing::CustomIndex;
 use hs_core::projection::{DiffTimeline, EdgeKind};
 use osu_format::sample::{HitsoundFlags, sample_file_stem, slider_file_stem};
-use osu_format::timing::active_point;
+use osu_format::timing::{active_point, active_point_sorted};
 use osu_format::{HitObject, Hitsound, SampleSet, TimingPoint, TimingPointChange};
+use std::collections::HashMap;
 
 /// One edge hit, ready to write.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,7 +107,10 @@ pub fn apply_hits(
             EdgeKind::SliderHead | EdgeKind::SliderRepeat | EdgeKind::SliderTail => {
                 let edges = obj.slides.max(1) as usize + 1;
                 obj.edge_sounds.resize(edges, obj.hitsound);
-                obj.edge_sets.resize(edges, (obj.hit_sample.normal_set, obj.hit_sample.addition_set));
+                obj.edge_sets.resize(
+                    edges,
+                    (obj.hit_sample.normal_set, obj.hit_sample.addition_set),
+                );
                 obj.edge_sounds[edge.edge] = flags;
                 obj.edge_sets[edge.edge] = (hit.normal_set, hit.addition_set);
             }
@@ -147,18 +151,32 @@ pub fn apply_hits(
     // In time order: a reset that does go back to 0 makes 0 the active index for the
     // resets after it, up to the next hit.
     let mut resets: Vec<&WrittenHit> = hits.iter().filter(|h| h.reset).collect();
+    if resets.is_empty() {
+        return;
+    }
     resets.sort_by_key(|h| timeline.edges[h.edge].time);
+    let schema_by_index: HashMap<u32, &CustomIndex> =
+        schema.iter().filter_map(|c| Some((c.index?, c))).collect();
+    let max_fuzz = changes.iter().map(|c| c.fuzziness).fold(0.0_f64, f64::max);
+    let points_sorted = points.windows(2).all(|w| w[0].time <= w[1].time);
     for hit in resets {
         let edge = timeline.edges[hit.edge];
         let time = f64::from(edge.time);
         // Never overwrite a coinciding sounding hit's greenline with index 0.
-        if changes
+        let near_lo = changes.partition_point(|c| c.point.time < time - max_fuzz);
+        if changes[near_lo..]
             .iter()
+            .take_while(|c| c.point.time <= time + max_fuzz)
             .any(|c| c.index && (c.point.time - time).abs() <= c.fuzziness)
         {
             continue;
         }
-        let Some(point) = active_point(points, time + LOOKAHEAD_MS) else {
+        let point = if points_sorted {
+            active_point_sorted(points, time + LOOKAHEAD_MS)
+        } else {
+            active_point(points, time + LOOKAHEAD_MS)
+        };
+        let Some(point) = point else {
             continue;
         };
         let resolve = |set: SampleSet| match (set, point.sample_set) {
@@ -166,7 +184,9 @@ pub fn apply_hits(
             (SampleSet::Auto, set) | (set, _) => set,
         };
         let edge_set = resolve(hit.normal_set);
-        let mut stems: Vec<String> = sample_file_stem(edge_set, Hitsound::Normal, 1).into_iter().collect();
+        let mut stems: Vec<String> = sample_file_stem(edge_set, Hitsound::Normal, 1)
+            .into_iter()
+            .collect();
         // A slider body after a head or repeat plays at the same greenline.
         if matches!(edge.kind, EdgeKind::SliderHead | EdgeKind::SliderRepeat) {
             let body_set = resolve(objects[edge.object].hit_sample.normal_set);
@@ -176,7 +196,7 @@ pub fn apply_hits(
                 }
             }
         }
-        if plays_skin(schema, point.sample_index, &stems) {
+        if plays_skin(&schema_by_index, point.sample_index, &stems) {
             continue;
         }
         let mut change = TimingPointChange::hitsound(TimingPoint {
@@ -214,9 +234,9 @@ pub fn apply_hits(
 /// Whether every sound in `stems` plays the skin's own sample at `index`: the index is
 /// 0, or the export writes it and has no file for any of them. An index the export
 /// doesn't write (the mapper's own files) may have any file, so it never counts.
-fn plays_skin(schema: &[CustomIndex], index: u32, stems: &[String]) -> bool {
+fn plays_skin(schema: &HashMap<u32, &CustomIndex>, index: u32, stems: &[String]) -> bool {
     index == 0
-        || schema.iter().find(|c| c.index == Some(index)).is_some_and(|c| {
+        || schema.get(&index).is_some_and(|c| {
             stems.iter().all(|stem| {
                 c.slots
                     .get(stem)
@@ -233,9 +253,22 @@ fn merge(points: &mut Vec<TimingPoint>, changes: &[TimingPointChange]) {
     // Stable reads the greenline at `time + 5 ms`, but the merge only edits points
     // within 2 ms. A point the mapper left 3-5 ms after an object would therefore
     // still decide that object's sound, so it gets the same fields.
+    let sorted = points.windows(2).all(|w| w[0].time <= w[1].time);
     for change in changes {
         let t = change.point.time;
-        for p in points.iter_mut().filter(|p| p.time > t + change.fuzziness && p.time <= t + LOOKAHEAD_MS) {
+        let lo_time = t + change.fuzziness;
+        let hi_time = t + LOOKAHEAD_MS;
+        let slice = if sorted {
+            let start = points.partition_point(|p| p.time <= lo_time);
+            let end = points.partition_point(|p| p.time <= hi_time);
+            &mut points[start..end]
+        } else {
+            points.as_mut_slice()
+        };
+        for p in slice
+            .iter_mut()
+            .filter(|p| p.time > lo_time && p.time <= hi_time)
+        {
             if change.sample_set {
                 p.sample_set = change.point.sample_set;
             }
@@ -262,17 +295,24 @@ mod tests {
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[WrittenHit {
-            edge: 0,
-            normal_set: SampleSet::Soft,
-            addition_set: SampleSet::Drum,
-            whistle: false,
-            finish: false,
-            clap: true,
-            index: Some(3),
-            volume: Some(60),
-            reset: false,
-        }], &[], SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[WrittenHit {
+                edge: 0,
+                normal_set: SampleSet::Soft,
+                addition_set: SampleSet::Drum,
+                whistle: false,
+                finish: false,
+                clap: true,
+                index: Some(3),
+                volume: Some(60),
+                reset: false,
+            }],
+            &[],
+            SampleSet::Normal,
+        );
         assert_eq!(objects[0].serialize(), "256,192,1000,1,8,2:3:0:0:");
         assert_eq!(points.len(), 2);
         assert_eq!(points[1].serialize(), "1000,-100,4,2,3,60,0,0");
@@ -296,19 +336,40 @@ SliderTickRate:1
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        let tail = tl.edges.iter().position(|e| e.kind == EdgeKind::SliderTail).unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[WrittenHit::muted(tail, &hs_core::SliderEndMute::default())], &[], SampleSet::Normal);
+        let tail = tl
+            .edges
+            .iter()
+            .position(|e| e.kind == EdgeKind::SliderTail)
+            .unwrap();
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[WrittenHit::muted(tail, &hs_core::SliderEndMute::default())],
+            &[],
+            SampleSet::Normal,
+        );
         assert_eq!(points.len(), 2);
         assert_eq!(points[1].serialize(), "250,-100,4,2,7,5,0,0");
     }
 
     #[test]
     fn reset_edge_clears_additions_and_uses_the_skin_index() {
-        let doc = OsuDocument::parse(&MAP.replace("1,0,0:0:0:0:", "1,10,3:1:4:30:").replace("0,500,4,2,0,70,1,0", "0,500,4,2,6,70,1,0"));
+        let doc = OsuDocument::parse(
+            &MAP.replace("1,0,0:0:0:0:", "1,10,3:1:4:30:")
+                .replace("0,500,4,2,0,70,1,0", "0,500,4,2,6,70,1,0"),
+        );
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[WrittenHit::reset(0)], &[], SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[WrittenHit::reset(0)],
+            &[],
+            SampleSet::Normal,
+        );
         assert_eq!(objects[0].serialize(), "256,192,1000,1,0,0:0:0:0:");
         // Index back to 0 (skin), set and volume untouched.
         assert_eq!(points[1].serialize(), "1000,-100,4,2,0,70,0,0");
@@ -319,13 +380,20 @@ SliderTickRate:1
     fn schema_7(soft_hitnormal: bool) -> Vec<CustomIndex> {
         use hs_core::packing::{Source, SourceMix};
         let file = |path: &str| {
-            std::collections::BTreeSet::from([SourceMix { source: Source::File { path: path.into() }, gain_pct: 100 }])
+            std::collections::BTreeSet::from([SourceMix {
+                source: Source::File { path: path.into() },
+                gain_pct: 100,
+            }])
         };
-        let mut slots = std::collections::BTreeMap::from([("drum-hitclap".to_owned(), file("snare.wav"))]);
+        let mut slots =
+            std::collections::BTreeMap::from([("drum-hitclap".to_owned(), file("snare.wav"))]);
         if soft_hitnormal {
             slots.insert("soft-hitnormal".to_owned(), file("kick.wav"));
         }
-        vec![CustomIndex { index: Some(7), slots }]
+        vec![CustomIndex {
+            index: Some(7),
+            slots,
+        }]
     }
 
     fn snare(edge: usize) -> WrittenHit {
@@ -343,7 +411,10 @@ SliderTickRate:1
     }
 
     /// A snare at 1000 on index 7, then an empty circle at 1500.
-    fn snare_then_empty(schema: &[CustomIndex], redline: &str) -> (Vec<HitObject>, Vec<TimingPoint>) {
+    fn snare_then_empty(
+        schema: &[CustomIndex],
+        redline: &str,
+    ) -> (Vec<HitObject>, Vec<TimingPoint>) {
         let doc = OsuDocument::parse(&MAP.replace("0,500,4,2,0,70,1,0", redline).replace(
             "256,192,1000,1,0,0:0:0:0:\n",
             "256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:\n",
@@ -351,7 +422,14 @@ SliderTickRate:1
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[snare(0), WrittenHit::reset(1)], schema, SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[snare(0), WrittenHit::reset(1)],
+            schema,
+            SampleSet::Normal,
+        );
         (objects, points)
     }
 
@@ -377,7 +455,14 @@ SliderTickRate:1
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
         let hits = [snare(0), WrittenHit::reset(1), snare(2)];
-        apply_hits(&tl, &mut objects, &mut points, &hits, &schema_7(true), SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &hits,
+            &schema_7(true),
+            SampleSet::Normal,
+        );
         let lines: Vec<_> = points.iter().map(TimingPoint::serialize).collect();
         assert_eq!(
             lines,
@@ -396,7 +481,10 @@ SliderTickRate:1
         // soft-hitnormal at index 7 as well. No greenline back to index 0.
         let (objects, points) = snare_then_empty(&schema_7(false), "0,500,4,2,0,70,1,0");
         assert_eq!(objects[1].serialize(), "256,192,1500,1,0,0:0:0:0:");
-        assert_eq!(lines(&points), ["0,500,4,2,0,70,1,0", "1000,-100,4,2,7,80,0,0"]);
+        assert_eq!(
+            lines(&points),
+            ["0,500,4,2,0,70,1,0", "1000,-100,4,2,7,80,0,0"]
+        );
     }
 
     #[test]
@@ -404,7 +492,11 @@ SliderTickRate:1
         let (_, points) = snare_then_empty(&schema_7(true), "0,500,4,2,0,70,1,0");
         assert_eq!(
             lines(&points),
-            ["0,500,4,2,0,70,1,0", "1000,-100,4,2,7,80,0,0", "1500,-100,4,2,0,80,0,0"]
+            [
+                "0,500,4,2,0,70,1,0",
+                "1000,-100,4,2,7,80,0,0",
+                "1500,-100,4,2,0,80,0,0"
+            ]
         );
     }
 
@@ -413,7 +505,10 @@ SliderTickRate:1
         // The redline is Normal, so the empty circle plays normal-hitnormal: a custom
         // soft-hitnormal7 is no reason to leave index 7.
         let (_, points) = snare_then_empty(&schema_7(true), "0,500,4,1,0,70,1,0");
-        assert_eq!(lines(&points), ["0,500,4,1,0,70,1,0", "1000,-100,4,1,7,80,0,0"]);
+        assert_eq!(
+            lines(&points),
+            ["0,500,4,1,0,70,1,0", "1000,-100,4,1,7,80,0,0"]
+        );
     }
 
     #[test]
@@ -423,7 +518,14 @@ SliderTickRate:1
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[WrittenHit::reset(0)], &schema_7(false), SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[WrittenHit::reset(0)],
+            &schema_7(false),
+            SampleSet::Normal,
+        );
         assert_eq!(points[1].serialize(), "1000,-100,4,2,0,70,0,0");
     }
 
@@ -433,13 +535,24 @@ SliderTickRate:1
             "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n0,0,1500,2,0,L|50:0,1,50,0|0,0:0|0:0,0:0:0:0:\n",
         );
         let tl = DiffTimeline::from_document(&doc).unwrap();
-        let head = tl.edges.iter().position(|e| e.kind == EdgeKind::SliderHead).unwrap();
+        let head = tl
+            .edges
+            .iter()
+            .position(|e| e.kind == EdgeKind::SliderHead)
+            .unwrap();
         let mut schema = schema_7(true);
         let slide = schema[0].slots.remove("soft-hitnormal").unwrap();
         schema[0].slots.insert("soft-sliderslide".to_owned(), slide);
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[snare(0), WrittenHit::reset(head)], &schema, SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[snare(0), WrittenHit::reset(head)],
+            &schema,
+            SampleSet::Normal,
+        );
         assert_eq!(points.last().unwrap().serialize(), "1500,-100,4,2,0,80,0,0");
     }
 
@@ -447,25 +560,38 @@ SliderTickRate:1
     fn greenline_just_after_the_object_cannot_override_the_hit() {
         // A greenline 4 ms after the circle is outside the 2 ms merge window but inside
         // stable's 5 ms lookahead.
-        let doc = OsuDocument::parse(&MAP.replace("0,500,4,2,0,70,1,0", "0,500,4,2,0,70,1,0\n1004,-100,4,1,9,20,0,0"));
+        let doc = OsuDocument::parse(&MAP.replace(
+            "0,500,4,2,0,70,1,0",
+            "0,500,4,2,0,70,1,0\n1004,-100,4,1,9,20,0,0",
+        ));
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[WrittenHit {
-            edge: 0,
-            normal_set: SampleSet::Drum,
-            addition_set: SampleSet::Drum,
-            whistle: false,
-            finish: false,
-            clap: false,
-            index: Some(2),
-            volume: Some(80),
-            reset: false,
-        }], &[], SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[WrittenHit {
+                edge: 0,
+                normal_set: SampleSet::Drum,
+                addition_set: SampleSet::Drum,
+                whistle: false,
+                finish: false,
+                clap: false,
+                index: Some(2),
+                volume: Some(80),
+                reset: false,
+            }],
+            &[],
+            SampleSet::Normal,
+        );
         let late = points.iter().find(|p| p.time == 1004.0).unwrap();
         // Index and volume follow the hit; the set stays the mapper's (D-79), which the
         // circle's own drum sets override anyway.
-        assert_eq!((late.sample_set, late.sample_index, late.volume), (SampleSet::Normal, 2, 80));
+        assert_eq!(
+            (late.sample_set, late.sample_index, late.volume),
+            (SampleSet::Normal, 2, 80)
+        );
         assert_eq!(objects[0].serialize(), "256,192,1000,1,0,3:3:0:0:");
     }
 
@@ -477,17 +603,24 @@ SliderTickRate:1
         let tl = DiffTimeline::from_document(&doc).unwrap();
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(&tl, &mut objects, &mut points, &[WrittenHit {
-            edge: 0,
-            normal_set: SampleSet::Drum,
-            addition_set: SampleSet::Normal,
-            whistle: true,
-            finish: false,
-            clap: false,
-            index: Some(4),
-            volume: Some(90),
-            reset: false,
-        }], &[], SampleSet::Normal);
+        apply_hits(
+            &tl,
+            &mut objects,
+            &mut points,
+            &[WrittenHit {
+                edge: 0,
+                normal_set: SampleSet::Drum,
+                addition_set: SampleSet::Normal,
+                whistle: true,
+                finish: false,
+                clap: false,
+                index: Some(4),
+                volume: Some(90),
+                reset: false,
+            }],
+            &[],
+            SampleSet::Normal,
+        );
         assert_eq!(objects[0].serialize(), "256,192,1000,1,2,3:1:0:0:");
         assert_eq!(points[1].serialize(), "1000,-100,4,2,4,90,0,0");
     }

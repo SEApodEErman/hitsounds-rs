@@ -30,7 +30,10 @@ pub const RENDER_RATE: u32 = 44_100;
 
 /// Finds `<dir>/<stem>.<wav|ogg|mp3>`.
 pub fn find_sample(dir: &Path, stem: &str) -> Option<PathBuf> {
-    SAMPLE_EXTENSIONS.iter().map(|ext| dir.join(format!("{stem}.{ext}"))).find(|p| p.is_file())
+    SAMPLE_EXTENSIONS
+        .iter()
+        .map(|ext| dir.join(format!("{stem}.{ext}")))
+        .find(|p| p.is_file())
 }
 
 /// Decodes and caches the audio behind [`Source`]s for one project.
@@ -40,13 +43,22 @@ pub struct SampleLibrary {
     /// The project folder's own server is always trusted; others come from the app (D-127).
     trust: NetworkTrust,
     cache: HashMap<Source, Result<Arc<AudioBuffer>, RenderError>>,
+    /// Sources already conformed to `(RENDER_RATE, channels)` for [`Self::render`],
+    /// so a 48 kHz sample mixed into dozens of slots is resampled once, not per mix.
+    conformed: HashMap<(Source, u16), Arc<AudioBuffer>>,
 }
 
 impl SampleLibrary {
     pub fn new(project_dir: impl Into<PathBuf>, skin_dir: Option<PathBuf>) -> Self {
         let project_dir = project_dir.into();
         let trust = std::iter::once(&project_dir).collect();
-        Self { project_dir, skin_dir, trust, cache: HashMap::new() }
+        Self {
+            project_dir,
+            skin_dir,
+            trust,
+            cache: HashMap::new(),
+            conformed: HashMap::new(),
+        }
     }
 
     /// The servers a sample path may be on (D-127), on top of the project folder's.
@@ -71,30 +83,42 @@ impl SampleLibrary {
     pub fn set_skin_dir(&mut self, skin_dir: Option<PathBuf>) {
         if self.skin_dir != skin_dir {
             self.skin_dir = skin_dir;
-            self.cache.retain(|s, _| !matches!(s, Source::Skin { .. } | Source::SkinSlider { .. }));
+            self.cache
+                .retain(|s, _| !matches!(s, Source::Skin { .. } | Source::SkinSlider { .. }));
+            self.conformed
+                .retain(|(s, _), _| !matches!(s, Source::Skin { .. } | Source::SkinSlider { .. }));
         }
     }
 
     /// Forgets everything, e.g. after sample files changed on disk.
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.conformed.clear();
     }
 
     /// Seeds the cache with an already-decoded buffer so a pending import can preview
     /// its samples in memory without writing files into `samples/` before commit.
     pub fn insert(&mut self, source: Source, audio: Arc<AudioBuffer>) {
+        self.conformed.retain(|(s, _), _| s != &source);
         self.cache.insert(source, Ok(audio));
     }
 
     /// A project-relative (or absolute) sample path as a real path.
     pub fn resolve_path(&self, path: &Path) -> PathBuf {
-        if path.is_absolute() { path.to_path_buf() } else { self.project_dir.join(path) }
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.project_dir.join(path)
+        }
     }
 
     /// The skin file for a default sound, if the skin folder has one (D-30).
     pub fn skin_file(&self, set: SampleSet, sound: Hitsound) -> Result<PathBuf, RenderError> {
         let stem = sample_file_stem(set, sound, 1).unwrap_or_else(|| "auto".into());
-        let dir = self.skin_dir.as_deref().ok_or_else(|| RenderError::NoSkinDir(stem.clone()))?;
+        let dir = self
+            .skin_dir
+            .as_deref()
+            .ok_or_else(|| RenderError::NoSkinDir(stem.clone()))?;
         find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem))
     }
 
@@ -116,9 +140,13 @@ impl SampleLibrary {
                 .and_then(|p| decode_file(&p).map_err(|e| RenderError::Decode(e.to_string()))),
             Source::SkinSlider { set, sound } => {
                 let stem = sound.stem(*set, 1).unwrap_or_default();
-                let path = self.skin_dir.as_deref()
+                let path = self
+                    .skin_dir
+                    .as_deref()
                     .ok_or_else(|| RenderError::NoSkinDir(stem.clone()))
-                    .and_then(|dir| find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem)));
+                    .and_then(|dir| {
+                        find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem))
+                    });
                 path.and_then(|p| decode_file(&p).map_err(|e| RenderError::Decode(e.to_string())))
             }
             Source::File { path } => {
@@ -126,7 +154,9 @@ impl SampleLibrary {
                 if self.allows(&path) {
                     decode_file(&path).map_err(|e| RenderError::Decode(e.to_string()))
                 } else {
-                    Err(RenderError::Untrusted(hs_core::paths::untrusted_message(&path)))
+                    Err(RenderError::Untrusted(hs_core::paths::untrusted_message(
+                        &path,
+                    )))
                 }
             }
         }
@@ -138,23 +168,47 @@ impl SampleLibrary {
     /// Mixes the sources of one sample slot into the audio of its file: every source
     /// at its baked gain, 44.1 kHz, stereo only if a source is stereo.
     pub fn render(&mut self, mixes: &BTreeSet<SourceMix>) -> Result<AudioBuffer, RenderError> {
-        let mut inputs: Vec<(Arc<AudioBuffer>, f32)> = Vec::new();
+        let mut inputs: Vec<(&Source, Arc<AudioBuffer>, f32)> = Vec::new();
         for mix in mixes {
             if mix.source == Source::Silent {
                 continue;
             }
-            inputs.push((self.load(&mix.source)?, f32::from(mix.gain_pct) / 100.0));
+            inputs.push((
+                &mix.source,
+                self.load(&mix.source)?,
+                f32::from(mix.gain_pct) / 100.0,
+            ));
         }
-        let channels = if inputs.iter().any(|(b, _)| b.channels >= 2) { 2 } else { 1 };
-        let conformed: Vec<(AudioBuffer, f32)> = inputs
-            .iter()
-            .filter(|(b, _)| b.frames() > 0)
-            .map(|(b, g)| conform(b, RENDER_RATE, channels).map(|c| (c, *g)).map_err(|e| RenderError::Decode(e.to_string())))
-            .collect::<Result<_, _>>()?;
+        let channels = if inputs.iter().any(|(_, b, _)| b.channels >= 2) {
+            2
+        } else {
+            1
+        };
+        let mut conformed: Vec<(Arc<AudioBuffer>, f32)> = Vec::with_capacity(inputs.len());
+        for (source, buf, gain) in inputs {
+            if buf.frames() == 0 {
+                continue;
+            }
+            let ready = if buf.sample_rate == RENDER_RATE && buf.channels == channels {
+                buf
+            } else if let Some(cached) = self.conformed.get(&(source.clone(), channels)) {
+                Arc::clone(cached)
+            } else {
+                let c = Arc::new(
+                    conform(&buf, RENDER_RATE, channels)
+                        .map_err(|e| RenderError::Decode(e.to_string()))?,
+                );
+                self.conformed
+                    .insert((source.clone(), channels), Arc::clone(&c));
+                c
+            };
+            conformed.push((ready, gain));
+        }
         if conformed.is_empty() {
             return Ok(AudioBuffer::silent(RENDER_RATE, 1, 0));
         }
-        let refs: Vec<(&AudioBuffer, f32)> = conformed.iter().map(|(b, g)| (b, *g)).collect();
+        let refs: Vec<(&AudioBuffer, f32)> =
+            conformed.iter().map(|(b, g)| (b.as_ref(), *g)).collect();
         hs_audio::mix::mix(&refs).map_err(|e| RenderError::Decode(e.to_string()))
     }
 }
@@ -167,12 +221,24 @@ pub fn describe(mixes: &BTreeSet<SourceMix>) -> String {
             let name = match &m.source {
                 Source::Silent => "silence".to_owned(),
                 Source::Skin { set, sound } => {
-                    format!("skin {}", sample_file_stem(*set, *sound, 1).unwrap_or_default())
+                    format!(
+                        "skin {}",
+                        sample_file_stem(*set, *sound, 1).unwrap_or_default()
+                    )
                 }
-                Source::SkinSlider { set, sound } => format!("skin {}", sound.stem(*set, 1).unwrap_or_default()),
-                Source::File { path } => path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
+                Source::SkinSlider { set, sound } => {
+                    format!("skin {}", sound.stem(*set, 1).unwrap_or_default())
+                }
+                Source::File { path } => path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                ),
             };
-            if m.gain_pct == 100 { name } else { format!("{name} {}%", m.gain_pct) }
+            if m.gain_pct == 100 {
+                name
+            } else {
+                format!("{name} {}%", m.gain_pct)
+            }
         })
         .collect();
     parts.join(" + ")
@@ -189,7 +255,10 @@ mod tests {
         let mut library = SampleLibrary::new(dir.path(), None);
         let path = PathBuf::from(r"\\hitsounds-rs-test.invalid\share\kick.wav");
         let source = Source::File { path: path.clone() };
-        assert!(matches!(library.load(&source), Err(RenderError::Untrusted(_))));
+        assert!(matches!(
+            library.load(&source),
+            Err(RenderError::Untrusted(_))
+        ));
         library.set_trust(std::iter::once(&path).collect());
         assert!(library.allows(&path));
         assert!(library.allows(Path::new("samples/kick.wav")));

@@ -97,7 +97,7 @@ impl Fixture {
             hs_import: None,
             midi_changed: Arc::default(),
             links: Vec::new(),
-            backups: Vec::new(),
+            backups: Arc::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -3376,5 +3376,128 @@ fn selected_slider_body_shows_live_playing_sample_even_without_override() {
         h.query_by_label("Play sliderwhistle (on in .osu)")
             .is_some(),
         "expected .osu whistle note when no override is set"
+    );
+}
+
+#[test]
+fn objects_precomputes_slider_lookups_and_visuals() {
+    let mut project = Project::new("Sliders", "mapset");
+    let mut diff = DiffProfile::new("hard.osu", "Hard");
+    diff.overrides.push(hs_core::Override::SliderBody {
+        slider_time: 1000,
+        sample_set: SampleSet::Soft,
+        whistle: true,
+        slide: Some(hs_core::SliderSample::File {
+            path: PathBuf::from("samples/custom_slide.wav"),
+            volume: 1.0,
+        }),
+        whistle_sample: None,
+    });
+    project.diffs.push(diff);
+
+    let tl = DiffTimeline {
+        redlines: vec![hs_core::projection::Redline {
+            time: 0.0,
+            beat_length: 500.0,
+            meter: 4,
+        }],
+        sample_sets: vec![(0.0, SampleSet::Soft)],
+        edges: vec![
+            Edge {
+                time: 1000,
+                kind: EdgeKind::SliderHead,
+                object: 0,
+                edge: 0,
+                slides: 1,
+                object_duration_ms: 400.0,
+                point_set: SampleSet::Soft,
+                combo_number: 1,
+            },
+            Edge {
+                time: 1400,
+                kind: EdgeKind::SliderTail,
+                object: 0,
+                edge: 1,
+                slides: 1,
+                object_duration_ms: 400.0,
+                point_set: SampleSet::Soft,
+                combo_number: 0,
+            },
+            Edge {
+                time: 3000,
+                kind: EdgeKind::SliderHead,
+                object: 1,
+                edge: 0,
+                slides: 1,
+                object_duration_ms: 2000.0,
+                point_set: SampleSet::Normal,
+                combo_number: 2,
+            },
+            Edge {
+                time: 5000,
+                kind: EdgeKind::SliderTail,
+                object: 1,
+                edge: 1,
+                slides: 1,
+                object_duration_ms: 2000.0,
+                point_set: SampleSet::Normal,
+                combo_number: 0,
+            },
+        ],
+        ticks: Vec::new(),
+    };
+    let proj = hs_core::projection::project(&project, &project.diffs[0], &tl);
+    let mut layer = Layer::new(
+        &project,
+        Some("hard.osu"),
+        BeatGrid::new(tl.redlines.clone()),
+        Some(&[]),
+        Some((&tl, &proj)),
+    );
+    let objects = layer
+        .objects
+        .as_mut()
+        .expect("difficulty layer has objects");
+    assert_eq!(objects.max_slider_len, 2000);
+    assert_eq!(objects.slider_by_time(1000).map(|s| s.end), Some(1400));
+    assert_eq!(objects.slider_by_time(3000).map(|s| s.end), Some(5000));
+    assert_eq!(objects.slider_by_time(2000), None);
+    assert_eq!(objects.slider_for_object(1).map(|s| s.start), Some(3000));
+    assert_eq!(objects.slider_at_edge(3).map(|s| s.start), Some(3000));
+
+    // Slider 0 uses its override; slider 1 picks up live slider_plays after rebuild.
+    assert!(objects.slider_visuals[0].has_override);
+    assert!(objects.slider_visuals[0].has_custom);
+    assert!(objects.slider_visuals[0].has_whistle);
+    assert_eq!(
+        objects.slider_visuals[0].label.as_deref(),
+        Some("custom_slide")
+    );
+    assert!(!objects.slider_visuals[1].has_custom);
+
+    objects.slider_plays.insert(
+        3000,
+        hs_export::SliderBodyPlay {
+            slider_time: 3000,
+            set: SampleSet::Normal,
+            whistle: true,
+            slide: hs_export::ResolvedSliderSample::Silent {
+                from: hs_export::SliderSampleOrigin::Mapset,
+            },
+            whistle_sample: Some(hs_export::ResolvedSliderSample::File {
+                path: PathBuf::from("normal-sliderwhistle2.ogg"),
+                volume_pct: 100,
+                from: hs_export::SliderSampleOrigin::Mapset,
+            }),
+        },
+    );
+    objects.rebuild_slider_visuals(project.diff("hard.osu"));
+    assert!(!objects.slider_visuals[1].has_override);
+    assert!(objects.slider_visuals[1].has_custom);
+    assert!(objects.slider_visuals[1].has_whistle);
+    assert!(!objects.slider_visuals[1].is_silent);
+    assert_eq!(
+        objects.slider_visuals[1].label.as_deref(),
+        Some("normal-sliderwhistle2")
     );
 }

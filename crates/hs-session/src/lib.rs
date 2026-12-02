@@ -21,8 +21,8 @@ pub mod songs;
 
 pub use playback::{Clock, Waveform};
 pub use session::{
-    CompletedExport, ImportStatus, LinkReport, MovedMapset, OnMapsetChange, Session, Transport,
-    Workspace, moved_mapset,
+    CompletedExport, ImportStatus, LinkReport, MovedMapset, OnMapsetChange, OpenOutcome, Session,
+    Transport, Workspace, moved_mapset,
 };
 pub use settings::{Levels, Settings};
 /// For the app's panic hook and its own file readers (D-130).

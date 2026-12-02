@@ -183,17 +183,45 @@ impl DiffProfile {
         &self,
         base: impl IntoIterator<Item = (ChannelId, Ms)>,
     ) -> Vec<(ChannelId, Ms)> {
+        use std::collections::HashSet;
         let mut events: Vec<(ChannelId, Ms)> = base.into_iter().collect();
+        if self.overrides.is_empty() {
+            events.sort_by_key(|&(c, t)| (t, c));
+            events.dedup();
+            return events;
+        }
+        // Batch consecutive AddEvent / RemoveEvent overrides so N point removals cost
+        // one linear pass instead of N passes, while preserving exact order across
+        // MuteChannel / ReplaceChannel barriers.
+        let mut pending_remove: HashSet<(ChannelId, Ms)> = HashSet::new();
+        let mut pending_add: HashSet<(ChannelId, Ms)> = HashSet::new();
+        let flush = |events: &mut Vec<(ChannelId, Ms)>,
+                     pending_remove: &mut HashSet<(ChannelId, Ms)>,
+                     pending_add: &mut HashSet<(ChannelId, Ms)>| {
+            if !pending_remove.is_empty() {
+                events.retain(|e| !pending_remove.contains(e));
+                pending_remove.clear();
+            }
+            if !pending_add.is_empty() {
+                events.extend(pending_add.drain());
+            }
+        };
         for o in &self.overrides {
             match o {
-                Override::AddEvent { channel, time } => events.push((*channel, *time)),
+                Override::AddEvent { channel, time } => {
+                    pending_add.insert((*channel, *time));
+                }
                 Override::RemoveEvent { channel, time } => {
-                    events.retain(|e| e != &(*channel, *time))
+                    let key = (*channel, *time);
+                    pending_add.remove(&key);
+                    pending_remove.insert(key);
                 }
                 Override::MuteChannel { channel, range } => {
-                    events.retain(|(c, t)| !(c == channel && in_range(range, *t)))
+                    flush(&mut events, &mut pending_remove, &mut pending_add);
+                    events.retain(|(c, t)| !(c == channel && in_range(range, *t)));
                 }
                 Override::ReplaceChannel { from, to, range } => {
+                    flush(&mut events, &mut pending_remove, &mut pending_add);
                     for (c, t) in events.iter_mut() {
                         if c == from && in_range(range, *t) {
                             *c = *to;
@@ -203,6 +231,7 @@ impl DiffProfile {
                 Override::SliderBody { .. } => {}
             }
         }
+        flush(&mut events, &mut pending_remove, &mut pending_add);
         events.sort_by_key(|&(c, t)| (t, c));
         events.dedup();
         events
@@ -272,5 +301,51 @@ mod tests {
         };
         let json = serde_json::to_value(&custom).unwrap();
         assert_eq!(serde_json::from_value::<Override>(json).unwrap(), custom);
+    }
+
+    #[test]
+    fn batched_add_remove_overrides_respect_order_and_barriers() {
+        let mut d = DiffProfile::new("hard.osu", "Hard");
+        d.overrides = vec![
+            Override::AddEvent {
+                channel: 1,
+                time: 100,
+            },
+            Override::RemoveEvent {
+                channel: 1,
+                time: 100,
+            }, // cancels earlier add
+            Override::RemoveEvent {
+                channel: 2,
+                time: 200,
+            },
+            Override::AddEvent {
+                channel: 2,
+                time: 200,
+            }, // re-adds after remove
+            Override::AddEvent {
+                channel: 3,
+                time: 300,
+            },
+            Override::MuteChannel {
+                channel: 3,
+                range: Some(TimeRange { start: 0, end: 500 }),
+            }, // barrier wipes earlier add on channel 3
+            Override::AddEvent {
+                channel: 3,
+                time: 300,
+            }, // added again after mute barrier
+            Override::ReplaceChannel {
+                from: 2,
+                to: 4,
+                range: None,
+            }, // barrier moves (2, 200) -> (4, 200)
+            Override::RemoveEvent {
+                channel: 4,
+                time: 200,
+            }, // removes replaced event
+        ];
+        let out = d.apply_overrides([(2, 200), (3, 400)]);
+        assert_eq!(out, vec![(3, 300)]);
     }
 }
