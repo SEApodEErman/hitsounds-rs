@@ -283,7 +283,10 @@ fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Opti
     let sums = signed_sums(&agent, release, &prefix, &version)?;
     let expected = parse_sums(&sums, &asset.name)
         .ok_or("The release's signed checksum list doesn't name its file.")?;
-    if let Some(digest) = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:"))
+    if let Some(digest) = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
         && !digest.eq_ignore_ascii_case(&expected)
     {
         return Err("GitHub's checksum of the release file doesn't match the signed one.".into());
@@ -338,9 +341,11 @@ fn signed_sums(
 
 fn verify_sums(sums: &str, signature: &str, version: &Version, key: &str) -> Result<(), String> {
     let bad = "The release's signature doesn't match, so it wasn't downloaded.";
-    let key = minisign_verify::PublicKey::decode(key).map_err(|_| "The update key is unreadable.")?;
+    let key =
+        minisign_verify::PublicKey::decode(key).map_err(|_| "The update key is unreadable.")?;
     let signature = minisign_verify::Signature::decode(signature).map_err(|_| bad)?;
-    key.verify(sums.as_bytes(), &signature, false).map_err(|_| bad)?;
+    key.verify(sums.as_bytes(), &signature, false)
+        .map_err(|_| bad)?;
     // The comment is signed too: a signed list from another release can't pass.
     if signature.trusted_comment() != format!("hitsounds-rs {version}") {
         return Err(bad.into());
@@ -473,8 +478,9 @@ fn writable(dir: &Path) -> bool {
 }
 
 /// Known release files that a portable update may rename to `<name>.old`.
-const RELEASE_OLD_FILES: [&str; 9] = [
+const RELEASE_OLD_FILES: [&str; 10] = [
     "hitsounds-rs.exe.old",
+    "hitsounds_rs.pdb.old",
     "onnxruntime.dll.old",
     "LICENSE.txt.old",
     "THIRD_PARTY_NOTICES.md.old",
@@ -569,7 +575,9 @@ fn open_verified(path: &Path, sha256: &str) -> Result<fs::File, String> {
         // Its own handle shares no delete access, so close it first.
         drop(file);
         let _ = fs::remove_file(path);
-        return Err("the downloaded update changed since it was checked, so it was discarded.".into());
+        return Err(
+            "the downloaded update changed since it was checked, so it was discarded.".into(),
+        );
     }
     Ok(file)
 }
@@ -683,14 +691,20 @@ fn unpack(archive: impl Read + io::Seek, into: &Path) -> Result<Vec<String>, Str
 /// and `-`, not starting with a dot, and not a Windows device name such as `NUL`.
 fn release_file_name(name: &str) -> bool {
     const DEVICES: [&str; 22] = [
-        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
-        "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+        "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
     ];
-    let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     !name.is_empty()
         && !name.starts_with('.')
         && !name.ends_with(['.', ' '])
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         && !DEVICES.contains(&stem.as_str())
 }
 
@@ -759,7 +773,8 @@ fn image_path(pid: u32) -> Option<PathBuf> {
         if process.is_null() {
             return None;
         }
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
+        let ok =
+            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
         CloseHandle(process);
         ok != 0
     };
@@ -770,7 +785,8 @@ fn image_path(pid: u32) -> Option<PathBuf> {
 /// writer of a recovery copy (D-131).
 pub fn runs_this_app(pid: u32) -> bool {
     pid != std::process::id()
-        && image_path(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)))
+        && image_path(pid)
+            .is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)))
 }
 
 /// Paths compared as Windows does: without case, slash style, or verbatim prefix.
@@ -917,12 +933,30 @@ mod tests {
                 release(&format!("v{current}"), current_pre, &[&cur[0], &cur[1]]),
             ];
             for install in [Install::Installed, Install::Portable] {
-                assert_eq!(
-                    pick(&releases, current, install).as_deref(),
-                    Some(next)
-                );
+                assert_eq!(pick(&releases, current, install).as_deref(), Some(next));
             }
             assert_eq!(pick(&releases, next, Install::Installed), None);
+        }
+    }
+
+    #[test]
+    fn a_beta_install_moves_on_to_v1_and_v1_skips_prereleases() {
+        let v1 = both("1.0.0");
+        let v1_1_beta = both("1.1.0-beta.1");
+        let b5 = both("0.1.0-beta.5");
+        let releases = [
+            release("v1.1.0-beta.1", true, &[&v1_1_beta[0], &v1_1_beta[1]]),
+            release("v1.0.0", false, &[&v1[0], &v1[1]]),
+            release("v0.1.0-beta.5", true, &[&b5[0], &b5[1]]),
+        ];
+        // A 0.1.0-beta.5 install picks up 1.0.0 when published (before any 1.1.0-beta.1).
+        for install in [Install::Installed, Install::Portable] {
+            assert_eq!(
+                pick(&releases[1..], "0.1.0-beta.5", install).as_deref(),
+                Some("1.0.0")
+            );
+            // A 1.0.0 stable install ignores later prereleases.
+            assert_eq!(pick(&releases, "1.0.0", install), None);
         }
     }
 
@@ -998,13 +1032,17 @@ mod tests {
             let archive = dir.path().join("a.zip");
             let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
             for name in names {
-                zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
                 zip.write_all(b"x").unwrap();
             }
             zip.finish().unwrap();
             let into = dir.path().join("out");
             fs::create_dir(&into).unwrap();
-            assert!(unpack(fs::File::open(&archive).unwrap(), &into).is_err(), "{names:?}");
+            assert!(
+                unpack(fs::File::open(&archive).unwrap(), &into).is_err(),
+                "{names:?}"
+            );
         }
         assert!(release_file_name("hitsounds-rs-0.1.0.pdb"));
         assert!(release_file_name("onnxruntime-ThirdPartyNotices.txt"));
@@ -1040,7 +1078,10 @@ mod tests {
         fs::copy(r"C:\Windows\System32\where.exe", &setup).unwrap();
         let sha = sha256_file(&setup).unwrap();
         let held = open_verified(&setup, &sha).unwrap();
-        assert!(fs::OpenOptions::new().write(true).open(&setup).is_err(), "nothing else may write it");
+        assert!(
+            fs::OpenOptions::new().write(true).open(&setup).is_err(),
+            "nothing else may write it"
+        );
         assert!(fs::remove_file(&setup).is_err(), "nor delete it");
         let ran = Command::new(&setup).arg("/?").output().unwrap();
         assert!(ran.status.success(), "it still runs while held");

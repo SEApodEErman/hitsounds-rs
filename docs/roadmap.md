@@ -148,9 +148,9 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [x] Inno Setup per-user installer, portable zip, `tools/package.ps1` (D-85).
 - [x] CI workflow; release workflow that drafts a GitHub release from a version tag.
 - [x] Push the repository to GitHub (public) and tag `v0.1.0-alpha.1` (and `alpha.2`).
-- [ ] End-to-end update test: install `alpha.1`, publish `alpha.2`, check that the
-  installed and the portable copy both update and restart. Not yet run.
-- [ ] Code signing before a wider release.
+- [ ] End-to-end portable update test: check that the portable zip swap updates and
+  restarts cleanly (installed copy verified on `alpha.2` → `beta.1`).
+- ~~Code signing before a wider release.~~ Dropped (user decision, 2026-12-02, D-85).
 
 ## Beta release (D-85)
 - [x] Version `0.1.0-beta.1`; alpha installs pick it up (unit test in `update.rs`).
@@ -184,6 +184,19 @@ Separate the drum stem inside the app instead of importing one from a website.
   (D-134), not only in the Difficulty review. A `beta.4` install picks it up (unit
   test in `update.rs`).
 - [x] Push `main` and tag `v0.1.0-beta.5`; review the drafted notes and publish.
+
+## v1.0.0 release (D-85)
+- [x] Version `1.0.0`: hitsound import with unmixing and per-diff overrides (D-135 to
+  D-141), custom slider sounds and osu!-style Objects timeline (D-142 to D-148,
+  project format 3), in-app backup restore (D-149), workspace-wide hardening and
+  large-project performance optimizations, and portable `.pdb.old` cleanup. A
+  `0.1.0-beta.5` install picks it up and `1.0.0` ignores later prereleases (unit test
+  in `update.rs`).
+- [x] Real-mapset verification in osu!stable and shared local builds completed by the
+  user; keysounding remains functional end-to-end with further workflow polish planned
+  post-v1.
+- [ ] Push `main` and tag `v1.0.0`; review the drafted notes, publish, and run
+  `tools/publish-wiki.ps1`.
 
 ## Keysounds, piano roll and MIDI import ✅ (D-96 to D-110)
 GitHub issue #2. Spec: [design.md](design.md) §12; it lists what the user already
@@ -241,7 +254,8 @@ can be added on top.
   starting a project, the tab with its ghosts, Mixes, Import, and the same difficulty
   dropped again reusing all six channels. The ignored tests ran the split and the
   plan on the planning mapset (`HITSOUNDS_RS_UNMIX_MAPSET`, `HITSOUNDS_RS_IMPORT_OSU`).
-- [ ] The user's hands-on pass with a real hitsounded set, then keysounds on top.
+- [x] The user's hands-on pass with a real hitsounded set (confirmed in osu!stable,
+  2026-12-02; keysounds workflow polish continues post-v1).
 
 ## Custom slider ticks, slides and whistles ✅ (D-142 to D-147)
 Spec: [design.md](design.md) §14; §14.12 lists what the user already decided; no planning
@@ -274,13 +288,14 @@ questions are open.
 - [x] **In-app backup restore (D-149):** list and atomically restore direct-export backups
   from the Export view (and the Export complete screen) with inline confirmation,
   pre-restore safety backup, generated-file cleanup, manifest update, and mapset reload.
-- [ ] Hands-on pass on a real mapset for custom slider sounds and the osu!-style Objects
-  timeline.
+- [x] Hands-on pass on a real mapset for custom slider sounds and the osu!-style Objects
+  timeline (verified in osu!stable, 2026-12-02).
 
-## Later (post-MVP)
+## Later (post-v1)
+- Keysounds workflow polish and remaining features.
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).
 - Opt-in storyboard-sample fallback (D-06).
-- OGG export for gameplay sounds; audibility lint.
+- Audibility lint (OGG export for gameplay sounds is done, D-69).
 - osu!lazer support.
 - Onset/spectrogram assists (D-23 says not needed now).
 - Optional silent slider ends with a 44-byte blank index (OQ-7).

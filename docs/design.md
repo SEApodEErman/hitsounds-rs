@@ -1751,9 +1751,9 @@ and letting body volume follow the active greenline / volume envelope (D-44).
      volume, kiai and sample set untouched.
    - Record custom-slide adjustments in `Manifest.sliders` (`slider::History`) where
      needed so direct re-exports cleanly restore previous slider writes.
-   - **Unverified in game:** verify in osu!stable that mid-slider SV greenlines sharing
-     the slider's custom index keep `sliderslide` playing seamlessly without restarting
-     or cutting out.
+   - **Verified in stable:** mid-slider SV greenlines keeping both the custom index and
+     resolved sample set let a custom `sliderslide` keep looping seamlessly without
+     restarting or cutting out (D-144).
 5. **Export verification (`hs-export/src/export.rs`):**
    - Mirror the existing `slider::tick_at` check with a verification pass over
      `slider::slides(tl, &written_objects, &written_points, general_set)`: confirm that

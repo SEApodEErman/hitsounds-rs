@@ -43,7 +43,7 @@ follow the osu! wiki, Mapping Tools and listening tests in osu!stable.
 
 ### Windows says "Windows protected your PC".
 
-Beta builds aren't code signed yet. Choose **More info** > **Run anyway**. See
+Builds aren't code signed. Choose **More info** > **Run anyway**. See
 [[Setting Up|Setting-Up]].
 
 ### Installer or portable?
@@ -60,7 +60,7 @@ It needs to write to its own folder. Move it out of a read-only location (such a
 ### An older version can't open my project.
 
 Newer versions sometimes bump the project file format for new features (format 2 in
-0.1.0-beta.2, format 3 for custom slider sounds), and earlier versions refuse to open a
+0.1.0-beta.2, format 3 in 1.0.0 for custom slider sounds), and earlier versions refuse to open a
 newer format. Update to the latest version, or open a copy you saved before.
 
 ### How do I uninstall?

@@ -18,7 +18,7 @@ Both kinds keep their settings in the same place, so you can switch between them
 
 ### "Windows protected your PC"
 
-Beta builds aren't code signed yet, so Microsoft Defender SmartScreen doesn't know
+Builds aren't code signed, so Microsoft Defender SmartScreen doesn't know
 them. The first time you run the setup or the exe, choose **More info** >
 **Run anyway**. Updates that hitsounds-rs downloads itself don't ask again.
 
@@ -87,7 +87,7 @@ Alpha and beta builds move to newer prereleases and then to the first stable rel
 A stable build never gets a prerelease.
 
 > **Project format:** Newer versions can upgrade `project.json` when new features are
-> added (format 2 in 0.1.0-beta.2, format 3 for custom slider sounds). Older versions
+> added (format 2 in 0.1.0-beta.2, format 3 in 1.0.0 for custom slider sounds). Older versions
 > refuse to open newer formats, so keep a copy of a project folder if you might go back.
 
 ## Where hitsounds-rs keeps things

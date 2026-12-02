@@ -29,7 +29,7 @@ body:
     attributes:
       label: hitsounds-rs version
       description: Help > About.
-      placeholder: 0.1.0-beta.5
+      placeholder: 1.0.0
     validations:
       required: true
   - type: dropdown

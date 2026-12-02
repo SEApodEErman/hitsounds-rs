@@ -1,3 +1,7 @@
+> **Note:** Core keysounding (kits, SoundFonts, the piano roll and linked MIDI import)
+> works end to end, though the keysound workflow is still evolving and some features are
+> not finished yet.
+
 Keysounding means a hitsound that plays a note of the song: a piano chord, a synth
 lead, a bass line. hitsounds-rs does this with **instrument channels**. One rack row
 plays a whole instrument, however many keys it uses, and you write its notes in a

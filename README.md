@@ -10,10 +10,6 @@ your `.osu` files, with backups.
 
 ![The hitsounds-rs editor: a channel rack with a hit grid for each sample, the song waveform above it and the channel inspector on the right](docs/images/editor.png)
 
-> **Beta.** hitsounds-rs works end to end on real mapsets, but it is still being
-> tested. Keep backups of mapsets you care about (direct export makes them for you),
-> and [report anything odd](../../issues/new/choose).
-
 ## Quick start
 
 Follow along with the [hitsounds-rs video tutorial](https://youtu.be/Sqws6Muv4F4) on YouTube.
@@ -22,7 +18,7 @@ Follow along with the [hitsounds-rs video tutorial](https://youtu.be/Sqws6Muv4F4
    - `hitsounds-rs-<version>-setup.exe` installs for your user (no admin), or
    - `hitsounds-rs-<version>-portable.zip`: unzip it to any folder you can write to.
 
-   Beta builds aren't code signed yet, so Windows SmartScreen asks once. Choose
+   Builds aren't code signed, so Windows SmartScreen asks once. Choose
    **More info** > **Run anyway**.
 2. **Get set up** on the home screen. Pick a skin folder for the default hitsounds;
    your osu! Songs folder is usually found for you.
@@ -44,7 +40,7 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 |---|---|
 | **One score, every difficulty** | Hits live on a base layer. Each difficulty gets the hits that land on its objects, plus its own overrides and a fallback sound for the objects with none. Its review lists empty and orphaned objects, and it can also show where sample sets merge, on the channels and in the review. |
 | **Unlimited channels** | Each channel is a sample in an osu! slot (for example `drum-hitclap`), with its own volume, mute and solo. Channel order sets priority. |
-| **Keysounds and MIDI** | Instrument channels play a keysound kit from your sample library or a SoundFont preset, and their notes are drawn in a piano roll (**F10**). Import a MIDI file from your DAW: drums become channels, instruments become notes, and the file stays linked so a re-export reloads only what changed. |
+| **Keysounds and MIDI** *(in progress)* | Instrument channels play a keysound kit from your sample library or a SoundFont preset, and their notes are drawn in a piano roll (**F10**). Import a MIDI file from your DAW: drums become channels, instruments become notes, and the file stays linked so a re-export reloads only what changed. Core keysounding works, though parts of this workflow are still being rounded out. |
 | **Import existing hitsounds** | Start from a map that already has hitsounds. Merged samples are taken apart, so each sound becomes one channel on its own slot (with optional per-difficulty overrides and custom slider sounds), and export merges them again with anything you add, such as keysounds. |
 | **Custom slider sounds** | Set project-wide `sliderslide`, `sliderwhistle` and `slidertick` samples in Project settings, or click a slider body in the osu!-style Objects lane (or drop a sample onto it) for a per-slider override. |
 | **Song or drum stem** | Switch the waveform and playback between the song and its drum stem. hitsounds-rs can separate the stem itself or use one you import. Separation is [optional](../../wiki/Drum-Separation) and needs a model you build once with a script the app saves for you. |
