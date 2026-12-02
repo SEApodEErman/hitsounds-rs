@@ -3,8 +3,9 @@
 Status: **agreed** (D-48 to D-58, 2026-11-10), then **reworked as an FL Studio-style
 workspace** (D-61 to D-65, 2026-11-12). Sections 4, 5.1, 5.2, 5.6, 5.8 and 10.2 describe
 the workspace as built; where an older paragraph disagrees with §4, §4 wins. Section 5.9
-is deferred (D-53). **Picking this up later? Start at §11.** Section 12 is the
-**planned** keysound, piano roll and MIDI import work (D-96 to D-105), not built yet.
+is deferred (D-53). **Picking this up later? Start at §11.** Sections 12–14 cover
+keysounds, piano roll and MIDI import (D-96 to D-110), hitsound import (D-135 to
+D-141), and custom slider sounds (D-142 to D-148), all built.
 
 ## 1. What the app is for
 

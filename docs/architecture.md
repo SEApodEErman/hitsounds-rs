@@ -45,7 +45,7 @@
 | `osu-format` | Line-preserving `.osu` document; typed timing points, hit objects, hit samples; greenline merge | `OsuDocument`, `TimingPoint`, `TimingPointChange`, `HitObject`, `HitSample` |
 | `hs-core` | Project file, channels (sample and instrument, with notes), diff profiles and overrides, projection, packing and index allocation, osu! playback resolution, the beat grid (`grid`), keysound kits (`kit`, `instrument`), and MIDI import: parsing, timing, grouping and the linked-reload difference (`midi`) | `Project`, `Channel`, `Note`, `InstrumentSource`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage`, `midi::{Midi, ImportSettings, MidiLink}` |
 | `hs-audio` | PCM buffers, offline mix, transport state; real-time engine (M1) with stable's 8-playback limit per file and the *cut short* check (`mixer::cut_short`); SoundFont rendering (`soundfont`, rustysynth) | `AudioBuffer`, `mix`, `Transport`, `Scheduled`, `soundfont::Font` |
-| `hs-export` | Apply hits to a diff, WAV and Ogg Vorbis encoding, backups, ranking checks | `apply_hits`, `WrittenHit`, `blank_wav`, `encode`, `check_sample` |
+| `hs-export` | Apply hits to a diff, WAV and Ogg Vorbis encoding, backups and restore, ranking checks | `apply_hits`, `WrittenHit`, `blank_wav`, `encode`, `backup::{list_backups, restore_backup}`, `check_sample` |
 | `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, the pending hitsound import with its merges taken apart (`hs_import`, D-139), finding a hitsound diff's mapset (`import`), drum separation runs (stem write, reuse, out-of-date check), keysound kits and SoundFont renders (`keysounds`), the pending MIDI import and linked-file reload (`midi_import`, `Session::check_links`), app settings with saved MIDI mappings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `hs_import::PendingHitsounds`, `separation::Separation`, `keysounds::Keysounds`, `midi_import::PendingImport`, `songs::{SongIndex, Scan}` |
 | `hs-separate` | Drum stem separation (D-70 to D-73): HT-Demucs FT drums through ONNX Runtime on the CPU, torch-compatible STFT and chunked overlap-add. Pure: audio in, drum audio out; loads only ONNX Runtime and the model from given paths | `separate`, `DrumsModel`, `SegmentModel`, `Progress` |
 | `hitsounds-rs` | The Windows app: egui views, worker thread, and Win32 chrome | `Studio`, `Worker` |
@@ -79,7 +79,10 @@
    the planned `.osu` changes, sample files, and cleanup in the export preview.
 6. **Direct export** rechecks the reviewed files, stages replacements, and backs
    up the files it replaces or removes under `<project>/backups/`. It restores
-   earlier writes if a later replacement fails.
+   earlier writes if a later replacement fails. Any saved backup can also be restored
+   in-app (`hs_export::backup`, D-149), which backs up current mapset files first,
+   restores the snapshot, removes files written by later exports, and updates the
+   export manifest.
 7. **Clean up** stale files recorded in the export manifest. Existing mapset
    samples are kept by default. Taking them over requires opting in and backs
    up every affected file.

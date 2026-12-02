@@ -45,11 +45,12 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 | **One score, every difficulty** | Hits live on a base layer. Each difficulty gets the hits that land on its objects, plus its own overrides and a fallback sound for the objects with none. Its review lists empty and orphaned objects, and it can also show where sample sets merge, on the channels and in the review. |
 | **Unlimited channels** | Each channel is a sample in an osu! slot (for example `drum-hitclap`), with its own volume, mute and solo. Channel order sets priority. |
 | **Keysounds and MIDI** | Instrument channels play a keysound kit from your sample library or a SoundFont preset, and their notes are drawn in a piano roll (**F10**). Import a MIDI file from your DAW: drums become channels, instruments become notes, and the file stays linked so a re-export reloads only what changed. |
-| **Import existing hitsounds** | Start from a map that already has hitsounds. Merged samples are taken apart, so each sound becomes one channel on its own slot, and export merges them again with anything you add, such as keysounds. |
+| **Import existing hitsounds** | Start from a map that already has hitsounds. Merged samples are taken apart, so each sound becomes one channel on its own slot (with optional per-difficulty overrides and custom slider sounds), and export merges them again with anything you add, such as keysounds. |
+| **Custom slider sounds** | Set project-wide `sliderslide`, `sliderwhistle` and `slidertick` samples in Project settings, or click a slider body in the osu!-style Objects lane (or drop a sample onto it) for a per-slider override. |
 | **Song or drum stem** | Switch the waveform and playback between the song and its drum stem. hitsounds-rs can separate the stem itself or use one you import. Separation is [optional](../../wiki/Drum-Separation) and needs a model you build once with a script the app saves for you. |
 | **Preview that matches the game** | Playback resolves every hit the way osu!stable will: sample sets, additions, custom indices and greenline volume. |
 | **Mapping Tools-style export** | Merged samples, custom indices and greenlines are generated for you. The result is read back and checked before anything is written. |
-| **Safe writes** | Direct export backs up every changed `.osu` file first. Hitsound-only export leaves the mapset alone. |
+| **Safe writes** | Direct export backs up every changed `.osu` and sample file first, and any backup can be restored right from the Export view. Unsaved edits are backed up to a recovery copy if the app crashes. Hitsound-only export leaves the mapset alone. |
 
 | Difficulty review | Mixer | Export |
 |---|---|---|
@@ -57,9 +58,9 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 
 ## Updates
 
-hitsounds-rs checks GitHub Releases when it starts, downloads a newer version in the
-background, and installs it when you close the app. Nothing else is sent. You can turn
-this off in **App settings** > **Updates**.
+hitsounds-rs checks GitHub Releases when it starts, downloads and signature-verifies a
+newer version in the background, and installs it when you close the app. Nothing else
+is sent. You can turn this off in **App settings** > **Updates**.
 
 ## Help and feedback
 

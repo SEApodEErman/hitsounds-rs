@@ -14,8 +14,10 @@ removes the friction points:
 ## Glossary
 
 - **Channel**: a DAW-style track with a fixed osu! slot (sample set + hitsound, e.g.
-  `drum-hitclap`) and a sample (the skin default or a custom file). It also has volume,
-  mute/solo (monitoring only) and a colour. Channel order is **priority**.
+  `drum-hitclap`). It is either a **sample channel** (the skin default or a custom
+  file) or an **instrument channel** (a keysound kit or SoundFont preset with notes in
+  the piano roll, D-96). It also has volume, mute/solo (monitoring only) and a colour.
+  Channel order is **priority**.
 - **Event**: a moment where a channel sounds, placed on the beat-snap grid like objects
   in the osu! editor.
 - **Base layer**: all channel events. It describes the song's full hitsound score,
@@ -50,8 +52,13 @@ removes the friction points:
 
 - Add as many channels as the song needs, for example: `Kick (acoustic)`,
   `Kick (hardstyle)`, `Snare`, `Hat`, `Crash`, `Fallback soft-hitnormal`.
-- Each channel picks a slot (`drum-hitnormal`, `soft-hitclap`, …) and a sample: the skin
-  default or an imported file from the sample browser.
+- Each sample channel picks a slot (`drum-hitnormal`, `soft-hitclap`, …) and a sample:
+  the skin default or an imported file from the sample browser. For melodic keysounds,
+  add an **instrument channel** backed by a keysound kit or SoundFont preset and write
+  notes in the piano roll (or import a linked `.mid` file from your DAW, D-96 to D-110).
+- Starting from an already hitsounded difficulty? Import it with merged samples taken
+  apart into individual channels (and optional per-difficulty overrides / custom slider
+  sounds, D-135 to D-141, D-148).
 - Two kicks used in different song sections are just **two channels**. No regions
   needed (D-13).
 - **Order the channels by priority.** When two channels with the same sound type but
@@ -89,8 +96,10 @@ overrides only the base, with no inheritance between diffs (D-17).
 - **Mute channel** (optionally over a range): e.g. no hats in Normal.
 - **Replace channel** (optionally over a range): e.g. Hard plays a soft-hitwhistle
   where the base plays the kick.
-- **Slider body** changes the `sliderslide` sample set and optional
-  `sliderwhistle` on a v14 slider.
+- **Slider body** changes the `sliderslide` sample set, optional `sliderwhistle`, and
+  optional custom slide/whistle samples on a slider (D-146 to D-148); project-wide
+  default `sliderslide`, `sliderwhistle` and `slidertick` sounds live in Project
+  settings (D-142).
 
 **Mute slider ends** (per diff, like Hitsound Copier). A dialog asks which ends to
 mute:
@@ -107,7 +116,9 @@ volume at 8 %, so muted ends are very quiet rather than silent (OQ-7).
 ### 5. Export
 
 - **Direct (default)**: write hitsounds into each enabled diff, after an automatic
-  backup into the project folder (D-19).
+  backup of replaced `.osu` and sample files into `<project>/backups/` (D-19). Any
+  backup can be restored in-app from the Export view (D-149), which backs up the
+  current mapset files first.
 - **Hitsound-only `.osu`**: one file per diff, for anyone who prefers copying by hand.
 - **Base hitsound difficulty** (D-95): one extra difficulty with a circle on every
   base-layer hit, to copy into every diff with Hitsound Copier, as hitsounding was done
@@ -127,9 +138,10 @@ This follows Mapping Tools exactly (findings §5). For every moment:
    hitnormal channel at that moment is mixed into `<normalSet>-hitnormal<idx>`.
 2. **Addition set** = the set of the highest channel playing an addition. Every
    whistle is mixed into `<additionSet>-hitwhistle<idx>`, and likewise finish/clap.
-3. **Addition-only moments**: the hitnormal still plays. It is the skin hitnormal of
-   the addition's set, added **once** however many additions coincide (D-31).
-   "Silent" is the other option.
+3. **Addition-only moments**: the hitnormal still plays. By default, it is the
+   difficulty's own active hitnormal (its greenline or `[General] SampleSet`, D-91),
+   added **once** however many additions coincide. Project settings can switch this to
+   the additions' sample set (D-31), a fixed set (Normal / Soft / Drum), or Silent.
 4. **Volume**: the loudest channel sets the greenline volume. Others are baked into
    the mix at their relative gain, quantised to 5 % steps.
 

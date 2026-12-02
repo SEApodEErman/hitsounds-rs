@@ -5,10 +5,10 @@ plays a whole instrument, however many keys it uses, and you write its notes in 
 or a **SoundFont** preset. You can draw the notes yourself or import them from a MIDI
 file made in your DAW.
 
-This page uses hitsounds-rs 0.1.0-beta.2. If you haven't made a project yet, start
-with [[First Project|First-Project]]: instrument channels sit in the same rack and
-export the same way as sample channels. The screenshots continue that walkthrough's
-practice copy of **yama - Mahi (TV Size)** with a made-up kit, SoundFont and MIDI file.
+If you haven't made a project yet, start with [[First Project|First-Project]]:
+instrument channels sit in the same rack and export the same way as sample channels.
+The screenshots continue that walkthrough's practice copy of **yama - Mahi (TV Size)**
+with a made-up kit, SoundFont and MIDI file.
 
 ## What you need
 

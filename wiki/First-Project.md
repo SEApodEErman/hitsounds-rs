@@ -4,8 +4,7 @@ copy of **yama - Mahi (TV Size)** mapped by Amami Yuu. **Extreme** is the rhythm
 and **Insane** is the second difficulty. The example follows the first phrase so you can
 see each step clearly. Use the same process through the rest of your song.
 
-This guide uses the default shortcuts in hitsounds-rs 0.1.0-beta.2. **F1** opens the
-app's shortcut and gesture list. [Release notes](https://github.com/SEApodEErman/hitsounds-rs/releases/tag/v0.1.0-beta.2)
+This guide uses the default shortcuts. **F1** opens the app's shortcut and gesture list.
 
 ## 1. Create the project
 
@@ -145,7 +144,13 @@ where a rhythm is mapped. **Ctrl+S** saves your work to the project.
 If a hit sits just beside an object, check its timestamp and the difficulty's **Match
 within** setting. Start with the default **5.0 ms**. Correct the snap or use the object
 menu for one exact edit. Increase the window carefully and listen to the closest notes
-to make sure a hit has landed where you intended. Save the project after the review.
+to make sure a hit has landed where you intended.
+
+For custom slider body and tick sounds, set project-wide defaults under **File** >
+**Project settings** > **Slider sounds**. To give an individual slider its own
+`sliderslide` or `sliderwhistle`, click its body in the **Objects** lane on that
+difficulty tab (or drag a sample from the Browser directly onto the slider body). Save
+the project after the review.
 
 ## 5. Balance the levels
 
@@ -185,7 +190,8 @@ levels. Check the result with the same song section in osu!stable after export.
    the write button is available.
 4. Click **Back up and write 2 difficulties (4)**. Wait for **Export complete** and
    check the reported **Output folder** and **Backup folder**. The backup of replaced
-   files is under `<project>.hsproj\backups\`. Keep it until you finish checking the map.
+   files is under `<project>.hsproj\backups\`, and you can roll back to it directly
+   with **Restore this backup…** or later from **Backups** in the Export view.
 
 ![Export preview with Into the mapset selected, Extreme and Insane checked, Compare .osu, and the backup-and-write button](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/08-export.png)
 
@@ -211,9 +217,10 @@ Hitsound Copier. Leave that box clear for the two-difficulty export above.
    On your own mapset, check every exported difficulty and listen through transitions
    and sliders before sharing it.
 4. If something needs changing, close the osu! editor, fix it in the `.hsproj`, then
-   save, export and test again. Open the reported backup folder if you need the
-   pre-export `.osu` files. Your full mapset copy is the simplest way to roll back the
-   audio files and difficulties together.
+   save, export and test again. To roll back the mapset to an earlier export, open
+   **Export** (**Ctrl+E**) and restore a snapshot from **Backups** — it restores the
+   backed-up `.osu` and sample files, removes files written by later exports, and saves
+   a backup of the current files first.
 
 For the game controls, see the [osu! editor menu](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Menu),
 [test mode](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Test_mode) and [song select shortcuts](https://osu.ppy.sh/wiki/en/Client/Keyboard_shortcuts#song-select).

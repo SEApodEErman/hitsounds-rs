@@ -23,8 +23,8 @@ cargo clippy --workspace --all-targets  # CI treats warnings as errors
 Tests that need the real Demucs model are ignored by default; see the top of
 `crates/hs-separate/tests/parity.rs` and `crates/hs-session/tests/separation.rs`.
 
-CI runs clippy and the tests on Windows for every push to `main` and every pull
-request.
+CI runs clippy, the tests, and `cargo audit` on Windows for every push to `main` and
+every pull request.
 
 ## Layout
 
@@ -33,7 +33,7 @@ crates/
   osu-format/    lossless .osu reader and writer, greenline merge
   hs-core/       project model, projection, hierarchy packing, index schema, osu! resolve
   hs-audio/      decoding, resampling, offline mix, real-time playback
-  hs-export/     apply hitsounds to difficulties, WAV, backups, ranking checks
+  hs-export/     apply hitsounds to difficulties, WAV/OGG, backups and restore, ranking checks
   hs-separate/   drum stem separation (HT-Demucs FT drums through ONNX Runtime)
   hs-session/    editor session: project, undo, mapset watch, playback, separation, settings
   hitsounds-rs/  the Windows app (egui and eframe)
@@ -90,10 +90,10 @@ These are compiled out of release builds. The README screenshots were taken with
 
 ## Releasing
 
-1. Set `version` in the workspace `Cargo.toml` (for example `0.1.0-beta.2`), run
+1. Set `version` in the workspace `Cargo.toml` (for example `1.0.0`), run
    `cargo update -w`, and commit.
-2. Push `main`, then tag and push the tag: `git tag -a v0.1.0-beta.2 -m "hitsounds-rs
-   0.1.0-beta.2"` then `git push origin v0.1.0-beta.2`.
+2. Push `main`, then tag and push the tag: `git tag -a v1.0.0 -m "hitsounds-rs
+   1.0.0"` then `git push origin v1.0.0`.
 3. The **CI** workflow runs clippy and the tests, then builds and packages, signs
    `SHA256SUMS.txt`, and opens a **draft** release with generated notes, the setup,
    the portable zip, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig`. Signing needs the

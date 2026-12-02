@@ -79,23 +79,25 @@ version is out, it downloads it in the background and shows a message:
 - **Restart now** saves (it asks first), installs the update and opens hitsounds-rs again.
 - **Later** installs it the next time you close hitsounds-rs.
 
-The download is checked against its SHA-256 before anything is installed. The check
+The download is checked against a signed SHA-256 list before anything is installed. The check
 sends nothing except the request itself. Turn it off, or check by hand, in
 **App settings** > **Updates**.
 
 Alpha and beta builds move to newer prereleases and then to the first stable release.
 A stable build never gets a prerelease.
 
-> **Project format:** 0.1.0-beta.2 saves projects in a newer format, which earlier
-> versions can't open. Keep a copy of a project folder if you might go back.
+> **Project format:** Newer versions can upgrade `project.json` when new features are
+> added (format 2 in 0.1.0-beta.2, format 3 for custom slider sounds). Older versions
+> refuse to open newer formats, so keep a copy of a project folder if you might go back.
 
 ## Where hitsounds-rs keeps things
 
 | What | Where |
 |---|---|
-| App settings, the Songs list cache, `crash.log`, downloaded updates | `%APPDATA%\dev.hitsounds-rs.app\` |
+| App settings, the Songs list cache, `crash.log` | `%APPDATA%\dev.hitsounds-rs.app\` |
+| Downloaded updates, unsaved-change recovery copies, drum-model script and model | `%LOCALAPPDATA%\dev.hitsounds-rs.app\` |
 | A project | The `.hsproj` folder you saved it in: `project.json`, samples, stems |
-| Backups made by direct export | `<project>.hsproj\backups\<time>\` |
+| Backups made by direct export (also restorable in **Export** > **Backups**) | `<project>.hsproj\backups\<time>\` |
 | Hitsound-only exports | `<project>.hsproj\exports\hitsound-only\` |
 
 Uninstalling leaves your settings and projects in place.
