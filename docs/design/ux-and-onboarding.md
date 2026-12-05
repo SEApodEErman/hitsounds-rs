@@ -110,7 +110,10 @@ Pure helper `hs_core::channel::infer_slot(path: &Path) -> (SampleSet, Hitsound)`
     ticks and `[` / `]` follow the difficulty the Guide strip shows (§16.2), and fall back
     to the reference difficulty's with the Guide off.
 - **Ruler visuals**:
-  - Subtle warm-gold Kiai band (`t::WARNING` at low alpha) along the bottom 2.5 pt of `g.ruler`.
+  - Kiai time tints the ruler's whole height warm gold (`t::WARNING` at 13 %), with a
+    firmer 2 pt line (60 %) along its foot. It is painted first, under the ticks, bar
+    numbers and BPM labels, so they stay readable on it. (A 2.5 pt underline alone was
+    too faint to notice at timeline scale.)
   - osu!-blue bookmark ticks (`t::BOOKMARK`) along the top of `g.ruler`, with a hover
     hint and a pointer cursor.
   - Compact muted BPM labels (e.g. `174 BPM`) on the bar-number line, right after the bar

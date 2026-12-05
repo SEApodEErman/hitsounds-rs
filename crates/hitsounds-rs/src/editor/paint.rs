@@ -212,6 +212,8 @@ fn ruler(
     from: f64,
     until: f64,
 ) -> Vec<Step> {
+    // Under the ticks and labels, so they stay readable over it.
+    kiai_tint(painter, g, state, view, from, until);
     let mut steps = Vec::new();
     let mut last_label_x = f32::NEG_INFINITY;
     let padded = state.pad_width(view, from).is_some();
@@ -291,14 +293,14 @@ fn ruler(
                 });
             }
         });
-    orientation_cues(painter, g, state, view, from, until);
+    bookmark_ticks(painter, g, state, view, from, until);
     steps
 }
 
-/// What the ruler says about the song besides its beats (D-159): Kiai time as a warm
-/// strip along its foot and editor bookmarks as blue ticks along its top. The tempo
-/// labels are drawn with the bar numbers in [`ruler`].
-fn orientation_cues(
+/// Kiai time on the ruler (D-159): a warm tint over the ruler's whole height, with a
+/// firmer line along its foot, so a Kiai section reads at a glance. The ruler draws its
+/// ticks and labels over it.
+fn kiai_tint(
     painter: &Painter,
     g: Geometry,
     state: &Timeline,
@@ -307,7 +309,7 @@ fn orientation_cues(
     until: f64,
 ) {
     let x = |time: f64| state.viewport.x(g.plot, time);
-    let (marks, kiai_ranges) = state.cues(view);
+    let (_, kiai_ranges) = state.cues(view);
     for &(start, end) in kiai_ranges {
         // An open range runs to the song's end.
         let end = if end == Ms::MAX {
@@ -324,15 +326,34 @@ fn orientation_cues(
         );
         if right > left {
             painter.rect_filled(
+                Rect::from_x_y_ranges(left..=right, g.ruler.y_range()),
+                0,
+                t::WARNING.gamma_multiply(0.13),
+            );
+            painter.rect_filled(
                 Rect::from_min_max(
-                    pos2(left, g.ruler.bottom() - 2.5),
+                    pos2(left, g.ruler.bottom() - 2.0),
                     pos2(right, g.ruler.bottom()),
                 ),
                 0,
-                t::WARNING.gamma_multiply(0.32),
+                t::WARNING.gamma_multiply(0.6),
             );
         }
     }
+}
+
+/// Editor bookmarks as blue ticks along the ruler's top (D-159). The tempo labels are
+/// drawn with the bar numbers in [`ruler`].
+fn bookmark_ticks(
+    painter: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    view: &ProjectView,
+    from: f64,
+    until: f64,
+) {
+    let x = |time: f64| state.viewport.x(g.plot, time);
+    let (marks, _) = state.cues(view);
     for i in grid::visible(marks, from, until, |mark| *mark) {
         let at = x(f64::from(marks[i]));
         painter.vline(
