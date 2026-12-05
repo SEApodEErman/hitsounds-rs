@@ -1245,8 +1245,12 @@ pub fn dialog(
                     .inner
             });
             let help_tab = (dialog == Dialog::Help).then(|| help_tab_bar(ui));
+            // A tabbed modal keeps one height, so switching tabs or filtering shortcuts
+            // doesn't re-centre it under the pointer (D-161).
+            let tabbed = settings_tab.is_some() || help_tab.is_some();
             egui::ScrollArea::vertical()
                 .max_height(height)
+                .auto_shrink([!tabbed, !tabbed])
                 .show(ui, |ui| match dialog {
                     Dialog::Settings => {
                         if let (Some(state), Some(tab)) = (state, settings_tab) {
@@ -2249,12 +2253,18 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
     widgets::section(ui, "Keyboard shortcuts", |ui| {
         ui.horizontal(|ui| {
             let clear_width = t::CONTROL_HEIGHT + ui.spacing().item_spacing.x;
+            // `desired_width` is the text's width; the box's margin comes on top, and
+            // without it the row outgrows the page once the clear button shows,
+            // widening the whole modal.
+            let margin = egui::Margin::symmetric(4, 2);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut query)
                     .id(Id::new("shortcut-search-box"))
                     .hint_text("Search shortcuts")
+                    .margin(margin)
                     .desired_width(
-                        (ui.available_width() - clear_width).max(t::MIN_ROW_LABEL_WIDTH),
+                        (ui.available_width() - clear_width - margin.sum().x)
+                            .max(t::MIN_ROW_LABEL_WIDTH),
                     ),
             );
             if response.gained_focus() {
