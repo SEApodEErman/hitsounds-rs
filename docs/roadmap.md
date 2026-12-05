@@ -14,7 +14,15 @@ Active and planned milestones live here; each larger planned feature gets its ow
 - [x] Real-mapset verification in osu!stable and shared local builds completed by the
   user; keysounding remains functional end-to-end with further workflow polish planned
   post-v1.
-- [ ] Push `main` and tag `v1.0.0`; review the drafted notes, publish, and run
+- [x] Push `main` and tag `v1.0.0`; review the drafted notes, publish, and run
+  `tools/publish-wiki.ps1`.
+
+## v1.1.0 release
+- [x] Version `1.1.0`: the UX and onboarding pass (D-154 to D-161; see
+  [roadmap/ux-and-onboarding.md](roadmap/ux-and-onboarding.md)) and its polish
+  follow-ups, the wiki pages and screenshots for it. Project format unchanged (3). A
+  `1.0.0` install picks it up (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.1.0`; review the drafted notes, publish, and run
   `tools/publish-wiki.ps1`.
 
 ## Planned milestones

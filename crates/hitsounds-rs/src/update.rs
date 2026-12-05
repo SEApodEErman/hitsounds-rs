@@ -978,6 +978,21 @@ mod tests {
         }
     }
 
+    /// v1.1.0 (D-154 to D-161): a 1.0.0 install, installed or portable, updates to it.
+    #[test]
+    fn a_v1_install_moves_on_to_v1_1() {
+        let v1_1 = both("1.1.0");
+        let v1 = both("1.0.0");
+        let releases = [
+            release("v1.1.0", false, &[&v1_1[0], &v1_1[1]]),
+            release("v1.0.0", false, &[&v1[0], &v1[1]]),
+        ];
+        for install in [Install::Installed, Install::Portable] {
+            assert_eq!(pick(&releases, "1.0.0", install).as_deref(), Some("1.1.0"));
+            assert_eq!(pick(&releases, "1.1.0", install), None);
+        }
+    }
+
     #[test]
     fn a_stable_install_never_gets_a_prerelease() {
         let a = both("0.2.0-alpha.1");
