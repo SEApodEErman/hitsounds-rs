@@ -1,6 +1,10 @@
 //! D-52: a full export workspace with a live plan and a changed-lines comparison.
 
-use crate::{app::Intent, theme as t, views, widgets, worker::Job};
+use crate::{
+    app::{Dialog, Intent},
+    theme as t, views, widgets,
+    worker::Job,
+};
 use eframe::egui::{self, Align, Button, Context, Frame, Layout, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as icons;
 use hs_core::project::{AdditionOnlyNormal, ExportSettings, SampleFormat, WriteMode};
@@ -330,6 +334,9 @@ impl ExportPage {
                     done(
                         ui,
                         report,
+                        // Changing an option drops the result, so these are the options
+                        // it was made with.
+                        self.options.write_mode,
                         backups,
                         busy.is_none(),
                         &mut self.confirm_restore,
@@ -501,10 +508,10 @@ fn options(
             ui,
             match options.write_mode {
                 WriteMode::Direct => {
-                    "Writes a standalone base hitsound difficulty into the mapset, with a circle on every base-layer hit, for Mapping Tools' Hitsound Copier. Leave the difficulties below unchecked to write only this file, or include difficulties to write both."
+                    "Writes a standalone circle-based base hitsound difficulty into the mapset for Mapping Tools' Hitsound Copier. Untick every difficulty below to write it alone."
                 }
                 WriteMode::HitsoundOnly => {
-                    "Writes a standalone base hitsound difficulty into the export folder, with a circle on every base-layer hit, for Mapping Tools' Hitsound Copier. Leave the difficulties below unchecked to write only this file, or include difficulties to write both."
+                    "Writes a standalone circle-based base hitsound difficulty into the export folder for Mapping Tools' Hitsound Copier. Untick every difficulty below to write it alone."
                 }
             },
         );
@@ -599,17 +606,15 @@ fn options(
                     "Hits closer together than this are mixed into one sample.",
                 );
                 // D-158: the value is a project setting, so one click opens its dialog.
-                widgets::field(ui, "Lone additions", |ui| {
-                    if ui.small_button("Configure…").clicked() {
-                        emit(Intent::Show(crate::app::Dialog::Project));
-                    }
-                });
+                configure_row(
+                    ui,
+                    "Lone additions",
+                    addition_only_label(options.addition_only_normal),
+                    emit,
+                );
                 widgets::help(
                     ui,
-                    &format!(
-                        "Now: {}. The hitnormal osu! plays under a whistle, finish or clap with no hitnormal channel.",
-                        addition_only_label(options.addition_only_normal)
-                    ),
+                    "The hitnormal osu! plays under a whistle, finish or clap with no hitnormal channel.",
                 );
             });
             widgets::section(ui, "Checks and cleanup", |ui| {
@@ -617,17 +622,15 @@ fn options(
                     &mut options.auto_fix,
                     "Fix short samples and leading silence",
                 );
-                widgets::field(ui, "Slider sounds", |ui| {
-                    if ui.small_button("Configure…").clicked() {
-                        emit(Intent::Show(crate::app::Dialog::Project));
-                    }
-                });
+                configure_row(
+                    ui,
+                    "Slider sounds",
+                    &slider_defaults_summary(&options.slider_samples),
+                    emit,
+                );
                 widgets::help(
                     ui,
-                    &format!(
-                        "Now: {}. Default slide, whistle and tick sounds at custom indices.",
-                        slider_defaults_summary(&options.slider_samples)
-                    ),
+                    "Default slide, whistle and tick sounds at custom indices.",
                 );
                 ui.checkbox(
                     &mut options.remove_redundant_greenlines,
@@ -726,6 +729,19 @@ fn write_label(mode: WriteMode, count: usize, base: bool) -> String {
 }
 
 /// Short one-line summary of the project's default slider sounds for the Export page (D-142).
+/// A setting that lives in Project settings (D-158): its value and a button that opens
+/// that dialog.
+fn configure_row(ui: &mut Ui, label: &str, value: &str, emit: views::Emit<'_>) {
+    widgets::field(ui, label, |ui| {
+        let button = ui.small_button("Configure…");
+        if widgets::describe(button, "Open Project settings", "").clicked() {
+            emit(Intent::Show(Dialog::Project));
+        }
+        ui.add(egui::Label::new(t::muted(value)).truncate())
+            .on_hover_text(value);
+    });
+}
+
 pub fn slider_defaults_summary(defaults: &hs_core::SliderDefaults) -> String {
     use hs_core::packing::SliderSound;
     if defaults.is_all_default() {
@@ -846,6 +862,7 @@ fn show_diff(ui: &mut Ui, diff: &LineDiff) {
 fn done(
     ui: &mut Ui,
     completed: &CompletedExport,
+    mode: WriteMode,
     backups: &[BackupEntry],
     ready: bool,
     confirm_restore: &mut Option<String>,
@@ -891,11 +908,14 @@ fn done(
             }
         }
     }
-    ui.add_space(t::SMALL);
-    widgets::help(
-        ui,
-        "If osu!stable is open, press F5 at song select to reload the mapset.",
-    );
+    // Only a direct write changes the mapset osu!stable has loaded (D-160).
+    if mode == WriteMode::Direct {
+        ui.add_space(t::SMALL);
+        widgets::help(
+            ui,
+            "If osu!stable is open, press F5 at song select to reload the mapset.",
+        );
+    }
     if let Some(warning) = &completed.warning {
         ui.colored_label(t::WARNING, warning);
     }

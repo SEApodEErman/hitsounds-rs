@@ -251,6 +251,12 @@ visual memory working (D-42).
   describes as making timing more precise). The stretch is grain-based (WSOLA, about
   30 ms grains with 4 ms crossfades), so slowed transients can sound doubled.
 
+- **Editor bookmarks** (D-159). `[Editor]` may hold `Bookmarks: 1000,2500,400`: a
+  comma-separated list of times in whole milliseconds. hitsounds-rs reads it for the ruler
+  and `[` / `]` stepping only, skipping blank and non-numeric entries, sorting and dropping
+  repeats, and never writes the line (it round-trips byte for byte). **Unverified** in game: the format stable writes
+  (its order, limits and whether it ever writes anything but whole numbers).
+
 ## 10. Mania hitsound layer difficulties (importer, D-66)
 
 How osu!stable plays a mania note, which is what `hs_core::import` reproduces when it

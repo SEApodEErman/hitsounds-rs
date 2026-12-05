@@ -215,6 +215,7 @@ fn ruler(
     let mut steps = Vec::new();
     let mut last_label_x = f32::NEG_INFINITY;
     let padded = state.pad_width(view, from).is_some();
+    let tempos = tempo_labels(view, from, until);
     view.layer
         .grid
         .colored_ticks(from, until, state.viewport.scale, state.divisor, |tick| {
@@ -253,14 +254,34 @@ fn ruler(
             if let Some(bar) = tick.bar
                 && x - last_label_x >= 31.0
             {
-                painter.text(
-                    pos2(x + t::SMALL, g.ruler.top() + 2.0),
-                    Align2::LEFT_TOP,
-                    bar,
+                let number = painter.layout_no_wrap(
+                    bar.to_string(),
                     FontId::monospace(t::META_SIZE),
                     t::MUTED,
                 );
+                let at = pos2(x + t::SMALL, g.ruler.top() + 2.0);
+                let number_right = at.x + number.size().x;
+                let center = at.y + number.size().y / 2.0;
+                painter.galley(at, number, t::MUTED);
                 last_label_x = x;
+                // D-159: a red line starts a bar, so its tempo follows the bar number on
+                // the same line, and only when it fits before the next bar's tick.
+                if let Some(tempo) = tempos
+                    .iter()
+                    .find(|tempo| (tempo.time - tick.time).abs() < 0.5)
+                {
+                    let text = painter.layout_no_wrap(
+                        tempo.text.clone(),
+                        FontId::proportional(t::META_SIZE - 1.0),
+                        t::DIM,
+                    );
+                    let left = number_right + t::SMALL;
+                    let bar_end = state.viewport.x(g.plot, tick.time + tempo.bar_ms);
+                    if left + text.size().x + t::SMALL <= bar_end {
+                        let top = center - text.size().y / 2.0;
+                        painter.galley(pos2(left, top), text, t::DIM);
+                    }
+                }
             }
             if tick.every {
                 steps.push(Step {
@@ -274,12 +295,9 @@ fn ruler(
     steps
 }
 
-/// The osu! editor's bookmark colour, for the ruler's bookmark ticks (D-159).
-const BOOKMARK: Color32 = Color32::from_rgb(0x6B, 0xA8, 0xFF);
-
 /// What the ruler says about the song besides its beats (D-159): Kiai time as a warm
-/// strip along its foot, editor bookmarks as blue ticks along its top, and the tempo at
-/// each red line when there is room for the label.
+/// strip along its foot and editor bookmarks as blue ticks along its top. The tempo
+/// labels are drawn with the bar numbers in [`ruler`].
 fn orientation_cues(
     painter: &Painter,
     g: Geometry,
@@ -289,7 +307,8 @@ fn orientation_cues(
     until: f64,
 ) {
     let x = |time: f64| state.viewport.x(g.plot, time);
-    for &(start, end) in view.kiai_ranges.iter() {
+    let (marks, kiai_ranges) = state.cues(view);
+    for &(start, end) in kiai_ranges {
         // An open range runs to the song's end.
         let end = if end == Ms::MAX {
             view.length_ms
@@ -314,42 +333,51 @@ fn orientation_cues(
             );
         }
     }
-    let marks = view.bookmarks.as_slice();
     for i in grid::visible(marks, from, until, |mark| *mark) {
         let at = x(f64::from(marks[i]));
         painter.vline(
             at,
             g.ruler.top()..=(g.ruler.top() + 7.0),
-            Stroke::new(2.0_f32, BOOKMARK),
+            Stroke::new(2.0_f32, t::BOOKMARK),
         );
     }
-    // The tempo goes on the ruler's lower line, under the bar numbers, on a patch of
-    // ruler colour so the beat ticks don't cut through it.
-    let mut last = f32::NEG_INFINITY;
-    for line in view.layer.grid.redlines() {
-        let at = x(line.time);
-        if at < g.plot.left() - 70.0 || at > g.plot.right() || at - last < 68.0 {
-            continue;
+}
+
+/// A red line's tempo for the ruler: where it starts, how long its bar is, and its label.
+pub(super) struct TempoLabel {
+    pub(super) time: f64,
+    pub(super) bar_ms: f64,
+    pub(super) text: String,
+}
+
+/// The tempo labels for the red lines in `from..=until` that change the tempo, so a
+/// resnap that repeats `174 BPM` says it once (D-159). The red lines are in time order,
+/// so a binary search finds the first visible one.
+pub(super) fn tempo_labels(view: &ProjectView, from: f64, until: f64) -> Vec<TempoLabel> {
+    let lines = view.layer.grid.redlines();
+    let first = lines.partition_point(|line| line.time < from);
+    let bpm = |beat_length: f64| 60_000.0 / beat_length;
+    let mut previous = first
+        .checked_sub(1)
+        .map(|before| bpm(lines[before].beat_length));
+    let mut labels = Vec::new();
+    for line in lines[first..].iter().take_while(|line| line.time <= until) {
+        let tempo = bpm(line.beat_length);
+        if previous.is_none_or(|before| (before - tempo).abs() > 0.01) {
+            let tempo = (tempo * 10.0).round() / 10.0;
+            labels.push(TempoLabel {
+                time: line.time,
+                bar_ms: line.beat_length * f64::from(line.meter),
+                text: if tempo.fract() == 0.0 {
+                    format!("{tempo:.0} BPM")
+                } else {
+                    format!("{tempo:.1} BPM")
+                },
+            });
         }
-        let bpm = (60_000.0 / line.beat_length * 10.0).round() / 10.0;
-        let text = if bpm.fract() == 0.0 {
-            format!("{bpm:.0} BPM")
-        } else {
-            format!("{bpm:.1} BPM")
-        };
-        let galley = painter.layout_no_wrap(text, FontId::proportional(t::META_SIZE - 1.0), t::DIM);
-        let rect = Rect::from_min_size(
-            pos2(at + t::SMALL, g.ruler.bottom() - galley.size().y - 3.0),
-            galley.size(),
-        );
-        painter.rect_filled(
-            rect.expand2(vec2(2.0, 0.0)),
-            0,
-            t::CHROME.gamma_multiply(0.9),
-        );
-        painter.galley(rect.min, galley, t::DIM);
-        last = at;
+        previous = Some(tempo);
     }
+    labels
 }
 
 /// The unlit step pads of the channel rack: one per snap step, shaded by beat (D-61).

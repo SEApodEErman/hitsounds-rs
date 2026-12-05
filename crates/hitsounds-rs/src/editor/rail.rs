@@ -11,7 +11,7 @@ use crate::{
     app::Intent,
     keys::{self, Action},
     theme as t,
-    views::Emit,
+    views::{Emit, SettingsTab},
     widgets::{self, Hint, Segment},
     worker::{Job, ProjectView, SoundFonts},
 };
@@ -82,6 +82,8 @@ pub(super) struct RailState {
     pub model_ready: bool,
     /// `onnxruntime.dll` is present, for the Stem button's menu (D-158).
     pub runtime_ready: bool,
+    /// A drum separation is running, for the Stem button's menu (D-158).
+    pub separating: bool,
     /// The Base layer's Reference Objects choice: `None` auto-picks, `Some("")` is off,
     /// else a difficulty file (D-154).
     pub guide: Option<String>,
@@ -544,19 +546,33 @@ impl Rail {
             .gap(2.0)
             .open_memory(stem_setup.then_some(SetOpenCommand::Toggle))
             .show(|ui| {
-                ui.set_min_width(t::MENU_WIDTH - 20.0);
-                if state.model_ready && state.runtime_ready {
+                ui.set_width(t::MENU_WIDTH - 20.0);
+                ui.label(t::display("Drum stem", t::TITLE_SIZE));
+                if state.separating {
+                    ui.label(t::meta("Separating drums…", t::ACCENT));
+                    if ui.button((t::icon(icons::STOP), "Cancel")).clicked() {
+                        emit(Intent::CancelSeparation);
+                        ui.close();
+                    }
+                } else if !state.runtime_ready {
+                    ui.add_enabled(false, Button::new("Separate drums from song"));
+                    ui.label(t::meta(
+                        "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.",
+                        t::WARNING,
+                    ));
+                } else if state.model_ready {
                     if ui.button("Separate drums from song").clicked() {
                         emit(Intent::Job(Job::Separate));
                         ui.close();
                     }
-                } else if state.runtime_ready
-                    && ui.button("Set up drums model in App settings…").clicked()
-                {
-                    emit(Intent::Show(crate::app::Dialog::Settings));
+                } else if ui.button("Set up drums model in App settings…").clicked() {
+                    emit(Intent::ShowSettings(SettingsTab::Setup));
                     ui.close();
                 }
-                if ui.button("Import drum stem…").clicked() {
+                if ui
+                    .add_enabled(!state.separating, Button::new("Import drum stem…"))
+                    .clicked()
+                {
                     emit(Intent::Job(Job::ImportStem));
                     ui.close();
                 }

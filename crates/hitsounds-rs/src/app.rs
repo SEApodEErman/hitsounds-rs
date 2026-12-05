@@ -50,6 +50,8 @@ pub enum Intent {
     /// about unsaved changes (D-82).
     Pick(Job),
     Show(Dialog),
+    /// App settings, opened on a given tab (D-161).
+    ShowSettings(crate::views::SettingsTab),
     Confirm(Decision),
     DismissDialog,
     DismissToast,
@@ -66,6 +68,8 @@ pub enum Intent {
     Editor(Act),
     /// A short message in a toast, such as what Group selection did (§12.5).
     Notice(String),
+    /// Open the wiki in the default browser (D-161).
+    OpenWiki,
     /// Show a folder in File Explorer (D-160).
     OpenFolder(std::path::PathBuf),
     OpenExport,
@@ -737,14 +741,27 @@ impl Studio {
     fn dispatch(&mut self, intent: Intent, ctx: &Context, now: f64) {
         match intent {
             Intent::Exit => self.request_exit(ctx, now),
-            Intent::OpenFolder(path) => crate::crash::open_folder_in_explorer(&path),
+            Intent::OpenWiki => update::open_wiki(),
+            Intent::OpenFolder(path) => {
+                if !crate::crash::open_folder_in_explorer(&path) {
+                    self.announce("That folder no longer exists.", false, now);
+                }
+            }
             Intent::Show(dialog) => {
                 if dialog == Dialog::Palette {
                     self.palette = Palette::default();
                 }
+                // D-161: a modal opens on its first tab.
+                views::reset_modal_tabs(ctx);
                 self.dialog = Some(dialog);
             }
+            Intent::ShowSettings(tab) => {
+                views::reset_modal_tabs(ctx);
+                views::show_settings_tab(ctx, tab);
+                self.dialog = Some(Dialog::Settings);
+            }
             Intent::DismissDialog => {
+                views::reset_modal_tabs(ctx);
                 self.dialog = None;
                 self.picker = None;
                 if matches!(self.pending_departure.take(), Some(Departure::Exit)) {
@@ -797,6 +814,14 @@ impl Studio {
             }
             Intent::Job(Job::Separate) if self.separation.is_some() => {
                 self.announce("A drum separation is already running.", false, now);
+            }
+            // The stem is about to be replaced by the separation's result.
+            Intent::Job(Job::ImportStem) if self.separation.is_some() => {
+                self.announce(
+                    "Wait for drum separation to finish or cancel it first.",
+                    false,
+                    now,
+                );
             }
             Intent::SelectChannel(id) => self.editor.select_channel(id),
             Intent::ShowDifficulty => self.editor.show_difficulty(),
@@ -1363,8 +1388,17 @@ impl eframe::App for Studio {
             let backups = active.as_deref().map_or(&[][..], |v| v.backups.as_slice());
             export.show(ctx, now, self.busy, reduced, backups, emit);
         } else if let (Some(state), Some(view)) = (self.state.as_ref(), active.as_deref()) {
-            self.editor
-                .show(ctx, state, view, &self.clock, ready, reduced, emit);
+            let separating = self.separation.is_some();
+            self.editor.show(
+                ctx,
+                state,
+                view,
+                &self.clock,
+                ready,
+                reduced,
+                separating,
+                emit,
+            );
         } else {
             egui::CentralPanel::default().frame(Frame::new().fill(t::BASE)).show(ctx, |ui| {
             egui::ScrollArea::vertical().id_salt("home-page").show(ui, |ui| {

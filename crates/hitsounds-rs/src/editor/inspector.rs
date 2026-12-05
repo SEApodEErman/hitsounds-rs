@@ -305,15 +305,23 @@ impl Inspector {
                         widgets::describe(row, what, "");
                         continue;
                     };
+                    // A kind with nothing to show can't be filtered to, unless it is the
+                    // filter in force, which the mapper may still want to clear.
+                    let inert = count == 0 && !active;
                     let response = ui.interact(
                         row.rect.expand2(vec2(3.0, 1.0)),
                         ui.id().with(("review-stat", label)),
-                        Sense::click(),
+                        if inert {
+                            Sense::hover()
+                        } else {
+                            Sense::click()
+                        },
                     );
+                    let enabled = ui.is_enabled() && !inert;
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::WidgetType::Button,
-                            true,
+                            enabled,
                             active,
                             format!("Filter issues to {label}"),
                         )
@@ -343,21 +351,24 @@ impl Inspector {
                             shape,
                         ]),
                     );
-                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if widgets::describe(
-                        response,
-                        &format!(
+                    let response = if inert {
+                        response
+                    } else {
+                        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    };
+                    let hint = if inert {
+                        format!("{what}. No issues of this kind")
+                    } else {
+                        format!(
                             "{what}. Click to filter issues below{}",
                             if active {
                                 " (click again to clear)"
                             } else {
                                 ""
                             }
-                        ),
-                        "",
-                    )
-                    .clicked()
-                    {
+                        )
+                    };
+                    if widgets::describe(response, &hint, "").clicked() {
                         filter = if active { None } else { Some(kind) };
                     }
                 }

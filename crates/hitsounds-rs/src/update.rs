@@ -804,7 +804,6 @@ fn same_file_key(path: &Path) -> String {
 
 /// Opens a release page in the default browser.
 pub fn open_notes(url: &str) {
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let Some(repo) = REPO else {
         return;
     };
@@ -812,6 +811,25 @@ pub fn open_notes(url: &str) {
     if !url.starts_with(&prefix) {
         return;
     }
+    open_url(url);
+}
+
+/// The repository's wiki (D-161), or `None` for a build from source, which has no
+/// repository set (D-84).
+pub fn wiki_url() -> Option<String> {
+    REPO.map(|repo| format!("https://github.com/{repo}/wiki"))
+}
+
+/// Opens the wiki in the default browser.
+pub fn open_wiki() {
+    if let Some(url) = wiki_url() {
+        open_url(&url);
+    }
+}
+
+/// Opens a page the caller has already checked in the default browser.
+fn open_url(url: &str) {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (verb, file) = (wide("open"), wide(url));
     // SAFETY: both strings are NUL-terminated and outlive the call.

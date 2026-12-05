@@ -191,8 +191,11 @@ impl Action {
 
     pub fn group(self) -> &'static str {
         match self {
-            Self::PlayPause | Self::GoToStart | Self::ToggleMonitor => "Playback",
-            Self::PreviousBookmark | Self::NextBookmark => "Listening",
+            Self::PlayPause
+            | Self::GoToStart
+            | Self::ToggleMonitor
+            | Self::PreviousBookmark
+            | Self::NextBookmark => "Playback",
             Self::ToolSelect | Self::ToolDraw | Self::ToolPaint | Self::ToolDelete => "Tools",
             Self::PlaceHit
             | Self::SelectAll

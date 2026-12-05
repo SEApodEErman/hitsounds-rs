@@ -214,7 +214,12 @@ struct JumpEdit {
     text: String,
     /// The box has yet to be given the keyboard focus.
     focus: bool,
+    /// The width of the timecode it replaced, so the toolbar doesn't shift.
+    width: f32,
 }
+
+/// The inner margin either side of the toolbar timecode.
+const TIMECODE_MARGIN: f32 = 10.0;
 
 impl Editor {
     pub fn new(storage: Option<&dyn eframe::Storage>) -> Self {
@@ -541,6 +546,7 @@ impl Editor {
         clock: &Clock,
         ready: bool,
         reduced: bool,
+        separating: bool,
         emit: Emit<'_>,
     ) {
         let width = ctx.content_rect().width();
@@ -548,6 +554,7 @@ impl Editor {
         self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
         self.timeline.model_ready = state.model_ready;
         self.timeline.runtime_ready = state.runtime_ready;
+        self.timeline.separating = separating;
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
         // Track which editing surface last held focus for menu/palette actions.
@@ -986,7 +993,7 @@ fn transport(
         .fill(t::INSET)
         .stroke(t::stroke(t::EDGE))
         .corner_radius(t::CONTROL_RADIUS)
-        .inner_margin(Margin::symmetric(10, 1))
+        .inner_margin(Margin::symmetric(TIMECODE_MARGIN as i8, 1))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -1011,22 +1018,33 @@ fn transport(
     }
     let display = display.response;
     if jump.is_none() {
-        let click = ui
-            .interact(display.rect, ui.id().with("timecode"), egui::Sense::click())
-            .on_hover_cursor(egui::CursorIcon::Text);
+        let click = ui.interact(display.rect, ui.id().with("timecode"), egui::Sense::click());
+        click.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ready, "Jump to a time")
+        });
+        let click = if ready {
+            click.on_hover_cursor(egui::CursorIcon::Text)
+        } else {
+            click
+        };
         if ready && click.clicked() {
             *jump = Some(JumpEdit {
                 text: String::new(),
                 focus: true,
+                width: display.rect.width(),
             });
         }
     }
     if display.contains_pointer() {
+        let hint = Hint::new("Song position in minutes:seconds, then bar:beat")
+            .key("Wheel", "Step by snap on the timeline");
         widgets::hint(
             ui.ctx(),
-            Hint::new("Song position in minutes:seconds, then bar:beat")
-                .key("Wheel", "Step by snap on the timeline")
-                .key("Click", "Jump to timestamp"),
+            if ready {
+                hint.key("Click", "Jump to timestamp")
+            } else {
+                hint
+            },
         );
     }
 }
@@ -1046,7 +1064,7 @@ fn jump_box(
             .id(egui::Id::new("timecode-jump"))
             .font(egui::FontId::monospace(t::TIME_SIZE))
             .hint_text(t::meta("01:23.456 or b34:2", t::DIM))
-            .desired_width(130.0)
+            .desired_width((edit.width - TIMECODE_MARGIN * 2.0).max(60.0))
             .frame(false),
     );
     let just_opened = edit.focus;

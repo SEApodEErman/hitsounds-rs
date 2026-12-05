@@ -23,6 +23,9 @@ use std::sync::Arc;
 /// changes (D-20). The UI shell refreshes the session in response.
 pub type OnMapsetChange = Arc<dyn Fn(&Path) + Send + Sync>;
 
+/// One difficulty's editor bookmarks and Kiai ranges (D-159).
+pub type GuideCues = (Arc<Vec<Ms>>, Arc<Vec<(Ms, Ms)>>);
+
 pub struct Session {
     pub project: Project,
     saved: Project,
@@ -602,23 +605,41 @@ impl Session {
     }
 
     /// The difficulty whose timing the timeline shows: the active one, or the
-    /// reference difficulty on `Base` (D-159).
+    /// reference difficulty on `Base` (D-159). An active difficulty missing from the
+    /// mapset has none, rather than showing another difficulty's cues.
     fn timing_difficulty(&self) -> Option<&crate::mapset::Difficulty> {
-        self.active
-            .as_deref()
-            .and_then(|file| self.mapset.diffs.get(file))
-            .or_else(|| self.mapset.reference())
+        match self.active.as_deref() {
+            Some(file) => self.mapset.diffs.get(file),
+            None => self.mapset.reference(),
+        }
     }
 
     /// Editor bookmarks of the active difficulty, or of the reference on `Base`; sorted (D-159).
-    pub fn bookmarks(&self) -> &[Ms] {
-        self.timing_difficulty().map_or(&[], |d| d.bookmarks.as_slice())
+    pub fn bookmarks(&self) -> Arc<Vec<Ms>> {
+        self.timing_difficulty()
+            .map_or_else(Arc::default, |d| Arc::clone(&d.bookmarks))
     }
 
     /// Kiai ranges of the active difficulty, or of the reference on `Base`; an open
     /// range ends at `i32::MAX` (D-159).
-    pub fn kiai_ranges(&self) -> &[(Ms, Ms)] {
-        self.timing_difficulty().map_or(&[], |d| d.kiai_ranges.as_slice())
+    pub fn kiai_ranges(&self) -> Arc<Vec<(Ms, Ms)>> {
+        self.timing_difficulty()
+            .map_or_else(Arc::default, |d| Arc::clone(&d.kiai_ranges))
+    }
+
+    /// Every difficulty's bookmarks and Kiai ranges, so the Base layer's ruler can follow
+    /// the difficulty its Guide strip shows (D-154, D-159).
+    pub fn guide_cues(&self) -> std::collections::BTreeMap<String, GuideCues> {
+        self.mapset
+            .diffs
+            .iter()
+            .map(|(file, d)| {
+                (
+                    file.clone(),
+                    (Arc::clone(&d.bookmarks), Arc::clone(&d.kiai_ranges)),
+                )
+            })
+            .collect()
     }
 
     pub fn waveform(&self) -> Waveform<'_> {
@@ -2145,6 +2166,53 @@ mod tests {
             .unwrap();
         }
         dir.canonicalize().unwrap()
+    }
+
+    /// D-159: the timeline's bookmarks and Kiai belong to the shown difficulty, the
+    /// reference on Base, and nothing when the open layer's file has gone.
+    #[test]
+    fn ruler_cues_follow_the_shown_difficulty() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("1 A - B");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (version, bookmarks, kiai) in [("Hard", "1000", 1), ("Insane", "2000,3000", 0)] {
+            let text = diff(version).replace(
+                "[Metadata]",
+                &format!(
+                    "[Editor]
+Bookmarks: {bookmarks}
+
+[Metadata]"
+                ),
+            );
+            let text = text.replace(
+                "0,500,4,2,0,100,1,0
+",
+                &format!(
+                    "0,500,4,2,0,100,1,{kiai}
+"
+                ),
+            );
+            std::fs::write(dir.join(format!("A - B (me) [{version}].osu")), text).unwrap();
+        }
+        let dir = dir.canonicalize().unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        // Base shows the reference, the first difficulty by file name.
+        assert_eq!(*session.bookmarks(), vec![1000]);
+        assert_eq!(*session.kiai_ranges(), vec![(0, Ms::MAX)]);
+        session
+            .select_diff(Some("A - B (me) [Insane].osu".into()))
+            .unwrap();
+        assert_eq!(*session.bookmarks(), vec![2000, 3000]);
+        assert!(session.kiai_ranges().is_empty());
+        let cues = session.guide_cues();
+        assert_eq!(cues.len(), 2);
+        assert_eq!(*cues["A - B (me) [Hard].osu"].0, vec![1000]);
+        // An open layer whose file is gone has no cues, not another difficulty's.
+        session.active = Some("A - B (me) [Gone].osu".into());
+        assert!(session.bookmarks().is_empty());
+        assert!(session.kiai_ranges().is_empty());
     }
 
     #[test]

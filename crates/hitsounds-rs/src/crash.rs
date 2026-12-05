@@ -168,13 +168,20 @@ pub fn reveal_in_explorer(path: &std::path::Path) {
 }
 
 /// Opens `path` as a folder in File Explorer (D-160), resolving `explorer.exe` from
-/// `%SystemRoot%` like [`reveal_in_explorer`] (D-126). The path is a single argument,
-/// so spaces and commas in it are safe.
-pub fn open_folder_in_explorer(path: &std::path::Path) {
+/// `%SystemRoot%` and quoting the path like [`reveal_in_explorer`] (D-75), so spaces
+/// and commas in it are safe. Returns `false` when the folder doesn't exist.
+pub fn open_folder_in_explorer(path: &std::path::Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
     let explorer = std::env::var_os("SystemRoot")
         .map(|root| PathBuf::from(root).join("explorer.exe"))
         .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    let _ = std::process::Command::new(explorer).arg(path).spawn();
+    let escaped = path.display().to_string().replace('"', "");
+    std::process::Command::new(explorer)
+        .raw_arg(format!("\"{escaped}\""))
+        .spawn()
+        .is_ok()
 }
 
 fn local_time() -> String {

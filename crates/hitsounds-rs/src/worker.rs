@@ -536,6 +536,9 @@ pub struct ProjectView {
     /// Kiai ranges of the shown difficulty (the reference on Base); an open range ends
     /// at `i32::MAX` for the UI to clamp to the song length (D-159).
     pub kiai_ranges: Arc<Vec<(hs_core::Ms, hs_core::Ms)>>,
+    /// Every difficulty's bookmarks and Kiai ranges, built alongside `guides`, so the
+    /// Base ruler follows the Guide difficulty it shows (D-154, D-159).
+    pub guide_cues: Arc<BTreeMap<String, hs_session::GuideCues>>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -855,6 +858,7 @@ impl ProjectView {
         midi_changed: Arc<AtomicBool>,
         waveform: Arc<Wave>,
         guides: Arc<BTreeMap<String, Vec<hs_core::Ms>>>,
+        guide_cues: Arc<BTreeMap<String, hs_session::GuideCues>>,
         backups: Arc<Vec<hs_export::BackupEntry>>,
         diff_badges: &mut Option<BTreeMap<String, usize>>,
     ) -> Self {
@@ -901,8 +905,9 @@ impl ProjectView {
                 })
                 .collect(),
             backups,
-            bookmarks: Arc::new(session.bookmarks().to_vec()),
-            kiai_ranges: Arc::new(session.kiai_ranges().to_vec()),
+            bookmarks: session.bookmarks(),
+            kiai_ranges: session.kiai_ranges(),
+            guide_cues,
         }
     }
 }
@@ -996,6 +1001,7 @@ impl Worker {
                     }
                     if job.invalidates_guides() {
                         state.guides = None;
+                        state.guide_cues = None;
                     }
                     if job.invalidates_backups() {
                         state.backups = None;
@@ -1094,6 +1100,7 @@ struct State {
     midi_changed: Arc<AtomicBool>,
     waveform: Option<(u32, Monitor, Arc<Wave>)>,
     guides: Option<Arc<BTreeMap<String, Vec<hs_core::Ms>>>>,
+    guide_cues: Option<Arc<BTreeMap<String, hs_session::GuideCues>>>,
     backups: Option<Arc<Vec<hs_export::BackupEntry>>>,
     diff_badges: Option<BTreeMap<String, usize>>,
     project_view: Option<Arc<ProjectView>>,
@@ -1311,6 +1318,7 @@ impl State {
             midi_changed: Arc::default(),
             waveform: None,
             guides: None,
+            guide_cues: None,
             backups: None,
             diff_badges: None,
             project_view: None,
@@ -1358,6 +1366,10 @@ impl State {
                 self.guides
                     .get_or_insert_with(|| Arc::new(session.object_times())),
             );
+            let guide_cues = Arc::clone(
+                self.guide_cues
+                    .get_or_insert_with(|| Arc::new(session.guide_cues())),
+            );
             let backups = Arc::clone(
                 self.backups
                     .get_or_insert_with(|| Arc::new(session.backups())),
@@ -1369,6 +1381,7 @@ impl State {
                 self.midi_changed.clone(),
                 wave,
                 guides,
+                guide_cues,
                 backups,
                 &mut self.diff_badges,
             )));
@@ -1532,6 +1545,7 @@ impl State {
         self.midi_changed = midi;
         self.waveform = None;
         self.guides = None;
+        self.guide_cues = None;
         self.backups = None;
         self.diff_badges = None;
         // Each session opens its own audio engine, so it starts at the app's levels.
@@ -1812,6 +1826,7 @@ impl State {
                 *slot = None;
                 self.waveform = None;
                 self.guides = None;
+                self.guide_cues = None;
                 self.backups = None;
                 self.diff_badges = None;
                 self.midi_changed = Arc::default();
@@ -2695,7 +2710,12 @@ fn read_presets(path: &Path) -> Result<Vec<PresetInfo>, String> {
 
 fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Result<(), String> {
     let id = session.project.next_channel_id;
-    session.edit(&new_channel(id, name, sample, (SampleSet::Soft, Hitsound::Normal)))
+    session.edit(&new_channel(
+        id,
+        name,
+        sample,
+        (SampleSet::Soft, Hitsound::Normal),
+    ))
 }
 
 /// What D-124's copy did, in words.

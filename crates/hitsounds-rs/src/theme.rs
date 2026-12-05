@@ -153,6 +153,9 @@ pub fn scale_label(scale: f32) -> String {
     format!("{:.0}%", scale * 100.0)
 }
 
+/// The osu! editor's bookmark colour, for the ruler's bookmark ticks (D-159).
+pub const BOOKMARK: Color32 = Color32::from_rgb(0x6B, 0xA8, 0xFF);
+
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 11.0;
 pub const ICON_SIZE: f32 = 16.0;

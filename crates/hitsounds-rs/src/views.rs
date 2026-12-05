@@ -975,7 +975,6 @@ fn setup_row(ui: &mut Ui, available: bool, required: bool, row: SetupRow, emit: 
 /// summary row, so *Recent projects* is what a returning user sees first.
 fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
     let has_library = !state.settings.library.is_empty();
-    let has_project = state.recent_exists.iter().any(|&exists| exists);
     // D-115: keysounds are optional, but a new user should learn they exist here.
     let has_kits = state
         .library
@@ -983,7 +982,8 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
         .is_some_and(|folders| folders.iter().any(|f| !f.kits.is_empty()));
     let has_soundfonts = !state.soundfonts.is_empty();
     let has_keysounds = has_kits || has_soundfonts;
-    let required_ready = state.skin_ready && (state.songs_dir.is_some() || has_project);
+    // Both Required rows are checked, so the summary never says Ready over an unchecked one.
+    let required_ready = state.skin_ready && state.songs_dir.is_some();
     let extras = [has_library, state.model_ready, has_keysounds];
     let extras_done = extras.iter().filter(|&&done| done).count();
     // The viewer's choice while setup is ready; an unfinished setup is always open.
@@ -1238,13 +1238,20 @@ pub fn dialog(
                 });
             });
             ui.add_space(t::GAP);
+            // D-161: a modal's tab bar stays above the scroll area, so it is still there
+            // when its page is long.
+            let settings_tab = (dialog == Dialog::Settings && state.is_some()).then(|| {
+                ui.add_enabled_ui(available, |ui| settings_tab_bar(ui, emit))
+                    .inner
+            });
+            let help_tab = (dialog == Dialog::Help).then(|| help_tab_bar(ui));
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .show(ui, |ui| match dialog {
                     Dialog::Settings => {
-                        if let Some(state) = state {
+                        if let (Some(state), Some(tab)) = (state, settings_tab) {
                             ui.add_enabled_ui(available, |ui| {
-                                settings(ui, state, reduced, updates, emit)
+                                settings(ui, state, reduced, updates, tab, emit)
                             });
                         } else {
                             ui.label(t::muted("Settings are loading."));
@@ -1259,7 +1266,7 @@ pub fn dialog(
                             ui.label(t::muted("Open a project to change its settings."));
                         }
                     }
-                    Dialog::Help => help(ui),
+                    Dialog::Help => help(ui, help_tab.unwrap_or(HelpTab::Shortcuts), emit),
                     Dialog::About | Dialog::Encore => about(ui, logo, dialog == Dialog::Encore),
                     Dialog::Warnings => {
                         if let Some(state) = state {
@@ -1710,19 +1717,15 @@ fn drum_stem(
         ui.horizontal_wrapped(|ui| {
             ui.label(t::meta("Separation needs the drums model.", t::DIM));
             if ui.link("Set it up in App settings").clicked() {
-                emit(Intent::Show(Dialog::Settings));
+                emit(Intent::ShowSettings(SettingsTab::Setup));
             }
         });
     }
 }
 
-fn settings(
-    ui: &mut Ui,
-    state: &Snapshot,
-    reduced: bool,
-    updates: &crate::update::Status,
-    emit: Emit<'_>,
-) {
+/// The App settings tab bar, kept above the page's scroll area (D-161). Returns the
+/// tab to show.
+fn settings_tab_bar(ui: &mut Ui, emit: Emit<'_>) -> SettingsTab {
     // Read the captured key before any widget sees it (D-92).
     capture_key(ui, emit);
     widgets::help(
@@ -1733,7 +1736,7 @@ fn settings(
     // D-161: four tabs instead of one long scroll.
     let (tab, switched) = tab_bar(
         ui,
-        Id::new("settings-tab"),
+        settings_tab_id(),
         SettingsTab::Setup,
         &[
             (
@@ -1764,6 +1767,17 @@ fn settings(
         ui.data_mut(|d| d.remove::<String>(note_id()));
     }
     ui.add_space(t::SMALL);
+    tab
+}
+
+fn settings(
+    ui: &mut Ui,
+    state: &Snapshot,
+    reduced: bool,
+    updates: &crate::update::Status,
+    tab: SettingsTab,
+    emit: Emit<'_>,
+) {
     match tab {
         SettingsTab::Setup => library_settings(ui, state, emit),
         SettingsTab::Editor => editor_settings(ui, state, reduced, emit),
@@ -1774,11 +1788,33 @@ fn settings(
 
 /// The tabs of the App settings modal (D-161).
 #[derive(Clone, Copy, PartialEq)]
-enum SettingsTab {
+pub enum SettingsTab {
     Setup,
     Editor,
     Shortcuts,
     Updates,
+}
+
+fn settings_tab_id() -> Id {
+    Id::new("settings-tab")
+}
+
+fn help_tab_id() -> Id {
+    Id::new("help-tab")
+}
+
+/// Forgets which tab each modal was left on, so the next one opens on its first tab:
+/// *Setup & Libraries* for App settings, *Shortcuts & gestures* for Help (D-161).
+pub fn reset_modal_tabs(ctx: &Context) {
+    ctx.data_mut(|d| {
+        d.remove::<SettingsTab>(settings_tab_id());
+        d.remove::<HelpTab>(help_tab_id());
+    });
+}
+
+/// Makes App settings open on `tab` (D-161), for a link that points at one setting.
+pub fn show_settings_tab(ctx: &Context, tab: SettingsTab) {
+    ctx.data_mut(|d| d.insert_temp(settings_tab_id(), tab));
 }
 
 /// A modal's row of tabs. The choice lives in egui temp data under `id`, so it is kept
@@ -2409,13 +2445,11 @@ enum HelpTab {
     HowItWorks,
 }
 
-const WIKI_URL: &str = "https://github.com/SEApodEErman/hitsounds-rs/wiki";
-
 /// D-161: the shortcut sheet and a short, plain-language guide to the core ideas.
-fn help(ui: &mut Ui) {
+fn help_tab_bar(ui: &mut Ui) -> HelpTab {
     let (tab, _) = tab_bar(
         ui,
-        Id::new("help-tab"),
+        help_tab_id(),
         HelpTab::Shortcuts,
         &[
             (
@@ -2431,18 +2465,34 @@ fn help(ui: &mut Ui) {
         ],
     );
     ui.add_space(t::GAP);
+    tab
+}
+
+fn help(ui: &mut Ui, tab: HelpTab, emit: Emit<'_>) {
     match tab {
         HelpTab::Shortcuts => shortcut_sheet(ui),
-        HelpTab::HowItWorks => how_it_works(ui),
+        HelpTab::HowItWorks => how_it_works(ui, emit),
     }
 }
 
 /// D-161: four short concept cards for someone new to hitsounding in osu!stable.
-fn how_it_works(ui: &mut Ui) {
+fn how_it_works(ui: &mut Ui, emit: Emit<'_>) {
     widgets::section(ui, "Base vs. Difficulty layers", |ui| {
+        // D-92: the keys come from the keymap.
+        let (next, previous) = (
+            keys::label(Action::NextIssue),
+            keys::label(Action::PreviousIssue),
+        );
+        let steps = if next.is_empty() || previous.is_empty() {
+            String::new()
+        } else {
+            format!(" ({next} / {previous} step through them)")
+        };
         widgets::help(
             ui,
-            "Build your arrangement once on Base, and every difficulty starts from it. Switch to a difficulty tab to review its issues (N / Shift+N step through them) and to make changes that only that chart gets.",
+            &format!(
+                "Build your arrangement once on Base, and every difficulty starts from it. Switch to a difficulty tab to review its issues{steps} and to make changes that only that chart gets."
+            ),
         );
     });
     widgets::section(ui, "3×4 osu! slots & priority", |ui| {
@@ -2463,8 +2513,12 @@ fn how_it_works(ui: &mut Ui) {
             "Direct export backs up every .osu and sample file it touches first, and you can restore them from Export › Backups. Hitsound-only copies never touch the mapset at all.",
         );
     });
-    ui.add_space(t::SMALL);
-    ui.hyperlink_to("Open the hitsounds-rs Wiki", WIKI_URL);
+    if crate::update::wiki_url().is_some() {
+        ui.add_space(t::SMALL);
+        if ui.link("Open the hitsounds-rs Wiki").clicked() {
+            emit(Intent::OpenWiki);
+        }
+    }
 }
 
 fn shortcut_sheet(ui: &mut Ui) {
@@ -2513,6 +2567,10 @@ fn shortcut_sheet(ui: &mut Ui) {
                 (
                     "Previous / next bookmark",
                     both(Action::PreviousBookmark, Action::NextBookmark),
+                ),
+                (
+                    "Bookmark keys on another keyboard layout",
+                    text("Rebind in App settings › Shortcuts"),
                 ),
                 ("Song or drum stem", k(Action::ToggleMonitor)),
                 ("Seek", text("Click the ruler or waveform")),
@@ -2796,4 +2854,31 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D-161: a modal opens on its first tab unless a link names one.
+    #[test]
+    fn modals_open_on_their_first_tab_unless_a_link_names_one() {
+        let ctx = Context::default();
+        let stored = |ctx: &Context| {
+            ctx.data(|d| {
+                (
+                    d.get_temp::<SettingsTab>(settings_tab_id()),
+                    d.get_temp::<HelpTab>(help_tab_id()),
+                )
+            })
+        };
+        ctx.data_mut(|d| {
+            d.insert_temp(settings_tab_id(), SettingsTab::Updates);
+            d.insert_temp(help_tab_id(), HelpTab::HowItWorks);
+        });
+        reset_modal_tabs(&ctx);
+        assert!(matches!(stored(&ctx), (None, None)));
+        show_settings_tab(&ctx, SettingsTab::Setup);
+        assert!(matches!(stored(&ctx), (Some(SettingsTab::Setup), None)));
+    }
 }

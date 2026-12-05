@@ -133,6 +133,9 @@ pub struct Timeline {
     pub model_ready: bool,
     /// ONNX Runtime is present next to the app (D-158), copied like `model_ready`.
     pub runtime_ready: bool,
+    /// A drum separation is running, so the Stem menu shows its progress and cancel
+    /// instead of starting another (D-158). Copied like `model_ready`.
+    pub separating: bool,
     pub hover: String,
     pub rail: rail::Rail,
     pub(crate) scroll: f32,
@@ -219,6 +222,7 @@ impl Default for Timeline {
             guide_diff: None,
             model_ready: false,
             runtime_ready: false,
+            separating: false,
             all_muted: false,
             hover: String::new(),
             rail: rail::Rail::default(),
@@ -577,6 +581,18 @@ impl Timeline {
         Some((file, view.guides.get(file)?.as_slice()))
     }
 
+    /// The editor bookmarks and Kiai ranges the ruler shows (D-159): the shown difficulty's,
+    /// or on Base the Guide difficulty's, so they match the Guide strip (D-154). Base
+    /// with the guide off falls back to the reference difficulty's.
+    pub(crate) fn cues<'a>(&self, view: &'a ProjectView) -> (&'a [Ms], &'a [(Ms, Ms)]) {
+        self.resolved_guide(view)
+            .and_then(|(file, _)| view.guide_cues.get(file))
+            .map_or(
+                (view.bookmarks.as_slice(), view.kiai_ranges.as_slice()),
+                |(marks, kiai)| (marks.as_slice(), kiai.as_slice()),
+            )
+    }
+
     /// Seeks to the next editor bookmark after `position`, or the previous one before it
     /// when `backwards`, wrapping round the song's ends (D-159). A bookmark within 1 ms
     /// of the playhead counts as the one it is already on.
@@ -587,7 +603,7 @@ impl Timeline {
         backwards: bool,
         emit: Emit<'_>,
     ) {
-        let marks = view.bookmarks.as_slice();
+        let (marks, _) = self.cues(view);
         let target = if backwards {
             marks
                 .iter()
@@ -629,7 +645,7 @@ impl Timeline {
     /// The editor bookmark whose ruler tick is within 6 pt of `point` (D-159).
     fn bookmark_at(&self, canvas: &Canvas<'_>, point: Pos2) -> Option<Ms> {
         let g = canvas.geometry;
-        let marks = canvas.view.bookmarks.as_slice();
+        let (marks, _) = self.cues(canvas.view);
         // Only the tick's own height, so scrubbing the rest of the ruler stays free.
         if marks.is_empty() || !g.ruler.contains(point) || point.y > g.ruler.top() + 10.0 {
             return None;
@@ -645,8 +661,15 @@ impl Timeline {
         if !canvas.view.project.channels.is_empty() || g.lanes.height() < 24.0 {
             return;
         }
+        // Centred in the lanes once its height is known (design.md §16.3), and never
+        // higher than 16 pt below their top when they are short.
+        let height_id = ui.id().with("empty-timeline-height");
+        let height: Option<f32> = ui.data(|d| d.get_temp(height_id));
+        let top = height.map_or(0.0, |height| {
+            g.lanes.center().y - height / 2.0 - g.lanes.top()
+        });
         let area = Rect::from_min_max(
-            pos2(g.lanes.left() + t::SPACE, g.lanes.top() + 16.0),
+            pos2(g.lanes.left() + t::SPACE, g.lanes.top() + top.max(16.0)),
             pos2(g.lanes.right() - t::SPACE, g.lanes.bottom()),
         );
         ui.scope_builder(
@@ -656,60 +679,75 @@ impl Timeline {
                 .layout(Layout::top_down(Align::Center)),
             |ui| {
                 ui.set_clip_rect(g.lanes.intersect(ui.clip_rect()));
-                ui.add_enabled_ui(canvas.ready, |ui| {
-                    Frame::new()
-                        .fill(t::SURFACE)
-                        .stroke(t::stroke(t::EDGE))
-                        .corner_radius(t::CARD_RADIUS)
-                        .inner_margin(Margin::same(t::SPACE as i8))
-                        .show(ui, |ui| {
-                            ui.set_width((area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0));
-                            ui.label(t::display("Start building hitsounds", t::TITLE_SIZE));
-                            ui.add(
-                                egui::Label::new(t::muted(
-                                    "Starter channels use your skin samples until you drop your own samples onto them.",
-                                ))
-                                .wrap(),
-                            );
-                            ui.add_space(t::SMALL);
-                            ui.horizontal_wrapped(|ui| {
-                                let kit = t::primary(
-                                    ui,
-                                    (t::icon(icons::PLUS), "Add starter drum kit"),
+                // The card takes the clicks and drags that miss its buttons, so they
+                // don't seek or box-select the timeline behind it. Its sense sits below
+                // the buttons' (egui's `UiBuilder::sense`).
+                let card = ui.scope_builder(UiBuilder::new().sense(Sense::click_and_drag()), |ui| {
+                    ui.add_enabled_ui(canvas.ready, |ui| {
+                        Frame::new()
+                            .fill(t::SURFACE)
+                            .stroke(t::stroke(t::EDGE))
+                            .corner_radius(t::CARD_RADIUS)
+                            .inner_margin(Margin::same(t::SPACE as i8))
+                            .show(ui, |ui| {
+                                ui.set_width((area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0));
+                                ui.label(t::display("Start building hitsounds", t::TITLE_SIZE));
+                                ui.add(
+                                    egui::Label::new(t::muted(
+                                        "Starter channels use your skin samples until you drop your own samples onto them.",
+                                    ))
+                                    .wrap(),
                                 );
-                                if widgets::describe(
-                                    kit,
-                                    "Add four channels, Kick, Snare, Hat and Finish, in one step",
-                                    "",
-                                )
-                                .clicked()
-                                {
-                                    emit(Intent::Job(Job::AddStarterKit));
-                                }
-                                for (label, hint, job) in [
-                                    (
-                                        "Add blank channel",
-                                        "Add one empty sample channel",
-                                        Job::AddChannel,
-                                    ),
-                                    (
-                                        "Import hitsounds…",
-                                        "Take the hitsounds of an existing difficulty apart into channels",
-                                        Job::HitsoundImport(None),
-                                    ),
-                                    (
-                                        "Import MIDI…",
-                                        "Turn a MIDI file into channels and hits",
-                                        Job::ImportMidi(None),
-                                    ),
-                                ] {
-                                    if widgets::describe(ui.button(label), hint, "").clicked() {
-                                        emit(Intent::Job(job));
+                                ui.add_space(t::SMALL);
+                                ui.horizontal_wrapped(|ui| {
+                                    let kit = t::primary(
+                                        ui,
+                                        (t::icon(icons::PLUS), "Add starter drum kit"),
+                                    );
+                                    if widgets::describe(
+                                        kit,
+                                        "Add four channels, Kick, Snare, Hat and Finish, in one step",
+                                        "",
+                                    )
+                                    .clicked()
+                                    {
+                                        emit(Intent::Job(Job::AddStarterKit));
                                     }
-                                }
-                            });
-                        });
+                                    for (label, hint, job) in [
+                                        (
+                                            "Add blank channel",
+                                            "Add one empty sample channel",
+                                            Job::AddChannel,
+                                        ),
+                                        (
+                                            "Import hitsounds…",
+                                            "Take the hitsounds of an existing difficulty apart into channels",
+                                            Job::HitsoundImport(None),
+                                        ),
+                                        (
+                                            "Import MIDI…",
+                                            "Turn a MIDI file into channels and hits",
+                                            Job::ImportMidi(None),
+                                        ),
+                                    ] {
+                                        if widgets::describe(ui.button(label), hint, "").clicked() {
+                                            emit(Intent::Job(job));
+                                        }
+                                    }
+                                });
+                            })
+                            .response
+                            .rect
+                            .height()
+                    })
+                    .inner
                 });
+                let measured = card.inner;
+                if height != Some(measured) {
+                    ui.data_mut(|d| d.insert_temp(height_id, measured));
+                    // Place the card again now that its height is known.
+                    ui.ctx().request_repaint();
+                }
             },
         );
     }
@@ -1104,6 +1142,7 @@ impl Timeline {
             wave: self.show_wave,
             model_ready: self.model_ready,
             runtime_ready: self.runtime_ready,
+            separating: self.separating,
             guide: self.guide_diff.clone(),
         };
         if let Some(pick) = self.rail.show(ui, &canvas, &rack, emit) {

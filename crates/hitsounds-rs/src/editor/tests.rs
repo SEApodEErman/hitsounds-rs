@@ -14,7 +14,10 @@ use crate::{
 use eframe::egui::{
     self, Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, pos2, vec2,
 };
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use hs_core::{
     Channel, Curve, DiffProfile, DiffTimeline, Edge, EdgeKind, Edit, History, Project, Target,
     TickPolicy, projection::Tick,
@@ -61,6 +64,8 @@ struct Fixture {
     separations: usize,
     /// Drum stem imports asked for from the rack's Stem menu (D-158).
     stem_imports: usize,
+    /// Running separations cancelled from the rack's Stem menu (D-158).
+    separation_cancels: usize,
 }
 
 impl Fixture {
@@ -106,6 +111,7 @@ impl Fixture {
             backups: Arc::default(),
             bookmarks: Arc::default(),
             kiai_ranges: Arc::default(),
+            guide_cues: Arc::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -132,6 +138,7 @@ impl Fixture {
             starter_kits: 0,
             separations: 0,
             stem_imports: 0,
+            separation_cancels: 0,
         }
     }
 
@@ -246,6 +253,7 @@ impl Fixture {
                 Intent::Job(Job::AddStarterKit) => self.starter_kits += 1,
                 Intent::Job(Job::Separate) => self.separations += 1,
                 Intent::Job(Job::ImportStem) => self.stem_imports += 1,
+                Intent::CancelSeparation => self.separation_cancels += 1,
                 Intent::Transport(action) => {
                     match action {
                         Transport::Seek { ms } => {
@@ -383,6 +391,7 @@ fn workspace_survives_tiny_frames_during_refresh_and_restore() {
                     &fixture.clock,
                     !(1..=3).contains(&i), // The session worker is refreshing while tiny.
                     reduced,
+                    false,
                     &mut |intent| intents.push(intent),
                 );
             });
@@ -2706,7 +2715,6 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
     let import_button = h
         .get_all_by_role(egui::accesskit::Role::Button)
         .find(|node| {
-            use egui_kittest::kittest::NodeT;
             node.accesskit_node()
                 .label()
                 .is_some_and(|l| l.ends_with("Import"))
@@ -2936,7 +2944,6 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
     let import_button = h
         .get_all_by_role(egui::accesskit::Role::Button)
         .rfind(|node| {
-            use egui_kittest::kittest::NodeT;
             node.accesskit_node()
                 .label()
                 .is_some_and(|l| l.ends_with("Import"))
@@ -3054,6 +3061,7 @@ fn os_drop_reaches_rack_when_browser_is_closed() {
                     &s.clock,
                     true,
                     true,
+                    false,
                     &mut |intent| {
                         s.intents.push(intent);
                     },
@@ -3678,6 +3686,105 @@ fn clicking_a_bookmark_tick_seeks_to_it_exactly() {
     assert!(matches!(h.state().transport.last(), Some(Transport::Seek { ms }) if *ms == 2_345.0),);
 }
 
+/// D-154, D-159: on Base the ruler's bookmarks and Kiai, and the `[` / `]` steps, are the
+/// Guide difficulty's, falling back to the reference difficulty's with the Guide off.
+#[test]
+fn base_cues_follow_the_guide_difficulty() {
+    let mut fixture = Fixture::new(1);
+    with_guides(&mut fixture);
+    fixture.view.bookmarks = Arc::new(vec![100]);
+    fixture.view.kiai_ranges = Arc::new(vec![(0, 50)]);
+    fixture.view.guide_cues = Arc::new(std::collections::BTreeMap::from([
+        (
+            "hard.osu".to_owned(),
+            (Arc::new(vec![5_000]), Arc::new(vec![(6_000, 7_000)])),
+        ),
+        (
+            "easy.osu".to_owned(),
+            (Arc::new(vec![8_000]), Arc::default()),
+        ),
+    ]));
+    let seek = |fixture: &mut Fixture| {
+        let mut sent = Vec::new();
+        fixture
+            .timeline
+            .step_bookmark(&fixture.view, 0.0, false, &mut |i| sent.push(i));
+        sent.into_iter().find_map(|intent| match intent {
+            Intent::Transport(Transport::Seek { ms }) => Some(ms),
+            _ => None,
+        })
+    };
+    // Hard has the most objects, so it guides until another is picked.
+    let (marks, kiai) = fixture.timeline.cues(&fixture.view);
+    assert_eq!((marks, kiai), (&[5_000][..], &[(6_000, 7_000)][..]));
+    assert_eq!(seek(&mut fixture), Some(5_000.0));
+    fixture.timeline.guide_diff = Some("easy.osu".into());
+    let (marks, kiai) = fixture.timeline.cues(&fixture.view);
+    assert_eq!((marks, kiai), (&[8_000][..], &[][..]));
+    assert_eq!(seek(&mut fixture), Some(8_000.0));
+    fixture.timeline.guide_diff = Some(String::new());
+    let (marks, kiai) = fixture.timeline.cues(&fixture.view);
+    assert_eq!((marks, kiai), (&[100][..], &[(0, 50)][..]));
+    assert_eq!(seek(&mut fixture), Some(100.0));
+}
+
+/// D-159: a red line that repeats the tempo before it adds no label, and a label is
+/// there for each change after the first red line in view.
+#[test]
+fn tempo_labels_skip_red_lines_that_keep_the_tempo() {
+    use hs_core::projection::Redline;
+    let line = |time, beat_length| Redline {
+        time,
+        beat_length,
+        meter: 4,
+    };
+    let mut fixture = Fixture::new(1);
+    fixture.view.layer.grid = BeatGrid::new(vec![
+        line(0.0, 500.0),
+        line(10_000.0, 500.0),
+        line(20_000.0, 1000.0 / 3.0),
+        line(30_000.0, 500.0),
+        // Within 0.01 BPM of the line before.
+        line(36_000.0, 500.04),
+    ]);
+    let labels = super::paint::tempo_labels(&fixture.view, 15_000.0, 40_000.0);
+    let text: Vec<_> = labels.iter().map(|l| (l.time, l.text.as_str())).collect();
+    assert_eq!(text, [(20_000.0, "180 BPM"), (30_000.0, "120 BPM")]);
+    assert_eq!(labels[0].bar_ms, 4.0 * 1000.0 / 3.0);
+    // From the start every red line is compared with the one before, the first shows.
+    let labels = super::paint::tempo_labels(&fixture.view, 0.0, 40_000.0);
+    assert_eq!(labels.len(), 3);
+    assert_eq!(labels[0].text, "120 BPM");
+}
+
+/// D-155: a press on the empty-timeline card doesn't reach the timeline behind it, which
+/// would clear the selection (Select tool) or start a marquee.
+#[test]
+fn empty_timeline_card_blocks_the_timeline_behind_it() {
+    let mut h = harness(Fixture::new(0));
+    h.step();
+    h.run_steps(2);
+    let button = h.get_by_label_contains("Add blank channel").rect();
+    let title = h.get_by_label_contains("Start building hitsounds").rect();
+    // Inside the card's bottom margin, under its buttons.
+    let on_card = pos2(title.left() + 4.0, button.bottom() + 3.0);
+    let lanes = h.state().geometry().lanes;
+    let beside = pos2(lanes.left() + 30.0, lanes.bottom() - 30.0);
+    h.state_mut().timeline.selection.insert((1, 500));
+    click(&mut h, on_card, PointerButton::Primary, Modifiers::NONE);
+    drag(&mut h, on_card, on_card + vec2(40.0, 0.0));
+    assert_eq!(
+        h.state().timeline.selection.len(),
+        1,
+        "the card took the press"
+    );
+    click(&mut h, beside, PointerButton::Primary, Modifiers::NONE);
+    assert!(
+        h.state().timeline.selection.is_empty(),
+        "a press on bare lanes clears the selection, so the check above means something"
+    );
+}
+
 /// D-155: an empty timeline offers its first steps as buttons.
 #[test]
 fn empty_timeline_offers_the_starter_kit() {
@@ -3719,6 +3826,64 @@ fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
     h.run_steps(3);
     assert!(h.query_by_label("Separate drums from song").is_none());
     let _ = h.get_by_label("Set up drums model in App settings…");
+    h.get_by_label("Import drum stem…").click();
+    h.run_steps(2);
+    assert_eq!((h.state().separations, h.state().stem_imports), (0, 1));
+}
+
+/// D-158: while drums are being separated the Stem menu shows that and offers to cancel,
+/// and neither starts another separation nor imports a stem over the result.
+#[test]
+fn stem_menu_shows_a_running_separation_and_cancels_it() {
+    let mut fixture = Fixture::new(1);
+    fixture.timeline.model_ready = true;
+    fixture.timeline.runtime_ready = true;
+    fixture.timeline.separating = true;
+    let mut h = harness(fixture);
+    h.step();
+    h.get_by_label("Stem").click();
+    h.run_steps(3);
+    let _ = h.get_by_label("Separating drums…");
+    assert!(h.query_by_label("Separate drums from song").is_none());
+    assert!(
+        h.get_by_label("Import drum stem…")
+            .accesskit_node()
+            .is_disabled(),
+        "importing a stem would be overwritten by the separation"
+    );
+    h.get_by_label_contains("Cancel").click();
+    h.run_steps(2);
+    let state = h.state();
+    assert_eq!(
+        (
+            state.separations,
+            state.stem_imports,
+            state.separation_cancels
+        ),
+        (0, 0, 1)
+    );
+}
+
+/// D-158: without ONNX Runtime the Stem menu says why it can't separate, as Project
+/// settings does, and importing a stem still works.
+#[test]
+fn stem_menu_explains_a_missing_runtime() {
+    let mut fixture = Fixture::new(1);
+    fixture.timeline.model_ready = true;
+    let mut h = harness(fixture);
+    h.step();
+    h.get_by_label("Stem").click();
+    h.run_steps(3);
+    let _ = h.get_by_label("ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.");
+    assert!(
+        h.get_by_label("Separate drums from song")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.query_by_label("Set up drums model in App settings…")
+            .is_none()
+    );
     h.get_by_label("Import drum stem…").click();
     h.run_steps(2);
     assert_eq!((h.state().separations, h.state().stem_imports), (0, 1));
@@ -3796,10 +3961,16 @@ fn workspace(fixture: Fixture, editor: super::Editor) -> Harness<'static, Worksp
                 }
                 let view = app.state.active.clone().expect("a project");
                 let mut sent = Vec::new();
-                app.editor
-                    .show(ctx, &app.state, &view, &app.clock, true, true, &mut |i| {
-                        sent.push(i)
-                    });
+                app.editor.show(
+                    ctx,
+                    &app.state,
+                    &view,
+                    &app.clock,
+                    true,
+                    true,
+                    false,
+                    &mut |i| sent.push(i),
+                );
                 app.intents.extend(sent);
             },
             Workspace {
