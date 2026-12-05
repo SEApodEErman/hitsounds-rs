@@ -4,13 +4,15 @@ copy of **yama - Mahi (TV Size)** mapped by Amami Yuu. **Extreme** is the rhythm
 and **Insane** is the second difficulty. The example follows the first phrase so you can
 see each step clearly. Use the same process through the rest of your song.
 
-This guide uses the default shortcuts. **F1** opens the app's shortcut and gesture list.
+This guide uses the default shortcuts. **F1** opens the app's shortcut and gesture list,
+and its **How it works** tab sums up the ideas this guide uses.
 
 ## 1. Create the project
 
 1. Follow [[Setting Up|Setting-Up]] to configure your osu!stable **Songs** folder and
    skin samples. Add the folder with your own hitsound samples under **App settings**
-   (**Ctrl+,**) > **Sample folders** so they appear in the Browser.
+   (**Ctrl+,**) > **Setup & Libraries** > **Sample folders** so they appear in the
+   Browser.
 2. For a first run, copy the whole mapset folder, including the song and any assets it
    needs. Give the copy a distinct folder name. In the example, the copy also has
    **[wiki practice]** in the song title, which makes it easy to find in osu!stable.
@@ -28,6 +30,19 @@ to in **File** > **Project settings**. Use **File** > **Open recent** when you c
 
 ## 2. Add your channels
 
+A new project starts with an empty timeline and a **Start building hitsounds** card in
+the middle of it:
+
+- **Add starter drum kit** adds four channels in one step (one **Ctrl+Z** undoes it):
+  **Kick** on Drum / Normal, **Snare** on Normal / Clap, **Hat** on Soft / Whistle and
+  **Finish** on Soft / Finish. They play your skin's samples until you drop your own
+  onto them. It's also under **Edit** and the **▾** beside **Add channel**.
+- **Add blank channel** adds one empty sample channel.
+- **Import hitsounds…** and **Import MIDI…** start from an existing difficulty or a MIDI
+  file; see [If something sounds wrong](#if-something-sounds-wrong) and [[Keysounds]].
+
+This example builds its channels from samples instead:
+
 1. Stay on **Base**. Open the **Browser** (**F8**) and select a **sample (1)** to hear
    it. At the bottom of the Browser, click **New channel (2)** to create a row that
    plays that sample. Repeat for `kick.wav`, `snare.wav` and `hat.wav` in this example.
@@ -40,6 +55,26 @@ to in **File** > **Project settings**. Use **File** > **Open recent** when you c
    | kick | Drum | Normal | Low accents and downbeats |
    | snare | Normal | Clap | Backbeats and sharper accents |
    | hat | Soft | Whistle | A lighter sound for the quick notes |
+
+   A new channel made from a sample guesses its slot from the words in the file name,
+   or else its folder's name (`Kick_01`, `HiHat Open` and `snare-tight` all count), so
+   these three land on the right slots by themselves:
+
+   | Name has the word | Slot |
+   | --- | --- |
+   | `kick`, `bd`, `bassdrum` | Drum / Normal |
+   | `snare`, `sd`, `clap`, `rim`, `snap` | Normal / Clap |
+   | `hat`, `hh`, `ride`, `shaker`, `tamb`, `bell`, `cowbell`, `tick` | Soft / Whistle |
+   | `crash`, `cymbal`, `finish`, `splash`, `china`, `reverse`, `gong` | Soft / Finish |
+   | anything else | Normal / Normal |
+
+   It's only a first guess: check the grid and change it if the sound belongs
+   elsewhere. Swapping the sample on an existing channel never changes its slot.
+
+   Small coloured dots in a grid cell mark slots other channels already use. Hover a
+   cell to see **Also used by:** and their names. When the rack is narrow, each row
+   shows its slot as a short pill, such as **D·N** for Drum / Normal; click it to
+   change the slot there.
 
 3. To change the sample on an existing channel, select the row and double-click a
    file in the Browser, or drag the file onto the row. **Choose file…** in **Channel**
@@ -69,13 +104,38 @@ the left of a row to reorder it.
 2. Press **Space** to listen and pause. Choose a slower **Speed** if the phrase is
    quick. Use the waveform and the closest drum attack to pick the accents you want
    to reinforce. After adding a drum stem, switch between **Song** and **Stem** with
-   **T**. See [[Drum Separation|Drum-Separation]].
+   **T**. With no stem yet, clicking **Stem** offers to separate the drums from the song
+   or import a stem. See [[Drum Separation|Drum-Separation]].
 3. Click **Base** and keep the playhead at the same phrase. Use **Alt+wheel** over the
    phrase to zoom until you can see the step pads. Click the ruler to seek. Use the
    wheel over the timeline to step by snap when paused. The **Snap** dropdown or
    **Ctrl+wheel** changes the divisor. The example uses **1/4**.
+4. On **Base**, the **Guide** row above the channels keeps showing one difficulty's
+   objects, read-only, so you can place hits against them without switching tabs. It
+   starts on the difficulty with the most objects. Pick another, or **Off**, in the
+   dropdown at the start of the row. Click a mark to seek to it.
 
 ![Extreme as the reference difficulty, with the Objects lane and playhead at the opening note, 00:09.022](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/03-read-top-difficulty.png)
+
+### Find your way around the song
+
+The ruler shows what you set up in the osu! editor:
+
+- **Bookmarks** are blue ticks along the top of the ruler. Hover one to see its time and
+  click it to seek. **[** and **]** step to the previous and next bookmark (also in
+  **Tools**).
+- **Kiai time** tints the ruler gold.
+- **Tempo changes** show their BPM next to the bar number, where there's room.
+
+On **Base** these follow the difficulty the Guide row shows.
+
+To jump to a time, click the timecode in the toolbar and type, then press **Enter**
+(**Esc** cancels). It takes:
+
+- a time: `01:23.456`, or osu!'s own `01:23:456`;
+- an osu! editor timestamp pasted with its selection, such as `00:11:272 (1,2) -`;
+- milliseconds: `11272` or `11272ms`;
+- a bar and beat with a `b` in front: `b34:2`, or `b34` for its first beat.
 
 ### Place and listen
 
@@ -113,7 +173,8 @@ where a rhythm is mapped. **Ctrl+S** saves your work to the project.
 2. Read **How the base layer lands here (2)** and scan the **Objects lane (3)**. Click
    an entry in **Issues (4)** to jump to that time. Use **N** and **Shift+N** for the
    next and previous issues. The counts cover the whole difficulty, including sections
-   you have yet to hitsound.
+   you have yet to hitsound. Click the **Empty**, **Fallback**, **Orphaned** or **Custom
+   ticks** count to show only that kind in Issues, and click it again to show all.
 3. If the same musical accent needs fixing across difficulties, go back to **Base**.
    Keep the difficulty tab open for an edit that belongs to this chart.
 
@@ -126,7 +187,7 @@ where a rhythm is mapped. **Ctrl+S** saves your work to the project.
 | Fallback | A configured channel fills an object where no placed hit landed. Set it under **File** > **Project settings** > **Fallback channel**, or for one difficulty under **Rules for this difficulty** > **Empty objects**. |
 | Orphaned | A placed hit has nowhere to play on this chart. Check the Objects lane before moving it. It may already land correctly on another difficulty. |
 | Muted ends / Custom ticks | These reflect the difficulty's slider rules. Check slider heads, repeats and tails as you listen. |
-| Sets merged | Shown only with **App settings** > **Sample set merges** > **Show where sample sets merge** on. Channels of different sample sets play together, so the higher channel's set wins. Hover the issue to see which channels were merged. The merged channels also get an amber mark on their rack row, and their merged hits an amber bar underneath. |
+| Sets merged | Shown only with **App settings** > **Editor & Audio** > **Sample set merges** > **Show where sample sets merge** on. Channels of different sample sets play together, so the higher channel's set wins. Hover the issue to see which channels were merged. The merged channels also get an amber mark on their rack row, and their merged hits an amber bar underneath. |
 
 ### Make one edit on Insane
 
@@ -165,7 +226,7 @@ the project after the review.
    right-click to delete it. A new curve holds each value until the next point (a step).
    Right-click a segment of the curve, or click the point it starts at, to switch it
    between a step and a ramp. To add points with a plain click, turn it on in **App
-   settings** > **Hit volume lane**. Edit the curve on **Base** to share it across
+   settings** > **Editor & Audio** > **Hit volume lane**. Edit the curve on **Base** to share it across
    difficulties. Editing it on a difficulty creates a curve for that tab. Use **Use
    shared** to go back to the Base curve.
 
@@ -189,9 +250,11 @@ levels. Check the result with the same song section in osu!stable after export.
    timing points before writing. An **Export blocked** message needs attention before
    the write button is available.
 4. Click **Back up and write 2 difficulties (4)**. Wait for **Export complete** and
-   check the reported **Output folder** and **Backup folder**. The backup of replaced
-   files is under `<project>.hsproj\backups\`, and you can roll back to it directly
-   with **Restore this backup…** or later from **Backups** in the Export view.
+   check the reported **Output folder** and **Backup folder**. **Open output folder**
+   shows the written files in Explorer. The backup of replaced files is under
+   `<project>.hsproj\backups\`, and you can roll back to it directly with **Restore this
+   backup…** or later from **Backups** in the Export view. If osu!stable is open, press
+   **F5** at song select so it reloads the mapset.
 
 ![Export preview with Into the mapset selected, Extreme and Insane checked, Compare .osu, and the backup-and-write button](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/08-export.png)
 
@@ -202,7 +265,9 @@ mapset. **Base hitsounds only** writes a separate circle-based
 Hitsound Copier. Untick every difficulty under **What to export** to write it alone;
 any difficulty left ticked is written as well. Rarely changed
 options (sample file type, indices, mixing, cleanup) sit under **Advanced options**,
-which stays closed and summarizes anything you changed.
+which stays closed and summarizes anything you changed. Two of them, **Lone additions**
+and **Slider sounds**, belong to the project: their **Configure…** button opens
+**Project settings**, and the preview rebuilds when you change them there.
 
 ## 7. Verify in osu!stable
 

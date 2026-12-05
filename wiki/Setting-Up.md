@@ -24,7 +24,14 @@ them. The first time you run the setup or the exe, choose **More info** >
 
 ## First run
 
-The home screen has a **Get set up** list. Each step shows **Ready** when it's done.
+The home screen has a **Get set up** list in two parts. **Required** has the skin
+samples and the osu! Songs folder. **Optional extras** has the sample library, drum
+separation and keysounds, which you can set up whenever you need them. Each step shows
+**Ready** when it's done.
+
+Once both required steps are ready, the list folds into a single **Setup · Ready** line
+that counts your optional extras, so **Recent projects** gets the focus. Click
+**Configure** to open the list again.
 
 ![The home screen with the Get set up list and recent projects](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/home.png)
 
@@ -35,13 +42,14 @@ hitsounds-rs plays and exports the osu! default hitsounds (`normal-hitnormal.wav
 because the osu! default samples aren't freely redistributable.
 
 Choose a skin folder that has the default hitsound files. The skin you play with
-usually does. Change it later in **App settings** (**Ctrl+,**).
+usually does. The folder picker opens in your osu! install's `Skins` folder when it
+finds one. Change it later in **App settings** (**Ctrl+,**) > **Setup & Libraries**.
 
 ### osu! Songs folder
 
 New projects are created by picking a mapset from your Songs folder. hitsounds-rs finds
 the folder of a standard osu!stable install by itself, including a moved Songs
-folder. If yours wasn't found, choose it in **App settings**.
+folder. If yours wasn't found, choose it in **App settings** > **Setup & Libraries**.
 
 ### Sample library (optional)
 
@@ -54,7 +62,7 @@ kits; see [[Keysounds]].
 ### Keysounds (optional)
 
 To keysound with a SoundFont, add the `.sf2` file here with **Add SoundFont…**, or
-later under **App settings** > **SoundFonts**. Keysound kits need no setup beyond a
+later under **App settings** > **Setup & Libraries** > **SoundFonts**. Keysound kits need no setup beyond a
 sample folder. This step shows **Ready** once the library has a kit or a SoundFont is
 added. See [[Keysounds]].
 
@@ -68,8 +76,23 @@ elsewhere.
 
 ### Projects folder (optional)
 
-Set a projects folder in **App settings**, and new projects are created there without
-asking. Without one, hitsounds-rs asks where to save each project.
+Set a projects folder in **App settings** > **Setup & Libraries**, and new projects are
+created there without asking. Without one, hitsounds-rs asks where to save each project.
+
+## App settings
+
+**App settings** (**Ctrl+,**) has four tabs:
+
+| Tab | What's in it |
+|---|---|
+| **Setup & Libraries** | Skin sample folder, osu! Songs folder, projects folder, sample folders, SoundFonts and the drum separation model. |
+| **Editor & Audio** | Slowed playback, sample set merges, the Hit volume lane, interface scale and motion. |
+| **Shortcuts** | Every keyboard shortcut. Type in **Search shortcuts** to filter them by name, group or key, then click **Change** and press the new key. |
+| **Updates** | The update check, described below. |
+
+**F1** opens the shortcut and gesture list. Its **How it works** tab explains, in a few
+lines each, the Base and difficulty layers, the 3×4 osu! slots and their priority, the
+three volume controls, and how export keeps backups.
 
 ## Updates
 

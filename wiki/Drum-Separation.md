@@ -11,8 +11,8 @@ and point hitsounds-rs at it.
 
 ## Make the model file (once)
 
-1. **App settings** > **Drum separation model** > **Make the model script…** (or
-   **Make model…** on the home screen). Explorer opens on `make-drums-model.ps1`.
+1. **App settings** > **Setup & Libraries** > **Drum separation model** > **Make the
+   model script…** (or **Make model…** on the home screen). Explorer opens on `make-drums-model.ps1`.
 2. Right-click it and choose **Run with PowerShell**. It needs
    [uv](https://docs.astral.sh/uv/) and offers to install it for you. It downloads the
    official weights (80 MB) and about 1 GB of Python tools, writes
@@ -40,11 +40,14 @@ has the details and a check you can run.
 
 ## Use it
 
-1. **App settings** > **Drum separation model** > **Use this model**, or **Choose
-   model…** for a file made by hand. hitsounds-rs loads it once to check that it's the
-   drums model.
+1. **App settings** > **Setup & Libraries** > **Drum separation model** > **Use this
+   model**, or **Choose model…** for a file made by hand. hitsounds-rs loads it once to
+   check that it's the drums model.
 2. Open a project, then **Project settings** > **Drum stem** > **Separate from song**.
-   New projects offer it right after they're created.
+   New projects offer it right after they're created. In the editor, clicking **Stem** in
+   the **Listen to** row also offers **Separate drums from song** and **Import drum
+   stem…** while there's no stem yet. Without a model it offers **Set up drums model…**
+   instead, which opens the right page of App settings.
 3. A progress card shows the segments and the time left. You can keep editing and
    playing while it runs, or cancel it.
 

@@ -73,14 +73,14 @@ delete `%APPDATA%\dev.hitsounds-rs.app` and `%LOCALAPPDATA%\dev.hitsounds-rs.app
 
 ### Where do the default hitsounds come from?
 
-From a skin folder you choose under **App settings**. The osu! default samples can't be
-redistributed, so hitsounds-rs doesn't include them.
+From a skin folder you choose under **App settings** > **Setup & Libraries**. The osu!
+default samples can't be redistributed, so hitsounds-rs doesn't include them.
 
 ### Why doesn't my Songs folder show up?
 
 hitsounds-rs looks for the folder of a standard osu!stable install. If you installed
-osu! somewhere unusual, choose the Songs folder in **App settings**. The list refreshes
-each time you open it.
+osu! somewhere unusual, choose the Songs folder in **App settings** > **Setup &
+Libraries**. The list refreshes each time you open it.
 
 ### I moved a mapset folder and the project can't find it.
 
@@ -94,7 +94,28 @@ if it can't find it, the mapset picker opens so you can choose the new location.
 - **Empty**: an object with no hit and no fallback. It plays the default hitnormal.
 
 Set a fallback channel, adjust **Match within**, or add hits on that difficulty's tab.
+Click a count in **How the base layer lands here** to list only that kind of issue.
 See [[First Project|First-Project#4-check-each-difficulty]].
+
+### How do I start a project quickly?
+
+On an empty project, **Add starter drum kit** makes Kick, Snare, Hat and Finish
+channels on the usual slots in one step. They play your skin's samples until you drop
+your own onto them. A channel made from a sample also guesses its slot from the file
+name, so `kick.wav` starts on Drum / Normal. See
+[[First Project|First-Project#2-add-your-channels]].
+
+### How do I jump to a time, bar or bookmark?
+
+Click the timecode in the toolbar and type a time (`01:23.456`), milliseconds, a bar
+and beat such as `b34:2`, or paste a timestamp from the osu! editor. **[** and **]**
+step through the map's editor bookmarks, which show as blue ticks on the ruler. See
+[[First Project|First-Project#find-your-way-around-the-song]].
+
+### Can I change the keyboard shortcuts?
+
+Yes, in **App settings** > **Shortcuts**. Type in **Search shortcuts** to find one by
+name or key.
 
 ### Can I keysound, or import a MIDI file?
 
@@ -134,8 +155,8 @@ motion on, the view always turns pages.
 
 When channels of different sample sets play the same kind of sound at once, the higher
 channel's set wins and the others are mixed into it, as in Mapping Tools. The map
-sounds as you built it. Turn on **App settings** > **Sample set merges** > **Show where
-sample sets merge** to see them in each difficulty:
+sounds as you built it. Turn on **App settings** > **Editor & Audio** > **Sample set
+merges** > **Show where sample sets merge** to see them in each difficulty:
 
 - An amber mark with a count at the end of a channel's name shows how many of its hits
   were merged into a higher channel's set. Click it to jump to the next one.

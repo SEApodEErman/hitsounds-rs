@@ -24,8 +24,9 @@ One of these:
   Files can also be named by MIDI number (`60.wav` is middle C). A folder counts as a
   kit when at least 8 files, and at least 4 in 5 of its audio files, are named this
   way. Put kit folders under one of your **Sample folders** (**App settings**,
-  **Ctrl+,**) so the Browser finds them.
-- **A SoundFont** (`.sf2`). Add it under **App settings** > **SoundFonts**, or with
+  **Ctrl+,** > **Setup & Libraries**) so the Browser finds them.
+- **A SoundFont** (`.sf2`). Add it under **App settings** > **Setup & Libraries** >
+  **SoundFonts**, or with
   **Add SoundFont…** in any SoundFont menu. hitsounds-rs doesn't include one; use any
   General MIDI SoundFont you have the right to use.
 
@@ -124,7 +125,7 @@ selection menu. Placing or moving a note plays it.
 | **Enter** | Place a note at the playhead on the last key you used |
 | **Ctrl+G** | Group the selected notes into moments (below) |
 
-Every shortcut can be changed in **App settings** > **Keyboard shortcuts**.
+Every shortcut can be changed in **App settings** > **Shortcuts**.
 
 ### Velocity
 
