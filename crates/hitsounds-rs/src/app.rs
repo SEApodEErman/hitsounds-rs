@@ -66,6 +66,8 @@ pub enum Intent {
     Editor(Act),
     /// A short message in a toast, such as what Group selection did (§12.5).
     Notice(String),
+    /// Show a folder in File Explorer (D-160).
+    OpenFolder(std::path::PathBuf),
     OpenExport,
     CloseExport,
     HideExportDiff,
@@ -566,6 +568,10 @@ impl Studio {
                 (true, false) => self.editor.hs_import_closed(),
                 _ => {}
             }
+            // D-158: Project settings can change what the open Export page shows.
+            if let Some(export) = self.export.as_mut() {
+                export.sync_project_options(&view.project.export);
+            }
         }
         self.state = Some(reply.snapshot);
         let job = self.busy.take();
@@ -731,6 +737,7 @@ impl Studio {
     fn dispatch(&mut self, intent: Intent, ctx: &Context, now: f64) {
         match intent {
             Intent::Exit => self.request_exit(ctx, now),
+            Intent::OpenFolder(path) => crate::crash::open_folder_in_explorer(&path),
             Intent::Show(dialog) => {
                 if dialog == Dialog::Palette {
                     self.palette = Palette::default();
@@ -1031,6 +1038,12 @@ impl Studio {
             }
             if pressed(i, Action::ToggleWaveform) {
                 return Some(Intent::Editor(Act::Waveform));
+            }
+            if pressed(i, Action::PreviousBookmark) {
+                return Some(Intent::Editor(Act::PreviousBookmark));
+            }
+            if pressed(i, Action::NextBookmark) {
+                return Some(Intent::Editor(Act::NextBookmark));
             }
             if project.layer.file.is_some() {
                 if pressed(i, Action::NextIssue) {

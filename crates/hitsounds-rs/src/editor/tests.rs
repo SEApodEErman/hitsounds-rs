@@ -55,6 +55,12 @@ struct Fixture {
         hs_core::packing::SliderSound,
         Option<PathBuf>,
     )>,
+    /// Starter drum kits asked for, from the empty timeline or Add channel (D-155).
+    starter_kits: usize,
+    /// Drum separations asked for from the rack's Stem menu (D-158).
+    separations: usize,
+    /// Drum stem imports asked for from the rack's Stem menu (D-158).
+    stem_imports: usize,
 }
 
 impl Fixture {
@@ -98,6 +104,8 @@ impl Fixture {
             midi_changed: Arc::default(),
             links: Vec::new(),
             backups: Arc::default(),
+            bookmarks: Arc::default(),
+            kiai_ranges: Arc::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -121,6 +129,9 @@ impl Fixture {
             new_channels: Vec::new(),
             slider_body_samples: Vec::new(),
             acts: Vec::new(),
+            starter_kits: 0,
+            separations: 0,
+            stem_imports: 0,
         }
     }
 
@@ -232,6 +243,9 @@ impl Fixture {
                     .slider_body_samples
                     .push((file, slider_times, sound, path)),
                 Intent::Editor(act) => self.acts.push(act),
+                Intent::Job(Job::AddStarterKit) => self.starter_kits += 1,
+                Intent::Job(Job::Separate) => self.separations += 1,
+                Intent::Job(Job::ImportStem) => self.stem_imports += 1,
                 Intent::Transport(action) => {
                     match action {
                         Transport::Seek { ms } => {
@@ -275,7 +289,7 @@ impl Fixture {
     fn geometry(&self) -> Geometry {
         Geometry::new(
             self.body,
-            self.view.layer.file.is_some(),
+            super::canvas::objects_strip(&self.view),
             self.timeline.show_wave,
         )
     }
@@ -3232,8 +3246,10 @@ fn selected_slider_bodies_inspector_edits_single_and_batch_as_one_undo_step() {
     }
     let mut fixture = slider_diff_fixture();
     fixture.timeline.slider_bodies = [500, 2000].into();
-    let mut inspector = Inspector::default();
-    inspector.tab = Tab::Review;
+    let inspector = Inspector {
+        tab: Tab::Review,
+        ..Default::default()
+    };
     let state = State {
         fixture,
         inspector,
@@ -3500,4 +3516,357 @@ fn objects_precomputes_slider_lookups_and_visuals() {
         objects.slider_visuals[1].label.as_deref(),
         Some("normal-sliderwhistle2")
     );
+}
+
+// UX & onboarding, Phase 2 (D-154 to D-159).
+
+/// The Base layer's mapset has two reference difficulties: Hard with 3 objects, Easy with 2.
+fn with_guides(fixture: &mut Fixture) {
+    for (file, label) in [("hard.osu", "Hard"), ("easy.osu", "Easy")] {
+        fixture
+            .view
+            .project
+            .diffs
+            .push(DiffProfile::new(file, label));
+    }
+    fixture.view.guides = Arc::new(std::collections::BTreeMap::from([
+        ("hard.osu".to_owned(), vec![500, 1000, 1500]),
+        ("easy.osu".to_owned(), vec![500, 1000]),
+    ]));
+}
+
+/// D-159: `]` and `[` step through the bookmarks, skip the one the playhead is on and
+/// wrap round the song's ends.
+#[test]
+fn bookmark_steps_go_forward_back_and_wrap() {
+    let mut fixture = Fixture::new(1);
+    fixture.view.bookmarks = Arc::new(vec![1_000, 5_000, 9_000]);
+    let mut step = |position: f64, backwards: bool| {
+        let mut sent = Vec::new();
+        fixture
+            .timeline
+            .step_bookmark(&fixture.view, position, backwards, &mut |i| sent.push(i));
+        sent.into_iter().find_map(|intent| match intent {
+            Intent::Transport(Transport::Seek { ms }) => Some(ms),
+            _ => None,
+        })
+    };
+    assert_eq!(step(0.0, false), Some(1_000.0));
+    assert_eq!(
+        step(1_000.0, false),
+        Some(5_000.0),
+        "strictly after the playhead"
+    );
+    assert_eq!(
+        step(4_999.0, false),
+        Some(9_000.0),
+        "1 ms counts as being on it"
+    );
+    assert_eq!(step(9_000.0, false), Some(1_000.0), "wraps to the first");
+    assert_eq!(step(20_000.0, false), Some(1_000.0));
+    assert_eq!(step(20_000.0, true), Some(9_000.0));
+    assert_eq!(
+        step(9_000.0, true),
+        Some(5_000.0),
+        "strictly before the playhead"
+    );
+    assert_eq!(
+        step(5_001.0, true),
+        Some(1_000.0),
+        "1 ms counts as being on it"
+    );
+    assert_eq!(step(1_000.0, true), Some(9_000.0), "wraps to the last");
+    assert_eq!(step(0.0, true), Some(9_000.0));
+}
+
+#[test]
+fn bookmark_steps_do_nothing_without_bookmarks() {
+    let mut fixture = Fixture::new(1);
+    let mut sent = Vec::new();
+    fixture
+        .timeline
+        .step_bookmark(&fixture.view, 500.0, false, &mut |i| sent.push(i));
+    assert!(
+        sent.iter()
+            .all(|i| !matches!(i, Intent::Transport(Transport::Seek { .. })))
+    );
+}
+
+/// D-154: Base guides by the difficulty with the most objects until one is picked, and
+/// `Off` hides it; a difficulty layer has its own objects instead.
+#[test]
+fn base_guide_defaults_to_the_busiest_difficulty_and_can_be_turned_off() {
+    let mut fixture = Fixture::new(2);
+    with_guides(&mut fixture);
+    let mut timeline = Timeline::default();
+    let guide = |timeline: &Timeline| {
+        timeline
+            .resolved_guide(&fixture.view)
+            .map(|(file, times)| (file.to_owned(), times.to_vec()))
+    };
+    assert_eq!(
+        guide(&timeline),
+        Some(("hard.osu".to_owned(), vec![500, 1000, 1500]))
+    );
+    timeline.guide_diff = Some("easy.osu".into());
+    assert_eq!(
+        guide(&timeline),
+        Some(("easy.osu".to_owned(), vec![500, 1000]))
+    );
+    timeline.guide_diff = Some(String::new());
+    assert_eq!(guide(&timeline), None);
+    // A difficulty that is gone falls back to the busiest.
+    timeline.guide_diff = Some("gone.osu".into());
+    assert_eq!(
+        guide(&timeline).map(|(file, _)| file),
+        Some("hard.osu".into())
+    );
+    // A difficulty layer shows its own objects, not a guide.
+    let mut fixture = Fixture::new(2).diff();
+    with_guides(&mut fixture);
+    assert!(Timeline::default().resolved_guide(&fixture.view).is_none());
+}
+
+/// D-154: Base shows the Guide strip only while the mapset has reference objects; its
+/// ticks are neutral, hovering one names its difficulty and a click seeks to it.
+#[test]
+fn base_guide_strip_shows_reference_objects_and_seeks() {
+    let mut h = harness(Fixture::new(2));
+    assert_eq!(h.state().geometry().objects.height(), 0.0);
+    with_guides(h.state_mut());
+    h.run_steps(2);
+    let g = h.state().geometry();
+    assert_eq!(g.objects.height(), theme::OBJECTS_HEIGHT);
+
+    let tick = pos2(h.state().x(1_500.0), g.objects.center().y);
+    h.hover_at(tick);
+    h.run_steps(2);
+    let hover = h.state().timeline.hover.clone();
+    assert!(
+        hover.contains("Reference object from Hard") && hover.contains("00:01.500"),
+        "{hover}"
+    );
+    click(&mut h, tick, PointerButton::Primary, Modifiers::NONE);
+    assert!(
+        matches!(h.state().transport.last(), Some(Transport::Seek { ms }) if *ms == 1_500.0),
+        "a click on a guide tick seeks to it"
+    );
+    assert!(h.state().edits.is_empty(), "the guide is read-only");
+
+    // Off keeps the lane, so the picker can turn it back on, but it has no ticks.
+    h.state_mut().timeline.guide_diff = Some(String::new());
+    h.run_steps(2);
+    let seeks = h.state().transport.len();
+    click(&mut h, tick, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.state().transport.len(), seeks);
+}
+
+/// D-159: a bookmark's ruler tick names itself and seeks to its exact time.
+#[test]
+fn clicking_a_bookmark_tick_seeks_to_it_exactly() {
+    let mut fixture = Fixture::new(1);
+    fixture.view.bookmarks = Arc::new(vec![2_345]);
+    let mut h = harness(fixture);
+    h.step();
+    let g = h.state().geometry();
+    let near = pos2(h.state().x(2_345.0) + 3.0, g.ruler.top() + 4.0);
+    h.hover_at(near);
+    h.run_steps(2);
+    let hover = h.state().timeline.hover.clone();
+    assert!(hover.contains("Bookmark at 00:02.345"), "{hover}");
+    click(&mut h, near, PointerButton::Primary, Modifiers::NONE);
+    assert!(matches!(h.state().transport.last(), Some(Transport::Seek { ms }) if *ms == 2_345.0),);
+}
+
+/// D-155: an empty timeline offers its first steps as buttons.
+#[test]
+fn empty_timeline_offers_the_starter_kit() {
+    let mut h = harness(Fixture::new(0));
+    h.step();
+    let _ = h.get_by_label_contains("Start building hitsounds");
+    let _ = h.get_by_label_contains("Add blank channel");
+    let _ = h.get_by_label_contains("Import hitsounds");
+    let _ = h.get_by_label_contains("Import MIDI");
+    h.get_by_label_contains("Add starter drum kit").click();
+    h.run_steps(2);
+    assert_eq!(h.state().starter_kits, 1);
+}
+
+/// D-158: Stem stays clickable without a stem and then offers to make one.
+#[test]
+fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
+    let mut fixture = Fixture::new(1);
+    fixture.timeline.model_ready = true;
+    fixture.timeline.runtime_ready = true;
+    let mut h = harness(fixture);
+    h.step();
+    h.get_by_label("Stem").click();
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("Set up drums model in App settings…")
+            .is_none()
+    );
+    h.get_by_label("Separate drums from song").click();
+    h.run_steps(2);
+    assert_eq!((h.state().separations, h.state().stem_imports), (1, 0));
+
+    // Without the model the menu points to App settings, and importing still works.
+    let mut fixture = Fixture::new(1);
+    fixture.timeline.runtime_ready = true;
+    let mut h = harness(fixture);
+    h.step();
+    h.get_by_label("Stem").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Separate drums from song").is_none());
+    let _ = h.get_by_label("Set up drums model in App settings…");
+    h.get_by_label("Import drum stem…").click();
+    h.run_steps(2);
+    assert_eq!((h.state().separations, h.state().stem_imports), (0, 1));
+}
+
+/// D-157: the slot matrix names the other channels on a slot in rack order, and a
+/// narrow rack's pill spells the slot in two letters.
+#[test]
+fn slot_sharers_are_the_other_channels_in_rack_order() {
+    let channel = |id, name: &str, set, sound| Channel::new(id, name.to_owned(), set, sound);
+    let channels = [
+        channel(1, "Kick", SampleSet::Drum, Hitsound::Normal),
+        channel(2, "Snare", SampleSet::Drum, Hitsound::Normal),
+        channel(3, "Hat", SampleSet::Soft, Hitsound::Whistle),
+    ];
+    let names = |on: &Channel, set, sound| -> Vec<String> {
+        super::rail::slot_sharers(&channels, on, set, sound)
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        names(&channels[2], SampleSet::Drum, Hitsound::Normal),
+        ["Kick", "Snare"]
+    );
+    assert_eq!(
+        names(&channels[0], SampleSet::Drum, Hitsound::Normal),
+        ["Snare"]
+    );
+    assert!(names(&channels[2], SampleSet::Soft, Hitsound::Whistle).is_empty());
+    for (set, sound, code) in [
+        (SampleSet::Drum, Hitsound::Normal, "D·N"),
+        (SampleSet::Normal, Hitsound::Clap, "N·C"),
+        (SampleSet::Soft, Hitsound::Whistle, "S·W"),
+        (SampleSet::Soft, Hitsound::Finish, "S·F"),
+    ] {
+        assert_eq!(super::rail::slot_code(set, sound), code);
+    }
+}
+
+/// The whole workspace in a harness, with the intents it sent.
+struct Workspace {
+    editor: super::Editor,
+    state: Snapshot,
+    clock: Clock,
+    intents: Vec<Intent>,
+}
+
+fn workspace(fixture: Fixture, editor: super::Editor) -> Harness<'static, Workspace> {
+    let state = Snapshot {
+        settings: Default::default(),
+        skin_ready: false,
+        model_ready: false,
+        made_model: None,
+        runtime_ready: false,
+        recent_exists: Vec::new(),
+        songs_dir: None,
+        songs_detected: false,
+        projects_ready: false,
+        warning: None,
+        active: Some(Arc::new(fixture.view)),
+        library: None,
+        soundfonts: Arc::default(),
+    };
+    let mut installed = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(1280.0, 720.0))
+        .with_step_dt(1.0 / 120.0)
+        .build_state(
+            move |ctx, app: &mut Workspace| {
+                if !installed {
+                    theme::install(ctx);
+                    installed = true;
+                    return;
+                }
+                let view = app.state.active.clone().expect("a project");
+                let mut sent = Vec::new();
+                app.editor
+                    .show(ctx, &app.state, &view, &app.clock, true, true, &mut |i| {
+                        sent.push(i)
+                    });
+                app.intents.extend(sent);
+            },
+            Workspace {
+                editor,
+                state,
+                clock: fixture.clock,
+                intents: Vec::new(),
+            },
+        );
+    h.run_steps(3);
+    h
+}
+
+/// D-158: a count in *How the base layer lands here* filters the issues below it, and
+/// a second click clears the filter.
+#[test]
+fn review_counts_toggle_the_issue_filter() {
+    use super::model::IssueKind;
+    let fixture = Fixture::new(2).diff();
+    let mut editor = super::Editor::new(None);
+    editor.layer_changed(true);
+    let mut h = workspace(fixture, editor);
+    assert!(h.state().editor.inspector.filter.is_none());
+    h.get_by_label("Filter issues to Empty").click();
+    h.run_steps(2);
+    assert!(h.state().editor.inspector.filter == Some(IssueKind::Empty));
+    h.get_by_label("Filter issues to Custom ticks").click();
+    h.run_steps(2);
+    assert!(h.state().editor.inspector.filter == Some(IssueKind::Tick));
+    h.get_by_label("Filter issues to Custom ticks").click();
+    h.run_steps(2);
+    assert!(h.state().editor.inspector.filter.is_none());
+}
+
+/// D-159: a click on the toolbar timecode opens a jump box; Enter seeks to what was typed
+/// and Escape cancels.
+#[test]
+fn the_timecode_jumps_to_a_typed_time() {
+    let fixture = Fixture::new(1);
+    let mut h = workspace(fixture, super::Editor::new(None));
+    let seeks = |h: &Harness<'_, Workspace>| {
+        h.state()
+            .intents
+            .iter()
+            .filter_map(|intent| match intent {
+                Intent::Transport(Transport::Seek { ms }) => Some(*ms),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    h.get_by_label("00:00.000").click();
+    h.run_steps(3);
+    assert!(h.state().editor.jump.is_some());
+    h.event(Event::Text("b2:3".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    // The default grid is 120 BPM in 4/4: bar 2, beat 3 is 3 s in.
+    assert_eq!(seeks(&h), [3_000.0]);
+    assert!(h.state().editor.jump.is_none());
+
+    h.get_by_label("00:00.000").click();
+    h.run_steps(3);
+    h.event(Event::Text("11272".into()));
+    h.run_steps(2);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(seeks(&h), [3_000.0], "Escape cancels without seeking");
+    assert!(h.state().editor.jump.is_none());
 }

@@ -272,6 +272,24 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         Intent::Job(Job::AddChannel),
     ));
     list.push(Command::new(
+        "Add starter drum kit",
+        "",
+        icons::PLUS,
+        Intent::Job(Job::AddStarterKit),
+    ));
+    list.push(Command::new(
+        "Next bookmark",
+        keys::label(Action::NextBookmark),
+        icons::BOOKMARK_SIMPLE,
+        Intent::Editor(Act::NextBookmark),
+    ));
+    list.push(Command::new(
+        "Previous bookmark",
+        keys::label(Action::PreviousBookmark),
+        icons::BOOKMARK_SIMPLE,
+        Intent::Editor(Act::PreviousBookmark),
+    ));
+    list.push(Command::new(
         "Review and export",
         keys::label(Action::Export),
         icons::EXPORT,

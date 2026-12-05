@@ -601,6 +601,26 @@ impl Session {
         }
     }
 
+    /// The difficulty whose timing the timeline shows: the active one, or the
+    /// reference difficulty on `Base` (D-159).
+    fn timing_difficulty(&self) -> Option<&crate::mapset::Difficulty> {
+        self.active
+            .as_deref()
+            .and_then(|file| self.mapset.diffs.get(file))
+            .or_else(|| self.mapset.reference())
+    }
+
+    /// Editor bookmarks of the active difficulty, or of the reference on `Base`; sorted (D-159).
+    pub fn bookmarks(&self) -> &[Ms] {
+        self.timing_difficulty().map_or(&[], |d| d.bookmarks.as_slice())
+    }
+
+    /// Kiai ranges of the active difficulty, or of the reference on `Base`; an open
+    /// range ends at `i32::MAX` (D-159).
+    pub fn kiai_ranges(&self) -> &[(Ms, Ms)] {
+        self.timing_difficulty().map_or(&[], |d| d.kiai_ranges.as_slice())
+    }
+
     pub fn waveform(&self) -> Waveform<'_> {
         self.playback.waveform(self.project.audio.monitor)
     }

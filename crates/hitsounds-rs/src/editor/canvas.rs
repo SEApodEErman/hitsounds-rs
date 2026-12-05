@@ -14,9 +14,10 @@ use crate::{
     worker::{Job, ProjectView},
 };
 use eframe::egui::{
-    self, CursorIcon, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
-    Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, MouseWheelUnit,
+    PointerButton, Pos2, Rect, Response, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
+use egui_phosphor::regular as icons;
 use hs_core::{
     Channel, ChannelId, Curve, Edit, Ms, Note, Override, SliderSample, Target, TimeRange,
     VolumeEnvelope, VolumePoint,
@@ -123,6 +124,15 @@ pub struct Timeline {
     pub plain_click_adds: bool,
     /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch (D-92).
     pub show_wave: bool,
+    /// Which difficulty's objects the Base layer's read-only Guide strip shows (D-154):
+    /// `None` picks the one with the most objects, `Some("")` hides the guide, and
+    /// `Some(file)` pins that difficulty. It lasts for the session.
+    pub guide_diff: Option<String>,
+    /// The drums model is set up, so the rack's Stem menu can separate (D-158). The
+    /// editor copies it from the app snapshot every frame.
+    pub model_ready: bool,
+    /// ONNX Runtime is present next to the app (D-158), copied like `model_ready`.
+    pub runtime_ready: bool,
     pub hover: String,
     pub rail: rail::Rail,
     pub(crate) scroll: f32,
@@ -206,6 +216,9 @@ impl Default for Timeline {
             keep_playhead: true,
             plain_click_adds: false,
             show_wave: true,
+            guide_diff: None,
+            model_ready: false,
+            runtime_ready: false,
             all_muted: false,
             hover: String::new(),
             rail: rail::Rail::default(),
@@ -341,7 +354,9 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(body: Rect, difficulty: bool, wave: bool) -> Self {
+    /// `objects_strip`: the Objects lane is shown, in a difficulty layer or as the Base
+    /// layer's Guide (see [`objects_strip`]).
+    pub fn new(body: Rect, objects_strip: bool, wave: bool) -> Self {
         let rail_width = rail_width(body.width());
         let rail = Rect::from_min_max(body.min, pos2(body.left() + rail_width, body.bottom()));
         let plot = Rect::from_min_max(
@@ -366,7 +381,11 @@ impl Geometry {
         let volume = strip(wave.bottom(), t::VOLUME_HEIGHT);
         let objects = strip(
             volume.bottom(),
-            if difficulty { t::OBJECTS_HEIGHT } else { 0.0 },
+            if objects_strip {
+                t::OBJECTS_HEIGHT
+            } else {
+                0.0
+            },
         );
         let foot = (plot.bottom() - t::TIMELINE_SCROLLBAR).max(objects.bottom());
         let lanes = Rect::from_min_max(
@@ -433,6 +452,34 @@ pub(crate) fn rail_width(width: f32) -> f32 {
         t::RAIL_WIDTH
     };
     rail.min(width * 0.56)
+}
+
+/// Whether the Objects strip is shown: always in a difficulty layer, and on Base while
+/// the mapset has reference objects to guide by (D-154).
+pub(crate) fn objects_strip(view: &ProjectView) -> bool {
+    view.layer.file.is_some() || !view.guides.is_empty()
+}
+
+/// The difficulty whose objects guide the Base layer, from the `setting` (D-154): `None`
+/// picks the one with the most objects, as the piano roll does (design.md §12.5);
+/// `Some("")` is off; `Some(file)` pins that difficulty while it still has objects.
+pub(crate) fn guide_file<'a>(setting: Option<&str>, view: &'a ProjectView) -> Option<&'a str> {
+    let has_objects = |file: &str| view.guides.get(file).is_some_and(|times| !times.is_empty());
+    match setting {
+        Some("") => None,
+        Some(file) if has_objects(file) => view
+            .guides
+            .get_key_value(file)
+            .map(|(file, _)| file.as_str()),
+        _ => view
+            .project
+            .diffs
+            .iter()
+            .filter_map(|diff| Some((view.guides.get(&diff.file)?.len(), diff.file.as_str())))
+            .filter(|(count, _)| *count > 0)
+            .max_by_key(|(count, _)| *count)
+            .map(|(_, file)| file),
+    }
 }
 
 /// Where a wheel turn lands, for [`Timeline::wheel_over`].
@@ -518,6 +565,153 @@ impl Timeline {
     pub fn jump(&mut self, view: &ProjectView, time: Ms) {
         self.tween = None;
         self.pin(view, f64::from(time));
+    }
+
+    /// The reference difficulty and its object times behind the Base layer's Guide strip
+    /// (D-154). `None` in a difficulty layer, with the guide off, or with nothing to show.
+    pub(crate) fn resolved_guide<'a>(&self, view: &'a ProjectView) -> Option<(&'a str, &'a [Ms])> {
+        if view.layer.file.is_some() {
+            return None;
+        }
+        let file = guide_file(self.guide_diff.as_deref(), view)?;
+        Some((file, view.guides.get(file)?.as_slice()))
+    }
+
+    /// Seeks to the next editor bookmark after `position`, or the previous one before it
+    /// when `backwards`, wrapping round the song's ends (D-159). A bookmark within 1 ms
+    /// of the playhead counts as the one it is already on.
+    pub fn step_bookmark(
+        &mut self,
+        view: &ProjectView,
+        position: f64,
+        backwards: bool,
+        emit: Emit<'_>,
+    ) {
+        let marks = view.bookmarks.as_slice();
+        let target = if backwards {
+            marks
+                .iter()
+                .rev()
+                .find(|&&mark| f64::from(mark) < position - 1.0)
+                .or_else(|| marks.last())
+        } else {
+            marks
+                .iter()
+                .find(|&&mark| f64::from(mark) > position + 1.0)
+                .or_else(|| marks.first())
+        };
+        let Some(&mark) = target else {
+            emit(Intent::Notice("No bookmarks in this map".into()));
+            return;
+        };
+        self.jump(view, mark);
+        seek(emit, f64::from(mark));
+    }
+
+    /// The reference object under `point` on the Base layer's Guide strip, with its
+    /// difficulty's file (D-154).
+    pub(super) fn guide_tick_at<'a>(
+        &self,
+        canvas: &Canvas<'a>,
+        point: Pos2,
+    ) -> Option<(&'a str, Ms)> {
+        let g = canvas.geometry;
+        if !g.objects.contains(point) {
+            return None;
+        }
+        let (file, times) = self.resolved_guide(canvas.view)?;
+        let time = self.viewport.time(g.plot, point.x);
+        let limit = f64::from(t::HIT_RADIUS) / self.viewport.scale;
+        let index = grid::nearest(times, time, |time| *time, limit)?;
+        Some((file, times[index]))
+    }
+
+    /// The editor bookmark whose ruler tick is within 6 pt of `point` (D-159).
+    fn bookmark_at(&self, canvas: &Canvas<'_>, point: Pos2) -> Option<Ms> {
+        let g = canvas.geometry;
+        let marks = canvas.view.bookmarks.as_slice();
+        // Only the tick's own height, so scrubbing the rest of the ruler stays free.
+        if marks.is_empty() || !g.ruler.contains(point) || point.y > g.ruler.top() + 10.0 {
+            return None;
+        }
+        let time = self.viewport.time(g.plot, point.x);
+        let limit = 6.0 / self.viewport.scale;
+        grid::nearest(marks, time, |mark| *mark, limit).map(|index| marks[index])
+    }
+
+    /// The interactive card over an empty timeline (D-155).
+    fn empty_card(&self, ui: &mut Ui, canvas: &Canvas<'_>, emit: Emit<'_>) {
+        let g = canvas.geometry;
+        if !canvas.view.project.channels.is_empty() || g.lanes.height() < 24.0 {
+            return;
+        }
+        let area = Rect::from_min_max(
+            pos2(g.lanes.left() + t::SPACE, g.lanes.top() + 16.0),
+            pos2(g.lanes.right() - t::SPACE, g.lanes.bottom()),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .id_salt("empty-timeline")
+                .max_rect(area)
+                .layout(Layout::top_down(Align::Center)),
+            |ui| {
+                ui.set_clip_rect(g.lanes.intersect(ui.clip_rect()));
+                ui.add_enabled_ui(canvas.ready, |ui| {
+                    Frame::new()
+                        .fill(t::SURFACE)
+                        .stroke(t::stroke(t::EDGE))
+                        .corner_radius(t::CARD_RADIUS)
+                        .inner_margin(Margin::same(t::SPACE as i8))
+                        .show(ui, |ui| {
+                            ui.set_width((area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0));
+                            ui.label(t::display("Start building hitsounds", t::TITLE_SIZE));
+                            ui.add(
+                                egui::Label::new(t::muted(
+                                    "Starter channels use your skin samples until you drop your own samples onto them.",
+                                ))
+                                .wrap(),
+                            );
+                            ui.add_space(t::SMALL);
+                            ui.horizontal_wrapped(|ui| {
+                                let kit = t::primary(
+                                    ui,
+                                    (t::icon(icons::PLUS), "Add starter drum kit"),
+                                );
+                                if widgets::describe(
+                                    kit,
+                                    "Add four channels, Kick, Snare, Hat and Finish, in one step",
+                                    "",
+                                )
+                                .clicked()
+                                {
+                                    emit(Intent::Job(Job::AddStarterKit));
+                                }
+                                for (label, hint, job) in [
+                                    (
+                                        "Add blank channel",
+                                        "Add one empty sample channel",
+                                        Job::AddChannel,
+                                    ),
+                                    (
+                                        "Import hitsounds…",
+                                        "Take the hitsounds of an existing difficulty apart into channels",
+                                        Job::HitsoundImport(None),
+                                    ),
+                                    (
+                                        "Import MIDI…",
+                                        "Turn a MIDI file into channels and hits",
+                                        Job::ImportMidi(None),
+                                    ),
+                                ] {
+                                    if widgets::describe(ui.button(label), hint, "").clicked() {
+                                        emit(Intent::Job(job));
+                                    }
+                                }
+                            });
+                        });
+                });
+            },
+        );
     }
 
     /// Scrolls so `time` sits at [`PLAYHEAD_ANCHOR`] of the plot's width, or as near as
@@ -875,7 +1069,7 @@ impl Timeline {
             ui.ctx().copy_text(text);
         }
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-        let geometry = Geometry::new(rect, view.layer.file.is_some(), self.show_wave);
+        let geometry = Geometry::new(rect, objects_strip(view), self.show_wave);
         let canvas = Canvas {
             view,
             clock,
@@ -901,14 +1095,20 @@ impl Timeline {
         super::paint::timeline(ui, self, &canvas, hover);
         self.volume_entry(ui.ctx(), &canvas, emit);
         self.show_slider_drop(ui.ctx(), &canvas, emit);
+        self.empty_card(ui, &canvas, emit);
         let rack = rail::RailState {
             scroll: self.scroll,
             selected: self.channel,
             range: self.range(),
             follow: self.follow,
             wave: self.show_wave,
+            model_ready: self.model_ready,
+            runtime_ready: self.runtime_ready,
+            guide: self.guide_diff.clone(),
         };
-        self.rail.show(ui, &canvas, &rack, emit);
+        if let Some(pick) = self.rail.show(ui, &canvas, &rack, emit) {
+            self.guide_diff = pick;
+        }
         if max_scroll > 0.0 {
             self.scrollbar(ui, geometry, max_scroll);
         }
@@ -1679,6 +1879,11 @@ impl Timeline {
                     place: self.tool == Tool::Draw,
                 });
             }
+        } else if g.objects.contains(point) && view.layer.file.is_none() {
+            // D-154: the Base layer's Guide is read-only. A click on a tick seeks to it.
+            if let Some((_, time)) = self.guide_tick_at(canvas, point) {
+                seek(emit, f64::from(time));
+            }
         } else if g.objects.contains(point) {
             self.issue = None;
             let edge_target = self.object_at(canvas, point);
@@ -1738,6 +1943,9 @@ impl Timeline {
                     additive: mods.shift || ctrl,
                 });
             }
+        } else if let Some(mark) = self.bookmark_at(canvas, point) {
+            // D-159: a click on a bookmark's ruler tick seeks to its exact time.
+            seek(emit, f64::from(mark));
         } else {
             self.object = None;
             self.issue = None;
@@ -2302,6 +2510,16 @@ impl Timeline {
                     line
                 }
             }
+        } else if g.objects.contains(point) && canvas.view.layer.file.is_none() {
+            // D-154: read-only, so the only action is a seek.
+            if self.guide_tick_at(canvas, point).is_some() {
+                // The readout already says "Click to seek".
+                line
+            } else {
+                Hint::new("Guide: another difficulty's objects, read-only")
+                    .key("Wheel", "Seek")
+                    .key("Alt+Wheel", "Zoom")
+            }
         } else if g.objects.contains(point) {
             if self.object_at(canvas, point).is_some() {
                 line.key("Click", "Select and seek")
@@ -2315,6 +2533,8 @@ impl Timeline {
                 line.key("Drag", "Select slider bodies")
                     .key("Click", "Seek")
             }
+        } else if self.bookmark_at(canvas, point).is_some() {
+            line
         } else if !g.lanes.contains(point) {
             line.key("Click", "Seek")
                 .key("Wheel", "Step by snap")
@@ -2389,6 +2609,22 @@ impl Timeline {
                 "Volume {:.0}% at {}",
                 envelope(view).at(time),
                 grid::timecode(time)
+            );
+        }
+        if let Some(mark) = self.bookmark_at(canvas, point) {
+            return format!(
+                "Bookmark at {}  ·  Click to seek",
+                grid::timecode(f64::from(mark))
+            );
+        }
+        if let Some((file, time)) = self.guide_tick_at(canvas, point) {
+            let label = view
+                .project
+                .diff(file)
+                .map_or(file, |diff| diff.label.as_str());
+            return format!(
+                "{}  ·  Reference object from {label}  ·  Click to seek",
+                grid::timecode(f64::from(time))
             );
         }
         if g.objects.contains(point)

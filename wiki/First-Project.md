@@ -197,9 +197,12 @@ levels. Check the result with the same song section in osu!stable after export.
 
 **Hitsound-only copies** puts separate `.osu` files and their samples under
 `<project>.hsproj\exports\hitsound-only\`. Use it to inspect an export outside the
-mapset. **Also write a base hitsound difficulty** writes a separate circle-based
+mapset. **Base hitsounds only** writes a separate circle-based
 **Hitsounds (base layer)** difficulty to the chosen destination for Mapping Tools'
-Hitsound Copier. Leave that box clear for the two-difficulty export above.
+Hitsound Copier. Leave that box clear for the two-difficulty export above, or leave the
+difficulties unchecked to write only the base hitsound difficulty. Rarely changed
+options (sample file type, indices, mixing, cleanup) sit under **Advanced options**,
+which stays closed and summarizes anything you changed.
 
 ## 7. Verify in osu!stable
 

@@ -524,6 +524,18 @@ pub fn detect_songs_dir() -> Option<PathBuf> {
     songs_dir_of(&install)
 }
 
+/// The `Skins` folder of the standard osu!stable install, if both exist, so the skin
+/// picker can start there (D-161).
+pub fn detect_skins_dir() -> Option<PathBuf> {
+    let install = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("osu!");
+    skins_dir_of(&install)
+}
+
+/// The `Skins` folder of the osu! install at `install`, if it exists.
+pub fn skins_dir_of(install: &Path) -> Option<PathBuf> {
+    Some(install.join("Skins")).filter(|dir| dir.is_dir())
+}
+
 /// The Songs folder of the osu! install at `install`.
 pub fn songs_dir_of(install: &Path) -> Option<PathBuf> {
     let configured = std::fs::read_dir(install).ok().and_then(|entries| {
@@ -774,6 +786,14 @@ mod tests {
         std::fs::write(dir.path().join("osu!.cfg"), "BeatmapDirectory = Wrong\n").unwrap();
         std::fs::write(dir.path().join("osu!.player.cfg"), format!("Volume = 80\nBeatmapDirectory = {}\n", moved.display())).unwrap();
         assert_eq!(songs_dir_of(dir.path()), Some(moved));
+    }
+
+    #[test]
+    fn skins_folder_needs_to_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(skins_dir_of(dir.path()), None);
+        std::fs::create_dir(dir.path().join("Skins")).unwrap();
+        assert_eq!(skins_dir_of(dir.path()), Some(dir.path().join("Skins")));
     }
 
     /// Timings on a real Songs folder: `HS_SONGS_DIR=<folder> cargo test --release -p

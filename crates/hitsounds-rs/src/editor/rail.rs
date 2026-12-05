@@ -16,8 +16,9 @@ use crate::{
     worker::{Job, ProjectView, SoundFonts},
 };
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, CursorIcon, FontId, Id, Key, Layout, Popup, Rect,
-    Response, Sense, StrokeKind, TextEdit, TextFormat, Ui, UiBuilder, WidgetInfo, WidgetType, pos2,
+    self, Align, Align2, Button, Color32, CursorIcon, FontId, Id, Key, Layout, Popup, PopupKind,
+    Rect, Response, Sense, SetOpenCommand, StrokeKind, TextEdit, TextFormat, Ui, UiBuilder,
+    WidgetInfo, WidgetType, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -77,6 +78,13 @@ pub(super) struct RailState {
     pub range: Option<TimeRange>,
     pub follow: bool,
     pub wave: bool,
+    /// The drums model is set up, for the Stem button's menu (D-158).
+    pub model_ready: bool,
+    /// `onnxruntime.dll` is present, for the Stem button's menu (D-158).
+    pub runtime_ready: bool,
+    /// The Base layer's Reference Objects choice: `None` auto-picks, `Some("")` is off,
+    /// else a difficulty file (D-154).
+    pub guide: Option<String>,
 }
 
 impl Rail {
@@ -88,17 +96,19 @@ impl Rail {
         });
     }
 
+    /// Draws the rack. Returns a new Reference Objects choice when the Base layer's
+    /// guide picker was used (D-154).
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         canvas: &Canvas<'_>,
         state: &RailState,
         emit: Emit<'_>,
-    ) {
+    ) -> Option<Option<String>> {
         let g = canvas.geometry;
         let view = canvas.view;
         ui.painter().rect_filled(g.rail, 0, t::CHROME);
-        self.header(ui, canvas, state, emit);
+        let guide_pick = self.header(ui, canvas, state, emit);
         let bounds = Rect::from_min_max(pos2(g.rail.left(), g.lanes.top()), g.rail.max);
         let any_solo = view.project.channels.iter().any(|channel| channel.solo);
         for row in g.rows(view.project.channels.len() + 1, state.scroll) {
@@ -326,10 +336,19 @@ impl Rail {
             g.rail.y_range(),
             t::stroke(t::EDGE),
         );
+        guide_pick
     }
 
     /// The labels and switches beside the ruler, waveform, volume and objects lanes.
-    fn header(&self, ui: &mut Ui, canvas: &Canvas<'_>, state: &RailState, emit: Emit<'_>) {
+    /// Returns a new Reference Objects choice from the Base layer's picker (D-154).
+    fn header(
+        &self,
+        ui: &mut Ui,
+        canvas: &Canvas<'_>,
+        state: &RailState,
+        emit: Emit<'_>,
+    ) -> Option<Option<String>> {
+        let mut guide_pick = None;
         let g = canvas.geometry;
         let view = canvas.view;
         let ready = canvas.ready;
@@ -459,6 +478,8 @@ impl Rail {
                 t::DIM,
             );
         }
+        // D-158: Stem stays clickable without a stem, and then offers to make one.
+        let mut stem_setup = false;
         ui.scope_builder(
             UiBuilder::new()
                 .id_salt("monitor-switch")
@@ -490,20 +511,57 @@ impl Rail {
                                 hint: if view.stem_ready {
                                     "Play only the drum stem behind the hitsounds"
                                 } else {
-                                    "No drum stem yet. Separate or import one in File, Project settings"
+                                    "No drum stem yet. Click to separate drums from the song or import a stem"
                                 },
-                                shortcut: keys::label(Action::ToggleMonitor),
-                                enabled: view.stem_ready,
+                                shortcut: if view.stem_ready {
+                                    keys::label(Action::ToggleMonitor)
+                                } else {
+                                    ""
+                                },
+                                enabled: true,
                             },
                         ],
                         true,
                     );
-                    if let Some(source) = picked {
-                        emit(Intent::Job(Job::Monitor(source)));
+                    match picked {
+                        Some(Monitor::Stems) if !view.stem_ready => stem_setup = true,
+                        Some(source) => emit(Intent::Job(Job::Monitor(source))),
+                        None => {}
                     }
                 });
             },
         );
+        if !view.stem_ready {
+            let popup_id = Id::new("stem-setup-popup");
+            Popup::new(
+                popup_id,
+                ui.ctx().clone(),
+                cell(g.wave, 102.0),
+                ui.layer_id(),
+            )
+            .kind(PopupKind::Menu)
+            .layout(Layout::top_down_justified(Align::Min))
+            .gap(2.0)
+            .open_memory(stem_setup.then_some(SetOpenCommand::Toggle))
+            .show(|ui| {
+                ui.set_min_width(t::MENU_WIDTH - 20.0);
+                if state.model_ready && state.runtime_ready {
+                    if ui.button("Separate drums from song").clicked() {
+                        emit(Intent::Job(Job::Separate));
+                        ui.close();
+                    }
+                } else if state.runtime_ready
+                    && ui.button("Set up drums model in App settings…").clicked()
+                {
+                    emit(Intent::Show(crate::app::Dialog::Settings));
+                    ui.close();
+                }
+                if ui.button("Import drum stem…").clicked() {
+                    emit(Intent::Job(Job::ImportStem));
+                    ui.close();
+                }
+            });
+        }
 
         // Volume row: the envelope every hit's volume follows (D-44).
         let own = view
@@ -549,8 +607,62 @@ impl Rail {
             );
         }
 
-        // Objects row: only in a difficulty layer (D-50).
-        if g.objects.height() > 0.0 {
+        // Objects row on Base: a read-only guide of a reference difficulty's objects, in
+        // neutral chrome so Base never looks like a difficulty layer (D-154).
+        if g.objects.height() > 0.0 && view.layer.file.is_none() {
+            let resolved = super::canvas::guide_file(state.guide.as_deref(), view);
+            p.text(
+                pos2(left, g.objects.center().y),
+                Align2::LEFT_CENTER,
+                "Guide",
+                FontId::proportional(12.0),
+                t::MUTED,
+            );
+            let diff_label = |file: &str| {
+                view.project
+                    .diff(file)
+                    .map_or_else(|| file.to_owned(), |diff| diff.label.clone())
+            };
+            ui.scope_builder(
+                UiBuilder::new()
+                    .id_salt("guide-picker")
+                    .max_rect(cell(g.objects, 112.0))
+                    .layout(Layout::right_to_left(Align::Center)),
+                |ui| {
+                    ui.add_enabled_ui(ready, |ui| {
+                        let shown = resolved.map_or_else(|| "Off".to_owned(), diff_label);
+                        let picker = egui::ComboBox::from_id_salt("guide-diff")
+                            .selected_text(t::meta(shown, t::MUTED))
+                            .width(88.0)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(resolved.is_none(), "Off").clicked() {
+                                    guide_pick = Some(Some(String::new()));
+                                }
+                                for diff in &view.project.diffs {
+                                    if !view
+                                        .guides
+                                        .get(&diff.file)
+                                        .is_some_and(|times| !times.is_empty())
+                                    {
+                                        continue;
+                                    }
+                                    let active = resolved == Some(diff.file.as_str());
+                                    if ui.selectable_label(active, &diff.label).clicked() {
+                                        guide_pick = Some(Some(diff.file.clone()));
+                                    }
+                                }
+                            })
+                            .response;
+                        widgets::describe(
+                            picker,
+                            "Guide: show another difficulty's object times here, read-only, while you build the base layer",
+                            "",
+                        );
+                    });
+                },
+            );
+        } else if g.objects.height() > 0.0 {
+            // Objects row: only in a difficulty layer (D-50).
             p.text(
                 pos2(left, g.objects.center().y),
                 Align2::LEFT_CENTER,
@@ -596,6 +708,7 @@ impl Rail {
         ] {
             p.hline(g.rail.x_range(), y - t::HAIRLINE, t::stroke(t::EDGE));
         }
+        guide_pick
     }
 
     #[expect(
@@ -775,39 +888,40 @@ impl Rail {
         }
 
         let wide = rect.width() >= 280.0;
-        let chip_width = if wide { 96.0 } else { 0.0 };
+        // D-157: a narrow rack keeps a compact slot pill (`D·N`) instead of no chip at all.
+        let chip_width = if wide { 96.0 } else { 36.0 };
         let name = Rect::from_min_max(
             pos2(x, rect.top() + 3.0),
             pos2(
-                rect.right() - t::GAP - chip_width - if wide { t::SMALL } else { 0.0 },
+                rect.right() - t::GAP - chip_width - t::SMALL,
                 rect.bottom() - 4.0,
             ),
         );
         self.name(ui, view, channel, row, state, name, emit);
+        let chip = Rect::from_min_max(
+            pos2(rect.right() - t::GAP - chip_width, rect.top() + 5.0),
+            pos2(rect.right() - t::GAP, rect.bottom() - 6.0),
+        );
+        let response = ui.interact(chip, ui.id().with("slot"), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                format!("Hitsound slot of {}", channel.name),
+            )
+        });
+        ui.painter().rect(
+            chip,
+            t::SMALL,
+            t::INSET,
+            t::stroke(if response.hovered() {
+                t::EDGE_STRONG
+            } else {
+                t::EDGE
+            }),
+            StrokeKind::Inside,
+        );
         if wide {
-            let chip = Rect::from_min_max(
-                pos2(rect.right() - t::GAP - chip_width, rect.top() + 5.0),
-                pos2(rect.right() - t::GAP, rect.bottom() - 6.0),
-            );
-            let response = ui.interact(chip, ui.id().with("slot"), Sense::click());
-            response.widget_info(|| {
-                WidgetInfo::labeled(
-                    WidgetType::Button,
-                    ui.is_enabled(),
-                    format!("Hitsound slot of {}", channel.name),
-                )
-            });
-            ui.painter().rect(
-                chip,
-                t::SMALL,
-                t::INSET,
-                t::stroke(if response.hovered() {
-                    t::EDGE_STRONG
-                } else {
-                    t::EDGE
-                }),
-                StrokeKind::Inside,
-            );
             let mut job = LayoutJob::default();
             let font = FontId::proportional(t::META_SIZE);
             job.append(
@@ -827,18 +941,26 @@ impl Rail {
                 galley,
                 t::TEXT,
             );
-            if response.contains_pointer() {
-                widgets::hint(
-                    ui.ctx(),
-                    Hint::new(format!(
-                        "Plays as {} in osu!",
-                        slot_file(channel.sample_set, channel.hitsound)
-                    ))
-                    .key("Click", "Choose sample set and sound"),
-                );
-            }
-            slot_popup(&response, channel, emit);
+        } else {
+            ui.painter().text(
+                chip.center(),
+                Align2::CENTER_CENTER,
+                slot_code(channel.sample_set, channel.hitsound),
+                FontId::monospace(t::META_SIZE),
+                t::TEXT,
+            );
         }
+        if response.contains_pointer() {
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(format!(
+                    "Plays as {} in osu!",
+                    slot_file(channel.sample_set, channel.hitsound)
+                ))
+                .key("Click", "Choose sample set and sound"),
+            );
+        }
+        slot_popup(&response, &view.project.channels, channel, emit);
     }
 
     #[expect(
@@ -1168,8 +1290,10 @@ pub fn slot_file(set: SampleSet, sound: Hitsound) -> String {
     )
 }
 
-/// osu!'s slot matrix: sample sets down, sounds across. One click picks a slot.
-pub fn slot_matrix(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) -> bool {
+/// osu!'s slot matrix: sample sets down, sounds across. One click picks a slot. A cell
+/// that other channels already use carries a dot in each of their colours and names them
+/// on hover, in priority order (D-157). It never auditions skin defaults (D-157).
+pub fn slot_matrix(ui: &mut Ui, channels: &[Channel], channel: &Channel, emit: Emit<'_>) -> bool {
     let mut picked = false;
     egui::Grid::new(("osu-slot-matrix", channel.id))
         .spacing(vec2(3.0, 3.0))
@@ -1203,17 +1327,28 @@ pub fn slot_matrix(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) -> bool {
                     if selected {
                         ui.painter().circle_filled(cell.center(), 4.0, t::ACCENT);
                     }
+                    let others = slot_sharers(channels, channel, set, sound);
+                    for (i, other) in others.iter().take(3).enumerate() {
+                        ui.painter().circle_filled(
+                            pos2(cell.right() - 5.0 - i as f32 * 5.5, cell.bottom() - 5.0),
+                            2.2,
+                            t::channel_color(&other.color),
+                        );
+                    }
+                    let mut description = slot_file(set, sound);
+                    if !others.is_empty() {
+                        let names: Vec<&str> = others.iter().map(|o| o.name.as_str()).collect();
+                        description.push_str(&format!(" · Also used by: {}", names.join(", ")));
+                    }
                     response.widget_info(|| {
                         WidgetInfo::selected(
                             WidgetType::RadioButton,
                             ui.is_enabled(),
                             selected,
-                            slot_file(set, sound),
+                            description.clone(),
                         )
                     });
-                    if widgets::describe(response, &slot_file(set, sound), "").clicked()
-                        && !selected
-                    {
+                    if widgets::describe(response, &description, "").clicked() && !selected {
                         let mut props = ChannelProps::from(channel);
                         props.sample_set = set;
                         props.hitsound = sound;
@@ -1233,10 +1368,42 @@ pub fn slot_matrix(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) -> bool {
     picked
 }
 
-pub fn slot_popup(response: &Response, channel: &Channel, emit: Emit<'_>) {
+/// The other channels exported to a slot, in rack (priority) order (D-157).
+pub(super) fn slot_sharers<'a>(
+    channels: &'a [Channel],
+    channel: &Channel,
+    set: SampleSet,
+    sound: Hitsound,
+) -> Vec<&'a Channel> {
+    channels
+        .iter()
+        .filter(|other| {
+            other.id != channel.id && other.sample_set == set && other.hitsound == sound
+        })
+        .collect()
+}
+
+/// The 2-letter slot code of a narrow rack row's pill, such as `D·N` for Drum Normal.
+pub(super) fn slot_code(set: SampleSet, sound: Hitsound) -> String {
+    let set = match set {
+        SampleSet::Auto => 'A',
+        SampleSet::Normal => 'N',
+        SampleSet::Soft => 'S',
+        SampleSet::Drum => 'D',
+    };
+    let sound = match sound {
+        Hitsound::Normal => 'N',
+        Hitsound::Whistle => 'W',
+        Hitsound::Finish => 'F',
+        Hitsound::Clap => 'C',
+    };
+    format!("{set}·{sound}")
+}
+
+pub fn slot_popup(response: &Response, channels: &[Channel], channel: &Channel, emit: Emit<'_>) {
     Popup::menu(response).show(|ui| {
         ui.label(t::display("Hitsound in osu!", t::TITLE_SIZE));
-        if slot_matrix(ui, channel, emit) {
+        if slot_matrix(ui, channels, channel, emit) {
             ui.close();
         }
         widgets::help(
@@ -1252,6 +1419,11 @@ fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
     ui.set_min_width(t::MENU_WIDTH - 40.0);
     if ui.button("Sample channel").clicked() {
         emit(Intent::Job(Job::AddChannel));
+        ui.close();
+    }
+    // D-155: four skin-sample channels in one undo step.
+    if ui.button("Starter drum kit (4 channels)").clicked() {
+        emit(Intent::Job(Job::AddStarterKit));
         ui.close();
     }
     kit_menu(

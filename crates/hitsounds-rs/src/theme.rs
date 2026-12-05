@@ -168,11 +168,13 @@ pub const SLIDE: f32 = 8.0;
 pub const ZOOM_SECONDS: f64 = 0.14;
 pub const OPTION_DEBOUNCE: f64 = 0.16;
 
+/// The palette new channels draw their colour from.
+pub const CHANNEL_COLORS: [&str; 7] = [
+    "#ED8B8F", "#F2BD76", "#79D6A6", "#7FB9F8", "#C4A1F2", "#E7A8D5", "#9ED4D8",
+];
+
 pub fn channel_default(id: u32) -> &'static str {
-    const COLORS: [&str; 7] = [
-        "#ED8B8F", "#F2BD76", "#79D6A6", "#7FB9F8", "#C4A1F2", "#E7A8D5", "#9ED4D8",
-    ];
-    COLORS[id.saturating_sub(1) as usize % COLORS.len()]
+    CHANNEL_COLORS[id.saturating_sub(1) as usize % CHANNEL_COLORS.len()]
 }
 
 pub fn channel_color(hex: &str) -> Color32 {

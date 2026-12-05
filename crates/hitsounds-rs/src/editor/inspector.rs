@@ -47,7 +47,7 @@ pub struct Inspector {
     pub tab: Tab,
     /// The names of the saved MIDI mappings in App settings (§12.9).
     pub midi_maps: Vec<String>,
-    filter: Option<IssueKind>,
+    pub(super) filter: Option<IssueKind>,
 }
 
 const SWATCHES: [&str; 10] = [
@@ -226,14 +226,17 @@ impl Inspector {
                 ticks = objects.ticks.iter().filter(|&&custom| custom).count();
             }
             let orphaned = view.layer.issue_groups[2].len();
+            // D-158: a row whose count is a kind of issue filters the Issues list below.
+            let mut filter = self.filter;
             ui.columns(2, |columns| {
-                for (i, (mark, label, count, colour, what)) in [
+                for (i, (mark, label, count, colour, what, kind)) in [
                     (
                         icons::CHECK,
                         "Matched",
                         matched,
                         t::MATCHED,
                         "Objects with a hit from the base layer or this difficulty",
+                        None,
                     ),
                     (
                         icons::X,
@@ -241,6 +244,7 @@ impl Inspector {
                         empty,
                         t::EMPTY_HIT,
                         "Objects with no hitsound. They play the default hitnormal",
+                        Some(IssueKind::Empty),
                     ),
                     (
                         icons::CARET_RIGHT,
@@ -248,6 +252,7 @@ impl Inspector {
                         fallback,
                         t::FALLBACK,
                         "Objects with no hit that are filled by the fallback channel",
+                        Some(IssueKind::Fallback),
                     ),
                     (
                         icons::DIAMOND,
@@ -255,6 +260,7 @@ impl Inspector {
                         orphaned,
                         t::ORPHAN_HIT,
                         "Hits with no object under them in this difficulty. They are not exported",
+                        Some(IssueKind::Orphaned),
                     ),
                     (
                         icons::MINUS,
@@ -262,6 +268,7 @@ impl Inspector {
                         muted,
                         t::MUTED_HIT,
                         "Slider ends silenced by the slider end rule below",
+                        None,
                     ),
                     (
                         icons::DOT,
@@ -269,16 +276,23 @@ impl Inspector {
                         ticks,
                         t::TICK_HIT,
                         "Slider ticks that get their own sample",
+                        Some(IssueKind::Tick),
                     ),
                 ]
                 .into_iter()
                 .enumerate()
                 {
                     let ui = &mut columns[i % 2];
-                    let response = ui
+                    let active = kind.is_some() && filter == kind;
+                    let backdrop = ui.painter().add(egui::Shape::Noop);
+                    let row = ui
                         .horizontal(|ui| {
                             ui.label(t::icon(mark).size(12.0).color(colour));
-                            ui.label(RichText::new(label).color(t::MUTED));
+                            ui.label(RichText::new(label).color(if active {
+                                t::TEXT
+                            } else {
+                                t::MUTED
+                            }));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(t::meta(
                                     count.to_string(),
@@ -287,9 +301,68 @@ impl Inspector {
                             });
                         })
                         .response;
-                    widgets::describe(response, what, "");
+                    let Some(kind) = kind else {
+                        widgets::describe(row, what, "");
+                        continue;
+                    };
+                    let response = ui.interact(
+                        row.rect.expand2(vec2(3.0, 1.0)),
+                        ui.id().with(("review-stat", label)),
+                        Sense::click(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::Button,
+                            true,
+                            active,
+                            format!("Filter issues to {label}"),
+                        )
+                    });
+                    let rect = response.rect;
+                    let shape = if active {
+                        egui::Shape::rect_stroke(
+                            rect,
+                            t::SMALL,
+                            t::stroke(colour),
+                            StrokeKind::Inside,
+                        )
+                    } else {
+                        egui::Shape::Noop
+                    };
+                    let fill = if active {
+                        colour.gamma_multiply(0.16)
+                    } else if response.hovered() {
+                        t::HOVER
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    ui.painter().set(
+                        backdrop,
+                        egui::Shape::Vec(vec![
+                            egui::Shape::rect_filled(rect, t::SMALL, fill),
+                            shape,
+                        ]),
+                    );
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if widgets::describe(
+                        response,
+                        &format!(
+                            "{what}. Click to filter issues below{}",
+                            if active {
+                                " (click again to clear)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        "",
+                    )
+                    .clicked()
+                    {
+                        filter = if active { None } else { Some(kind) };
+                    }
                 }
             });
+            self.filter = filter;
         });
 
         if !timeline.slider_bodies.is_empty() {
@@ -585,7 +658,7 @@ fn channel_settings(
         }
 
         widgets::section(ui, "Hitsound in osu!", |ui| {
-            slot_matrix(ui, channel, emit);
+            slot_matrix(ui, &view.project.channels, channel, emit);
             ui.add_space(2.0);
             widgets::help(
                 ui,

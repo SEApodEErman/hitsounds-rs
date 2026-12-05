@@ -23,6 +23,8 @@ pub enum Action {
     PlayPause,
     GoToStart,
     ToggleMonitor,
+    PreviousBookmark,
+    NextBookmark,
     ToolSelect,
     ToolDraw,
     ToolPaint,
@@ -60,10 +62,12 @@ pub enum Action {
 
 impl Action {
     /// In the order App settings lists them.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 38] = [
         Self::PlayPause,
         Self::GoToStart,
         Self::ToggleMonitor,
+        Self::PreviousBookmark,
+        Self::NextBookmark,
         Self::ToolSelect,
         Self::ToolDraw,
         Self::ToolPaint,
@@ -104,6 +108,8 @@ impl Action {
             Self::PlayPause => "play_pause",
             Self::GoToStart => "go_to_start",
             Self::ToggleMonitor => "toggle_monitor",
+            Self::PreviousBookmark => "previous_bookmark",
+            Self::NextBookmark => "next_bookmark",
             Self::ToolSelect => "tool_select",
             Self::ToolDraw => "tool_draw",
             Self::ToolPaint => "tool_paint",
@@ -145,6 +151,8 @@ impl Action {
             Self::PlayPause => "Play / pause",
             Self::GoToStart => "Go to the start",
             Self::ToggleMonitor => "Switch song and drum stem",
+            Self::PreviousBookmark => "Previous bookmark",
+            Self::NextBookmark => "Next bookmark",
             Self::ToolSelect => "Select tool",
             Self::ToolDraw => "Draw tool",
             Self::ToolPaint => "Paint tool",
@@ -184,6 +192,7 @@ impl Action {
     pub fn group(self) -> &'static str {
         match self {
             Self::PlayPause | Self::GoToStart | Self::ToggleMonitor => "Playback",
+            Self::PreviousBookmark | Self::NextBookmark => "Listening",
             Self::ToolSelect | Self::ToolDraw | Self::ToolPaint | Self::ToolDelete => "Tools",
             Self::PlaceHit
             | Self::SelectAll
@@ -224,6 +233,9 @@ impl Action {
             Self::PlayPause => vec![plain(Key::Space)],
             Self::GoToStart => vec![plain(Key::Home)],
             Self::ToggleMonitor => vec![plain(Key::T)],
+            // D-159: osu!'s editor bookmarks, stepped with the bracket keys.
+            Self::PreviousBookmark => vec![plain(Key::OpenBracket)],
+            Self::NextBookmark => vec![plain(Key::CloseBracket)],
             // D-86: number keys for the tools.
             Self::ToolSelect => vec![plain(Key::Num1)],
             Self::ToolDraw => vec![plain(Key::Num2)],

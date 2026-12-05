@@ -141,6 +141,10 @@ pub enum Act {
     NextMerge(ChannelId),
     /// Group the selected notes into moments (§12.5).
     GroupNotes,
+    /// Seek to the next editor bookmark after the playhead (D-159).
+    NextBookmark,
+    /// Seek to the last editor bookmark before the playhead (D-159).
+    PreviousBookmark,
     /// Open the preset picker on the SoundFont at this place in App settings' list
     /// (D-116).
     PickPreset(usize, presets::PresetFor),
@@ -201,6 +205,15 @@ pub struct Editor {
     difficulty: bool,
     /// The SoundFont preset picker, while it's open (D-116).
     presets: Option<presets::PresetPicker>,
+    /// The toolbar timecode while a time is being typed into it (D-159).
+    jump: Option<JumpEdit>,
+}
+
+/// The jump box a click on the toolbar timecode opens (D-159).
+struct JumpEdit {
+    text: String,
+    /// The box has yet to be given the keyboard focus.
+    focus: bool,
 }
 
 impl Editor {
@@ -230,6 +243,7 @@ impl Editor {
             piano: piano_roll::PianoRoll::default(),
             difficulty: false,
             presets: None,
+            jump: None,
         }
     }
 
@@ -290,6 +304,7 @@ impl Editor {
         self.piano = piano_roll::PianoRoll::default();
         self.piano_focused = false;
         self.presets = None;
+        self.jump = None;
         self.difficulty = false;
     }
 
@@ -412,6 +427,15 @@ impl Editor {
             .flatten();
         match act {
             Act::Tool(tool) => self.timeline.tool = tool,
+            // D-159: the song's editor bookmarks, wrapping round at its ends.
+            Act::NextBookmark => {
+                self.timeline
+                    .step_bookmark(view, clock.position_ms, false, emit);
+            }
+            Act::PreviousBookmark => {
+                self.timeline
+                    .step_bookmark(view, clock.position_ms, true, emit);
+            }
             Act::Snap(divisor) => self.timeline.divisor = divisor,
             Act::ZoomIn => self.timeline.zoom_center(view, 1.34, now, reduced),
             Act::ZoomOut => self.timeline.zoom_center(view, 0.75, now, reduced),
@@ -474,7 +498,8 @@ impl Editor {
                 self.piano_open = true;
             }
             Act::NextMerge(channel) => {
-                self.timeline.next_merge(view, clock.position_ms, channel, emit);
+                self.timeline
+                    .next_merge(view, clock.position_ms, channel, emit);
             }
             Act::GroupNotes => {
                 if let Some(channel) = self
@@ -521,6 +546,8 @@ impl Editor {
         let width = ctx.content_rect().width();
         self.timeline.all_muted = state.settings.levels.hits_muted;
         self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
+        self.timeline.model_ready = state.model_ready;
+        self.timeline.runtime_ready = state.runtime_ready;
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
         // Track which editing surface last held focus for menu/palette actions.
@@ -754,7 +781,14 @@ impl Editor {
                 );
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    transport(ui, view, clock, ready, emit);
+                    transport(
+                        ui,
+                        view,
+                        clock,
+                        ready,
+                        (&mut self.jump, &mut self.timeline),
+                        emit,
+                    );
                     widgets::divider(ui);
 
                     if captions {
@@ -907,7 +941,14 @@ fn dock_heading(ui: &mut Ui, title: &str, extra: impl FnOnce(&mut Ui)) -> bool {
     close
 }
 
-fn transport(ui: &mut Ui, view: &ProjectView, clock: &Clock, ready: bool, emit: Emit<'_>) {
+fn transport(
+    ui: &mut Ui,
+    view: &ProjectView,
+    clock: &Clock,
+    ready: bool,
+    (jump, timeline): (&mut Option<JumpEdit>, &mut Timeline),
+    emit: Emit<'_>,
+) {
     ui.add_enabled_ui(ready && clock.length_ms > 0.0, |ui| {
         let (icon, label) = if clock.playing {
             (icons::PAUSE, "Pause")
@@ -949,20 +990,98 @@ fn transport(ui: &mut Ui, view: &ProjectView, clock: &Clock, ready: bool, emit: 
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.add(
-                    Label::new(t::mono_time(grid::timecode(clock.position_ms))).selectable(false),
-                );
-                ui.add(Label::new(t::meta(format!("{bar:03}:{beat}"), t::MUTED)).selectable(false));
+                if let Some(edit) = jump.as_mut() {
+                    jump_box(ui, view, clock, edit, timeline, emit)
+                } else {
+                    ui.add(
+                        Label::new(t::mono_time(grid::timecode(clock.position_ms)))
+                            .selectable(false),
+                    );
+                    ui.add(
+                        Label::new(t::meta(format!("{bar:03}:{beat}"), t::MUTED)).selectable(false),
+                    );
+                    false
+                }
+            })
+            .inner
+        });
+    // D-159: a click opens the box, and Enter, Escape or leaving it closes it.
+    if display.inner {
+        *jump = None;
+    }
+    let display = display.response;
+    if jump.is_none() {
+        let click = ui
+            .interact(display.rect, ui.id().with("timecode"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::Text);
+        if ready && click.clicked() {
+            *jump = Some(JumpEdit {
+                text: String::new(),
+                focus: true,
             });
-        })
-        .response;
+        }
+    }
     if display.contains_pointer() {
         widgets::hint(
             ui.ctx(),
             Hint::new("Song position in minutes:seconds, then bar:beat")
-                .key("Wheel", "Step by snap on the timeline"),
+                .key("Wheel", "Step by snap on the timeline")
+                .key("Click", "Jump to timestamp"),
         );
     }
+}
+
+/// The text box in the toolbar's timecode (D-159). Returns true once it is done: a time
+/// was entered and sought to, or Escape or leaving the box cancelled it.
+fn jump_box(
+    ui: &mut Ui,
+    view: &ProjectView,
+    clock: &Clock,
+    edit: &mut JumpEdit,
+    timeline: &mut Timeline,
+    emit: Emit<'_>,
+) -> bool {
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut edit.text)
+            .id(egui::Id::new("timecode-jump"))
+            .font(egui::FontId::monospace(t::TIME_SIZE))
+            .hint_text(t::meta("01:23.456 or b34:2", t::DIM))
+            .desired_width(130.0)
+            .frame(false),
+    );
+    let just_opened = edit.focus;
+    if just_opened {
+        edit.focus = false;
+        response.request_focus();
+        return false;
+    }
+    let (enter, escape) = ui.input(|input| {
+        (
+            input.key_pressed(egui::Key::Enter),
+            input.key_pressed(egui::Key::Escape),
+        )
+    });
+    if escape || (response.lost_focus() && !enter) {
+        return true;
+    }
+    if enter {
+        match grid::parse_jump_target(&edit.text, &view.layer.grid) {
+            Some(ms) => {
+                let ms = ms.clamp(0.0, clock.length_ms.max(0.0));
+                timeline.jump(view, ms.round() as hs_core::Ms);
+                seek(emit, ms);
+                return true;
+            }
+            None => {
+                // Keep the box so the typo can be fixed.
+                emit(Intent::Notice(
+                    "That isn't a time. Try 01:23.456, 00:11:272, 11272 or b34:2".into(),
+                ));
+                response.request_focus();
+            }
+        }
+    }
+    false
 }
 
 /// Which layer edits go to: the base (all difficulties) or one difficulty (D-50).

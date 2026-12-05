@@ -122,6 +122,14 @@ impl OsuDocument {
         })
     }
 
+    /// Editor bookmark times (`[Editor] Bookmarks: 1000,2000`), in file order. Blank
+    /// and non-numeric entries are skipped (D-159). Read-only: the line is never rewritten.
+    pub fn bookmarks(&self) -> Vec<i32> {
+        self.value("Editor", "Bookmarks")
+            .map(|v| v.split(',').filter_map(|t| t.trim().parse().ok()).collect())
+            .unwrap_or_default()
+    }
+
     pub fn timing_points(&self) -> Result<Vec<TimingPoint>> {
         self.data_lines("TimingPoints")
             .map(|(i, l)| TimingPoint::parse(l, i))
@@ -248,6 +256,23 @@ mod tests {
         points[1].volume = 45;
         doc.set_timing_points(&points);
         assert_eq!(doc.serialize(), MAP.replace(",50,0,0", ",45,0,0"));
+    }
+
+    #[test]
+    fn bookmarks_parse_and_round_trip() {
+        const MAP: &str = "osu file format v14\r\n\r\n[Editor]\r\nBookmarks: 1000, 2500,,abc, 400 ,\r\nDistanceSpacing: 1\r\n\r\n[TimingPoints]\r\n0,500,4,2,0,70,1,0\r\n";
+        let doc = OsuDocument::parse(MAP);
+        assert_eq!(doc.bookmarks(), vec![1000, 2500, 400]);
+        assert_eq!(doc.serialize(), MAP);
+    }
+
+    #[test]
+    fn bookmarks_absent_or_empty() {
+        assert!(OsuDocument::parse(SAMPLE).bookmarks().is_empty());
+        let doc = OsuDocument::parse("osu file format v14\n\n[Editor]\nBookmarks:\n");
+        assert!(doc.bookmarks().is_empty());
+        let doc = OsuDocument::parse("osu file format v14\n\n[Editor]\nBookmarks: -50\n");
+        assert_eq!(doc.bookmarks(), vec![-50]);
     }
 
     #[test]

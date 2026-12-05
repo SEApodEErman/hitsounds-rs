@@ -429,6 +429,10 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(ui, "Add channel", "", editing) {
             emit(Intent::Job(Job::AddChannel));
         }
+        // D-155: four skin-default channels in one undo step.
+        if item(ui, "Add starter drum kit", "", editing) {
+            emit(Intent::Job(Job::AddStarterKit));
+        }
         if item(ui, "Rename selected channel", "", channel.is_some())
             && let Some(id) = channel
         {
@@ -613,6 +617,25 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             reviewing,
         ) {
             emit(Intent::StepIssue { backwards: true });
+        }
+        ui.separator();
+        // D-159: jump between the osu! editor bookmarks of the shown difficulty.
+        let bookmarked = editing && project.is_some_and(|p| !p.bookmarks.is_empty());
+        if item(
+            ui,
+            "Previous bookmark",
+            keys::label(Action::PreviousBookmark),
+            bookmarked,
+        ) {
+            emit(Intent::Editor(Act::PreviousBookmark));
+        }
+        if item(
+            ui,
+            "Next bookmark",
+            keys::label(Action::NextBookmark),
+            bookmarked,
+        ) {
+            emit(Intent::Editor(Act::NextBookmark));
         }
         ui.separator();
         if item(
@@ -900,135 +923,204 @@ fn signal_art(ui: &mut Ui) {
     );
 }
 
+/// One row of the Home setup card (D-161).
+struct SetupRow {
+    name: &'static str,
+    detail: &'static str,
+    done: bool,
+    button: &'static str,
+    job: Job,
+}
+
+/// Draws a setup row. A finished row gets a check; an unfinished required row a hollow
+/// circle and an optional extra a dashed one, never a step number (D-161).
+fn setup_row(ui: &mut Ui, available: bool, required: bool, row: SetupRow, emit: Emit<'_>) {
+    ui.separator();
+    ui.horizontal(|ui| {
+        if row.done {
+            ui.label(t::icon(icons::CHECK).size(t::META_SIZE).color(t::ACCENT));
+        } else if required {
+            ui.label(t::icon(icons::CIRCLE).size(t::META_SIZE).color(t::MUTED));
+        } else {
+            ui.label(
+                t::icon(icons::CIRCLE_DASHED)
+                    .size(t::META_SIZE)
+                    .color(t::DIM),
+            );
+        }
+        let text_width =
+            (ui.available_width() - t::SETUP_ACTION_WIDTH - t::GAP).max(t::MIN_ROW_LABEL_WIDTH);
+        ui.allocate_ui_with_layout(
+            vec2(text_width, t::ITEM_HEIGHT),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(text_width);
+                ui.add_space(t::SMALL);
+                ui.label(t::display(row.name, t::TITLE_SIZE));
+                ui.add(egui::Label::new(t::muted(row.detail).size(t::META_SIZE)).truncate());
+            },
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if row.done {
+                ui.label(t::meta("Ready", t::MUTED));
+            } else if ui.add_enabled(available, Button::new(row.button)).clicked() {
+                emit(Intent::Job(row.job));
+            }
+        });
+    });
+}
+
+/// D-161: *Required* (skin samples, Songs folder) and *Optional extras* (library, drum
+/// separation, keysounds). Once the required part is ready the card folds into one
+/// summary row, so *Recent projects* is what a returning user sees first.
 fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
+    let has_library = !state.settings.library.is_empty();
+    let has_project = state.recent_exists.iter().any(|&exists| exists);
+    // D-115: keysounds are optional, but a new user should learn they exist here.
+    let has_kits = state
+        .library
+        .as_ref()
+        .is_some_and(|folders| folders.iter().any(|f| !f.kits.is_empty()));
+    let has_soundfonts = !state.soundfonts.is_empty();
+    let has_keysounds = has_kits || has_soundfonts;
+    let required_ready = state.skin_ready && (state.songs_dir.is_some() || has_project);
+    let extras = [has_library, state.model_ready, has_keysounds];
+    let extras_done = extras.iter().filter(|&&done| done).count();
+    // The viewer's choice while setup is ready; an unfinished setup is always open.
+    let expanded_id = Id::new("home-setup-expanded");
+    let expanded: bool = ui.data(|d| d.get_temp(expanded_id)).unwrap_or(false);
+    let open = !required_ready || expanded;
     t::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(t::display("Get set up", t::HEADING_SIZE));
-        ui.label(t::muted(
-            "Choose your samples, then open or create a project",
-        ));
+        if required_ready {
+            ui.horizontal(|ui| {
+                ui.label(t::icon(icons::CHECK).color(t::ACCENT));
+                ui.vertical(|ui| {
+                    ui.label(t::display("Setup · Ready", t::TITLE_SIZE));
+                    ui.label(
+                        t::muted(format!(
+                            "{extras_done} of {} optional extras set up",
+                            extras.len()
+                        ))
+                        .size(t::META_SIZE),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let label = if open { "Collapse" } else { "Configure" };
+                    if ui.button(label).clicked() {
+                        ui.data_mut(|d| d.insert_temp(expanded_id, !expanded));
+                    }
+                });
+            });
+        } else {
+            ui.label(t::display("Get set up", t::HEADING_SIZE));
+            ui.label(t::muted(
+                "Choose your samples, then open or create a project",
+            ));
+        }
+        if !open {
+            return;
+        }
         ui.add_space(t::SMALL);
-        let has_library = !state.settings.library.is_empty();
-        let has_project = state.recent_exists.iter().any(|&exists| exists);
-        // D-115: keysounds are optional, but a new user should learn they exist here.
-        let has_kits = state
-            .library
-            .as_ref()
-            .is_some_and(|folders| folders.iter().any(|f| !f.kits.is_empty()));
-        let has_soundfonts = !state.soundfonts.is_empty();
-        for (index, name, detail, done, button, job) in [
-            (
-                1,
-                "Skin samples",
-                if state.skin_ready {
+        ui.label(t::meta("Required", t::DIM));
+        setup_row(
+            ui,
+            available,
+            true,
+            SetupRow {
+                name: "Skin samples",
+                detail: if state.skin_ready {
                     "Default samples configured"
                 } else {
                     "For default hitsounds in preview and export"
                 },
-                state.skin_ready,
-                "Choose folder…",
-                Job::ChooseSkin,
-            ),
-            (
-                2,
-                "osu! Songs folder",
-                if state.songs_dir.is_some() {
+                done: state.skin_ready,
+                button: "Choose folder…",
+                job: Job::ChooseSkin,
+            },
+            emit,
+        );
+        setup_row(
+            ui,
+            available,
+            true,
+            SetupRow {
+                name: "osu! Songs folder",
+                detail: if state.songs_dir.is_some() {
                     "Mapsets can be picked by name"
                 } else {
                     "Pick mapsets by name instead of browsing for folders"
                 },
-                state.songs_dir.is_some(),
-                "Choose folder…",
-                Job::ChooseSongs,
-            ),
-            (
-                3,
-                "Sample library",
-                if has_library {
+                done: state.songs_dir.is_some(),
+                button: "Choose folder…",
+                job: Job::ChooseSongs,
+            },
+            emit,
+        );
+        ui.add_space(t::SPACE);
+        ui.label(t::meta("Optional extras", t::DIM));
+        setup_row(
+            ui,
+            available,
+            false,
+            SetupRow {
+                name: "Sample library",
+                detail: if has_library {
                     "Library folders configured"
                 } else {
                     "Optional folders for your own samples"
                 },
-                has_library,
-                "Add folder…",
-                Job::AddLibrary,
-            ),
-            (
-                4,
-                "Drum separation",
-                if state.model_ready {
+                done: has_library,
+                button: "Add folder…",
+                job: Job::AddLibrary,
+            },
+            emit,
+        );
+        setup_row(
+            ui,
+            available,
+            false,
+            SetupRow {
+                name: "Drum separation",
+                detail: if state.model_ready {
                     "Drums model configured"
                 } else if state.made_model.is_some() {
                     "The model script made a model"
                 } else {
-                    "Optional: separate drum stems in the app"
+                    "Separate drum stems in the app"
                 },
-                state.model_ready,
+                done: state.model_ready,
                 // D-121: new users have no model file, so the row starts the script.
-                if state.made_model.is_some() {
+                button: if state.made_model.is_some() {
                     "Use model"
                 } else {
                     "Make model…"
                 },
-                state
+                job: state
                     .made_model
                     .clone()
                     .map_or(Job::MakeModelScript, |made| Job::ChooseModel(Some(made))),
-            ),
-            (
-                5,
-                "Keysounds",
-                match (has_kits, has_soundfonts) {
+            },
+            emit,
+        );
+        setup_row(
+            ui,
+            available,
+            false,
+            SetupRow {
+                name: "Keysounds",
+                detail: match (has_kits, has_soundfonts) {
                     (true, true) => "Kits in your library and SoundFonts added",
                     (true, false) => "Keysound kits found in your library",
                     (false, true) => "SoundFonts added for instrument channels",
-                    (false, false) => "Optional: kits or a SoundFont for instruments and MIDI",
+                    (false, false) => "Kits or a SoundFont for instruments and MIDI",
                 },
-                has_kits || has_soundfonts,
-                "Add SoundFont…",
-                Job::AddSoundFont(None),
-            ),
-            (
-                6,
-                "First project",
-                if has_project {
-                    "A project is in your recent list"
-                } else {
-                    "Create from a mapset or a hitsounded difficulty"
-                },
-                has_project,
-                "Create…",
-                Job::Create,
-            ),
-        ] {
-            ui.separator();
-            ui.horizontal(|ui| {
-                if done {
-                    ui.label(t::icon(icons::CHECK).size(t::META_SIZE).color(t::ACCENT));
-                } else {
-                    ui.label(t::meta(format!("{index:02}"), t::DIM));
-                }
-                let text_width = (ui.available_width() - t::SETUP_ACTION_WIDTH - t::GAP)
-                    .max(t::MIN_ROW_LABEL_WIDTH);
-                ui.allocate_ui_with_layout(
-                    vec2(text_width, t::ITEM_HEIGHT),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(text_width);
-                        ui.add_space(t::SMALL);
-                        ui.label(t::display(name, t::TITLE_SIZE));
-                        ui.add(egui::Label::new(t::muted(detail).size(t::META_SIZE)).truncate());
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if done {
-                        ui.label(t::meta("Ready", t::MUTED));
-                    } else if ui.add_enabled(available, Button::new(button)).clicked() {
-                        emit(Intent::Job(job));
-                    }
-                });
-            });
-        }
+                done: has_keysounds,
+                button: "Add SoundFont…",
+                job: Job::AddSoundFont(None),
+            },
+            emit,
+        );
     });
 }
 
@@ -1637,6 +1729,85 @@ fn settings(
         ui,
         "These settings apply to every project on this computer.",
     );
+    ui.add_space(t::SMALL);
+    // D-161: four tabs instead of one long scroll.
+    let (tab, switched) = tab_bar(
+        ui,
+        Id::new("settings-tab"),
+        SettingsTab::Setup,
+        &[
+            (
+                SettingsTab::Setup,
+                "Setup & Libraries",
+                "Skin, Songs and Projects folders, sample folders, SoundFonts and the drums model",
+            ),
+            (
+                SettingsTab::Editor,
+                "Editor & Audio",
+                "Playback, hit volume lane, interface scale and motion",
+            ),
+            (
+                SettingsTab::Shortcuts,
+                "Shortcuts",
+                "Search and change every keyboard shortcut",
+            ),
+            (
+                SettingsTab::Updates,
+                "Updates",
+                "Check for and install updates",
+            ),
+        ],
+    );
+    if switched {
+        // A key capture left open on Shortcuts must not swallow keys on another tab.
+        stop_capture(ui);
+        ui.data_mut(|d| d.remove::<String>(note_id()));
+    }
+    ui.add_space(t::SMALL);
+    match tab {
+        SettingsTab::Setup => library_settings(ui, state, emit),
+        SettingsTab::Editor => editor_settings(ui, state, reduced, emit),
+        SettingsTab::Shortcuts => keybinds_section(ui, emit),
+        SettingsTab::Updates => updates_section(ui, state, updates, emit),
+    }
+}
+
+/// The tabs of the App settings modal (D-161).
+#[derive(Clone, Copy, PartialEq)]
+enum SettingsTab {
+    Setup,
+    Editor,
+    Shortcuts,
+    Updates,
+}
+
+/// A modal's row of tabs. The choice lives in egui temp data under `id`, so it is kept
+/// while the modal stays open. Returns the shown tab and whether the click changed it.
+fn tab_bar<T>(ui: &mut Ui, id: Id, default: T, tabs: &[(T, &str, &str)]) -> (T, bool)
+where
+    T: Copy + PartialEq + Send + Sync + 'static,
+{
+    let current = ui.data(|d| d.get_temp::<T>(id)).unwrap_or(default);
+    let segments: Vec<widgets::Segment<'_, T>> = tabs
+        .iter()
+        .map(|&(value, label, hint)| widgets::Segment {
+            value,
+            icon: "",
+            label,
+            hint,
+            shortcut: "",
+            enabled: true,
+        })
+        .collect();
+    let picked = widgets::segmented(ui, current, &segments, true);
+    if let Some(tab) = picked {
+        ui.data_mut(|d| d.insert_temp(id, tab));
+    }
+    (picked.unwrap_or(current), picked.is_some())
+}
+
+/// *Setup & Libraries* tab: every folder and file the app reads (D-161).
+fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, "Skin sample folder", |ui| {
         widgets::help(
             ui,
@@ -1862,6 +2033,10 @@ fn settings(
             }
         });
     });
+}
+
+/// *Editor & Audio* tab (D-161).
+fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>) {
     // D-90: on, as in the osu! editor. Off is tape-style varispeed.
     widgets::section(ui, "Slowed playback", |ui| {
         widgets::help(
@@ -1941,8 +2116,6 @@ fn settings(
             widgets::help(ui, "Following the Windows animation setting.");
         }
     });
-    updates_section(ui, state, updates, emit);
-    keybinds_section(ui, emit);
 }
 
 /// The action waiting for a new key, with the pass it was last drawn in, so a capture
@@ -2034,7 +2207,40 @@ fn capture_key(ui: &mut Ui, emit: Emit<'_>) {
 fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
     let map = keys::current();
     let waiting = capturing(ui);
+    // D-161: a live filter over the action, its group and its key text.
+    let search_id = Id::new("shortcut-search");
+    let mut query: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
     widgets::section(ui, "Keyboard shortcuts", |ui| {
+        ui.horizontal(|ui| {
+            let clear_width = t::CONTROL_HEIGHT + ui.spacing().item_spacing.x;
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut query)
+                    .id(Id::new("shortcut-search-box"))
+                    .hint_text("Search shortcuts")
+                    .desired_width(
+                        (ui.available_width() - clear_width).max(t::MIN_ROW_LABEL_WIDTH),
+                    ),
+            );
+            if response.gained_focus() {
+                // Typing here must not be taken as the new key of a waiting row.
+                stop_capture(ui);
+            }
+            if !query.is_empty() && t::icon_button(ui, icons::X, "Clear the search").clicked() {
+                query.clear();
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
+        let needle = query.trim().to_lowercase();
+        let matches = |action: Action| {
+            needle.is_empty()
+                || action.label().to_lowercase().contains(&needle)
+                || action.group().to_lowercase().contains(&needle)
+                || map
+                    .get(action)
+                    .iter()
+                    .any(|binding| binding.display().to_lowercase().contains(&needle))
+        };
+        ui.add_space(t::SMALL);
         widgets::help(
             ui,
             "Click Change and press the new key, with Ctrl, Shift or Alt if you like. A key that another action uses moves to the new one. Esc, Ctrl+C, Ctrl+X and Ctrl+V can't be changed.",
@@ -2044,7 +2250,9 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
             ui.label(t::meta(note, t::FALLBACK));
         }
         let mut group = "";
-        for action in Action::ALL {
+        let mut shown = 0;
+        for action in Action::ALL.into_iter().filter(|&action| matches(action)) {
+            shown += 1;
             if action.group() != group {
                 group = action.group();
                 ui.add_space(t::SMALL);
@@ -2053,6 +2261,10 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
             ui.push_id(action.id(), |ui| {
                 ui.horizontal(|ui| keybind_row(ui, &map, action, waiting, emit));
             });
+        }
+        if shown == 0 {
+            ui.add_space(t::SMALL);
+            ui.label(t::muted("No shortcut matches that search."));
         }
         if !map.overrides().is_empty() {
             ui.add_space(t::SMALL);
@@ -2190,7 +2402,72 @@ fn updates_section(ui: &mut Ui, state: &Snapshot, updates: &crate::update::Statu
 const RESTART_HINT: &str =
     "Close hitsounds-rs (asking to save first), install the update and open it again";
 
+/// The tabs of the `F1` Help modal (D-161).
+#[derive(Clone, Copy, PartialEq)]
+enum HelpTab {
+    Shortcuts,
+    HowItWorks,
+}
+
+const WIKI_URL: &str = "https://github.com/SEApodEErman/hitsounds-rs/wiki";
+
+/// D-161: the shortcut sheet and a short, plain-language guide to the core ideas.
 fn help(ui: &mut Ui) {
+    let (tab, _) = tab_bar(
+        ui,
+        Id::new("help-tab"),
+        HelpTab::Shortcuts,
+        &[
+            (
+                HelpTab::Shortcuts,
+                "Shortcuts & gestures",
+                "Every key and mouse gesture, with your own bindings",
+            ),
+            (
+                HelpTab::HowItWorks,
+                "How it works",
+                "The four ideas behind a hitsound project",
+            ),
+        ],
+    );
+    ui.add_space(t::GAP);
+    match tab {
+        HelpTab::Shortcuts => shortcut_sheet(ui),
+        HelpTab::HowItWorks => how_it_works(ui),
+    }
+}
+
+/// D-161: four short concept cards for someone new to hitsounding in osu!stable.
+fn how_it_works(ui: &mut Ui) {
+    widgets::section(ui, "Base vs. Difficulty layers", |ui| {
+        widgets::help(
+            ui,
+            "Build your arrangement once on Base, and every difficulty starts from it. Switch to a difficulty tab to review its issues (N / Shift+N step through them) and to make changes that only that chart gets.",
+        );
+    });
+    widgets::section(ui, "3×4 osu! slots & priority", |ui| {
+        widgets::help(
+            ui,
+            "osu! has twelve sounds: three sample sets in rows (Normal, Soft, Drum) and four sounds in columns (Normal, Whistle, Finish, Clap). Give sounds that play together different columns. When channels share a slot, the channel higher in the rack wins, so drag rack rows to set the priority.",
+        );
+    });
+    widgets::section(ui, "Three volume controls", |ui| {
+        widgets::help(
+            ui,
+            "Channel volume sets the balance between channels and is exported. The Hit volume lane shapes the volume over time and is exported as greenline volume. The Mixer's Listening levels only change what you hear while editing and are never exported.",
+        );
+    });
+    widgets::section(ui, "Safe export & backups", |ui| {
+        widgets::help(
+            ui,
+            "Direct export backs up every .osu and sample file it touches first, and you can restore them from Export › Backups. Hitsound-only copies never touch the mapset at all.",
+        );
+    });
+    ui.add_space(t::SMALL);
+    ui.hyperlink_to("Open the hitsounds-rs Wiki", WIKI_URL);
+}
+
+fn shortcut_sheet(ui: &mut Ui) {
     // D-92: keys come from the keymap, so the sheet shows the user's own bindings.
     let k = |action| keys::label(action).to_owned();
     let both = |a: Action, b: Action| {
@@ -2232,6 +2509,11 @@ fn help(ui: &mut Ui) {
             vec![
                 ("Play / pause", k(Action::PlayPause)),
                 ("Go to the start", k(Action::GoToStart)),
+                // D-159
+                (
+                    "Previous / next bookmark",
+                    both(Action::PreviousBookmark, Action::NextBookmark),
+                ),
                 ("Song or drum stem", k(Action::ToggleMonitor)),
                 ("Seek", text("Click the ruler or waveform")),
                 ("Step by snap / four steps", text("Wheel / Shift+wheel")),

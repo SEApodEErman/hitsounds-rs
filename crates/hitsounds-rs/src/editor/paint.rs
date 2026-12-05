@@ -81,6 +81,8 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     }
     if let Some(objects) = &view.layer.objects {
         object_lane(&painter, g, state, canvas, objects, from, until);
+    } else if g.objects.height() > 0.0 {
+        guide_lane(&painter, g, state, canvas, (from, until), hover);
     }
     for strip in [g.ruler, g.wave, g.volume, g.objects] {
         if strip.height() > 0.0 {
@@ -164,13 +166,9 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
             StrokeKind::Inside,
         );
     }
-    if view.project.channels.is_empty() {
-        notice(
-            &lanes,
-            g,
-            "Add a channel on the left to start placing hits.",
-        );
-    } else if view.layer.lanes.iter().all(|lane| lane.hits.is_empty()) {
+    // D-155: an empty timeline gets an interactive card, drawn by `Timeline::show`.
+    if !view.project.channels.is_empty() && view.layer.lanes.iter().all(|lane| lane.hits.is_empty())
+    {
         notice(
             &lanes,
             g,
@@ -272,7 +270,86 @@ fn ruler(
                 });
             }
         });
+    orientation_cues(painter, g, state, view, from, until);
     steps
+}
+
+/// The osu! editor's bookmark colour, for the ruler's bookmark ticks (D-159).
+const BOOKMARK: Color32 = Color32::from_rgb(0x6B, 0xA8, 0xFF);
+
+/// What the ruler says about the song besides its beats (D-159): Kiai time as a warm
+/// strip along its foot, editor bookmarks as blue ticks along its top, and the tempo at
+/// each red line when there is room for the label.
+fn orientation_cues(
+    painter: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    view: &ProjectView,
+    from: f64,
+    until: f64,
+) {
+    let x = |time: f64| state.viewport.x(g.plot, time);
+    for &(start, end) in view.kiai_ranges.iter() {
+        // An open range runs to the song's end.
+        let end = if end == Ms::MAX {
+            view.length_ms
+        } else {
+            f64::from(end)
+        };
+        if f64::from(start) > until || end < from {
+            continue;
+        }
+        let (left, right) = (
+            x(f64::from(start)).max(g.plot.left()),
+            x(end).min(g.plot.right()),
+        );
+        if right > left {
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(left, g.ruler.bottom() - 2.5),
+                    pos2(right, g.ruler.bottom()),
+                ),
+                0,
+                t::WARNING.gamma_multiply(0.32),
+            );
+        }
+    }
+    let marks = view.bookmarks.as_slice();
+    for i in grid::visible(marks, from, until, |mark| *mark) {
+        let at = x(f64::from(marks[i]));
+        painter.vline(
+            at,
+            g.ruler.top()..=(g.ruler.top() + 7.0),
+            Stroke::new(2.0_f32, BOOKMARK),
+        );
+    }
+    // The tempo goes on the ruler's lower line, under the bar numbers, on a patch of
+    // ruler colour so the beat ticks don't cut through it.
+    let mut last = f32::NEG_INFINITY;
+    for line in view.layer.grid.redlines() {
+        let at = x(line.time);
+        if at < g.plot.left() - 70.0 || at > g.plot.right() || at - last < 68.0 {
+            continue;
+        }
+        let bpm = (60_000.0 / line.beat_length * 10.0).round() / 10.0;
+        let text = if bpm.fract() == 0.0 {
+            format!("{bpm:.0} BPM")
+        } else {
+            format!("{bpm:.1} BPM")
+        };
+        let galley = painter.layout_no_wrap(text, FontId::proportional(t::META_SIZE - 1.0), t::DIM);
+        let rect = Rect::from_min_size(
+            pos2(at + t::SMALL, g.ruler.bottom() - galley.size().y - 3.0),
+            galley.size(),
+        );
+        painter.rect_filled(
+            rect.expand2(vec2(2.0, 0.0)),
+            0,
+            t::CHROME.gamma_multiply(0.9),
+        );
+        painter.galley(rect.min, galley, t::DIM);
+        last = at;
+    }
 }
 
 /// The unlit step pads of the channel rack: one per snap step, shaded by beat (D-61).
@@ -567,6 +644,71 @@ fn add_oct(mesh: &mut Mesh, center: Pos2, radius: f32, color: Color32) {
     }
     for i in 1..7u32 {
         mesh.add_triangle(base, base + i, base + i + 1);
+    }
+}
+
+/// The Base layer's read-only Guide strip (D-154): one tick per object of the reference
+/// difficulty, in neutral grey so Base never looks like a difficulty layer (orchid). A
+/// tick with a Base hit within 5 ms is brighter, one without stays dim.
+fn guide_lane(
+    painter: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    canvas: &Canvas<'_>,
+    (from, until): (f64, f64),
+    hover: Option<Pos2>,
+) {
+    let p = painter.with_clip_rect(g.objects);
+    let y = g.objects.center().y;
+    let Some((_, times)) = state.resolved_guide(canvas.view) else {
+        p.text(
+            pos2(g.plot.left() + t::SPACE, y),
+            Align2::LEFT_CENTER,
+            "Guide off",
+            FontId::proportional(t::META_SIZE),
+            t::DIM,
+        );
+        return;
+    };
+    p.hline(g.objects.x_range(), y, t::stroke(t::GRID));
+    let lit = hover
+        .and_then(|point| state.guide_tick_at(canvas, point))
+        .map(|(_, time)| time);
+    let half = if state.viewport.scale < 0.045 {
+        4.0
+    } else {
+        7.0
+    };
+    let mut mesh = Mesh::default();
+    let mut last_x = f32::NEG_INFINITY;
+    for &time in &times[grid::visible(times, from, until, |time| *time)] {
+        let x = state.viewport.x(g.plot, f64::from(time));
+        // At song scale many ticks share a pixel: draw one.
+        if x - last_x < 1.0 && lit != Some(time) {
+            continue;
+        }
+        last_x = x;
+        let landed = canvas
+            .view
+            .layer
+            .lanes
+            .iter()
+            .any(|lane| grid::nearest(&lane.hits, f64::from(time), |hit| *hit, 5.0).is_some());
+        let color = if lit == Some(time) {
+            t::TEXT
+        } else if landed {
+            t::TEXT.gamma_multiply(0.75)
+        } else {
+            t::DIM
+        };
+        let width = if lit == Some(time) { 3.0 } else { 2.0 };
+        mesh.add_colored_rect(
+            Rect::from_center_size(pos2(x, y), vec2(width, half * 2.0)),
+            color,
+        );
+    }
+    if !mesh.is_empty() {
+        p.add(Shape::mesh(mesh));
     }
 }
 

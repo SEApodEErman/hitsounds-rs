@@ -191,11 +191,13 @@ Export becomes a full view instead of a dialog over the editor.
 
 - **Left: options, grouped and explained.** *Where to write* as two choices with one
   line each (into the mapset, with backups; or hitsound-only copies), and below them
-  *Also write a base hitsound difficulty* (D-95). Then *What to export*, a checkbox per
-  difficulty (D-94). Then *Indices*
+  *Base hitsounds only* (D-95, D-160). Then *What to export*, a checkbox per
+  difficulty (D-94). Then a collapsed *Advanced options* (D-160) holding *Indices*
   (first custom index, first tick index), *Mixing* (grouping, silent hitnormal), and
   *Checks and cleanup* (auto-fix, schema growth, blank slides and ticks, take over
-  existing samples).
+  existing samples). While it is closed, a one-line summary names any setting that differs
+  from the defaults. *Lone additions* and *Slider sounds* have a *Configure…* button that
+  opens Project settings (D-158).
 - **Right: the preview, built automatically** when the view opens and rebuilt when an
   option changes. There's no Build button. Each difficulty row shows its counts and
   opens a **real line diff** of the `.osu` (changed lines only), not two full text

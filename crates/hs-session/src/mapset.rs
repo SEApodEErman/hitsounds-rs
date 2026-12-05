@@ -1,6 +1,6 @@
 //! Read-only mapset discovery and parsed views for the editor.
 
-use hs_core::{DiffProfile, DiffTimeline, Project};
+use hs_core::{DiffProfile, DiffTimeline, Ms, Project};
 use osu_format::{HitObject, OsuDocument, SampleSet, TimingPoint};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +13,37 @@ pub struct Difficulty {
     pub objects: Vec<HitObject>,
     pub points: Vec<TimingPoint>,
     pub general_set: SampleSet,
+    /// `[Editor] Bookmarks`, sorted and unique (D-159).
+    pub bookmarks: Vec<Ms>,
+    /// Kiai time ranges `(start, end)`, sorted (D-159). A range still open after the
+    /// last timing point ends at `i32::MAX`; the UI clamps it to the song length.
+    pub kiai_ranges: Vec<(Ms, Ms)>,
+}
+
+/// Kiai ranges from the timing points: on/off transitions of the kiai flag, in time
+/// order (points at the same time keep file order). An open range ends at `i32::MAX`.
+fn kiai_ranges(points: &[TimingPoint]) -> Vec<(Ms, Ms)> {
+    let mut sorted: Vec<&TimingPoint> = points.iter().collect();
+    sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mut ranges = Vec::new();
+    let mut start: Option<Ms> = None;
+    for point in sorted {
+        let time = point.time.round() as Ms;
+        match (point.kiai(), start) {
+            (true, None) => start = Some(time),
+            (false, Some(from)) => {
+                if time > from {
+                    ranges.push((from, time));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        ranges.push((from, Ms::MAX));
+    }
+    ranges
 }
 
 impl Difficulty {
@@ -62,6 +93,13 @@ impl Difficulty {
             }),
             timeline,
             objects,
+            bookmarks: {
+                let mut marks: Vec<Ms> = doc.bookmarks();
+                marks.sort_unstable();
+                marks.dedup();
+                marks
+            },
+            kiai_ranges: kiai_ranges(&points),
             points,
             general_set: hs_core::import::general_sample_set(&doc),
         }))
@@ -149,5 +187,55 @@ impl Mapset {
                 project.diffs.push(DiffProfile::new(file, &diff.label));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(time: f64, uninherited: bool, kiai: bool) -> TimingPoint {
+        TimingPoint {
+            time,
+            beat_length: if uninherited { 500.0 } else { -100.0 },
+            meter: 4,
+            sample_set: SampleSet::Soft,
+            sample_index: 0,
+            volume: 70,
+            uninherited,
+            effects: u8::from(kiai),
+        }
+    }
+
+    #[test]
+    fn kiai_ranges_follow_the_flag_transitions() {
+        let points = [
+            point(0.0, true, false),
+            point(1000.0, false, true),
+            point(2000.0, false, false),
+            point(3000.0, false, true),
+            point(3500.0, false, true),
+            point(4000.0, false, false),
+        ];
+        assert_eq!(kiai_ranges(&points), vec![(1000, 2000), (3000, 4000)]);
+    }
+
+    #[test]
+    fn kiai_ranges_sort_by_time_and_close_open_ranges_at_max() {
+        let points = [point(5000.0, false, true), point(0.0, true, false), point(2000.5, false, true)];
+        assert_eq!(kiai_ranges(&points), vec![(2001, Ms::MAX)]);
+        assert!(kiai_ranges(&[point(0.0, true, false)]).is_empty());
+        assert!(kiai_ranges(&[]).is_empty());
+    }
+
+    #[test]
+    fn difficulty_reads_bookmarks_and_kiai() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.osu");
+        let text = "osu file format v14\n\n[Editor]\nBookmarks: 3000,1000,3000, 2000\n\n[Metadata]\nVersion: Easy\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n1000,-100,4,2,0,70,0,1\n2000,-100,4,2,0,70,0,0\n\n[HitObjects]\n256,192,0,1,0,0:0:0:0:\n";
+        std::fs::write(&path, text).unwrap();
+        let diff = Difficulty::read(&path).unwrap().unwrap();
+        assert_eq!(diff.bookmarks, vec![1000, 2000, 3000]);
+        assert_eq!(diff.kiai_ranges, vec![(1000, 2000)]);
     }
 }

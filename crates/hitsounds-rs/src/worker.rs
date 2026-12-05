@@ -117,6 +117,8 @@ pub enum Job {
     },
     /// A sample channel for each file, as one undo step (D-124).
     NewChannels(Vec<PathBuf>),
+    /// The four starter drum kit channels, as one undo step (D-155).
+    AddStarterKit,
     /// Use the user's drums model file for separation (D-71): this file, or one picked
     /// in a file dialog.
     ChooseModel(Option<PathBuf>),
@@ -307,6 +309,7 @@ impl Job {
             Self::ChooseModel(_) => "Checking the drums model",
             Self::AddToLibrary { .. } => "Copying into the library",
             Self::NewChannels(_) => "Adding channels",
+            Self::AddStarterKit => "Adding starter drum kit",
             Self::MakeModelScript => "Writing the model script",
             Self::ClearModel => "Saving settings",
             Self::Separate => "Preparing drum separation",
@@ -528,6 +531,11 @@ pub struct ProjectView {
     pub links: Vec<String>,
     /// Direct-export backups in `<project>/backups/`, newest first (D-149).
     pub backups: Arc<Vec<hs_export::BackupEntry>>,
+    /// Editor bookmarks of the shown difficulty (the reference on Base), sorted (D-159).
+    pub bookmarks: Arc<Vec<hs_core::Ms>>,
+    /// Kiai ranges of the shown difficulty (the reference on Base); an open range ends
+    /// at `i32::MAX` for the UI to clamp to the song length (D-159).
+    pub kiai_ranges: Arc<Vec<(hs_core::Ms, hs_core::Ms)>>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -893,6 +901,8 @@ impl ProjectView {
                 })
                 .collect(),
             backups,
+            bookmarks: Arc::new(session.bookmarks().to_vec()),
+            kiai_ranges: Arc::new(session.kiai_ranges().to_vec()),
         }
     }
 }
@@ -1847,10 +1857,12 @@ impl State {
                 "Mapset refreshed"
             }
             Job::ChooseSkin => {
-                let Some(path) = self
-                    .dialog("Choose the osu! skin sample folder")
-                    .pick_folder()
-                else {
+                // D-161: start in <osu!>/Skins when an install is detected.
+                let mut dialog = self.dialog("Choose the osu! skin sample folder");
+                if let Some(dir) = hs_session::songs::detect_skins_dir() {
+                    dialog = dialog.set_directory(dir);
+                }
+                let Some(path) = dialog.pick_folder() else {
                     return Ok(None);
                 };
                 self.skin(slot, Some(readable_dir(path)?))?;
@@ -2070,6 +2082,41 @@ impl State {
                 add_channel(session, format!("Channel {id}"), SampleSource::SkinDefault)?;
                 return Ok(Some(Outcome::SelectChannel(id)));
             }
+            Job::AddStarterKit => {
+                let session = active(slot)?;
+                let first = session.project.next_channel_id;
+                // D-155: colours the project doesn't use yet come first, so the kit stays distinct.
+                let taken: Vec<String> = session
+                    .project
+                    .channels
+                    .iter()
+                    .map(|c| c.color.to_ascii_lowercase())
+                    .collect();
+                let (free, used): (Vec<&str>, Vec<&str>) = theme::CHANNEL_COLORS
+                    .iter()
+                    .copied()
+                    .partition(|c| !taken.contains(&c.to_ascii_lowercase()));
+                let colors = free.into_iter().chain(used);
+                let edits = hs_core::channel::starter_drum_kit()
+                    .into_iter()
+                    .zip(colors)
+                    .enumerate()
+                    .map(|(offset, (starter, color))| {
+                        let mut edit = new_channel(
+                            first + offset as u32,
+                            starter.name.to_owned(),
+                            SampleSource::SkinDefault,
+                            (starter.sample_set, starter.hitsound),
+                        );
+                        if let Edit::AddChannel { props, .. } = &mut edit {
+                            props.color = color.into();
+                        }
+                        edit
+                    })
+                    .collect();
+                session.edit(&Edit::Batch { edits })?;
+                return Ok(Some(Outcome::SelectChannel(first)));
+            }
             Job::UseSample { channel, path } => {
                 let file = match path {
                     Some(path) => path,
@@ -2107,7 +2154,9 @@ impl State {
                         || format!("Channel {id}"),
                         |name| name.to_string_lossy().into_owned(),
                     );
-                    add_channel(session, name, sample)?;
+                    // D-156: a new channel starts in the slot its file name suggests.
+                    let slot = hs_core::channel::infer_slot(&file);
+                    session.edit(&new_channel(id, name, sample, slot))?;
                     id
                 };
                 return Ok(Some(Outcome::SelectChannel(id)));
@@ -2425,7 +2474,8 @@ impl State {
                         || format!("Channel {id}"),
                         |name| name.to_string_lossy().into_owned(),
                     );
-                    edits.push(new_channel(id, name, SampleSource::File { path }));
+                    let slot = hs_core::channel::infer_slot(file);
+                    edits.push(new_channel(id, name, SampleSource::File { path }, slot));
                 }
                 session.edit(&Edit::Batch { edits })?;
                 return Ok(Some(Outcome::SelectChannel(first)));
@@ -2645,7 +2695,7 @@ fn read_presets(path: &Path) -> Result<Vec<PresetInfo>, String> {
 
 fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Result<(), String> {
     let id = session.project.next_channel_id;
-    session.edit(&new_channel(id, name, sample))
+    session.edit(&new_channel(id, name, sample, (SampleSet::Soft, Hitsound::Normal)))
 }
 
 /// What D-124's copy did, in words.
@@ -2681,13 +2731,13 @@ fn added_notice(added: &library::Added, folder: &Path) -> String {
 }
 
 /// A new sample channel with the default look.
-fn new_channel(id: u32, name: String, sample: SampleSource) -> Edit {
+fn new_channel(id: u32, name: String, sample: SampleSource, slot: (SampleSet, Hitsound)) -> Edit {
     Edit::AddChannel {
         props: ChannelProps {
             name,
             color: theme::channel_default(id).into(),
-            sample_set: SampleSet::Soft,
-            hitsound: Hitsound::Normal,
+            sample_set: slot.0,
+            hitsound: slot.1,
             sample,
             volume: 1.0,
             kind: ChannelKind::Sample,

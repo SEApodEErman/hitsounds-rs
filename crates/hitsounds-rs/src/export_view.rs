@@ -172,6 +172,20 @@ impl ExportPage {
         }
     }
 
+    /// Takes the project's *Lone additions* and *Slider sounds* when Project settings
+    /// changed them while this page is open, and rebuilds the preview (D-158).
+    pub fn sync_project_options(&mut self, export: &ExportSettings) {
+        if self.options.addition_only_normal == export.addition_only_normal
+            && self.options.slider_samples == export.slider_samples
+        {
+            return;
+        }
+        self.options.addition_only_normal = export.addition_only_normal;
+        self.options.slider_samples = export.slider_samples.clone();
+        self.completed = None;
+        self.invalidate();
+    }
+
     pub fn invalidate(&mut self) {
         self.requested = None;
         self.review = None;
@@ -296,7 +310,7 @@ impl ExportPage {
                 ScrollArea::vertical().show(ui, |ui| {
                     let before = self.request();
                     ui.add_enabled_ui(!locked, |ui| {
-                        options(ui, &mut self.options, &mut self.included)
+                        options(ui, &mut self.options, &mut self.included, emit)
                     });
                     if self.request() != before {
                         self.completed = None;
@@ -450,7 +464,12 @@ impl ExportPage {
     }
 }
 
-fn options(ui: &mut Ui, options: &mut ExportSettings, included: &mut [Included]) {
+fn options(
+    ui: &mut Ui,
+    options: &mut ExportSettings,
+    included: &mut [Included],
+    emit: views::Emit<'_>,
+) {
     widgets::section(ui, "Where to write", |ui| {
         ui.radio_value(
             &mut options.write_mode,
@@ -470,22 +489,22 @@ fn options(ui: &mut Ui, options: &mut ExportSettings, included: &mut [Included])
             ui,
             "Writes separate .osu files and samples into the project folder. The mapset is not touched.",
         );
-        // D-95: the base layer as one hitsound difficulty, the way hitsounds were made
-        // before tools wrote into every difficulty. It goes wherever the mode above
-        // writes, so it sits with the modes.
+        // D-95, D-160: the base layer as one hitsound difficulty, the way hitsounds were
+        // made before tools wrote into every difficulty. It goes wherever the mode above
+        // writes, so it sits with the modes, set apart so it does not read as a third
+        // radio choice.
         ui.add_space(t::SMALL);
-        ui.checkbox(
-            &mut options.base_hitsound_diff,
-            "Also write a base hitsound difficulty",
-        );
+        ui.separator();
+        ui.add_space(t::SMALL);
+        ui.checkbox(&mut options.base_hitsound_diff, "Base hitsounds only");
         widgets::help(
             ui,
             match options.write_mode {
                 WriteMode::Direct => {
-                    "An extra difficulty in the mapset with a circle on every base-layer hit. Copy it into your difficulties with Mapping Tools' Hitsound Copier."
+                    "Writes a standalone base hitsound difficulty into the mapset, with a circle on every base-layer hit, for Mapping Tools' Hitsound Copier. Leave the difficulties below unchecked to write only this file, or include difficulties to write both."
                 }
                 WriteMode::HitsoundOnly => {
-                    "An extra difficulty with a circle on every base-layer hit, in the export folder. Copy it into your difficulties with Mapping Tools' Hitsound Copier."
+                    "Writes a standalone base hitsound difficulty into the export folder, with a circle on every base-layer hit, for Mapping Tools' Hitsound Copier. Leave the difficulties below unchecked to write only this file, or include difficulties to write both."
                 }
             },
         );
@@ -510,100 +529,177 @@ fn options(ui: &mut Ui, options: &mut ExportSettings, included: &mut [Included])
             "Difficulties left out are not touched and keep their hitsounds. The same switch is in each difficulty's Rules.",
         );
     });
-    // D-69: the file type of generated samples, as in Mapping Tools' Hitsound Studio.
-    widgets::section(ui, "Sample files", |ui| {
-        format_field(
-            ui,
-            "Single",
-            "single-format",
-            &mut options.single_format,
-            true,
-        );
-        format_field(
-            ui,
-            "Mixed",
-            "mixed-format",
-            &mut options.mixed_format,
-            false,
-        );
-        widgets::help(
-            ui,
-            "Single: a sample made from one source. Same as source copies it as it is when it is a WAV or OGG at full volume. Mixed: a sample that combines several sources. Silent samples are always the 44-byte WAV.",
-        );
-        if options.single_format == SampleFormat::Ogg || options.mixed_format == SampleFormat::Ogg {
-            widgets::help(
-                ui,
-                "OGG files are checked after encoding: the decoded audio must keep its length and timing.",
-            );
-        }
-    });
-    widgets::section(ui, "Sample indices", |ui| {
-        widgets::field(ui, "Start at", |ui| {
-            ui.add(
-                egui::DragValue::new(&mut options.first_custom_index)
-                    .range(1..=i32::MAX as u32)
-                    .update_while_editing(false),
-            );
+    // D-160: the rarely changed options sit behind one collapsed header, with a one-line
+    // summary of anything that differs from the defaults while it is closed.
+    let advanced = egui::CollapsingHeader::new(t::display("Advanced options", t::TITLE_SIZE))
+        .default_open(false)
+        .show(ui, |ui| {
+            // D-69: the file type of generated samples, as in Mapping Tools' Hitsound Studio.
+            widgets::section(ui, "Sample files", |ui| {
+                format_field(
+                    ui,
+                    "Single",
+                    "single-format",
+                    &mut options.single_format,
+                    true,
+                );
+                format_field(
+                    ui,
+                    "Mixed",
+                    "mixed-format",
+                    &mut options.mixed_format,
+                    false,
+                );
+                widgets::help(
+                    ui,
+                    "Single: a sample made from one source. Same as source copies it as it is when it is a WAV or OGG at full volume. Mixed: a sample that combines several sources. Silent samples are always the 44-byte WAV.",
+                );
+                if options.single_format == SampleFormat::Ogg
+                    || options.mixed_format == SampleFormat::Ogg
+                {
+                    widgets::help(
+                        ui,
+                        "OGG files are checked after encoding: the decoded audio must keep its length and timing.",
+                    );
+                }
+            });
+            widgets::section(ui, "Sample indices", |ui| {
+                widgets::field(ui, "Start at", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut options.first_custom_index)
+                            .range(1..=i32::MAX as u32)
+                            .update_while_editing(false),
+                    );
+                });
+                widgets::field(ui, "Ticks start at", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut options.body_sample_first_index)
+                            .range(1..=i32::MAX as u32)
+                            .update_while_editing(false),
+                    );
+                });
+                widgets::help(
+                    ui,
+                    "The first custom sample index used for hits, and the first one used for custom slider ticks.",
+                );
+                ui.checkbox(&mut options.allow_growth, "Allow new indices when needed");
+            });
+            widgets::section(ui, "Mixing", |ui| {
+                widgets::field(ui, "Group within", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut options.grouping_leniency_ms)
+                            .range(0.0..=250.0)
+                            .max_decimals(2)
+                            .suffix(" ms")
+                            .update_while_editing(false),
+                    );
+                });
+                widgets::help(
+                    ui,
+                    "Hits closer together than this are mixed into one sample.",
+                );
+                // D-158: the value is a project setting, so one click opens its dialog.
+                widgets::field(ui, "Lone additions", |ui| {
+                    if ui.small_button("Configure…").clicked() {
+                        emit(Intent::Show(crate::app::Dialog::Project));
+                    }
+                });
+                widgets::help(
+                    ui,
+                    &format!(
+                        "Now: {}. The hitnormal osu! plays under a whistle, finish or clap with no hitnormal channel.",
+                        addition_only_label(options.addition_only_normal)
+                    ),
+                );
+            });
+            widgets::section(ui, "Checks and cleanup", |ui| {
+                ui.checkbox(
+                    &mut options.auto_fix,
+                    "Fix short samples and leading silence",
+                );
+                widgets::field(ui, "Slider sounds", |ui| {
+                    if ui.small_button("Configure…").clicked() {
+                        emit(Intent::Show(crate::app::Dialog::Project));
+                    }
+                });
+                widgets::help(
+                    ui,
+                    &format!(
+                        "Now: {}. Default slide, whistle and tick sounds at custom indices.",
+                        slider_defaults_summary(&options.slider_samples)
+                    ),
+                );
+                ui.checkbox(
+                    &mut options.remove_redundant_greenlines,
+                    "Remove greenlines that change nothing",
+                )
+                .on_hover_text(
+                    "Includes the mapper's own. SV, kiai and every sound stay the same.",
+                );
+                if options.write_mode == WriteMode::Direct {
+                    ui.checkbox(
+                        &mut options.take_over_samples,
+                        "Replace existing mapset samples (backed up)",
+                    );
+                }
+            });
         });
-        widgets::field(ui, "Ticks start at", |ui| {
-            ui.add(
-                egui::DragValue::new(&mut options.body_sample_first_index)
-                    .range(1..=i32::MAX as u32)
-                    .update_while_editing(false),
-            );
+    if advanced.fully_closed() {
+        widgets::help(ui, &advanced_summary(options));
+    }
+}
+
+/// One line naming the Advanced options that differ from the defaults, or
+/// `"Using defaults"` when none do (D-160). Shown under the closed *Advanced options* header.
+fn advanced_summary(options: &ExportSettings) -> String {
+    let defaults = ExportSettings::default();
+    let mut parts: Vec<String> = Vec::new();
+    if options.single_format != defaults.single_format
+        || options.mixed_format != defaults.mixed_format
+    {
+        parts.push(if options.single_format == options.mixed_format {
+            format_label(options.single_format).to_owned()
+        } else {
+            format!(
+                "{} / {}",
+                format_label(options.single_format),
+                format_label(options.mixed_format)
+            )
         });
-        widgets::help(
-            ui,
-            "The first custom sample index used for hits, and the first one used for custom slider ticks.",
-        );
-        ui.checkbox(&mut options.allow_growth, "Allow new indices when needed");
-    });
-    widgets::section(ui, "Mixing", |ui| {
-        widgets::field(ui, "Group within", |ui| {
-            ui.add(
-                egui::DragValue::new(&mut options.grouping_leniency_ms)
-                    .range(0.0..=250.0)
-                    .max_decimals(2)
-                    .suffix(" ms")
-                    .update_while_editing(false),
-            );
-        });
-        widgets::help(
-            ui,
-            "Hits closer together than this are mixed into one sample.",
-        );
-        widgets::field(ui, "Lone additions", |ui| {
-            ui.label(addition_only_label(options.addition_only_normal));
-        });
-        widgets::help(
-            ui,
-            "The hitnormal osu! plays under a whistle, finish or clap with no hitnormal channel. Set it in File, Project settings.",
-        );
-    });
-    widgets::section(ui, "Checks and cleanup", |ui| {
-        ui.checkbox(
-            &mut options.auto_fix,
-            "Fix short samples and leading silence",
-        );
-        widgets::field(ui, "Slider sounds", |ui| {
-            ui.label(slider_defaults_summary(&options.slider_samples));
-        });
-        widgets::help(
-            ui,
-            "Default slide, whistle and tick sounds at custom indices. Set them in File, Project settings.",
-        );
-        ui.checkbox(
-            &mut options.remove_redundant_greenlines,
-            "Remove greenlines that change nothing",
-        )
-        .on_hover_text("Includes the mapper's own. SV, kiai and every sound stay the same.");
-        if options.write_mode == WriteMode::Direct {
-            ui.checkbox(
-                &mut options.take_over_samples,
-                "Replace existing mapset samples (backed up)",
-            );
-        }
-    });
+    }
+    if options.first_custom_index != defaults.first_custom_index {
+        parts.push(format!("start index {}", options.first_custom_index));
+    }
+    if options.body_sample_first_index != defaults.body_sample_first_index {
+        parts.push(format!("ticks from {}", options.body_sample_first_index));
+    }
+    if options.allow_growth != defaults.allow_growth {
+        parts.push("no new indices".into());
+    }
+    if (options.grouping_leniency_ms - defaults.grouping_leniency_ms).abs() > 1e-9 {
+        parts.push(format!("group within {} ms", options.grouping_leniency_ms));
+    }
+    if options.addition_only_normal != defaults.addition_only_normal {
+        parts.push("lone additions changed".into());
+    }
+    if options.slider_samples != defaults.slider_samples {
+        parts.push("custom slider sounds".into());
+    }
+    if options.auto_fix != defaults.auto_fix {
+        parts.push("auto-fix off".into());
+    }
+    if options.remove_redundant_greenlines != defaults.remove_redundant_greenlines {
+        parts.push("keeps redundant greenlines".into());
+    }
+    // The checkbox only exists when writing into the mapset.
+    if options.write_mode == WriteMode::Direct && options.take_over_samples {
+        parts.push("replaces mapset samples".into());
+    }
+    if parts.is_empty() {
+        "Using defaults".into()
+    } else {
+        parts.join(" · ")
+    }
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -763,6 +859,13 @@ fn done(
     )));
     ui.label(t::meta("Output folder", t::DIM));
     views::path_label(ui, &report.out_dir);
+    // D-160: one click to the written files.
+    if ui
+        .button((t::icon(icons::FOLDER_OPEN), "Open output folder"))
+        .clicked()
+    {
+        emit(Intent::OpenFolder(report.out_dir.clone()));
+    }
     if let Some(backup) = &report.backup_dir {
         ui.label(t::meta("Backup folder", t::DIM));
         views::path_label(ui, backup);
@@ -788,6 +891,11 @@ fn done(
             }
         }
     }
+    ui.add_space(t::SMALL);
+    widgets::help(
+        ui,
+        "If osu!stable is open, press F5 at song select to reload the mapset.",
+    );
     if let Some(warning) = &completed.warning {
         ui.colored_label(t::WARNING, warning);
     }
@@ -1135,6 +1243,61 @@ mod tests {
             write_label(WriteMode::HitsoundOnly, 2, false),
             "Write 2 hitsound-only copies"
         );
+    }
+
+    #[test]
+    fn advanced_summary_says_defaults_when_nothing_changed() {
+        assert_eq!(
+            advanced_summary(&ExportSettings::default()),
+            "Using defaults"
+        );
+        // Settings outside Advanced options never show up in its summary.
+        let outside = ExportSettings {
+            write_mode: WriteMode::HitsoundOnly,
+            base_hitsound_diff: true,
+            ..ExportSettings::default()
+        };
+        assert_eq!(advanced_summary(&outside), "Using defaults");
+    }
+
+    #[test]
+    fn advanced_summary_lists_each_changed_setting() {
+        let changed = ExportSettings {
+            single_format: SampleFormat::Ogg,
+            mixed_format: SampleFormat::Ogg,
+            first_custom_index: 2,
+            body_sample_first_index: 200,
+            allow_growth: false,
+            grouping_leniency_ms: 20.0,
+            addition_only_normal: AdditionOnlyNormal::Silent,
+            auto_fix: false,
+            remove_redundant_greenlines: false,
+            take_over_samples: true,
+            ..ExportSettings::default()
+        };
+        assert_eq!(
+            advanced_summary(&changed),
+            "OGG Vorbis · start index 2 · ticks from 200 · no new indices · group within 20 ms · lone additions changed · auto-fix off · keeps redundant greenlines · replaces mapset samples"
+        );
+    }
+
+    #[test]
+    fn advanced_summary_names_both_formats_when_they_differ() {
+        let changed = ExportSettings {
+            single_format: SampleFormat::Source,
+            ..ExportSettings::default()
+        };
+        assert_eq!(advanced_summary(&changed), "Same as source / WAV 16-bit");
+    }
+
+    #[test]
+    fn advanced_summary_skips_take_over_when_writing_hitsound_only_copies() {
+        let changed = ExportSettings {
+            write_mode: WriteMode::HitsoundOnly,
+            take_over_samples: true,
+            ..ExportSettings::default()
+        };
+        assert_eq!(advanced_summary(&changed), "Using defaults");
     }
 
     #[test]

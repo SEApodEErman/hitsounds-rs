@@ -26,6 +26,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
 ## Later (post-v1)
 - Keysounds workflow polish and remaining features.
 - Loop range, tap-to-record (D-53). Copy/paste of hits is done (D-88).
+- Quick Listening Volume popover on the toolbar (deferred from UX pass).
+- Visible Command Palette trigger & synonym search (deferred from UX pass).
 - Opt-in storyboard-sample fallback (D-06).
 - Audibility lint (OGG export for gameplay sounds is done, D-69).
 - osu!lazer support.
@@ -45,3 +47,4 @@ Full checklists and verification notes live in [roadmap/archive.md](roadmap/arch
 | Keysounds, piano roll and MIDI import | [D-96 to D-118](decisions/keysounds-and-midi.md) | [design/keysounds.md](design/keysounds.md) |
 | Hitsound import with NNLS unmixing & per-diff overrides | [D-134 to D-141](decisions/hitsound-import.md) | [design/hitsound-import.md](design/hitsound-import.md) |
 | Custom slider ticks/slides/whistles & backup restore | [D-142 to D-149](decisions/custom-sliders.md) | [design/custom-sliders.md](design/custom-sliders.md) |
+| UX & onboarding pass | [D-154 to D-161](decisions/ux-and-onboarding.md) | [design/ux-and-onboarding.md](design/ux-and-onboarding.md) |
