@@ -145,6 +145,10 @@ impl Inspector {
             }
             return close;
         }
+        // egui's floating bar takes no width, so once the panel scrolls it would cover
+        // the right-aligned counts and values; keep its full width clear instead.
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.floating_allocated_width = scroll.bar_width;
         // D-118: each tab keeps its own scroll position, so a tab never opens part-way
         // down because another was scrolled.
         ScrollArea::vertical()
