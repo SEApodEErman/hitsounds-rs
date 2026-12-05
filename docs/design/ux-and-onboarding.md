@@ -78,8 +78,8 @@ Pure helper `hs_core::channel::infer_slot(path: &Path) -> (SampleSet, Hitsound)`
 - **Rail `Stem` button**: always clickable when `ready`. When `view.stem_ready` is true,
   clicking switches to `Monitor::Stems` as before. When false, clicking opens a compact
   popup anchored to the button, headed *Drum stem*, offering *Separate drums from song*
-  (or *Set up drums model in App settings…*, which opens App settings on *Setup &
-  Libraries*, if the model isn't ready) and *Import drum stem…*. While a separation runs the
+  (or *Set up drums model…*, which opens App settings on *Setup & Libraries* and says so
+  in its hint, if the model isn't ready) and *Import drum stem…*. While a separation runs the
   popup says *Separating drums…* with a *Cancel* button and disables the import, and
   `Job::ImportStem` is refused with a toast until it ends. Without ONNX Runtime the
   separate button is disabled and the popup says why, as Project settings does.

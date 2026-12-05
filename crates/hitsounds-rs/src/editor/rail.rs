@@ -565,7 +565,13 @@ impl Rail {
                         emit(Intent::Job(Job::Separate));
                         ui.close();
                     }
-                } else if ui.button("Set up drums model in App settings…").clicked() {
+                } else if widgets::describe(
+                    ui.button("Set up drums model…"),
+                    "Open App settings on Setup & Libraries to make the drums model",
+                    "",
+                )
+                .clicked()
+                {
                     emit(Intent::ShowSettings(SettingsTab::Setup));
                     ui.close();
                 }

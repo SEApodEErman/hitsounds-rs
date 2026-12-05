@@ -3809,10 +3809,7 @@ fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
     h.step();
     h.get_by_label("Stem").click();
     h.run_steps(3);
-    assert!(
-        h.query_by_label("Set up drums model in App settings…")
-            .is_none()
-    );
+    assert!(h.query_by_label("Set up drums model…").is_none());
     h.get_by_label("Separate drums from song").click();
     h.run_steps(2);
     assert_eq!((h.state().separations, h.state().stem_imports), (1, 0));
@@ -3825,7 +3822,7 @@ fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
     h.get_by_label("Stem").click();
     h.run_steps(3);
     assert!(h.query_by_label("Separate drums from song").is_none());
-    let _ = h.get_by_label("Set up drums model in App settings…");
+    let _ = h.get_by_label("Set up drums model…");
     h.get_by_label("Import drum stem…").click();
     h.run_steps(2);
     assert_eq!((h.state().separations, h.state().stem_imports), (0, 1));
@@ -3880,10 +3877,7 @@ fn stem_menu_explains_a_missing_runtime() {
             .accesskit_node()
             .is_disabled()
     );
-    assert!(
-        h.query_by_label("Set up drums model in App settings…")
-            .is_none()
-    );
+    assert!(h.query_by_label("Set up drums model…").is_none());
     h.get_by_label("Import drum stem…").click();
     h.run_steps(2);
     assert_eq!((h.state().separations, h.state().stem_imports), (0, 1));
