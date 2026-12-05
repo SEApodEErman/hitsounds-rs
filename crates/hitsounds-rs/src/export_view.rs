@@ -728,20 +728,20 @@ fn write_label(mode: WriteMode, count: usize, base: bool) -> String {
     }
 }
 
-/// Short one-line summary of the project's default slider sounds for the Export page (D-142).
-/// A setting that lives in Project settings (D-158): its value and a button that opens
-/// that dialog.
+/// A setting that lives in Project settings (D-158): a button that opens that dialog, with
+/// the value on its own line below, wrapped rather than cut short, so it reads in full in
+/// the narrow options column.
 fn configure_row(ui: &mut Ui, label: &str, value: &str, emit: views::Emit<'_>) {
     widgets::field(ui, label, |ui| {
         let button = ui.small_button("Configure…");
         if widgets::describe(button, "Open Project settings", "").clicked() {
             emit(Intent::Show(Dialog::Project));
         }
-        ui.add(egui::Label::new(t::muted(value)).truncate())
-            .on_hover_text(value);
     });
+    ui.add(egui::Label::new(egui::RichText::new(value).color(t::TEXT)).wrap());
 }
 
+/// Short one-line summary of the project's default slider sounds for the Export page (D-142).
 pub fn slider_defaults_summary(defaults: &hs_core::SliderDefaults) -> String {
     use hs_core::packing::SliderSound;
     if defaults.is_all_default() {
