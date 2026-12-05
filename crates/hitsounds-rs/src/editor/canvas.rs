@@ -682,66 +682,30 @@ impl Timeline {
                 // The card takes the clicks and drags that miss its buttons, so they
                 // don't seek or box-select the timeline behind it. Its sense sits below
                 // the buttons' (egui's `UiBuilder::sense`).
-                let card = ui.scope_builder(UiBuilder::new().sense(Sense::click_and_drag()), |ui| {
-                    ui.add_enabled_ui(canvas.ready, |ui| {
-                        Frame::new()
-                            .fill(t::SURFACE)
-                            .stroke(t::stroke(t::EDGE))
-                            .corner_radius(t::CARD_RADIUS)
-                            .inner_margin(Margin::same(t::SPACE as i8))
-                            .show(ui, |ui| {
-                                ui.set_width((area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0));
-                                ui.label(t::display("Start building hitsounds", t::TITLE_SIZE));
-                                ui.add(
-                                    egui::Label::new(t::muted(
-                                        "Starter channels use your skin samples until you drop your own samples onto them.",
-                                    ))
-                                    .wrap(),
-                                );
-                                ui.add_space(t::SMALL);
-                                ui.horizontal_wrapped(|ui| {
-                                    let kit = t::primary(
-                                        ui,
-                                        (t::icon(icons::PLUS), "Add starter drum kit"),
+                let card =
+                    ui.scope_builder(UiBuilder::new().sense(Sense::click_and_drag()), |ui| {
+                        ui.add_enabled_ui(canvas.ready, |ui| {
+                            Frame::new()
+                                .fill(t::SURFACE)
+                                .stroke(t::stroke(t::EDGE))
+                                .corner_radius(t::CARD_RADIUS)
+                                .inner_margin(Margin::same(t::SPACE as i8))
+                                .show(ui, |ui| {
+                                    ui.set_width(
+                                        (area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0),
                                     );
-                                    if widgets::describe(
-                                        kit,
-                                        "Add four channels, Kick, Snare, Hat and Finish, in one step",
-                                        "",
-                                    )
-                                    .clicked()
-                                    {
-                                        emit(Intent::Job(Job::AddStarterKit));
-                                    }
-                                    for (label, hint, job) in [
-                                        (
-                                            "Add blank channel",
-                                            "Add one empty sample channel",
-                                            Job::AddChannel,
-                                        ),
-                                        (
-                                            "Import hitsounds…",
-                                            "Take the hitsounds of an existing difficulty apart into channels",
-                                            Job::HitsoundImport(None),
-                                        ),
-                                        (
-                                            "Import MIDI…",
-                                            "Turn a MIDI file into channels and hits",
-                                            Job::ImportMidi(None),
-                                        ),
-                                    ] {
-                                        if widgets::describe(ui.button(label), hint, "").clicked() {
-                                            emit(Intent::Job(job));
-                                        }
-                                    }
-                                });
-                            })
-                            .response
-                            .rect
-                            .height()
-                    })
-                    .inner
-                });
+                                    // The card sits centred, but reads from the left like the
+                                    // Home cards: wrapped button rows can't be centred.
+                                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                        empty_card_body(ui, emit);
+                                    });
+                                })
+                                .response
+                                .rect
+                                .height()
+                        })
+                        .inner
+                    });
                 let measured = card.inner;
                 if height != Some(measured) {
                     ui.data_mut(|d| d.insert_temp(height_id, measured));
@@ -3030,4 +2994,50 @@ fn set_volume(emit: Emit<'_>, view: &ProjectView, points: Vec<VolumePoint>) {
             points: Some(points),
         },
     );
+}
+
+/// What the empty-timeline card says and offers (D-155): the starter kit first, then
+/// a blank channel and the two imports.
+fn empty_card_body(ui: &mut Ui, emit: Emit<'_>) {
+    ui.label(t::display("Start building hitsounds", t::TITLE_SIZE));
+    ui.add(
+        egui::Label::new(t::muted(
+            "Starter channels use your skin samples until you drop your own samples onto them.",
+        ))
+        .wrap(),
+    );
+    ui.add_space(t::SMALL);
+    ui.horizontal_wrapped(|ui| {
+        let kit = t::primary(ui, (t::icon(icons::PLUS), "Add starter drum kit"));
+        if widgets::describe(
+            kit,
+            "Add four channels, Kick, Snare, Hat and Finish, in one step",
+            "",
+        )
+        .clicked()
+        {
+            emit(Intent::Job(Job::AddStarterKit));
+        }
+        for (label, hint, job) in [
+            (
+                "Add blank channel",
+                "Add one empty sample channel",
+                Job::AddChannel,
+            ),
+            (
+                "Import hitsounds…",
+                "Take the hitsounds of an existing difficulty apart into channels",
+                Job::HitsoundImport(None),
+            ),
+            (
+                "Import MIDI…",
+                "Turn a MIDI file into channels and hits",
+                Job::ImportMidi(None),
+            ),
+        ] {
+            if widgets::describe(ui.button(label), hint, "").clicked() {
+                emit(Intent::Job(job));
+            }
+        }
+    });
 }
