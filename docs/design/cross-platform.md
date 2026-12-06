@@ -2,7 +2,8 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
 
-Status: **planned** (D-163 to D-170). §17.4 is built and Phase 1 is closed.
+Status: **planned** (D-163 to D-170). §17.4 is built and Phase 1 is closed. Phase 2
+(the app compiles and runs everywhere, §17.6 audio, the notify-only check) is built.
 
 ## 17. macOS and Linux (D-163 to D-170, planned)
 
@@ -22,11 +23,13 @@ oldest that eframe, cpal and ONNX Runtime support.
   `load-dynamic`), egui, the bundled fonts and the Fluent catalog. `ureq` uses rustls,
   so it needs no OpenSSL. `egui_kittest` needs no GPU, so UI tests can run on any CI
   runner.
-- **Windows only:**
-  - `crates/hitsounds-rs`: every module is gated `#[cfg(windows)]` in `main.rs`,
-    and every dependency sits under `[target.'cfg(windows)'.dependencies]`.
-  - `build.rs` copies the ONNX Runtime only inside its Windows branch.
-  - Packaging (`package.ps1`, Inno Setup) and CI (`windows-latest` only).
+- **Built in Phase 2:** the whole app crate compiles, passes its tests (the
+  `egui_kittest` UI tests included) and runs on Windows, macOS and Linux. Only
+  `windows-sys` and the `winresource` build dependency are Windows-only. All OS calls
+  sit in `platform/` (17.3).
+- **Still Windows only:**
+  - `build.rs` copies the ONNX Runtime only inside its Windows branch (Phase 6).
+  - Packaging (`package.ps1`, Inno Setup) (Phase 7).
 
 ### 17.3 Platform layer and window frame (D-164)
 
@@ -43,6 +46,19 @@ It does more than that, and each job needs a version for every OS:
 | Dialog owner | `Owner(HWND)` | No raw handle across threads (see 17.9) | Same |
 | Saved window size | Own `restore_rect` / `scale_factor` | `None`, so eframe saves it | Same |
 | Reduce motion | `SPI_GETCLIENTAREAANIMATION` | `NSWorkspace` setting | GTK or portal setting, else off |
+
+*Built in Phase 2:* `src/platform/` with `mod.rs` (the surface and its docs),
+`windows.rs` (`chrome.rs` moved unchanged, plus the Win32 calls that were spread
+over `crash.rs`, `export_view.rs`, `i18n.rs`, `update.rs`, `worker.rs` and
+`main.rs`) and `other.rs`, one file for macOS and Linux while their stand-ins are
+alike. It splits into `macos.rs` and `linux.rs` when Phase 3 makes them differ.
+Off Windows the stand-ins never panic: the stock frame (`install` returns `false`, so
+the top bar draws no caption buttons), no file paste, unparented dialogs, egui's
+pointer as the drop point, reduce motion off, the locale from `LC_ALL`,
+`LC_MESSAGES` or `LANG`, local time from `localtime_r`, reveal and open through
+`open` (`open -R` selects) or `xdg-open` (the folder only), `/proc/<pid>/exe` for
+the process lookup on Linux and none on macOS, and no registered osu! install. Each
+is marked `TODO(port 3a)`, `TODO(port 3b)` or `TODO(port 4)` in `other.rs`.
 
 The layer also holds: reveal a file and open a folder (`explorer.exe` → `open -R`, and
 `xdg-open` or D-Bus `FileManager1.ShowItems`), open URL (`ShellExecuteW` → `open` /
@@ -239,10 +255,12 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 - `eframe` is built with `default-features = false`, so Linux needs `x11` and
   `wayland`, plus winit's `wayland-dlopen` so X11-only systems don't need
   `libwayland-client`. We draw our own frame (D-164), so `wayland-csd-adwaita` is not
-  needed. `rfd` needs `xdg-portal`, `wayland` and an async runtime.
-  Its message dialogs need `zenity` or `kdialog`, so also print startup errors to
-  stderr.
-- `winresource` moves to a Windows-only build dependency. The icon on macOS is a
+  needed in the end. *Phase 2* turns it on all the same, so the stock frame of 3a has
+  decorations on compositors without server-side ones (GNOME); 3b drops it. `rfd`
+  needs `xdg-portal`, `wayland` and an async runtime: `async-std`, because `tokio`
+  would need a runtime the app doesn't run. Its message dialogs need `zenity` or
+  `kdialog`, so startup errors also go to stderr (built).
+- `winresource` moves to a Windows-only build dependency (built). The icon on macOS is a
   `.icns` with an `Info.plist`. On Linux it is a `.desktop` file whose name matches
   the app id `dev.hitsounds-rs.app`.
 - Crash symbols: `.pdb` on Windows, `.dSYM` on macOS, and `split-debuginfo` or
@@ -271,6 +289,12 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
     GitHub. Run that check only for in-place updates on Windows.
   - It filters releases for `setup.exe` and `portable.zip` assets. Off Windows,
     look for the `.dmg` or `.AppImage` instead.
+  - *Built in Phase 2:* off Windows the install kind is `Install::Notify`. It never
+    checks the folder, needs no download folder, picks the newest release that has
+    the signed `SHA256SUMS.txt`, verifies it, and reports `Status::Available` with
+    the release page (`update-status-available`, and the *What's new* button opens
+    it). `apply_on_exit` does nothing. The `.dmg` and `.AppImage` asset and the
+    startup toast are Phase 7 (`TODO(port 7)`).
 
 ### 17.12 Tests and verification
 
@@ -279,6 +303,11 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 - Remove the `cfg(windows)` gates from tests that are not about Win32. Give the
   `C:\Windows\System32\where.exe` copy in the `update.rs` test, the `D:\Games\osu!`
   command tests in `worker.rs`, and the `paths.rs` tests a version for each OS.
+  *Phase 2:* the app's tests run on every OS. Two stay Windows-only because they
+  test Win32 itself: the `where.exe` test checks the Win32 share mode that locks a
+  download only the Windows updater makes (D-170), and the `osu!.exe` command test
+  moved to `platform/windows.rs` with the registry read it parses. The D-132 DLL test
+  is Windows-only as before.
 - Round-trip tests: a project with `\` paths saved on Windows loads on Unix. Lookups
   ignore case on a case-sensitive temporary folder. `BeatmapDirectory` is converted
   through `dosdevices`.

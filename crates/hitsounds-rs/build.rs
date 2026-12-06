@@ -10,12 +10,8 @@ const RUNTIME_FILES: [&str; 3] = [
 
 fn main() -> std::io::Result<()> {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rerun-if-changed=assets/icon.ico");
-        winresource::WindowsResource::new()
-            .set("ProductName", "hitsounds-rs")
-            .set("FileDescription", "hitsounds-rs")
-            .set_icon("assets/icon.ico")
-            .compile()?;
+        windows_resources()?;
+        // TODO(port 6): the runtime's name on macOS and Linux (D-168).
         bundle_runtime()?;
         // D-132: the DLLs the exe imports are looked up in System32 only, never next to
         // it, so a DLL planted beside a portable copy (say in Downloads) isn't loaded.
@@ -25,6 +21,25 @@ fn main() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The exe's icon and version info. `winresource` is a build dependency only on a
+/// Windows host, which is the only host that builds the Windows app.
+#[cfg(windows)]
+fn windows_resources() -> std::io::Result<()> {
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    winresource::WindowsResource::new()
+        .set("ProductName", "hitsounds-rs")
+        .set("FileDescription", "hitsounds-rs")
+        .set_icon("assets/icon.ico")
+        .compile()
+}
+
+#[cfg(not(windows))]
+fn windows_resources() -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "the Windows app is built on a Windows host, for its icon and version info",
+    ))
 }
 
 /// Copies the runtime into the profile folder (`target/<profile>/`), where the exe is (D-74).

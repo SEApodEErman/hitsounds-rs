@@ -48,11 +48,17 @@ and §17.15 lists what is settled.
   - File paste, and drop position with a fallback.
   - UI locale, reveal and open folder, open URL, process lookup, local time.
   - Crash dialog safety.
+  - Replace the Phase 2 stand-ins marked `TODO(port 3a)` in `platform/other.rs`: the
+    dialog owner, reduce motion, the macOS locale (`NSLocale`, since an app started
+    from Finder has no `LANG`), the macOS process lookup (`proc_pidpath`), and
+    selecting the file when revealing it on Linux.
 - [ ] **Phase 3b, chrome polish (§17.3, D-164).** After the 3a feedback.
   - The shared egui title bar on every OS.
   - macOS: full-size content view with the native traffic lights.
   - Linux: frameless window with edge zones for resize.
   - Alt+Space.
+  - Drop winit's `wayland-csd-adwaita`, which Phase 2 turned on for the stock frame,
+    and use `platform::layout` and `maximize_hovered` off Windows (`TODO(port 3b)`).
 - [ ] **Phase 4, osu! under Wine (§17.5, D-167).** Prefix search and `dosdevices`
   path conversion for `BeatmapDirectory`. Confirm on real installs and record the
   results in `findings.md`.
@@ -60,13 +66,16 @@ and §17.15 lists what is settled.
   - `⌘` labels, the keycap font fallback, and Mac defaults (Backspace deletes).
   - OS-neutral wording in all six `.ftl` files.
 - [ ] **Phase 6, drum separation (§17.8, D-168).** POSIX fetch script, runtime names
-  for each OS, `make-drums-model.sh`, and requirements locked for each platform.
+  for each OS (`build.rs` copies only `onnxruntime.dll`, `TODO(port 6)`),
+  `make-drums-model.sh`, and requirements locked for each platform.
 - [ ] **Phase 7, packaging and updates (§17.11, D-169, D-170).**
   - An ad-hoc-signed `.app` in a `.dmg`, with `Info.plist`/`.icns`.
   - An AppImage (static runtime, glibc 2.35 floor) with a `.desktop` file.
   - `package.sh` and debug symbols for each OS.
   - Release jobs for each OS, with the new files in the signed `SHA256SUMS.txt`.
-  - Notify-only updater on macOS and Linux.
+  - Notify-only updater on macOS and Linux: Phase 2 built the check
+    (`Install::Notify`, `Status::Available`). Still to do: look for the `.dmg` or
+    `.AppImage` asset, and announce a new release with a toast (`TODO(port 7)`).
   - *Open Anyway* steps in the release notes and wiki.
 - [ ] **Phase 8, hands-on QA (§17.12).** Export, then play in osu! under Wine on
   macOS and Linux, plus the manual checklist. Then update `CLAUDE.md`, the crate
@@ -87,3 +96,13 @@ setup, or is safe as it is.
   no file is written twice.
 - **macOS APFS and NFD names:** composed and decomposed spellings are one file on APFS;
   check ownership and lookup with real NFD names on a Mac.
+- **Audio at a rate the device can't run:** when a replacement device can't run the
+  mixer's rate, `RateConverter` feeds it by linear interpolation (§17.6). That is
+  audible on bright material. A better resampler, or conforming the project to the
+  new rate, would fix it. It only happens after a device change on macOS or Linux.
+- **`async-std` through `rfd`'s portal backend:** RustSec lists `async-std` as
+  unmaintained. `cargo audit` reports it as a warning, not a failure. Revisit if
+  `rfd` offers another runtime that needs no `tokio` runtime of our own.
+- **Audio under WSLg:** with no ALSA-to-PulseAudio plugin, `cpal` finds no device and
+  the app runs without playback (the error shows in the status bar). Not a real
+  Linux setup, so not tested further.

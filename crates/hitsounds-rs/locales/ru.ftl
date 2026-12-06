@@ -928,6 +928,7 @@ update-status-checking = Проверка обновлений…
 update-status-up-to-date = У вас установлена последняя версия hitsounds-rs { $version }.
 update-status-downloading = Скачивание hitsounds-rs { $version }… { $percent } %
 update-status-ready = hitsounds-rs { $version } скачана и установится после закрытия приложения.
+update-status-available = Вышла hitsounds-rs { $version }. Скачайте её со страницы выпуска.
 update-status-failed = Последняя проверка не удалась. { $error }
 update-unavailable-source = Сборки из исходного кода не обновляются автоматически.
 update-unavailable-folder = hitsounds-rs не удалось найти собственную папку.

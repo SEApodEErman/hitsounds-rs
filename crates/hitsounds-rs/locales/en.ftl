@@ -966,6 +966,7 @@ update-status-up-to-date = hitsounds-rs { $version } is the latest version.
 # $percent is a whole number from 0 to 100.
 update-status-downloading = Downloading hitsounds-rs { $version }… { $percent } %
 update-status-ready = hitsounds-rs { $version } is downloaded and installs when you close the app.
+update-status-available = hitsounds-rs { $version } is out. Get it from the releases page.
 # $error is one of the update-error-* or update-unavailable-* sentences.
 update-status-failed = The last check failed. { $error }
 update-unavailable-source = Builds made from source don't update themselves.

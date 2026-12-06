@@ -805,6 +805,7 @@ update-status-checking = 正在检查更新…
 update-status-up-to-date = hitsounds-rs { $version } 已是最新版本。
 update-status-downloading = 正在下载 hitsounds-rs { $version }… { $percent }%
 update-status-ready = hitsounds-rs { $version } 已下载完成，将在关闭应用时安装。
+update-status-available = hitsounds-rs { $version } 已发布，请从发布页面获取。
 update-status-failed = 上次检查失败。{ $error }
 update-unavailable-source = 从源码构建的版本不支持自动更新。
 update-unavailable-folder = hitsounds-rs 无法确定自身所在目录。

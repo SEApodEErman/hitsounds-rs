@@ -131,40 +131,12 @@ impl Locale {
     }
 }
 
-/// The locale the Windows display language asks for (D-150), detected once per run.
+/// The locale the OS display language asks for (D-150), detected once per run.
 pub fn system_locale() -> Locale {
     static SYSTEM: OnceLock<Locale> = OnceLock::new();
-    *SYSTEM
-        .get_or_init(|| windows_locale_name().map_or(Locale::En, |n| Locale::from_windows_tag(&n)))
-}
-
-/// The user's Windows display language as a locale name, such as `ja-JP`: the UI
-/// language first, then the user locale.
-fn windows_locale_name() -> Option<String> {
-    use windows_sys::Win32::Globalization::{
-        GetUserDefaultLocaleName, GetUserDefaultUILanguage, LCIDToLocaleName,
-    };
-    // LOCALE_NAME_MAX_LENGTH.
-    const MAX: usize = 85;
-    let read = |buffer: &[u16], written: i32| -> Option<String> {
-        // `written` counts the terminating null.
-        let len = usize::try_from(written).ok()?.checked_sub(1)?;
-        let name = String::from_utf16(buffer.get(..len)?).ok()?;
-        (!name.is_empty()).then_some(name)
-    };
-    let mut buffer = [0u16; MAX];
-    // SAFETY: takes no arguments and only reads the user's language setting.
-    let language = unsafe { GetUserDefaultUILanguage() };
-    // MAKELCID(language, SORT_DEFAULT) is the language id itself.
-    // SAFETY: the buffer is valid for MAX UTF-16 units, as its length says.
-    let written =
-        unsafe { LCIDToLocaleName(u32::from(language), buffer.as_mut_ptr(), MAX as i32, 0) };
-    if let Some(name) = read(&buffer, written) {
-        return Some(name);
-    }
-    // SAFETY: as above.
-    let written = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), MAX as i32) };
-    read(&buffer, written)
+    *SYSTEM.get_or_init(|| {
+        crate::platform::locale_name().map_or(Locale::En, |n| Locale::from_windows_tag(&n))
+    })
 }
 
 /// The locale to show for the stored `AppSettings.language` (D-150): the stored tag

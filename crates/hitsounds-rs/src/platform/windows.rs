@@ -1,4 +1,6 @@
-//! D-57: extend the egui client into the caption while retaining Win32 window styles.
+//! The Windows side of the platform layer (D-164). The window frame is D-57: extend
+//! the egui client into the caption while retaining Win32 window styles. Below it
+//! are the shell, process, time, locale and registry calls the app makes.
 
 use eframe::egui::{Context, Pos2, Rect, Vec2, pos2};
 use raw_window_handle::{
@@ -6,8 +8,12 @@ use raw_window_handle::{
     Win32WindowHandle, WindowHandle,
 };
 use std::{
-    cell::RefCell, mem::size_of, num::NonZeroIsize, os::windows::ffi::OsStringExt,
-    path::PathBuf, ptr::null_mut,
+    cell::RefCell,
+    mem::size_of,
+    num::NonZeroIsize,
+    os::windows::{ffi::OsStringExt, process::CommandExt},
+    path::{Path, PathBuf},
+    ptr::null_mut,
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -541,4 +547,249 @@ fn hit_test(hwnd: HWND, lparam: LPARAM) -> u32 {
         Some(s) if contains(&s.drag) => HTCAPTION,
         _ => HTCLIENT,
     })
+}
+
+/// D-132: a DLL the app loads by name later, such as a graphics or audio driver's, is
+/// looked for in the exe's folder and System32 only, never in the current folder or
+/// on PATH. ONNX Runtime is always loaded by full path. The exe's own imports are
+/// limited to System32 when it is linked (`build.rs`).
+pub fn harden_dll_search() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories,
+    };
+    // SAFETY: takes flags only and changes nothing but the process's DLL search.
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    }
+}
+
+/// `explorer.exe` from `%SystemRoot%`, so a planted one in the current folder isn't
+/// run (D-75).
+fn explorer() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| PathBuf::from("explorer.exe"))
+}
+
+/// Opens File Explorer with `path` selected (D-75). The path is quoted, so spaces and
+/// commas in it are safe.
+pub fn reveal(path: &Path) {
+    let escaped = path.display().to_string().replace('"', "");
+    let _ = std::process::Command::new(explorer())
+        .raw_arg(format!("/select,\"{escaped}\""))
+        .spawn();
+}
+
+/// Opens `path` as a folder in File Explorer (D-160), quoted like [`reveal`]. Returns
+/// `false` when the folder doesn't exist.
+pub fn open_folder(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    let escaped = path.display().to_string().replace('"', "");
+    std::process::Command::new(explorer())
+        .raw_arg(format!("\"{escaped}\""))
+        .spawn()
+        .is_ok()
+}
+
+/// Opens a page the caller has already checked in the default browser.
+pub fn open_url(url: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(url));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// The time now in the user's time zone.
+pub fn local_time() -> super::LocalTime {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    // SAFETY: `GetLocalTime` only writes the SYSTEMTIME it is given.
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    super::LocalTime {
+        year: i32::from(t.wYear),
+        month: u32::from(t.wMonth),
+        day: u32::from(t.wDay),
+        hour: u32::from(t.wHour),
+        minute: u32::from(t.wMinute),
+        second: u32::from(t.wSecond),
+    }
+}
+
+/// The user's Windows display language as a locale name, such as `ja-JP`: the UI
+/// language first, then the user locale (D-150).
+pub fn locale_name() -> Option<String> {
+    use windows_sys::Win32::Globalization::{
+        GetUserDefaultLocaleName, GetUserDefaultUILanguage, LCIDToLocaleName,
+    };
+    // LOCALE_NAME_MAX_LENGTH.
+    const MAX: usize = 85;
+    let read = |buffer: &[u16], written: i32| -> Option<String> {
+        // `written` counts the terminating null.
+        let len = usize::try_from(written).ok()?.checked_sub(1)?;
+        let name = String::from_utf16(buffer.get(..len)?).ok()?;
+        (!name.is_empty()).then_some(name)
+    };
+    let mut buffer = [0u16; MAX];
+    // SAFETY: takes no arguments and only reads the user's language setting.
+    let language = unsafe { GetUserDefaultUILanguage() };
+    // MAKELCID(language, SORT_DEFAULT) is the language id itself.
+    // SAFETY: the buffer is valid for MAX UTF-16 units, as its length says.
+    let written =
+        unsafe { LCIDToLocaleName(u32::from(language), buffer.as_mut_ptr(), MAX as i32, 0) };
+    if let Some(name) = read(&buffer, written) {
+        return Some(name);
+    }
+    // SAFETY: as above.
+    let written = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), MAX as i32) };
+    read(&buffer, written)
+}
+
+/// The full path of the exe process `pid` runs, if this user may ask.
+pub fn process_image(pid: u32) -> Option<PathBuf> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        },
+    };
+    let mut buffer = vec![0u16; 32_768];
+    let mut len = buffer.len() as u32;
+    // SAFETY: the handle is checked and closed; `len` holds the buffer's length in
+    // characters and is set to the written length on success.
+    let written = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok =
+            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        ok != 0
+    };
+    written.then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
+}
+
+/// Other running processes named `exe_name` that run this very file (compared as
+/// [`hs_core::paths::host_key`], D-165), so another program of the same name doesn't
+/// count (D-128). Only the in-place updater asks (D-170).
+pub fn other_instances(exe_name: &str) -> usize {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    let key = hs_core::paths::host_key;
+    let Some(own) = std::env::current_exe().ok().map(|p| key(&p)) else {
+        return 0;
+    };
+    let me = std::process::id();
+    let mut count = 0;
+    // SAFETY: the snapshot handle is checked and closed, and `entry` has its size set.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return 0;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if entry.th32ProcessID != me
+                && name.eq_ignore_ascii_case(exe_name)
+                && process_image(entry.th32ProcessID).is_some_and(|p| key(&p) == own)
+            {
+                count += 1;
+            }
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    count
+}
+
+/// The folder of the `osu!.exe` that opens `.osz` files, from
+/// `HKEY_CLASSES_ROOT\osustable.File.osz\shell\open\command` (D-82).
+pub fn registered_osu_install() -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
+    let key: Vec<u16> = r"osustable.File.osz\shell\open\command"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut buffer = vec![0u16; 1024];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // SAFETY: the key is NUL-terminated, the buffer holds `bytes` bytes, and a null
+    // value name reads the key's default value.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            key.as_ptr(),
+            std::ptr::null(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let len = (bytes as usize / 2).saturating_sub(1).min(buffer.len());
+    install_from_command(&String::from_utf16_lossy(&buffer[..len]))
+}
+
+/// `"D:\Games\osu!\osu!.exe" "%1"` → `D:\Games\osu!`.
+fn install_from_command(command: &str) -> Option<PathBuf> {
+    let command = command.trim();
+    let exe = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => command.split(" \"").next()?.trim(),
+    };
+    let exe = Path::new(exe);
+    exe.file_name()?
+        .to_string_lossy()
+        .eq_ignore_ascii_case("osu!.exe")
+        .then(|| exe.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_folder_comes_from_the_osz_open_command() {
+        assert_eq!(
+            install_from_command(r#""D:\Games\osu!\osu!.exe" "%1""#),
+            Some(PathBuf::from(r"D:\Games\osu!"))
+        );
+        assert_eq!(
+            install_from_command(r#"C:\osu!\osu!.exe "%1""#),
+            Some(PathBuf::from(r"C:\osu!"))
+        );
+        assert_eq!(install_from_command(r#""C:\Other\app.exe" "%1""#), None);
+    }
 }

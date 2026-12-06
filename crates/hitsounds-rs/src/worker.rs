@@ -1,10 +1,11 @@
 //! Disk, decoding, and audio schedule rebuilds run here (D-48, D-55).
 
 use crate::{
-    chrome::Owner,
     editor::model::{Layer, Objects, Wave},
     export_view::{ExportRequest, ExportReview, LineDiff},
-    i18n, theme,
+    i18n,
+    platform::Owner,
+    theme,
 };
 use eframe::egui::Context;
 use hs_core::{
@@ -1345,54 +1346,9 @@ impl Picker<'_> {
 /// wherever the installer registered `osu!.exe` for `.osz` files.
 fn detect_songs_dir() -> Option<PathBuf> {
     hs_session::songs::detect_songs_dir().or_else(|| {
-        let install = registered_install()?;
+        let install = crate::platform::registered_osu_install()?;
         hs_session::songs::songs_dir_of(&install)
     })
-}
-
-/// The folder of the `osu!.exe` that opens `.osz` files, from
-/// `HKEY_CLASSES_ROOT\osustable.File.osz\shell\open\command`.
-fn registered_install() -> Option<PathBuf> {
-    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
-    let key: Vec<u16> = r"osustable.File.osz\shell\open\command"
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    let mut buffer = vec![0u16; 1024];
-    let mut bytes = (buffer.len() * 2) as u32;
-    // SAFETY: the key is NUL-terminated, the buffer holds `bytes` bytes, and a null
-    // value name reads the key's default value.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CLASSES_ROOT,
-            key.as_ptr(),
-            std::ptr::null(),
-            RRF_RT_REG_SZ,
-            std::ptr::null_mut(),
-            buffer.as_mut_ptr().cast(),
-            &mut bytes,
-        )
-    };
-    if status != 0 {
-        return None;
-    }
-    let len = (bytes as usize / 2).saturating_sub(1).min(buffer.len());
-    install_from_command(&String::from_utf16_lossy(&buffer[..len]))
-}
-
-/// `"D:\Games\osu!\osu!.exe" "%1"` → `D:\Games\osu!`.
-fn install_from_command(command: &str) -> Option<PathBuf> {
-    let command = command.trim();
-    let exe = match command.strip_prefix('"') {
-        Some(rest) => rest.split('"').next()?,
-        None => command.split(" \"").next()?.trim(),
-    };
-    let exe = Path::new(exe);
-    exe.file_name()?
-        .to_string_lossy()
-        .eq_ignore_ascii_case("osu!.exe")
-        .then(|| exe.parent().map(Path::to_path_buf))
-        .flatten()
 }
 
 /// The cached list of the Songs folder (D-82).
@@ -2253,7 +2209,7 @@ impl State {
                         &[("detail", e.to_string().into())],
                     )
                 })?;
-                crate::crash::reveal_in_explorer(&script);
+                crate::platform::reveal(&script);
                 "worker-model-script"
             }
             Job::ClearModel => {
@@ -3084,19 +3040,6 @@ fn is_under(child: &Path, parent: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn install_folder_comes_from_the_osz_open_command() {
-        assert_eq!(
-            install_from_command(r#""D:\Games\osu!\osu!.exe" "%1""#),
-            Some(PathBuf::from(r"D:\Games\osu!"))
-        );
-        assert_eq!(
-            install_from_command(r#"C:\osu!\osu!.exe "%1""#),
-            Some(PathBuf::from(r"C:\osu!"))
-        );
-        assert_eq!(install_from_command(r#""C:\Other\app.exe" "%1""#), None);
-    }
 
     #[test]
     fn model_scripts_are_written_without_touching_a_made_model() {

@@ -1190,30 +1190,17 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe as i64 - 719_468
 }
 
-#[cfg(windows)]
 fn local_utc_offset_secs() -> i64 {
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     let utc_secs = (now_unix_ms() / 1000) as i64;
-    let mut local = unsafe { std::mem::zeroed() };
-    // SAFETY: `GetLocalTime` only writes the SYSTEMTIME struct it is given.
-    unsafe { GetLocalTime(&mut local) };
-    let local_days = days_from_civil(
-        i64::from(local.wYear),
-        u32::from(local.wMonth),
-        u32::from(local.wDay),
-    );
+    let local = crate::platform::local_time();
+    let local_days = days_from_civil(i64::from(local.year), local.month, local.day);
     let local_secs = local_days * 86_400
-        + i64::from(local.wHour) * 3600
-        + i64::from(local.wMinute) * 60
-        + i64::from(local.wSecond);
+        + i64::from(local.hour) * 3600
+        + i64::from(local.minute) * 60
+        + i64::from(local.second);
     // Round to nearest minute so sub-second read skew never shifts the offset.
     let diff = local_secs - utc_secs;
     ((diff + if diff >= 0 { 30 } else { -30 }) / 60) * 60
-}
-
-#[cfg(not(windows))]
-fn local_utc_offset_secs() -> i64 {
-    0
 }
 
 #[cfg(test)]

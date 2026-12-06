@@ -3,12 +3,11 @@
 
 use crate::{
     app::{Decision, Dialog, Intent, SeparationCard, Toast, ToastAction},
-    chrome,
     editor::{Act, Panel, Status, Tool, grid::DIVISORS},
     export_view::addition_only_label,
     i18n::{self, Locale},
     keys::{self, Action},
-    theme as t,
+    platform, theme as t,
     widgets::{self, Hint},
     worker::{Busy, Job, ProjectView, Snapshot},
 };
@@ -100,7 +99,8 @@ pub fn title_bar(ctx: &Context, logo: &TextureHandle, shell: &Shell<'_>, emit: E
                             } else {
                                 (icons::SQUARE, i18n::t("menu-maximize"))
                             };
-                            let max = caption(ui, glyph, &title, chrome::maximize_hovered(), None);
+                            let max =
+                                caption(ui, glyph, &title, platform::maximize_hovered(), None);
                             if max.clicked() {
                                 ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
                             }
@@ -168,7 +168,7 @@ pub fn title_bar(ctx: &Context, logo: &TextureHandle, shell: &Shell<'_>, emit: E
                 );
             }
             if shell.custom_frame {
-                chrome::layout(drag, max, ctx.pixels_per_point());
+                platform::layout(drag, max, ctx.pixels_per_point());
             }
         });
 }
@@ -2713,12 +2713,20 @@ fn updates_section(ui: &mut Ui, state: &Snapshot, updates: &crate::update::Statu
                 if ui.button(i18n::t("settings-whats-new")).clicked() {
                     emit(Intent::UpdateNotes);
                 }
-            } else if !matches!(updates, Status::Unavailable(_))
-                && ui
-                    .add_enabled(!updates.busy(), Button::new(i18n::t("settings-check-now")))
-                    .clicked()
-            {
-                emit(Intent::CheckUpdates);
+            } else {
+                // D-170: off Windows a new release is only announced.
+                if matches!(updates, Status::Available { .. })
+                    && ui.button(i18n::t("settings-whats-new")).clicked()
+                {
+                    emit(Intent::UpdateNotes);
+                }
+                if !matches!(updates, Status::Unavailable(_))
+                    && ui
+                        .add_enabled(!updates.busy(), Button::new(i18n::t("settings-check-now")))
+                        .clicked()
+                {
+                    emit(Intent::CheckUpdates);
+                }
             }
         });
         ui.label(t::meta(

@@ -772,6 +772,7 @@ update-status-checking = 업데이트 확인 중…
 update-status-up-to-date = hitsounds-rs { $version }은(는) 최신 버전입니다.
 update-status-downloading = hitsounds-rs { $version } 다운로드 중… { $percent } %
 update-status-ready = hitsounds-rs { $version } 다운로드가 완료되었으며 앱을 닫을 때 설치됩니다.
+update-status-available = hitsounds-rs { $version }이(가) 나왔습니다. 릴리스 페이지에서 받으세요.
 update-status-failed = 마지막 확인에 실패했습니다. { $error }
 update-unavailable-source = 소스에서 직접 빌드한 버전은 자동 업데이트를 지원하지 않습니다.
 update-unavailable-folder = hitsounds-rs가 자신의 실행 폴더를 찾지 못했습니다.

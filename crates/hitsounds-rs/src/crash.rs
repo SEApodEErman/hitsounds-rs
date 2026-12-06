@@ -8,7 +8,6 @@ use std::{
     fmt::Write as _,
     fs::{self, OpenOptions},
     io::Write as _,
-    os::windows::process::CommandExt,
     panic::PanicHookInfo,
     path::PathBuf,
     sync::{
@@ -147,7 +146,7 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
             .show();
         if answer == rfd::MessageDialogResult::Yes {
             // Explorer is its own process, so it stays open after this one aborts.
-            reveal_in_explorer(&path);
+            crate::platform::reveal(&path);
         }
     } else {
         text.push_str(&say("crash-no-log", &[]));
@@ -187,45 +186,11 @@ fn say(key: &str, args: &[(&str, fluent_bundle::FluentValue<'_>)]) -> String {
     }
 }
 
-/// Opens File Explorer with `path` selected, resolving `explorer.exe` from `%SystemRoot%`
-/// and quoting the `/select,` argument safely for paths containing spaces or commas.
-pub fn reveal_in_explorer(path: &std::path::Path) {
-    let explorer = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    let escaped = path.display().to_string().replace('"', "");
-    let _ = std::process::Command::new(explorer)
-        .raw_arg(format!("/select,\"{escaped}\""))
-        .spawn();
-}
-
-/// Opens `path` as a folder in File Explorer (D-160), resolving `explorer.exe` from
-/// `%SystemRoot%` and quoting the path like [`reveal_in_explorer`] (D-75), so spaces
-/// and commas in it are safe. Returns `false` when the folder doesn't exist.
-pub fn open_folder_in_explorer(path: &std::path::Path) -> bool {
-    if !path.is_dir() {
-        return false;
-    }
-    let explorer = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    let escaped = path.display().to_string().replace('"', "");
-    std::process::Command::new(explorer)
-        .raw_arg(format!("\"{escaped}\""))
-        .spawn()
-        .is_ok()
-}
-
+/// The time now, as `crash.log` headings write it.
 fn local_time() -> String {
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-    // SAFETY: `GetLocalTime` only writes the SYSTEMTIME it is given.
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
+    let t = crate::platform::local_time();
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        t.year, t.month, t.day, t.hour, t.minute, t.second
     )
 }

@@ -779,6 +779,7 @@ update-status-checking = アップデートを確認中…
 update-status-up-to-date = hitsounds-rs { $version } は最新バージョンです。
 update-status-downloading = hitsounds-rs { $version } をダウンロード中… { $percent }%
 update-status-ready = hitsounds-rs { $version } のダウンロードが完了しました。アプリ終了時にインストールされます。
+update-status-available = hitsounds-rs { $version } が公開されています。リリースページから入手してください。
 update-status-failed = 前回の確認に失敗しました。{ $error }
 update-unavailable-source = ソースからビルドした版では自動アップデートは行われません。
 update-unavailable-folder = hitsounds-rs のインストールフォルダーを特定できませんでした。

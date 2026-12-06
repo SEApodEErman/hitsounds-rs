@@ -1,14 +1,13 @@
 //! The app shell's presentation state. Project behavior lives in hs-session (D-48).
 
 use crate::{
-    chrome,
     editor::{Act, Editor, Panel, Tool},
     export_view::{ExportPage, Included},
     i18n,
     keys::{self, Action},
     mapsets::{self, Picker, Purpose, Songs},
     palette::{Offer, Palette},
-    theme as t, update, views,
+    platform, theme as t, update, views,
     widgets::{self, Hint},
     worker::{Busy, Job, Outcome, Snapshot, Worker},
 };
@@ -183,8 +182,8 @@ impl Studio {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let ctx = &cc.egui_ctx;
         t::install(ctx);
-        let owner = chrome::Owner::new(cc)?;
-        let custom_frame = chrome::install(owner, ctx.clone());
+        let owner = platform::Owner::new(cc)?;
+        let custom_frame = platform::install(owner, ctx.clone());
         let logo = ctx.load_texture(
             "hitsounds-rs mark",
             ColorImage::from_rgba_unmultiplied(
@@ -310,7 +309,7 @@ impl Studio {
     ) {
         let open = self.active().is_some() && self.export.is_none() && self.dialog.is_none();
         let at = (hovering || !dropped.is_empty())
-            .then(|| crate::chrome::cursor_point(ctx))
+            .then(|| crate::platform::cursor_point(ctx))
             .flatten();
         // QA runs drop through the input hook, whose pointer is not the system cursor.
         #[cfg(debug_assertions)]
@@ -336,7 +335,7 @@ impl Studio {
                 });
             }
         }
-        let pasted = crate::chrome::take_pasted_files();
+        let pasted = crate::platform::take_pasted_files();
         if !pasted.is_empty() && open && !text_has_focus(ctx) {
             let pointer = ctx.input(|i| i.pointer.latest_pos());
             let roots = self
@@ -741,7 +740,7 @@ impl Studio {
             Intent::Exit => self.request_exit(ctx, now),
             Intent::OpenWiki => update::open_wiki(),
             Intent::OpenFolder(path) => {
-                if !crate::crash::open_folder_in_explorer(&path) {
+                if !crate::platform::open_folder(&path) {
                     self.announce(i18n::t("app-folder-gone"), false, now);
                 }
             }
@@ -787,8 +786,8 @@ impl Studio {
                 }
             }
             Intent::UpdateNotes => {
-                if let Some(ready) = update::status().ready() {
-                    update::open_notes(&ready.notes);
+                if let Some(notes) = update::status().notes() {
+                    update::open_notes(notes);
                 }
             }
             Intent::Pick(job) => {
@@ -988,7 +987,7 @@ impl Studio {
         if self.min_size_ppp != ppp {
             self.min_size_ppp = ppp;
             let min = t::min_window(ctx);
-            if !chrome::set_min_size(min, ppp) {
+            if !platform::set_min_size(min, ppp) {
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(min));
             }
         }
@@ -1184,7 +1183,7 @@ impl eframe::App for Studio {
                     });
                 }
                 // Ctrl+V's clipboard read (D-124), without a real key press.
-                ["pastefiles"] => crate::chrome::paste_clipboard_files(),
+                ["pastefiles"] => crate::platform::paste_clipboard_files(),
                 ["wheel", x, y, lines, ..] => {
                     if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
                         let modifiers = match words.get(4).copied() {
@@ -1278,7 +1277,7 @@ impl eframe::App for Studio {
                 self.announce(i18n::t("app-drop-midi-no-project"), true, now);
             }
         }
-        let alt_space = chrome::take_alt_space();
+        let alt_space = platform::take_alt_space();
         if let Some(intent) = self.shortcut(ctx, alt_space) {
             self.dispatch(intent, ctx, now);
         }
@@ -1304,7 +1303,7 @@ impl eframe::App for Studio {
             .state
             .as_ref()
             .and_then(|s| s.settings.reduce_motion)
-            .unwrap_or_else(chrome::reduce_motion);
+            .unwrap_or_else(platform::reduce_motion);
         if self.reduced != reduced {
             self.reduced = reduced;
             ctx.style_mut(|style| {
@@ -1541,8 +1540,8 @@ impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.editor.save(storage);
         // eframe has just saved the maximized size as the size to restore to. Keep it
-        // maximized, but restore to the size it had before (see `chrome::restore_rect`).
-        if let (Some(rect), Some(scale)) = (chrome::restore_rect(), chrome::scale_factor()) {
+        // maximized, but restore to the size it had before (see `platform::restore_rect`).
+        if let (Some(rect), Some(scale)) = (platform::restore_rect(), platform::scale_factor()) {
             eframe::set_value(
                 storage,
                 "window",
