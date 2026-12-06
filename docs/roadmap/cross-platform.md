@@ -33,7 +33,7 @@ and §17.15 lists what is settled.
   pass with the temp folder on `/mnt/c`, an NTFS mount that ignores case under Linux.
   CI is green on Windows, macOS (APFS) and Linux. The Wine and Wine-prefix behaviour is
   still **unverified** (Phase 4); edge cases left open are in the [Backlog](#backlog).
-- [ ] **Phase 2, compiles everywhere (§17.11, §17.6).**
+- [x] **Phase 2, compiles everywhere (§17.11, §17.6).**
   - Remove the `cfg(windows)` gates and add `platform/` with no-op versions.
   - Fix the Cargo features (`eframe` x11/wayland, `rfd` portal) and `build.rs`
     (runtime copy, `winresource`).
@@ -41,6 +41,16 @@ and §17.15 lists what is settled.
     every sample format.
   - Let the updater check without write access.
   - CI matrix on Windows, macOS and Linux.
+
+  **Built** (2026-12-06). *Verified:* `cargo test --workspace --locked` and `cargo
+  clippy --workspace --all-targets --locked -- -D warnings` pass on Windows and in WSL
+  Ubuntu, and CI is green on Windows, macOS and Linux with the real app compiled. The
+  app crate runs 160 tests on Linux (0 before) and 159 on Windows (157 before; the two
+  new ones are the updater's). `hs-audio` went from 52 to 61 tests. Under WSLg the
+  debug build opens its window on Wayland and on X11, lists a synthetic mapset from
+  the Songs folder, and creates and opens a project through the QA hooks. With no
+  desktop portal, Ctrl+O returns without a dialog and the worker carries on. On a Mac,
+  only CI has run it; the stand-ins are in 3a and 3b below.
 - [ ] **Phase 3a, platform layer, functional (§17.3, §17.9).** On the stock window
   frame, for an early `.app` to test by hand on a real Mac.
   - File dialogs on the UI thread.
@@ -103,6 +113,9 @@ setup, or is safe as it is.
 - **`async-std` through `rfd`'s portal backend:** RustSec lists `async-std` as
   unmaintained. `cargo audit` reports it as a warning, not a failure. Revisit if
   `rfd` offers another runtime that needs no `tokio` runtime of our own.
-- **Audio under WSLg:** with no ALSA-to-PulseAudio plugin, `cpal` finds no device and
-  the app runs without playback (the error shows in the status bar). Not a real
-  Linux setup, so not tested further.
+- **Audio under WSLg:** with no ALSA-to-PulseAudio plugin, `cpal` finds no device.
+  The app keeps running, and pressing Play shows "audio device error: The requested
+  audio device is not available". Not a real Linux setup, so not tested further.
+- **QA hook clicks under WSLg:** the `HITSOUNDS_RS_QA_INPUT` clicks don't register
+  there (keys do), maybe because the real pointer leaves the window between frames.
+  The Phase 2 run used keys only.
