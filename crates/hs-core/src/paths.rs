@@ -185,13 +185,30 @@ fn from_stored_on(stored: &Path, windows: bool) -> PathBuf {
 }
 
 /// `folder` joined with a stored path ([`from_stored`]), as a project folder joins its
-/// sample, stem and mapset paths. A network path is not joined to anything: on Unix it
-/// is not absolute to `std::path`, but it is no relative path either.
+/// sample, stem and mapset paths. Only a relative path is joined. A network path, or a
+/// path with a drive or a root that this OS does not read (`C:\Kits\kick.wav` or
+/// `\Windows\x` on Unix), is returned as it is, so it fails as a missing file and does
+/// not turn into a made-up relative path such as `<folder>/C:\Kits\kick.wav`. Joining
+/// never checks for `..`: a name that must stay inside the folder is checked with
+/// [`is_inside`] (D-126).
 pub fn join_stored(folder: &Path, stored: &Path) -> PathBuf {
+    join_stored_on(folder, stored, cfg!(windows))
+}
+
+fn join_stored_on(folder: &Path, stored: &Path, windows: bool) -> PathBuf {
     if is_network(stored) {
         return stored.to_path_buf();
     }
-    folder.join(from_stored(stored))
+    if windows {
+        return folder.join(stored);
+    }
+    let rooted = stored
+        .to_str()
+        .is_some_and(|text| text.starts_with(is_separator) || root_of(text) != Root::Local);
+    if rooted {
+        return stored.to_path_buf();
+    }
+    folder.join(from_stored_on(stored, false))
 }
 
 /// The names of a stored path, split on both separators, for a check such as "starts
@@ -639,6 +656,44 @@ mod tests {
         assert_eq!(
             stored_parts(Path::new(r"samples\kits/Piano\.\C4.wav")),
             ["samples", "kits", "Piano", "C4.wav"]
+        );
+    }
+
+    #[test]
+    fn only_a_relative_stored_path_is_joined_to_the_folder() {
+        let folder = Path::new("/home/me/proj");
+        let unix = |stored: &str| join_stored_on(folder, Path::new(stored), false);
+        let joined = |names: &[&str]| names.iter().fold(folder.to_path_buf(), |p, n| p.join(n));
+        assert_eq!(unix(r"samples\kick.wav"), joined(&["samples", "kick.wav"]));
+        assert_eq!(unix("samples/kick.wav"), joined(&["samples", "kick.wav"]));
+        assert_eq!(unix("kick.wav"), joined(&["kick.wav"]));
+        assert_eq!(unix(r"..\Songs\x"), joined(&["..", "Songs", "x"]));
+        // Not relative to this OS, or to the folder: returned as they are.
+        for stored in [
+            r"C:\Kits\kick.wav",
+            "C:/Kits/kick.wav",
+            r"C:kick.wav",
+            r"\?\C:\Kits",
+            r"\Windows\x",
+            r"\\nas\kits\kick.wav",
+            "//nas/kits/kick.wav",
+            "/home/me/kick.wav",
+        ] {
+            assert_eq!(unix(stored), Path::new(stored), "{stored}");
+        }
+        // Windows joins as `std` does.
+        let windows = |stored: &str| join_stored_on(folder, Path::new(stored), true);
+        assert_eq!(
+            windows(r"samples\kick.wav"),
+            folder.join(r"samples\kick.wav")
+        );
+        assert_eq!(
+            windows(r"\\nas\kits\kick.wav"),
+            Path::new(r"\\nas\kits\kick.wav")
+        );
+        assert_eq!(
+            windows(r"C:\Kits\kick.wav"),
+            folder.join(r"C:\Kits\kick.wav")
         );
     }
 
