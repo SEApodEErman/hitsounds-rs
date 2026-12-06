@@ -6,6 +6,13 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
 Spec: [design/cross-platform.md](../design/cross-platform.md) §17. §17.13 gives the order
 and §17.15 lists what is settled.
 
+**How a phase closes** (user, 2026-12-06):
+- Only a Windows regression, red CI, or a bug or data loss a real user meets in a normal
+  workflow blocks a phase. Every other finding goes to the [Backlog](#backlog).
+- At most 2 review rounds per phase; after that the lead triages what is left.
+- A review starts only when CI is green on Windows, macOS and Linux.
+- Tests assert the outcome for the disk or OS they run on; they don't skip it.
+
 - [x] **Phase 1, paths and file names (§17.4, D-165, D-166).**
   - Parse stored paths with Windows rules in `hs-core::paths`.
   - Fix `is_under`.
@@ -17,11 +24,15 @@ and §17.15 lists what is settled.
   - Tests: round-trip of a project with `\` paths, and lookups on a case-sensitive
     folder.
 
-  *Verified:* `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D
-  warnings` pass on Windows and in WSL Ubuntu, where the six path tests that failed
-  before now pass. The portable crates also pass with the temp folder behind a symlink,
-  as macOS has `/var` → `/private/var`. Not yet run on a Mac or on the CI matrix, and
-  the Wine and Wine-prefix behaviour is still **unverified** (Phase 4).
+  - File ownership by disk identity: a name that differs only in case is ours only
+    where the disk makes it the same file (D-166).
+
+  **Closed** (2026-12-06, after four review rounds). *Verified:* `cargo test --workspace
+  --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings` pass on
+  Windows (NTFS) and in WSL Ubuntu on ext4, and the export, core and session crates
+  pass with the temp folder on `/mnt/c`, an NTFS mount that ignores case under Linux.
+  CI is green on Windows, macOS (APFS) and Linux. The Wine and Wine-prefix behaviour is
+  still **unverified** (Phase 4); edge cases left open are in the [Backlog](#backlog).
 - [ ] **Phase 2, compiles everywhere (§17.11, §17.6).**
   - Remove the `cfg(windows)` gates and add `platform/` with no-op versions.
   - Fix the Cargo features (`eframe` x11/wayland, `rfd` portal) and `build.rs`
@@ -30,14 +41,18 @@ and §17.15 lists what is settled.
     every sample format.
   - Let the updater check without write access.
   - CI matrix on Windows, macOS and Linux.
-- [ ] **Phase 3, platform layer (§17.3, §17.9, D-164).**
-  - Window frame for each OS.
-  - File paste, and drop position with a fallback.
-  - Alt+Space.
+- [ ] **Phase 3a, platform layer, functional (§17.3, §17.9).** On the stock window
+  frame, for an early `.app` to test by hand on a real Mac.
   - File dialogs on the UI thread.
   - Cmd+Q through `request_exit`.
-  - Crash dialog safety.
+  - File paste, and drop position with a fallback.
   - UI locale, reveal and open folder, open URL, process lookup, local time.
+  - Crash dialog safety.
+- [ ] **Phase 3b, chrome polish (§17.3, D-164).** After the 3a feedback.
+  - The shared egui title bar on every OS.
+  - macOS: full-size content view with the native traffic lights.
+  - Linux: frameless window with edge zones for resize.
+  - Alt+Space.
 - [ ] **Phase 4, osu! under Wine (§17.5, D-167).** Prefix search and `dosdevices`
   path conversion for `BeatmapDirectory`. Confirm on real installs and record the
   results in `findings.md`.
@@ -56,3 +71,19 @@ and §17.15 lists what is settled.
 - [ ] **Phase 8, hands-on QA (§17.12).** Export, then play in osu! under Wine on
   macOS and Linux, plus the manual checklist. Then update `CLAUDE.md`, the crate
   description, and the Windows wording in D-74, D-132 and D-133.
+
+## Backlog
+Edge cases that don't block a phase (see *How a phase closes*). Each needs a real
+setup, or is safe as it is.
+
+- **File IDs on exFAT, FAT32, SMB and FUSE:** untested. `disk::FileId` holds its
+  Windows handle while comparing and treats a file number of 0 as unknown (foreign),
+  but real behaviour on these file systems is unverified.
+- **`same_mapset_path` on a case-insensitive Linux mount** when the mapset folder's case
+  has changed: the manifest no longer applies, so owned files count as foreign. Fails
+  safe (reported, never deleted).
+- **`seen_diffs` dedup uses `cfg!(windows)`** (`export.rs` `plan`). Harmless: a project
+  diff whose spelling isn't on disk fails `out.inputs.contains_key` and is reported, so
+  no file is written twice.
+- **macOS APFS and NFD names:** composed and decomposed spellings are one file on APFS;
+  check ownership and lookup with real NFD names on a Mac.

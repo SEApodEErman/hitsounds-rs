@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
 
-Status: **planned** (D-163 to D-170). §17.4 is built (Phase 1).
+Status: **planned** (D-163 to D-170). §17.4 is built and Phase 1 is closed.
 
 ## 17. macOS and Linux (D-163 to D-170, planned)
 
@@ -144,7 +144,8 @@ even when the window works.
   in the list because a Windows junction reports the path it was watched under.
 - **Tests on macOS:** the temp folder is under `/var`, a symlink to `/private/var`.
   The portable crates' tests pass on Linux with `TMPDIR` behind a symlink, which
-  stands in for that. Not run on a Mac yet.
+  stands in for that, and the whole suite passes on the macOS CI runner (APFS, which
+  ignores case). NFD names on APFS still need a real Mac (backlog).
 
 ### 17.5 osu!stable under Wine (D-167)
 
@@ -288,8 +289,14 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 2. **Compiles everywhere:** remove the gates, add `platform/` with no-op versions,
    fix the Cargo features and `build.rs`, and add the CI matrix. Move the audio
    restart (17.6) and the updater check (17.11) here too.
-3. **Platform layer:** the window frame for each OS, file paste and drop, dialogs on
-   the UI thread, Quit, locale, reveal, open URL and process lookup.
+3. **Platform layer**, in two steps (user, 2026-12-06):
+   - **3a, functional, on the stock window frame:** dialogs on the UI thread, Cmd+Q
+     through `request_exit`, file paste and drop, locale, reveal and open folder, open
+     URL, process lookup, crash dialog safety and local time. Its goal is an early
+     `.app` to test by hand on a real Mac.
+   - **3b, chrome polish**, after the 3a feedback: the shared egui title bar of D-164,
+     with the macOS traffic lights, the frameless Linux window and its edge zones, and
+     Alt+Space. The stock frame of 3a is a step on the way; D-164 still holds.
 4. **osu! under Wine** (17.5), checked on real installs.
 5. **Shortcuts and copy** (17.7, 17.10).
 6. **Drum separation** (17.8).
@@ -310,3 +317,5 @@ None. OQ-14 to OQ-17 are answered in 17.15.
 | Paid Apple Developer account, notarization? | **No, and none wanted**, as with SmartScreen on Windows. Ad-hoc-signed `.app` in a `.dmg`, *Open Anyway* on first launch (OQ-15, D-169) |
 | Linux packages | **AppImage only**, no per-distro packages. It doesn't affect Wine users: the AppImage is not sandboxed and only reads and writes files in the prefix (OQ-16, D-169) |
 | Updates on macOS and Linux | **Notify only:** check, verify, open the release page (OQ-17, D-170) |
+| Order of the platform layer | **3a functional on the stock frame first**, for an early `.app` to test on a Mac; **3b chrome polish** (D-164) after that feedback (user, 2026-12-06) |
+| How a phase is reviewed | Only Windows regressions, red CI, and real-user bugs or data loss in normal workflows block a phase; the rest goes to the roadmap's Backlog. At most 2 review rounds per phase, then the lead triages. A review starts only when CI is green on all three OSes (user, 2026-12-06) |
