@@ -1744,7 +1744,7 @@ fn execute_hitsound_only(
     }
     // Every spelling of the audio file the difficulties use. Two spellings that differ
     // only in case may be two files on a case-sensitive disk, so they are told apart by
-    // the file they resolve to below, not by their text (D-166).
+    // the file on disk below, not by their text (D-166).
     let mut audio: BTreeSet<PathBuf> = BTreeSet::new();
     for d in &plan.diffs {
         write_atomic(&staged.path().join(&d.out_file), d.updated.as_bytes())?;
@@ -1753,6 +1753,11 @@ fn execute_hitsound_only(
         }
     }
     let mapset = plan.mapset_dir.canonicalize()?;
+    // The files copied, by identity on disk. A resolved path is not enough: Linux keeps
+    // the spelling it was given on a mount that ignores case, so `audio.wav` and
+    // `AUDIO.WAV` resolve to two paths for one file. The identities hold their handles
+    // until the copy is done (see `FileId`).
+    let mut copied_ids: Vec<crate::disk::FileId> = Vec::new();
     let mut copied: BTreeSet<PathBuf> = BTreeSet::new();
     for name in audio {
         let Some(source) = name
@@ -1765,10 +1770,27 @@ fn execute_hitsound_only(
         if !source.starts_with(&mapset) || !source.is_file() || !copied.insert(source.clone()) {
             continue;
         }
+        let id = crate::disk::FileId::of(&source);
+        if id.as_ref().is_some_and(|id| copied_ids.contains(id)) {
+            continue;
+        }
+        copied_ids.extend(id);
         // The name as the difficulty writes it, with its `\` read as a separator.
         let target = staged.path().join(hs_core::paths::from_stored(&name));
         std::fs::create_dir_all(target.parent().expect("audio has a parent folder"))?;
-        let mut output = std::fs::File::create_new(target)?;
+        let mut output = match std::fs::File::create_new(&target) {
+            Ok(output) => output,
+            // The export folder ignores case and already holds this name in another
+            // spelling: the same song (its identity unknown) is copied once, and two
+            // different files that only one name can hold are an error, as before.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&target)? == std::fs::read(&source)? {
+                    continue;
+                }
+                return Err(e.into());
+            }
+            Err(e) => return Err(e.into()),
+        };
         std::io::copy(&mut std::fs::File::open(source)?, &mut output)?;
     }
     let name = staged
@@ -2064,6 +2086,38 @@ mod tests {
             .unwrap()
             .bytes
             .clone()
+    }
+
+    #[test]
+    fn hitsound_only_export_copies_one_song_once_however_the_difficulties_spell_it() {
+        // D-166, round 4: `Easy.osu` names `audio.wav` and `Hard.osu` names `AUDIO.WAV`,
+        // one file in the mapset. Where the disk ignores case, Linux resolves the two
+        // spellings to two paths, and the second copy failed with AlreadyExists; on a
+        // case-sensitive export folder the song was copied twice. It is one file, so it
+        // is copied once, on either disk.
+        let mut fixture = Fixture::new();
+        fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+        let mapset = fixture.project.mapset_dir.clone();
+        fs::write(mapset.join("Easy.osu"), MAP).unwrap();
+        fs::write(fixture.map(), MAP.replace("audio.wav", "AUDIO.WAV")).unwrap();
+        fixture
+            .project
+            .diffs
+            .push(DiffProfile::new("Easy.osu", "Easy"));
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let report = execute(&plan, &fixture.root).unwrap();
+        let songs: Vec<String> = fs::read_dir(&report.out_dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.eq_ignore_ascii_case("audio.wav"))
+            .collect();
+        assert_eq!(songs.len(), 1, "{songs:?}");
+        assert_eq!(
+            fs::read(report.out_dir.join(&songs[0])).unwrap(),
+            fs::read(mapset.join("audio.wav")).unwrap()
+        );
     }
 
     #[test]

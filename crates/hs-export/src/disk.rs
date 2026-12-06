@@ -16,50 +16,73 @@ pub(crate) fn same_file(dir: &Path, a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    match (identity(&dir.join(a)), identity(&dir.join(b))) {
+    // Both identities are held at once: on Windows the handles stay open while they are
+    // compared, so a file index that is only stable while a handle is open (FAT, exFAT)
+    // can't be reused by another file in between.
+    match (FileId::of(&dir.join(a)), FileId::of(&dir.join(b))) {
         (Some(x), Some(y)) => x == y,
         _ => false,
     }
 }
 
-/// The device and file number of `path`, without following a link.
-#[cfg(unix)]
-fn identity(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    Some((meta.dev(), meta.ino()))
+/// The identity of a file on disk, read without following a link: device and file
+/// number on Unix, volume serial number and file index on Windows. Two are equal only
+/// if both are known. On Windows it keeps a handle open for as long as it lives, because
+/// a file index is only guaranteed to name one file while a handle to it is open; that
+/// handle asks for no access rights, so it neither reads nor locks the file. A file
+/// number of 0, which some FUSE and network file systems report, is unknown, so such a
+/// file is never the same as another.
+pub(crate) struct FileId {
+    id: (u64, u64),
+    #[cfg(windows)]
+    _handle: std::fs::File,
 }
 
-/// The volume serial number and file index of `path`, without following a link. The
-/// handle asks for no access rights, so it neither reads nor locks the file.
-#[cfg(windows)]
-fn identity(path: &Path) -> Option<(u64, u64)> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
-    };
-    let file = std::fs::OpenOptions::new()
-        .access_mode(0)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-        .ok()?;
-    // SAFETY: the handle is open for the whole call and `info` is a plain struct the call
-    // fills in.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
-    if ok == 0 {
-        return None;
+impl PartialEq for FileId {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
     }
-    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Some((u64::from(info.dwVolumeSerialNumber), index))
 }
 
-#[cfg(not(any(unix, windows)))]
-fn identity(_path: &Path) -> Option<(u64, u64)> {
-    None
+impl FileId {
+    #[cfg(unix)]
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        (meta.ino() != 0).then(|| Self {
+            id: (meta.dev(), meta.ino()),
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        // SAFETY: the handle is open for the whole call and `info` is a plain struct the
+        // call fills in.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        (ok != 0 && index != 0).then(|| Self {
+            id: (u64::from(info.dwVolumeSerialNumber), index),
+            _handle: file,
+        })
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub(crate) fn of(_path: &Path) -> Option<Self> {
+        None
+    }
 }
 
 /// Whether `dir` treats two spellings that differ only in case as one file. Tests use it
