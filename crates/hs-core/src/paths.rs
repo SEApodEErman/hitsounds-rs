@@ -4,7 +4,7 @@
 //! unless the user trusts that place.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path, Prefix};
+use std::path::{Path, PathBuf};
 
 /// Whether `name` is one plain file or folder name, as Windows allows it: not empty, not
 /// `.` or `..`, no separators, drive colons or other reserved characters, not a Windows
@@ -42,14 +42,101 @@ fn is_windows_device_name(stem: &str) -> bool {
     }
 }
 
+// A path a project stores follows Windows rules on every OS (D-165): `\` and `/` both
+// separate names, and the drive, UNC and verbatim prefixes are read from the text. On
+// Unix, `std::path` would treat `\` as part of a name and find no prefix at all, so
+// nothing below goes through `Path::components`.
+
+fn is_separator(c: char) -> bool {
+    c == '\\' || c == '/'
+}
+
+/// How a stored path starts.
+#[derive(Debug, PartialEq)]
+enum Root<'a> {
+    /// Relative, or rooted without a drive (`\Windows`): nothing to reach out to.
+    Local,
+    /// `C:\…`, `C:x` and `\\?\C:\…`.
+    Drive,
+    /// `\\server\share` and `\\?\UNC\server\share`, with the server as written.
+    Unc(&'a str),
+    /// A device path (`\\.\pipe\…`) or another verbatim path (`\\?\GLOBALROOT\…`).
+    Device,
+}
+
+fn root_of(text: &str) -> Root<'_> {
+    let mut chars = text.chars();
+    let first_two = (chars.next(), chars.next());
+    if let (Some(a), Some(b)) = first_two
+        && is_separator(a)
+        && is_separator(b)
+    {
+        // Both are one byte, so this slices on a character boundary.
+        let rest = &text[2..];
+        let mut rest_chars = rest.chars();
+        if let (Some(marker @ ('?' | '.')), Some(sep)) = (rest_chars.next(), rest_chars.next())
+            && is_separator(sep)
+        {
+            let after = &rest[2..];
+            if marker == '.' {
+                return Root::Device;
+            }
+            // Only the all-backslash form `\\?\` is verbatim to Windows; `//?/` is
+            // treated like it for safety, but never as a local drive.
+            if !text.starts_with(r"\\?\") {
+                return Root::Device;
+            }
+            if let Some(unc) = after.get(..4)
+                && unc.eq_ignore_ascii_case(r"unc\")
+            {
+                return unc_server(&after[4..]);
+            }
+            let mut drive = after.chars();
+            return match (drive.next(), drive.next(), drive.next()) {
+                (Some(letter), Some(':'), tail)
+                    if letter.is_ascii_alphabetic() && tail.is_none_or(is_separator) =>
+                {
+                    Root::Drive
+                }
+                _ => Root::Device,
+            };
+        }
+        return unc_server(rest);
+    }
+    match first_two {
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => Root::Drive,
+        _ => Root::Local,
+    }
+}
+
+/// The server in what follows `\\` or `\\?\UNC\`.
+fn unc_server(rest: &str) -> Root<'_> {
+    let end = rest.find(is_separator).unwrap_or(rest.len());
+    Root::Unc(&rest[..end])
+}
+
+/// The names a stored path is made of, split on both separators. Empty names (a doubled
+/// or trailing separator) are dropped.
+fn stored_names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_separator).filter(|name| !name.is_empty())
+}
+
 /// Whether `path` is relative and made of plain names only, so joining it to a folder
 /// stays inside that folder.
 pub fn is_inside(path: &Path) -> bool {
-    path.components().next().is_some()
-        && path.components().all(|c| match c {
-            Component::Normal(part) => part.to_str().is_some_and(is_plain_name),
-            _ => false,
-        })
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    // A first name that is empty (rooted) or `.` is not a plain relative path. A `.`
+    // after the first name is a no-op, as in `std::path`.
+    if text.is_empty() || text.starts_with(is_separator) || text == "." {
+        return false;
+    }
+    let mut names = text.split(is_separator).filter(|name| !name.is_empty());
+    let Some(first) = names.next() else {
+        return false;
+    };
+    is_plain_name(first) && names.all(|name| name == "." || is_plain_name(name))
 }
 
 /// Whether opening `path` could reach another computer or a device rather than a drive:
@@ -58,31 +145,150 @@ pub fn is_inside(path: &Path) -> bool {
 /// paths (`C:\…`, `\\?\C:\…`) and relative paths are local. Windows signs in to a
 /// server with the user's credentials as soon as one of its paths is opened (D-127).
 pub fn is_network(path: &Path) -> bool {
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => {
-            !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-        }
-        // A path like `//server/share` read on another platform, or a root-only path
-        // that Windows could still treat as UNC.
-        _ => {
-            let text = path.to_string_lossy();
-            text.starts_with(r"\\") || text.starts_with("//")
-        }
-    }
+    !matches!(root_of(&path.to_string_lossy()), Root::Local | Root::Drive)
 }
 
 /// The server a UNC path names, lower-cased: `nas` for `\\NAS\share\kit`.
 pub fn network_server(path: &Path) -> Option<String> {
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => {
-                let server = server.to_str()?.to_lowercase();
-                (!server.is_empty()).then_some(server)
-            }
-            _ => None,
-        },
+    match root_of(&path.to_string_lossy()) {
+        Root::Unc(server) => {
+            let server = server.to_lowercase();
+            (!server.is_empty()).then_some(server)
+        }
         _ => None,
     }
+}
+
+/// A relative path a project stores, as a path on this OS. A project saved on Windows
+/// holds `samples\kick.wav`, which on Unix names one file with a backslash in it, so
+/// the names are split on both separators and joined again (D-165). A rooted path or
+/// one with a drive, UNC or verbatim prefix is returned as it is, as is every path on
+/// Windows.
+pub fn from_stored(stored: &Path) -> PathBuf {
+    from_stored_on(stored, cfg!(windows))
+}
+
+fn from_stored_on(stored: &Path, windows: bool) -> PathBuf {
+    let Some(text) = stored.to_str() else {
+        return stored.to_path_buf();
+    };
+    if windows
+        || !text.contains('\\')
+        || text.starts_with(is_separator)
+        || root_of(text) != Root::Local
+    {
+        return stored.to_path_buf();
+    }
+    stored_names(text)
+        .filter(|name| *name != ".")
+        .collect::<PathBuf>()
+}
+
+/// `folder` joined with a stored path ([`from_stored`]), as a project folder joins its
+/// sample, stem and mapset paths. A network path is not joined to anything: on Unix it
+/// is not absolute to `std::path`, but it is no relative path either.
+pub fn join_stored(folder: &Path, stored: &Path) -> PathBuf {
+    if is_network(stored) {
+        return stored.to_path_buf();
+    }
+    folder.join(from_stored(stored))
+}
+
+/// The names of a stored path, split on both separators, for a check such as "starts
+/// with `samples`, then `kits`". Not meant for building a path (use [`from_stored`]).
+pub fn stored_parts(stored: &Path) -> Vec<String> {
+    stored_names(&stored.to_string_lossy())
+        .filter(|name| *name != ".")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A path on this computer as a key: equal keys name the same file. Windows ignores
+/// case, slash style and the verbatim prefix (`\\?\C:\x` is `C:\x`); every other OS has
+/// case-sensitive names and one separator, so the text is the key (D-165). Paths that
+/// `osu!.db` stores are not keyed here: they stay lowercase with `\` on every OS.
+pub fn host_key(path: &Path) -> String {
+    host_key_on(path, cfg!(windows))
+}
+
+fn host_key_on(path: &Path, windows: bool) -> String {
+    let text = path.to_string_lossy();
+    if !windows {
+        return text.into_owned();
+    }
+    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        text.into_owned()
+    };
+    plain.replace('/', "\\").to_lowercase()
+}
+
+/// Whether `child` is `parent` or inside it, comparing whole names so `C:\Songs2` is
+/// not inside `C:\Songs`. Both paths should be resolved already (symlinks and `..`).
+/// Windows ignores case, slash style and the verbatim prefix; other OSes compare names
+/// exactly. Nothing here touches the disk.
+pub fn is_under(child: &Path, parent: &Path) -> bool {
+    is_under_on(child, parent, cfg!(windows))
+}
+
+fn is_under_on(child: &Path, parent: &Path, windows: bool) -> bool {
+    let names = |path: &Path| -> Vec<String> {
+        let key = host_key_on(path, windows);
+        // Windows keys have only `\`; a Unix key only `/`.
+        let sep = if windows { '\\' } else { '/' };
+        let mut names: Vec<String> = Vec::new();
+        let mut started = false;
+        for name in key.split(sep) {
+            // A doubled or trailing separator adds nothing, and `.` is the same folder.
+            // Empty names before the first real one stay, so a UNC path (two leading
+            // separators) is not taken for a rooted one (one).
+            if (name.is_empty() && started) || name == "." {
+                continue;
+            }
+            started |= !name.is_empty();
+            names.push(name.to_owned());
+        }
+        names
+    };
+    names(child).starts_with(&names(parent))
+}
+
+/// A name as osu! compares file names: ignoring case, and with composed and decomposed
+/// forms the same, so `が` typed as one character matches `か` plus a combining mark,
+/// which macOS stores for names it composed itself (D-166).
+pub fn name_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc().collect::<String>().to_lowercase()
+}
+
+/// The entry of `names` that osu! would open for `wanted` (D-166): an exact match if
+/// there is one, then one that differs only in Unicode form, then one that differs in
+/// case as well. When several differ only in case, the first in sorted order wins, so
+/// the answer does not depend on the order the disk listed them in.
+pub fn pick_name<'a>(names: impl IntoIterator<Item = &'a str>, wanted: &str) -> Option<&'a str> {
+    use unicode_normalization::UnicodeNormalization;
+    let composed: String = wanted.nfc().collect();
+    let key = name_key(wanted);
+    // 0 = exact, 1 = same in NFC, 2 = same ignoring case.
+    let mut best: Option<(u8, &str)> = None;
+    for name in names {
+        let rank = if name == wanted {
+            0
+        } else if name.nfc().eq(composed.chars()) {
+            1
+        } else if name_key(name) == key {
+            2
+        } else {
+            continue;
+        };
+        if best.is_none_or(|(r, n)| (rank, name) < (r, n)) {
+            best = Some((rank, name));
+        }
+    }
+    best.map(|(_, name)| name)
 }
 
 /// The servers the user has chosen files on, so a project may use network paths there
@@ -250,6 +456,158 @@ mod tests {
         let mut named = NetworkTrust::default();
         named.trust_server(r"\\Studio-PC");
         assert!(named.allows(Path::new(r"\\studio-pc\share\a.wav")));
+    }
+
+    #[test]
+    fn stored_paths_read_the_same_on_every_os() {
+        // D-165: nothing here depends on the OS the tests run on.
+        assert_eq!(root_of(r"C:\Kits"), Root::Drive);
+        assert_eq!(root_of("c:/kits"), Root::Drive);
+        assert_eq!(root_of(r"\\?\C:\Kits"), Root::Drive);
+        assert_eq!(root_of(r"\\?\C:"), Root::Drive);
+        assert_eq!(root_of(r"\\server\share\x"), Root::Unc("server"));
+        assert_eq!(root_of("//server/share"), Root::Unc("server"));
+        assert_eq!(root_of(r"\\?\UNC\Server\share"), Root::Unc("Server"));
+        assert_eq!(root_of(r"\\?\unc\Server\share"), Root::Unc("Server"));
+        assert_eq!(root_of(r"\\.\pipe\x"), Root::Device);
+        assert_eq!(root_of(r"\\?\GLOBALROOT\x"), Root::Device);
+        assert_eq!(root_of(r"\\?\C:x"), Root::Device);
+        // A verbatim prefix written with slashes is never a local drive.
+        assert_eq!(root_of("//?/C:/x"), Root::Device);
+        assert_eq!(root_of(r"samples\kick.wav"), Root::Local);
+        assert_eq!(root_of(r"\Windows\x"), Root::Local);
+        assert_eq!(root_of("/home/me/kits"), Root::Local);
+        assert_eq!(root_of("é"), Root::Local);
+
+        assert!(!is_network(Path::new("/home/me/kits")));
+        assert!(!is_network(Path::new("")));
+        assert_eq!(
+            network_server(Path::new(r"\\?\UNC\NAS\kits")).as_deref(),
+            Some("nas")
+        );
+        assert_eq!(
+            network_server(Path::new("//NAS/kits")).as_deref(),
+            Some("nas")
+        );
+        assert_eq!(network_server(Path::new(r"\\?\C:\Kits")), None);
+        assert_eq!(network_server(Path::new(r"\\\x")), None);
+        assert_eq!(network_server(Path::new(r"\\.\pipe\x")), None);
+    }
+
+    #[test]
+    fn inside_paths_ignore_doubled_separators_and_inner_dots() {
+        assert!(is_inside(Path::new(r"samples\\kits/./Piano\")));
+        assert!(!is_inside(Path::new("./samples")));
+        assert!(!is_inside(Path::new("/samples")));
+        assert!(!is_inside(Path::new("samples/../x")));
+    }
+
+    #[test]
+    fn a_backslash_path_is_split_when_the_os_does_not_do_it() {
+        let unix = |text: &str| from_stored_on(Path::new(text), false);
+        let kick: PathBuf = ["samples", "kick.wav"].iter().collect();
+        assert_eq!(unix(r"samples\kick.wav"), kick);
+        assert_eq!(unix(r"samples\\kick.wav"), kick);
+        assert_eq!(unix(r".\samples\kick.wav"), kick);
+        assert_eq!(unix("samples/kick.wav"), kick);
+        assert_eq!(
+            unix(r"..\Songs\1 Artist - Song"),
+            ["..", "Songs", "1 Artist - Song"]
+                .iter()
+                .collect::<PathBuf>()
+        );
+        // Rooted and prefixed paths, and paths with nothing to split, stay as they are.
+        for text in [
+            r"C:\Kits\kick.wav",
+            r"\\nas\kits\kick.wav",
+            r"\\?\C:\Kits",
+            r"\Windows\x",
+            "/home/me/kick.wav",
+            "kick.wav",
+        ] {
+            assert_eq!(unix(text), Path::new(text), "{text}");
+        }
+        // On Windows nothing changes at all.
+        assert_eq!(
+            from_stored_on(Path::new(r"samples\kick.wav"), true),
+            Path::new(r"samples\kick.wav")
+        );
+        assert_eq!(
+            join_stored(Path::new("project"), Path::new(r"samples\kick.wav")),
+            Path::new("project").join(from_stored(Path::new(r"samples\kick.wav")))
+        );
+        assert_eq!(
+            stored_parts(Path::new(r"samples\kits/Piano\.\C4.wav")),
+            ["samples", "kits", "Piano", "C4.wav"]
+        );
+    }
+
+    #[test]
+    fn host_keys_fold_case_only_on_windows() {
+        let key = |text: &str, windows| host_key_on(Path::new(text), windows);
+        assert_eq!(key(r"\\?\C:\Songs/My Map", true), r"c:\songs\my map");
+        assert_eq!(key(r"\\?\UNC\NAS\Songs", true), r"\\nas\songs");
+        assert_eq!(key("/Home/Me/Songs/My Map", false), "/Home/Me/Songs/My Map");
+        assert_ne!(key("/songs/A", false), key("/songs/a", false));
+        assert_eq!(key("C:/Songs/A", true), key(r"c:\songs\a", true));
+    }
+
+    #[test]
+    fn under_compares_whole_names() {
+        let under = |child: &str, parent: &str, windows| {
+            is_under_on(Path::new(child), Path::new(parent), windows)
+        };
+        // Windows: case, slash style and the verbatim prefix do not matter.
+        assert!(under(r"C:\Songs\Map", r"c:/songs", true));
+        assert!(under(r"\\?\C:\Songs\Map\", r"C:\Songs", true));
+        assert!(under(r"C:\Songs", r"C:\Songs", true));
+        assert!(under(r"\\?\UNC\NAS\kits\Piano", r"\\nas\kits", true));
+        assert!(!under(r"C:\Songs2\Map", r"C:\Songs", true));
+        assert!(!under(r"C:\Songs", r"C:\Songs\Map", true));
+        assert!(!under(r"\\nas\kits", r"\nas\kits", true));
+        // Elsewhere: names are exact and `/` is the only separator.
+        assert!(under("/home/me/Songs/Map", "/home/me/Songs", false));
+        assert!(under("/home/me/Songs", "/home/me/Songs/", false));
+        assert!(under("/home/me/Songs/./Map", "/home/me/./Songs", false));
+        assert!(!under("/home/me/songs/Map", "/home/me/Songs", false));
+        assert!(!under("/home/me/Songs2/Map", "/home/me/Songs", false));
+        assert!(!under("/home/me", "/home/me/Songs", false));
+        assert!(!under("home/me/Songs", "/home/me/Songs", false));
+        assert!(is_under(Path::new("Songs/Map"), Path::new("Songs")));
+    }
+
+    #[test]
+    fn names_match_like_osu_ignoring_case_and_unicode_form() {
+        // 'が' as one character, and as 'か' plus a combining voiced mark.
+        let composed = "\u{304C}.osu";
+        let decomposed = "\u{304B}\u{3099}.osu";
+        assert_ne!(composed, decomposed);
+        assert_eq!(name_key(composed), name_key(decomposed));
+        assert_eq!(name_key("Kick.WAV"), name_key("kick.wav"));
+        assert_eq!(name_key("É.wav"), name_key("e\u{301}.WAV"));
+        assert_ne!(name_key("a.wav"), name_key("b.wav"));
+
+        let files = ["Kick.wav", "kick.wav", "KICK.WAV", "snare.wav", decomposed];
+        // An exact match wins over a case match, whatever order the files come in.
+        assert_eq!(pick_name(files, "kick.wav"), Some("kick.wav"));
+        assert_eq!(
+            pick_name(files.into_iter().rev(), "Kick.wav"),
+            Some("Kick.wav")
+        );
+        // Without one, the first in sorted order does.
+        assert_eq!(pick_name(files, "kIcK.wav"), Some("KICK.WAV"));
+        assert_eq!(
+            pick_name(files.into_iter().rev(), "kIcK.wav"),
+            Some("KICK.WAV")
+        );
+        // A decomposed name is found by its composed spelling, and the other way round.
+        assert_eq!(pick_name(files, composed), Some(decomposed));
+        assert_eq!(
+            pick_name([composed, decomposed], decomposed),
+            Some(decomposed)
+        );
+        assert_eq!(pick_name([composed], decomposed), Some(composed));
+        assert_eq!(pick_name(files, "missing.wav"), None);
     }
 
     #[test]
