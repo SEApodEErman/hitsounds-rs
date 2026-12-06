@@ -2,9 +2,9 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
 
-Status: **planned** (D-163 to D-168; OQ-14 to OQ-17 open).
+Status: **planned** (D-163 to D-170; OQ-14 open).
 
-## 17. macOS and Linux (D-163 to D-168, planned)
+## 17. macOS and Linux (D-163 to D-170, planned)
 
 ### 17.1 Goal and scope
 
@@ -132,8 +132,8 @@ even when the window works.
 - The fetch script gets a POSIX version. ONNX Runtime 1.31.1 comes from NuGet
   (`Microsoft.ML.OnnxRuntime`), and its RIDs for `linux-x64`, `linux-arm64`,
   `osx-arm64` and `osx-x64` are **unverified**.
-- macOS signing: the dylib must be signed with the same team ID, or library
-  validation refuses to load it (OQ-15).
+- macOS signing: the dylib is ad-hoc signed with the rest of the `.app` (D-169).
+  Without the hardened runtime, library validation does not apply, so it loads.
 - `make-drums-model.ps1` uses `uv.exe`, `winget` and `.venv\Scripts`, and
   `requirements.txt` is locked for `x86_64-pc-windows-msvc`. Add
   `make-drums-model.sh` (mode `0755`) and lock files for each platform, chosen by
@@ -177,15 +177,27 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
   info inside.
 - On macOS, `dirs` puts config and local data in the same folder
   (`Application Support`). That is fine. Put `updates/` in the cache folder.
-- Packages: `.dmg` with a signed and notarized `.app`, and AppImage on Linux (OQ-15,
-  OQ-16). CI gets `macos-latest` and `ubuntu-latest` jobs, and `package.sh` sits
-  beside `package.ps1`.
-- Updater (`update.rs`, D-84, D-128):
+- Packages (D-169), with no paid signing on any OS:
+  - **macOS:** an ad-hoc-signed `.app` (`codesign --force --deep -s -`) in a `.dmg`.
+    Build both arm64 and x86_64, or one universal binary with `lipo`. On first launch
+    Gatekeeper blocks the app; the user allows it under System Settings → Privacy &
+    Security → *Open Anyway*. The release notes and wiki show this, as they do for
+    SmartScreen.
+  - **Linux:** one AppImage, using the static type 2 runtime so `libfuse2` is not
+    needed. Build it on the oldest supported glibc (an Ubuntu 22.04 runner or
+    container). Don't bundle the GL, Wayland, X11 or ALSA libraries: they come from
+    the host (`wayland-dlopen`). `--appimage-extract-and-run` covers systems without
+    FUSE.
+  - CI gets `macos-latest` and `ubuntu-22.04` jobs, and `package.sh` sits beside
+    `package.ps1`. `SHA256SUMS.txt` lists the new files and is signed as before
+    (D-128).
+- Updater (`update.rs`, D-84, D-128, D-170):
+  - On macOS and Linux it only checks, verifies the signed checksums, and opens the
+    release page.
   - It refuses to check when the app folder is read-only, before it even asks
-    GitHub. An `.app` bundle and an AppImage are read-only, so that check applies
-    only to in-place updates.
-  - It filters releases for `setup.exe` and `portable.zip` assets.
-  - How updates arrive on macOS and Linux is OQ-17.
+    GitHub. Run that check only for in-place updates on Windows.
+  - It filters releases for `setup.exe` and `portable.zip` assets. Off Windows,
+    look for the `.dmg` or `.AppImage` instead.
 
 ### 17.12 Tests and verification
 
@@ -228,12 +240,11 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 | ID | Question | Proposed default |
 |---|---|---|
 | OQ-14 | Linux window frame: support Wayland natively, or run under XWayland at first? Draw our own frame or use system decorations? | Native Wayland and X11. Draw our own frame (matches Windows), with system decorations as a setting |
-| OQ-15 | Is there a paid Apple Developer account for signing and notarizing? | Without one, the macOS build is unsigned and opened with right-click → Open |
-| OQ-16 | Linux packages: AppImage only, or also `.deb`, Flatpak or the AUR? | AppImage. Flatpak's sandbox makes reaching Wine prefixes awkward |
-| OQ-17 | Updates on macOS and Linux: notify only, or update in place? | Phase 1: check, verify the signed checksums (D-128), and open the release page |
-
 ### 17.15 Settled in planning (don't ask again)
 
 | Question | Answer |
 |---|---|
 | Should hitsounds-rs run on macOS and Linux? | **Yes**, with Windows unchanged as the reference (D-163) |
+| Paid Apple Developer account, notarization? | **No, and none wanted**, as with SmartScreen on Windows. Ad-hoc-signed `.app` in a `.dmg`, *Open Anyway* on first launch (OQ-15, D-169) |
+| Linux packages | **AppImage only**, no per-distro packages. It doesn't affect Wine users: the AppImage is not sandboxed and only reads and writes files in the prefix (OQ-16, D-169) |
+| Updates on macOS and Linux | **Notify only:** check, verify, open the release page (OQ-17, D-170) |

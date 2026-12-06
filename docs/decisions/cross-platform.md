@@ -1,12 +1,11 @@
-# Decisions: macOS and Linux (D-163 to D-168)
+# Decisions: macOS and Linux (D-163 to D-170)
 
 Index: [decisions.md](../decisions.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
 
 ## Planning the macOS and Linux port (2026-12-06)
 
-The full spec is design.md §17. These are planned and not built yet. OQ-14 to OQ-17
-in [decisions.md](../decisions.md) are still open and decide the parts left out here:
-the Linux window frame, signing and packaging, and how updates work.
+The full spec is design.md §17. These are planned and not built yet. OQ-14 in
+[decisions.md](../decisions.md) (the window frame) is still open.
 
 | ID | Decision |
 |---|---|
@@ -16,3 +15,5 @@ the Linux window frame, signing and packaging, and how updates work.
 | D-166 | **osu! file names resolve ignoring case** (planned, 2026-12-06). `AudioFilename`, mapset samples and skin samples (any case, any of `.wav`/`.ogg`/`.mp3`) are matched ignoring case on every OS, as osu! does on Windows and under Wine. An exact match wins when two files differ only in case. Hitsound import already works this way (`hs-core::import::source`). |
 | D-167 | **osu!stable under Wine is found like a Windows install** (planned, 2026-12-06). On macOS and Linux, Songs and Skins detection looks in the usual Wine prefixes, and converts the Windows paths in `osu!.<user>.cfg` (`Z:\…`, `C:\…`) to host paths through the prefix's `dosdevices/`. Choosing the folder by hand stays the fallback (D-82). The prefix locations are **unverified** until checked on real installs. |
 | D-168 | **ONNX Runtime ships per OS and loads by full path** (planned, 2026-12-06). `onnxruntime.dll`, `libonnxruntime.so` or `libonnxruntime.dylib` sits next to the app (in `Contents/Frameworks/` of the macOS bundle) and is always loaded by full path, which carries D-132 to the other OSes. The drums-model script of D-121 and D-133 gets a POSIX version, with hash-locked requirements for each platform. |
+| D-169 | **No paid code signing; macOS as an ad-hoc-signed `.app`, Linux as an AppImage only** (user, 2026-12-06). As on Windows, where SmartScreen warns about the unsigned app, there is no Apple Developer account and no notarization. The `.app`, with the ONNX Runtime dylib inside it, is ad-hoc signed (`codesign -s -`), because Apple Silicon refuses to run arm64 code with no signature at all, and ships in a `.dmg`. The first launch needs System Settings → Privacy & Security → *Open Anyway* (macOS 15 removed the right-click → Open shortcut, **unverified** on our build), so the release notes and wiki explain it. Without the hardened runtime, library validation does not apply, so the dylib loads. Linux ships one AppImage and no distro packages (OQ-16). It uses the static AppImage runtime so it does not need `libfuse2`, and is built on the oldest supported glibc. An AppImage is not sandboxed, so it can read any Wine prefix, including Flatpak Bottles prefixes under `~/.var/app/`. |
+| D-170 | **Off Windows, the updater only tells the user** (user, 2026-12-06). On macOS and Linux it checks GitHub, verifies the signed `SHA256SUMS.txt` (D-128), and opens the release page. It downloads and installs nothing, so the read-only-folder check of D-84 applies only to in-place updates on Windows. |

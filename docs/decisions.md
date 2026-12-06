@@ -20,7 +20,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-142 to D-149 | Custom slider ticks/slides/whistles, format 3, osu!-style Objects lane, slider import, in-app backup restore | [decisions/custom-sliders.md](decisions/custom-sliders.md) |
 | D-150 to D-153 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette | [decisions/localization.md](decisions/localization.md) |
 | D-154 to D-162 | UX & onboarding pass: Base reference objects (drawn osu!-style), starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |
-| D-163 to D-168 | macOS and Linux (planned): replaces D-58, platform layer, Windows-style stored paths, case-insensitive osu! names, osu! under Wine, per-OS ONNX Runtime | [decisions/cross-platform.md](decisions/cross-platform.md) |
+| D-163 to D-170 | macOS and Linux (planned): replaces D-58, platform layer, Windows-style stored paths, case-insensitive osu! names, osu! under Wine, per-OS ONNX Runtime, no paid signing (ad-hoc `.app`, AppImage), notify-only updates | [decisions/cross-platform.md](decisions/cross-platform.md) |
 
 ## Answered questions
 
@@ -38,6 +38,9 @@ New features add a new file in `docs/decisions/` and one row below.
 | OQ-11 | Does stable cut a sample short when the same file plays again while it's still ringing? | **Verified in stable: no.** Up to 8 playbacks of one file ring at once (5 for the game's built-in defaults); one more takes over the playback that has run longest. Preview gets the same limit (design.md §12.8, findings §13) |
 | OQ-12 | What should *Same as source* (D-69) do with 32-bit float or integer kit files, which the user had been re-encoding to 16-bit by hand? | **Write what people expect**, 16-bit PCM WAV (user, 2026-11-24). Applies to kit keys and SoundFont renders (D-100) |
 | OQ-13 | Which slot does a new instrument channel get? | **Soft hitwhistle** (user, 2026-11-24: "for piano make them soft-hitwhistle"), for every new instrument channel. Mapping Tools uses Normal hitnormal for MIDI layers |
+| OQ-15 | Is there a paid Apple Developer account for signing and notarizing? | **No, and none wanted** (user, 2026-12-06), as with SmartScreen on Windows. Ad-hoc-signed `.app` (D-169) |
+| OQ-16 | Linux packages: AppImage only, or also `.deb`, Flatpak, AUR? | **AppImage only** (user, 2026-12-06), no per-distro packages. It doesn't affect Wine: the AppImage is not sandboxed and only reads and writes files in the prefix (D-169) |
+| OQ-17 | Updates on macOS and Linux: notify only, or in place? | **Notify only** (user, 2026-12-06): check, verify, open the release page (D-170) |
 
 ## Open questions
 
@@ -45,6 +48,3 @@ New features add a new file in `docs/decisions/` and one row below.
 |---|---|---|
 | OQ-7 | 5 % greenline volume is floored to **8 %** by stable (×0.8 for hitnormal), so "muted" ends are very quiet, not silent. Is that acceptable, or should muted ends point at an index with a 44-byte blank `hitnormal`? | 5 %, as in Hitsound Copier. A blank-index option is possible later |
 | OQ-14 | Linux window frame: native Wayland or XWayland first; own frame or system decorations? (design.md §17.14) | Native Wayland and X11, own frame, system decorations as a setting |
-| OQ-15 | Is there a paid Apple Developer account for signing and notarizing? | Unsigned macOS build, opened with right-click → Open |
-| OQ-16 | Linux packages: AppImage only, or also `.deb`, Flatpak, AUR? | AppImage |
-| OQ-17 | Updates on macOS and Linux: notify only, or in place? | Check, verify (D-128), open the release page |

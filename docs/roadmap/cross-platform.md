@@ -1,11 +1,10 @@
-# Roadmap: macOS and Linux (D-163 to D-168)
+# Roadmap: macOS and Linux (D-163 to D-170)
 
 Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md)
 
-## macOS and Linux (planned, D-163 to D-168)
+## macOS and Linux (planned, D-163 to D-170)
 Spec: [design/cross-platform.md](../design/cross-platform.md) §17. §17.13 gives the
-order and §17.14 lists the open questions (OQ-14 to OQ-17) to answer before phases 3
-and 7.
+order and §17.14 lists the open question (OQ-14) to answer before phase 3.
 
 - [ ] **Phase 1, paths and file names (§17.4, D-165, D-166).**
   - Parse stored paths with Windows rules in `hs-core::paths`.
@@ -41,11 +40,13 @@ and 7.
   - OS-neutral wording in all six `.ftl` files.
 - [ ] **Phase 6, drum separation (§17.8, D-168).** POSIX fetch script, runtime names
   for each OS, `make-drums-model.sh`, and requirements locked for each platform.
-- [ ] **Phase 7, packaging and updates (§17.11).** Needs OQ-15 to OQ-17.
-  - `.dmg` with `Info.plist`/`.icns`; AppImage with a `.desktop` file.
+- [ ] **Phase 7, packaging and updates (§17.11, D-169, D-170).**
+  - An ad-hoc-signed `.app` in a `.dmg`, with `Info.plist`/`.icns`.
+  - An AppImage (static runtime, glibc 2.35 floor) with a `.desktop` file.
   - `package.sh` and debug symbols for each OS.
-  - Release jobs for each OS.
-  - The updater path for each OS.
+  - Release jobs for each OS, with the new files in the signed `SHA256SUMS.txt`.
+  - Notify-only updater on macOS and Linux.
+  - *Open Anyway* steps in the release notes and wiki.
 - [ ] **Phase 8, hands-on QA (§17.12).** Export, then play in osu! under Wine on
   macOS and Linux, plus the manual checklist. Then update `CLAUDE.md`, the crate
   description, and the Windows wording in D-74, D-132 and D-133.
