@@ -256,28 +256,20 @@ pub fn restore_backup(
     let mut unchanged = 0usize;
 
     let manifest_applies = manifest.applies_to(mapset_dir);
-    let mut remove_candidates: BTreeSet<&str> = BTreeSet::new();
-    if manifest_applies {
-        for file in &manifest.files {
-            if is_plain_name(file) && parse_sample_name(file).is_some() {
-                remove_candidates.insert(file);
-            }
-        }
-        if let Some(diff) = &manifest.hitsound_diff
-            && osu_file(diff)
-        {
-            remove_candidates.insert(diff);
-        }
+    // What the export wrote: each manifest entry claims the file of exactly that name
+    // first, else one that differs in case, and a file that only differs in case from one
+    // of ours is the user's and stays (D-166).
+    let mut removing: BTreeSet<String> =
+        manifest.owned(mapset_dir, mapset_files.keys().map(String::as_str));
+    if manifest_applies
+        && let Some(diff) = &manifest.hitsound_diff
+        && osu_file(diff)
+        && let Some(existing) = pick_name(mapset_files.keys().map(String::as_str), diff)
+    {
+        removing.insert(existing.to_owned());
     }
-    let mut removing: BTreeSet<&str> = BTreeSet::new();
-    for candidate in remove_candidates {
-        let Some(existing) = pick_name(mapset_files.keys().map(String::as_str), candidate) else {
-            continue;
-        };
-        if claimed.contains(existing)
-            || protected_audio.contains(&name_key(existing))
-            || !removing.insert(existing)
-        {
+    for existing in &removing {
+        if claimed.contains(existing.as_str()) || protected_audio.contains(&name_key(existing)) {
             continue;
         }
         if let Some(change) = Change::prepare_if_changed(mapset_dir.join(existing), None)? {
