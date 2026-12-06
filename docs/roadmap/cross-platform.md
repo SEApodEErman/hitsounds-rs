@@ -6,7 +6,7 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
 Spec: [design/cross-platform.md](../design/cross-platform.md) §17. §17.13 gives the order
 and §17.15 lists what is settled.
 
-- [ ] **Phase 1, paths and file names (§17.4, D-165, D-166).**
+- [x] **Phase 1, paths and file names (§17.4, D-165, D-166).**
   - Parse stored paths with Windows rules in `hs-core::paths`.
   - Fix `is_under`.
   - Fold case only on Windows for host path keys.
@@ -16,6 +16,12 @@ and §17.15 lists what is settled.
   - Canonicalize linked MIDI watch paths.
   - Tests: round-trip of a project with `\` paths, and lookups on a case-sensitive
     folder.
+
+  *Verified:* `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D
+  warnings` pass on Windows and in WSL Ubuntu, where the six path tests that failed
+  before now pass. The portable crates also pass with the temp folder behind a symlink,
+  as macOS has `/var` → `/private/var`. Not yet run on a Mac or on the CI matrix, and
+  the Wine and Wine-prefix behaviour is still **unverified** (Phase 4).
 - [ ] **Phase 2, compiles everywhere (§17.11, §17.6).**
   - Remove the `cfg(windows)` gates and add `platform/` with no-op versions.
   - Fix the Cargo features (`eframe` x11/wayland, `rfd` portal) and `build.rs`

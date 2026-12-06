@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
 
-Status: **planned** (D-163 to D-170).
+Status: **planned** (D-163 to D-170). §17.4 is built (Phase 1).
 
 ## 17. macOS and Linux (D-163 to D-170, planned)
 
@@ -60,30 +60,52 @@ even when the window works.
   `samples\kits\…` is rejected, and `\\?\C:\…` reads as a network path. Parse stored
   paths with Windows rules on every OS (D-165). The tests in `paths.rs` and
   `hs-export/src/library.rs` cover this and must pass on all three OSes.
-- **`is_under` (`worker.rs`)** swaps `/` for `\` and calls `Path::starts_with`. On
-  Unix the whole path is then one component, so the check only passes for equal paths.
-  It guards a project inside a mapset, the projects folder inside Songs, and drops
-  into sample-library folders. Compare normalized components instead.
+- **`is_under` (`worker.rs`)** swapped `/` for `\` and called `Path::starts_with`. On
+  Unix the whole path was then one component, so the check only passed for equal
+  paths. It guards a project inside a mapset, the projects folder inside Songs, and
+  drops into sample-library folders. *Built:* `hs_core::paths::is_under` compares
+  whole names and does no I/O, so it is tested on every OS. Windows folds case and
+  drops the verbatim prefix there. `worker.rs` resolves both paths with
+  `canonicalize` and then calls it.
 - **Host path keys** (`songs.rs` `path_key`, `session.rs`, `keysounds.rs`,
-  `recovery.rs`, `settings.rs`, `update.rs`): fold case only on Windows. The
-  `osu!.db` lookup in `songs.rs` stays lowercase with `\` (D-165).
-- **Project files from Windows** may store `samples\kick.wav`. Split on both
-  separators when loading, and add a round-trip test. `export.rs` `is_keysound`
-  matches `samples`/`kits` components the same way.
-- **Ignoring case (D-166)** applies in these places:
-  - `mapset.rs` `AudioFilename`
-  - the audio copy in `export.rs` `execute_hitsound_only`
-  - skin samples in `hs-export::library::find_sample`, which today tries only
-    lowercase extensions
-  - the sample takeover and cleanup maps in `export.rs` and `backup.rs`, which
-    today keep only one of two names that differ only in case
-- **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) use
+  `recovery.rs`, `settings.rs`, `update.rs`): fold case only on Windows. *Built:* one
+  `hs_core::paths::host_key` replaces the six copies. `settings.rs` still strips the
+  verbatim prefix first on every OS, because settings can hold a path from a Windows
+  profile. The `osu!.db` lookup in `songs.rs` stays lowercase with `\` (D-165).
+- **Project files from Windows** may store `samples\kick.wav`. *Built:*
+  `hs_core::paths::from_stored` and `join_stored` split on both separators (a no-op on
+  Windows, and for rooted, drive and UNC paths), and every place that joins a stored
+  sample, stem, link, kit-copy, `legacy_skin_dir` or `mapset_dir` path to the project
+  folder uses them. A network path is never joined. `export.rs` `is_keysound` reads
+  `samples`/`kits` through `stored_parts`.
+- **Ignoring case (D-166)** applies in these places. *Built* with one shared rule,
+  `hs_core::paths::pick_name` (exact name, then same in NFC, then same ignoring case,
+  and the first in sorted order when several remain). `NameIndex` is the same rule over
+  a map, and `hs_export::lookup` is the same rule over a folder on disk (the exact name
+  first, one `read_dir` only on a miss). Names are compared in Unicode NFC through
+  `unicode-normalization`, because macOS often stores Japanese and Korean names
+  decomposed.
+  - `mapset.rs` `AudioFilename`, matched name by name, with `\` or `/` between names
+  - the audio copy in `export.rs` `execute_hitsound_only`, where two spellings count
+    as one file only if they resolve to the same file
+  - skin samples in `hs-export::library::find_sample`: any case of the stem and of
+    `.wav`/`.mp3`/`.ogg`, in osu!'s extension order
+  - the hitsound importer's `Folder` (it already ignored case, and now shares the rule)
+  - the sample takeover and cleanup in `export.rs` and the restore in `backup.rs`,
+    which kept only one of two names that differ only in case. A sample or backup file
+    now takes the mapset file of its name (exact first), and each mapset file takes at
+    most one, so the other file is kept or removed on its own account
+- **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) used
   `DirEntry::file_type()`, which skips symlinked folders and `.osu` files. Symlinks
-  are common with Wine setups. Follow them for reading (the scan is only two levels
-  deep, so it can't loop), and keep refusing them for writes (D-126).
+  are common with Wine setups. *Built:* reading follows them (the scan is only two
+  levels deep, so it can't loop), and writes keep refusing them (D-126).
 - **File watching:** macOS FSEvents reports resolved paths, such as `/private/tmp/…`.
-  Canonicalize the linked MIDI paths before comparing them (`session.rs`
-  `watch_links`).
+  *Built:* `watch_links` matches an event against both the stored path and the
+  resolved one (a missing file resolves through its folder). The stored path stays
+  in the list because a Windows junction reports the path it was watched under.
+- **Tests on macOS:** the temp folder is under `/var`, a symlink to `/private/var`.
+  The portable crates' tests pass on Linux with `TMPDIR` behind a symlink, which
+  stands in for that. Not run on a Mac yet.
 
 ### 17.5 osu!stable under Wine (D-167)
 
