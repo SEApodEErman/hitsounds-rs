@@ -52,6 +52,25 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 |---|---|---|
 | ![A difficulty's review panel listing matched, empty and orphaned objects](docs/images/review.png) | ![The mixer with listening levels and one strip per channel](docs/images/mixer.png) | ![The export page with its settings and review](docs/images/export.png) |
 
+## Looking for a fuller DAW workflow?
+
+If you are looking for a far more capable DAW-style workflow for osu! hitsounding,
+take a look at **[dawsu!](https://github.com/YogeGod/dawsu-rs)** (dawsu-rs). Compared
+to hitsounds-rs, it adds:
+
+- **Virtual instruments and drum kits:** Load your own virtual drum and music
+  instruments straight inside the editor, switch into a dedicated drum kit mode with
+  built-in kits, and keep an eye on your mapset's file size against osu!'s ranking limit.
+- **Looping and live recording:** Loop any section of the song while you work, tap or
+  record hits and melodies live from your computer keyboard, a musical keyboard, or a
+  drum pad, or lay down patterns with built-in beat pads.
+- **Note-polishing tools:** Shape melodies inside the piano roll with strumming,
+  humanising, and tools for combining overlapping chord notes cleanly onto a single hit.
+- **Live connection with osu!stable and osu!lazer:** Open the map you already have open
+  in osu!, bring saved changes back into the game, keep your work safe if you save in
+  osu! at the same time, or try the editor out in a built-in practice mapset without
+  touching your own maps.
+
 ## Updates
 
 hitsounds-rs checks GitHub Releases when it starts, downloads and signature-verifies a
