@@ -73,6 +73,10 @@ fn root_of(text: &str) -> Root<'_> {
     {
         // Both are one byte, so this slices on a character boundary.
         let rest = &text[2..];
+        // A bare `\\.` or `\\?` is a device path, not the server `.` or `?`.
+        if rest == "." || rest == "?" {
+            return Root::Device;
+        }
         let mut rest_chars = rest.chars();
         if let (Some(marker @ ('?' | '.')), Some(sep)) = (rest_chars.next(), rest_chars.next())
             && is_separator(sep)
@@ -89,19 +93,20 @@ fn root_of(text: &str) -> Root<'_> {
             if let Some(unc) = after.get(..4)
                 && unc.eq_ignore_ascii_case(r"unc\")
             {
-                return unc_server(&after[4..]);
+                return unc_server(&after[4..], |c| c == '\\');
             }
+            // A verbatim path takes only `\` as a separator, so `\\?\C:/x` is not a drive.
             let mut drive = after.chars();
             return match (drive.next(), drive.next(), drive.next()) {
                 (Some(letter), Some(':'), tail)
-                    if letter.is_ascii_alphabetic() && tail.is_none_or(is_separator) =>
+                    if letter.is_ascii_alphabetic() && tail.is_none_or(|c| c == '\\') =>
                 {
                     Root::Drive
                 }
                 _ => Root::Device,
             };
         }
-        return unc_server(rest);
+        return unc_server(rest, is_separator);
     }
     match first_two {
         (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => Root::Drive,
@@ -110,8 +115,8 @@ fn root_of(text: &str) -> Root<'_> {
 }
 
 /// The server in what follows `\\` or `\\?\UNC\`.
-fn unc_server(rest: &str) -> Root<'_> {
-    let end = rest.find(is_separator).unwrap_or(rest.len());
+fn unc_server(rest: &str, separator: fn(char) -> bool) -> Root<'_> {
+    let end = rest.find(separator).unwrap_or(rest.len());
     Root::Unc(&rest[..end])
 }
 
@@ -233,7 +238,12 @@ fn host_key_on(path: &Path, windows: bool) -> String {
     if !windows {
         return text.into_owned();
     }
-    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+    // Windows reads `UNC` in any case.
+    let unc = text
+        .get(..8)
+        .filter(|head| head.eq_ignore_ascii_case(r"\\?\UNC\"))
+        .map(|_| &text[8..]);
+    let plain = if let Some(rest) = unc {
         format!(r"\\{rest}")
     } else if let Some(rest) = text.strip_prefix(r"\\?\") {
         rest.to_owned()
@@ -595,6 +605,18 @@ mod tests {
         assert_eq!(root_of(r"\Windows\x"), Root::Local);
         assert_eq!(root_of("/home/me/kits"), Root::Local);
         assert_eq!(root_of("é"), Root::Local);
+        // A verbatim path takes only `\`, so a `/` after the drive keeps it non-local.
+        assert_eq!(root_of(r"\\?\C:/foo"), Root::Device);
+        assert_eq!(root_of(r"\\?\C:\foo/bar"), Root::Drive);
+        assert_eq!(root_of(r"\\?\UNC\srv/x\share"), Root::Unc("srv/x"));
+        assert!(is_network(Path::new(r"\\?\C:/foo")));
+        // A bare `\\.` or `\\?` is a device, not a server named `.` or `?`.
+        for bare in [r"\\.", r"\\?", "//.", "//?"] {
+            assert_eq!(root_of(bare), Root::Device, "{bare}");
+            assert!(is_network(Path::new(bare)), "{bare}");
+            assert_eq!(network_server(Path::new(bare)), None, "{bare}");
+        }
+        assert_eq!(root_of(r"\\.x\share"), Root::Unc(".x"));
 
         assert!(!is_network(Path::new("/home/me/kits")));
         assert!(!is_network(Path::new("")));
@@ -702,6 +724,8 @@ mod tests {
         let key = |text: &str, windows| host_key_on(Path::new(text), windows);
         assert_eq!(key(r"\\?\C:\Songs/My Map", true), r"c:\songs\my map");
         assert_eq!(key(r"\\?\UNC\NAS\Songs", true), r"\\nas\songs");
+        assert_eq!(key(r"\\?\unc\NAS\Songs", true), r"\\nas\songs");
+        assert_eq!(key(r"\\?\Unc\NAS\Songs", true), r"\\nas\songs");
         assert_eq!(key("/Home/Me/Songs/My Map", false), "/Home/Me/Songs/My Map");
         assert_ne!(key("/songs/A", false), key("/songs/a", false));
         assert_eq!(key("C:/Songs/A", true), key(r"c:\songs\a", true));
