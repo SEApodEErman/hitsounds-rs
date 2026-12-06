@@ -38,6 +38,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | OQ-11 | Does stable cut a sample short when the same file plays again while it's still ringing? | **Verified in stable: no.** Up to 8 playbacks of one file ring at once (5 for the game's built-in defaults); one more takes over the playback that has run longest. Preview gets the same limit (design.md §12.8, findings §13) |
 | OQ-12 | What should *Same as source* (D-69) do with 32-bit float or integer kit files, which the user had been re-encoding to 16-bit by hand? | **Write what people expect**, 16-bit PCM WAV (user, 2026-11-24). Applies to kit keys and SoundFont renders (D-100) |
 | OQ-13 | Which slot does a new instrument channel get? | **Soft hitwhistle** (user, 2026-11-24: "for piano make them soft-hitwhistle"), for every new instrument channel. Mapping Tools uses Normal hitnormal for MIDI layers |
+| OQ-14 | Window frame on macOS and Linux | **One shared egui top bar, no stock frame on any OS** (user, 2026-12-06). Windows keeps chrome.rs; macOS uses a full-size content view with native traffic lights; Linux is frameless with egui drag and resize, on X11 and Wayland (D-164) |
 | OQ-15 | Is there a paid Apple Developer account for signing and notarizing? | **No, and none wanted** (user, 2026-12-06), as with SmartScreen on Windows. Ad-hoc-signed `.app` (D-169) |
 | OQ-16 | Linux packages: AppImage only, or also `.deb`, Flatpak, AUR? | **AppImage only** (user, 2026-12-06), no per-distro packages. It doesn't affect Wine: the AppImage is not sandboxed and only reads and writes files in the prefix (D-169) |
 | OQ-17 | Updates on macOS and Linux: notify only, or in place? | **Notify only** (user, 2026-12-06): check, verify, open the release page (D-170) |
@@ -47,4 +48,3 @@ New features add a new file in `docs/decisions/` and one row below.
 | ID | Question | Current default |
 |---|---|---|
 | OQ-7 | 5 % greenline volume is floored to **8 %** by stable (×0.8 for hitnormal), so "muted" ends are very quiet, not silent. Is that acceptable, or should muted ends point at an index with a 44-byte blank `hitnormal`? | 5 %, as in Hitsound Copier. A blank-index option is possible later |
-| OQ-14 | Linux window frame: native Wayland or XWayland first; own frame or system decorations? (design.md §17.14) | Native Wayland and X11, own frame, system decorations as a setting |

@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
 
-Status: **planned** (D-163 to D-170; OQ-14 open).
+Status: **planned** (D-163 to D-170).
 
 ## 17. macOS and Linux (D-163 to D-170, planned)
 
@@ -35,8 +35,8 @@ It does more than that, and each job needs a version for every OS:
 
 | Job | Windows (now) | macOS | Linux |
 |---|---|---|---|
-| Caption drag, maximize, resize edges | `WM_NCHITTEST`, snap hover, `fit_maximized` | Full-size content view, transparent title bar, native traffic lights | OQ-14: egui `StartDrag` / `BeginResize` with 8 edge zones and double-click maximize, or system decorations |
-| Top bar layout (`views.rs`) | Own min/max/close on the right | Left gap for the traffic lights, in OS points: divide by `ctx.zoom_factor()` because of D-68 scale, and drop the gap in full screen. No own buttons, so a separate flag from `custom_frame` | Same as Windows if we draw our own frame |
+| Caption drag, maximize, resize edges | `WM_NCHITTEST`, snap hover, `fit_maximized` | Full-size content view, transparent title bar, native traffic lights | `with_decorations(false)`, then egui `StartDrag` / `BeginResize` with 8 edge zones just inside the window, and double-click to maximize. The same code runs on X11 and Wayland |
+| Top bar layout (`views.rs`) | Own min/max/close on the right | Left gap for the traffic lights, in OS points: divide by `ctx.zoom_factor()` because of D-68 scale, and drop the gap in full screen. No own buttons, so a separate flag from `custom_frame` | Same as Windows: own min/max/close on the right |
 | File paste (D-124) | `CF_HDROP` | `NSPasteboard` file URLs | `text/uri-list`, best effort |
 | Drop position (D-124) | `GetCursorPos` | Window pointer | Wayland has no global cursor, so `app.rs` must fall back to `pointer.latest_pos()` and not drop the files |
 | Alt+Space playback (D-46) | `take_alt_space` from the window procedure | Read `Alt+Space` from egui input | Same as macOS; many window managers take it first |
@@ -165,8 +165,9 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 ### 17.11 Build, packaging and updates
 
 - `eframe` is built with `default-features = false`, so Linux needs `x11` and
-  `wayland`, plus the winit `wayland-dlopen` and `wayland-csd-adwaita` features if we
-  keep system decorations. `rfd` needs `xdg-portal`, `wayland` and an async runtime.
+  `wayland`, plus winit's `wayland-dlopen` so X11-only systems don't need
+  `libwayland-client`. We draw our own frame (D-164), so `wayland-csd-adwaita` is not
+  needed. `rfd` needs `xdg-portal`, `wayland` and an async runtime.
   Its message dialogs need `zenity` or `kdialog`, so also print startup errors to
   stderr.
 - `winresource` moves to a Windows-only build dependency. The icon on macOS is a
@@ -237,14 +238,14 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 
 ### 17.14 Open questions
 
-| ID | Question | Proposed default |
-|---|---|---|
-| OQ-14 | Linux window frame: support Wayland natively, or run under XWayland at first? Draw our own frame or use system decorations? | Native Wayland and X11. Draw our own frame (matches Windows), with system decorations as a setting |
+None. OQ-14 to OQ-17 are answered in 17.15.
+
 ### 17.15 Settled in planning (don't ask again)
 
 | Question | Answer |
 |---|---|
 | Should hitsounds-rs run on macOS and Linux? | **Yes**, with Windows unchanged as the reference (D-163) |
+| Window frame | **One shared egui top bar on every OS, no stock frame anywhere** (OQ-14, D-164). Windows keeps `chrome.rs`. macOS: full-size content view with the native traffic lights. Linux: no decorations, egui drag and resize, X11 and Wayland natively |
 | Paid Apple Developer account, notarization? | **No, and none wanted**, as with SmartScreen on Windows. Ad-hoc-signed `.app` in a `.dmg`, *Open Anyway* on first launch (OQ-15, D-169) |
 | Linux packages | **AppImage only**, no per-distro packages. It doesn't affect Wine users: the AppImage is not sandboxed and only reads and writes files in the prefix (OQ-16, D-169) |
 | Updates on macOS and Linux | **Notify only:** check, verify, open the release page (OQ-17, D-170) |

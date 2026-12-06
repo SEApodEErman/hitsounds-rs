@@ -3,8 +3,8 @@
 Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md)
 
 ## macOS and Linux (planned, D-163 to D-170)
-Spec: [design/cross-platform.md](../design/cross-platform.md) §17. §17.13 gives the
-order and §17.14 lists the open question (OQ-14) to answer before phase 3.
+Spec: [design/cross-platform.md](../design/cross-platform.md) §17. §17.13 gives the order
+and §17.15 lists what is settled.
 
 - [ ] **Phase 1, paths and file names (§17.4, D-165, D-166).**
   - Parse stored paths with Windows rules in `hs-core::paths`.
@@ -24,7 +24,7 @@ order and §17.14 lists the open question (OQ-14) to answer before phase 3.
     every sample format.
   - Let the updater check without write access.
   - CI matrix on Windows, macOS and Linux.
-- [ ] **Phase 3, platform layer (§17.3, §17.9, D-164).** Needs OQ-14.
+- [ ] **Phase 3, platform layer (§17.3, §17.9, D-164).**
   - Window frame for each OS.
   - File paste, and drop position with a fallback.
   - Alt+Space.
