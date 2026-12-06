@@ -169,6 +169,16 @@ even when the window works.
 - Reopening forces the old sample rate. WASAPI shared mode resamples for us, but
   CoreAudio and ALSA can refuse the rate. Agree on a rate the device supports instead.
 - Handle all `cpal::SampleFormat` values. Some USB interfaces offer 24-bit only.
+- *Built in Phase 2* (`hs-audio/src/engine.rs`): the restart runs on every OS.
+  `choose_config` picks the device's default when it runs at the mixer's rate in a
+  format we write, else another listed config at that rate (same channel count
+  first, then the better format), else the best config at a rate the device does
+  run, which `RateConverter` feeds by linear interpolation. The mixer keeps its rate
+  either way, so the conformed project buffers stay valid. Windows keeps forcing the
+  mixer rate on reopen, as WASAPI shared mode converts. Every PCM format (`i8` to
+  `i64`, `u8` to `u64`, 24-bit, `f32`, `f64`) is written; a DSD-only device is
+  refused with `EngineError::Format`. Hotplug on real hardware is still by hand
+  (17.12).
 - Linux builds need `libasound2-dev`. `vorbis_rs` builds C code, so CI needs a C
   compiler.
 

@@ -3,14 +3,15 @@
 //! The stream lives on its own thread (cpal streams are not `Send` on every
 //! platform). Commands cross over a channel that the audio callback drains without
 //! blocking, and the callback publishes a clock snapshot the UI reads. The mixer
-//! survives stream replacement when Windows invalidates the output endpoint.
+//! survives stream replacement when the OS invalidates the output device or it goes
+//! away (design §17.6), on every OS.
 
 use crate::mixer::{Command, Mixer, Retired};
 use crate::{MonitorSource, TransportState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
-    ErrorKind, FromSample, OutputCallbackInfo, SampleFormat, SizedSample, StreamConfig,
-    SupportedStreamConfig,
+    ErrorKind, FromSample, I24, OutputCallbackInfo, SampleFormat, SizedSample, StreamConfig,
+    SupportedStreamConfig, SupportedStreamConfigRange, U24,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -153,10 +154,186 @@ impl Drop for Engine {
     }
 }
 
-fn default_output() -> Result<(cpal::Device, SupportedStreamConfig), EngineError> {
+/// The default output device and the config to open it with. `rate` is the mixer's
+/// rate once it has one; `None` on the first open, which takes the device's own.
+fn default_output(rate: Option<u32>) -> Result<(cpal::Device, SupportedStreamConfig), EngineError> {
     let device = cpal::default_host().default_output_device().ok_or(EngineError::NoDevice)?;
-    let supported = device.default_output_config().map_err(|e| EngineError::Device(e.to_string()))?;
-    Ok((device, supported))
+    let default = device.default_output_config();
+    if cfg!(windows)
+        && let (Some(rate), Ok(default)) = (rate, &default)
+    {
+        // WASAPI shared mode converts to the endpoint's rate. Keep the mixer rate
+        // so the already-conformed project buffers stay valid.
+        let default = *default;
+        let config = SupportedStreamConfig::new(
+            default.channels(),
+            rate,
+            *default.buffer_size(),
+            default.sample_format(),
+        );
+        if playable(config.sample_format()) {
+            return Ok((device, config));
+        }
+    }
+    let ranges: Vec<_> = device
+        .supported_output_configs()
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let default = match default {
+        Ok(default) => Some(default),
+        Err(e) if ranges.is_empty() => return Err(EngineError::Device(e.to_string())),
+        Err(_) => None,
+    };
+    let config = choose_config(default, &ranges, rate)?;
+    Ok((device, config))
+}
+
+/// The sample formats the stream can write, best first (§17.6). DSD is not PCM.
+const PLAYABLE: [SampleFormat; 12] = [
+    SampleFormat::F32,
+    SampleFormat::I32,
+    SampleFormat::I24,
+    SampleFormat::F64,
+    SampleFormat::I16,
+    SampleFormat::U32,
+    SampleFormat::U24,
+    SampleFormat::U16,
+    SampleFormat::I64,
+    SampleFormat::U64,
+    SampleFormat::I8,
+    SampleFormat::U8,
+];
+
+fn playable(format: SampleFormat) -> bool {
+    PLAYABLE.contains(&format)
+}
+
+/// Picks how to open a device (§17.6). `rate` is the mixer's rate, or `None` before
+/// it has one.
+///
+/// 1. The device's default config, if the stream can write its format and it runs
+///    at `rate`.
+/// 2. Another config the device lists at `rate`: the default's channel count first,
+///    then the better format.
+/// 3. The best config at a rate the device does support, which the stream then
+///    converts to (see [`RateConverter`]): the default's own, else 48 or 44.1 kHz,
+///    else the highest the device lists.
+///
+/// A device with no format the stream can write is refused with
+/// [`EngineError::Format`].
+fn choose_config(
+    default: Option<SupportedStreamConfig>,
+    ranges: &[SupportedStreamConfigRange],
+    rate: Option<u32>,
+) -> Result<SupportedStreamConfig, EngineError> {
+    let default = default.filter(|d| playable(d.sample_format()));
+    if let Some(d) = &default
+        && rate.is_none_or(|rate| d.sample_rate() == rate)
+    {
+        return Ok(*d);
+    }
+    let channels = default.as_ref().map(SupportedStreamConfig::channels);
+    let rank = |range: &SupportedStreamConfigRange| {
+        let format = PLAYABLE
+            .iter()
+            .position(|f| *f == range.sample_format())
+            .unwrap_or(usize::MAX);
+        (
+            Some(range.channels()) != channels,
+            range.channels() < 2,
+            format,
+        )
+    };
+    let mut candidates: Vec<_> = ranges
+        .iter()
+        .filter(|r| playable(r.sample_format()))
+        .collect();
+    candidates.sort_by_key(|r| rank(r));
+    if let Some(rate) = rate
+        && let Some(config) = candidates
+            .iter()
+            .find_map(|r| r.try_with_sample_rate(rate))
+    {
+        return Ok(config);
+    }
+    if let Some(d) = default {
+        return Ok(d);
+    }
+    candidates
+        .first()
+        .map(|r| {
+            r.try_with_standard_sample_rate()
+                .unwrap_or_else(|| r.with_max_sample_rate())
+        })
+        .ok_or_else(|| {
+            let listed: Vec<_> = ranges
+                .iter()
+                .map(|r| r.sample_format().to_string())
+                .collect();
+            EngineError::Format(if listed.is_empty() {
+                "none listed".into()
+            } else {
+                listed.join(", ")
+            })
+        })
+}
+
+/// Plays the mixer through a device running at another rate (§17.6), by linear
+/// interpolation between mixer frames. Used only when the device can't run at the
+/// mixer's rate, such as a replacement device on CoreAudio or ALSA.
+struct RateConverter {
+    channels: usize,
+    /// Mixer frames per device frame.
+    step: f64,
+    /// Read position in `source`, in frames.
+    pos: f64,
+    /// Mixer frames from `pos` on, interleaved.
+    source: Vec<f32>,
+}
+
+impl RateConverter {
+    fn new(mixer_rate: u32, device_rate: u32, channels: usize) -> Self {
+        Self {
+            channels: channels.max(1),
+            step: f64::from(mixer_rate) / f64::from(device_rate.max(1)),
+            pos: 0.0,
+            source: Vec::with_capacity(16_384),
+        }
+    }
+
+    /// Fills `out` with device frames, asking `render` for the mixer frames they need.
+    fn render(&mut self, out: &mut [f32], mut render: impl FnMut(&mut [f32])) {
+        let ch = self.channels;
+        let frames = out.len() / ch;
+        out[frames * ch..].fill(0.0);
+        if frames == 0 {
+            return;
+        }
+        let last = self.pos + (frames - 1) as f64 * self.step;
+        // The last frame reads `floor(last)` and the one after it.
+        let need = last.floor() as usize + 2;
+        let have = self.source.len() / ch;
+        if need > have {
+            self.source.resize(need * ch, 0.0);
+            render(&mut self.source[have * ch..]);
+        }
+        for (i, frame) in out.chunks_exact_mut(ch).enumerate() {
+            let p = self.pos + i as f64 * self.step;
+            let j = p.floor() as usize;
+            let t = (p - j as f64) as f32;
+            let (a, b) = self.source[j * ch..(j + 2) * ch].split_at(ch);
+            for ((out, a), b) in frame.iter_mut().zip(a).zip(b) {
+                *out = a + (b - a) * t;
+            }
+        }
+        // Drop the frames the next block no longer reads. When the device runs
+        // slower than the mixer, frames not rendered yet can be skipped too: the next
+        // block renders and steps over them.
+        let end = self.pos + frames as f64 * self.step;
+        let drop = (end.floor() as usize).min(need);
+        self.source.drain(..drop * ch);
+        self.pos = end - drop as f64;
+    }
 }
 
 fn run_output(
@@ -166,7 +343,7 @@ fn run_output(
     ready: Sender<Result<u32, EngineError>>,
 ) {
     let (retire_tx, retire_rx) = mpsc::channel::<Retired>();
-    let initial = default_output().and_then(|(device, supported)| {
+    let initial = default_output(None).and_then(|(device, supported)| {
         let rate = supported.sample_rate();
         let output = Output {
             render: Arc::new(Mutex::new(RenderState {
@@ -225,9 +402,9 @@ fn run_output(
             while let Ok(item) = retire_rx.try_recv() {
                 item.discard();
             }
-            // WASAPI shared mode converts to the endpoint's rate. Keep the
-            // mixer rate so the already-conformed project buffers stay valid.
-            stream = default_output()
+            // The mixer keeps its rate so the already-conformed project buffers stay
+            // valid; a device that can't run at it gets a converted stream.
+            stream = default_output(Some(rate))
                 .and_then(|(device, config)| open_stream(&device, config, rate, &output))
                 .ok();
         }
@@ -239,6 +416,7 @@ fn run_output(
     }
 }
 
+/// Opens `supported` on `device` for a mixer running at `rate`.
 fn open_stream(
     device: &cpal::Device,
     supported: SupportedStreamConfig,
@@ -246,15 +424,21 @@ fn open_stream(
     output: &Output,
 ) -> Result<cpal::Stream, EngineError> {
     let format = supported.sample_format();
-    let mut config: StreamConfig = supported.into();
-    config.sample_rate = rate;
+    let config: StreamConfig = supported.into();
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(device, config, output),
-        SampleFormat::I16 => build::<i16>(device, config, output),
-        SampleFormat::I32 => build::<i32>(device, config, output),
-        SampleFormat::U16 => build::<u16>(device, config, output),
-        SampleFormat::U8 => build::<u8>(device, config, output),
-        SampleFormat::F64 => build::<f64>(device, config, output),
+        SampleFormat::F32 => build::<f32>(device, config, rate, output),
+        SampleFormat::F64 => build::<f64>(device, config, rate, output),
+        SampleFormat::I8 => build::<i8>(device, config, rate, output),
+        SampleFormat::I16 => build::<i16>(device, config, rate, output),
+        SampleFormat::I24 => build::<I24>(device, config, rate, output),
+        SampleFormat::I32 => build::<i32>(device, config, rate, output),
+        SampleFormat::I64 => build::<i64>(device, config, rate, output),
+        SampleFormat::U8 => build::<u8>(device, config, rate, output),
+        SampleFormat::U16 => build::<u16>(device, config, rate, output),
+        SampleFormat::U24 => build::<U24>(device, config, rate, output),
+        SampleFormat::U32 => build::<u32>(device, config, rate, output),
+        SampleFormat::U64 => build::<u64>(device, config, rate, output),
+        // DSD, or a format a later cpal adds.
         other => return Err(EngineError::Format(other.to_string())),
     }?;
     stream.play().map_err(|e| EngineError::Device(e.to_string()))?;
@@ -264,12 +448,15 @@ fn open_stream(
 fn build<T>(
     device: &cpal::Device,
     config: StreamConfig,
+    mixer_rate: u32,
     output: &Output,
 ) -> Result<cpal::Stream, EngineError>
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = config.channels as usize;
+    let mut convert = (config.sample_rate != mixer_rate)
+        .then(|| RateConverter::new(mixer_rate, config.sample_rate, channels));
     let Output {
         render,
         clock,
@@ -300,7 +487,10 @@ where
 
                 block.clear();
                 block.resize(data.len(), 0.0);
-                mixer.render(block, channels);
+                match &mut convert {
+                    Some(convert) => convert.render(block, |frames| mixer.render(frames, channels)),
+                    None => mixer.render(block, channels),
+                }
                 for (out, sample) in data.iter_mut().zip(block.iter()) {
                     *out = T::from_sample(*sample);
                 }
@@ -327,12 +517,12 @@ where
                 }
             },
             move |err| {
-                if cfg!(windows)
-                    && matches!(
-                        err.kind(),
-                        ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable
-                    )
-                {
+                // §17.6: on every OS, such as headphones unplugged or PipeWire
+                // restarting.
+                if matches!(
+                    err.kind(),
+                    ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable
+                ) {
                     restart.store(true, Ordering::Release);
                     worker.unpark();
                 }
@@ -340,4 +530,158 @@ where
             None,
         )
         .map_err(|e| EngineError::Device(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::SupportedBufferSize;
+
+    fn config(channels: u16, rate: u32, format: SampleFormat) -> SupportedStreamConfig {
+        SupportedStreamConfig::new(channels, rate, SupportedBufferSize::Unknown, format)
+    }
+
+    fn range(
+        channels: u16,
+        min: u32,
+        max: u32,
+        format: SampleFormat,
+    ) -> SupportedStreamConfigRange {
+        SupportedStreamConfigRange::new(channels, min, max, SupportedBufferSize::Unknown, format)
+    }
+
+    fn summary(c: &SupportedStreamConfig) -> (u16, u32, SampleFormat) {
+        (c.channels(), c.sample_rate(), c.sample_format())
+    }
+
+    #[test]
+    fn the_default_config_opens_when_it_fits() {
+        let default = config(2, 48_000, SampleFormat::F32);
+        let ranges = [range(2, 44_100, 96_000, SampleFormat::I16)];
+        for rate in [None, Some(48_000)] {
+            let chosen = choose_config(Some(default), &ranges, rate).unwrap();
+            assert_eq!(summary(&chosen), (2, 48_000, SampleFormat::F32));
+        }
+    }
+
+    #[test]
+    fn a_replacement_device_opens_at_the_mixer_rate_when_it_lists_it() {
+        // §17.6: the mixer ran at 44.1 kHz; the new device defaults to 48 kHz.
+        let default = config(2, 48_000, SampleFormat::F32);
+        let ranges = [
+            range(6, 44_100, 48_000, SampleFormat::F32),
+            range(2, 48_000, 48_000, SampleFormat::F32),
+            range(2, 44_100, 48_000, SampleFormat::I16),
+            range(2, 44_100, 48_000, SampleFormat::I32),
+        ];
+        let chosen = choose_config(Some(default), &ranges, Some(44_100)).unwrap();
+        assert_eq!(summary(&chosen), (2, 44_100, SampleFormat::I32));
+    }
+
+    #[test]
+    fn a_device_without_the_mixer_rate_opens_at_its_own() {
+        let default = config(2, 48_000, SampleFormat::F32);
+        let ranges = [range(2, 48_000, 48_000, SampleFormat::F32)];
+        let chosen = choose_config(Some(default), &ranges, Some(44_100)).unwrap();
+        assert_eq!(summary(&chosen), (2, 48_000, SampleFormat::F32));
+    }
+
+    #[test]
+    fn a_24_bit_only_device_is_played() {
+        // Some USB interfaces offer 24-bit only (§17.6).
+        let default = config(2, 96_000, SampleFormat::I24);
+        let chosen = choose_config(Some(default), &[], None).unwrap();
+        assert_eq!(summary(&chosen), (2, 96_000, SampleFormat::I24));
+        assert!(PLAYABLE.contains(&SampleFormat::U24));
+    }
+
+    #[test]
+    fn a_dsd_default_falls_back_to_pcm_and_dsd_only_is_refused() {
+        let default = config(2, 2_822_400, SampleFormat::DsdU8);
+        let ranges = [
+            range(2, 2_822_400, 2_822_400, SampleFormat::DsdU8),
+            range(2, 44_100, 192_000, SampleFormat::I32),
+        ];
+        let chosen = choose_config(Some(default), &ranges, None).unwrap();
+        assert_eq!(summary(&chosen), (2, 48_000, SampleFormat::I32));
+        let error = choose_config(Some(default), &ranges[..1], None).unwrap_err();
+        assert!(
+            matches!(error, EngineError::Format(ref f) if f.contains("dsd")),
+            "{error}"
+        );
+        assert!(matches!(
+            choose_config(None, &[], None),
+            Err(EngineError::Format(_))
+        ));
+    }
+
+    #[test]
+    fn a_device_with_no_default_opens_its_best_listed_config() {
+        let ranges = [
+            range(1, 8_000, 22_050, SampleFormat::I16),
+            range(2, 8_000, 22_050, SampleFormat::U8),
+        ];
+        let chosen = choose_config(None, &ranges, None).unwrap();
+        assert_eq!(summary(&chosen), (2, 22_050, SampleFormat::U8));
+    }
+
+    /// Renders `frames` device frames in blocks of `sizes`, from a mixer that counts
+    /// up one per frame on both channels.
+    fn convert(mixer_rate: u32, device_rate: u32, sizes: &[usize]) -> (Vec<f32>, usize) {
+        let mut converter = RateConverter::new(mixer_rate, device_rate, 2);
+        let mut next = 0.0_f32;
+        let mut rendered = 0;
+        let mut out = Vec::new();
+        for &size in sizes {
+            let mut block = vec![f32::NAN; size * 2];
+            converter.render(&mut block, |frames| {
+                for frame in frames.as_chunks_mut::<2>().0 {
+                    frame.fill(next);
+                    next += 1.0;
+                    rendered += 1;
+                }
+            });
+            out.extend(block.as_chunks::<2>().0.iter().map(|f| {
+                assert_eq!(f[0], f[1]);
+                f[0]
+            }));
+        }
+        (out, rendered)
+    }
+
+    #[test]
+    fn converting_steps_through_the_mixer_at_the_rate_ratio() {
+        // 44.1 kHz into a 48 kHz device: each device frame advances 0.91875 mixer frames,
+        // the same whatever the block sizes.
+        let (one, rendered) = convert(44_100, 48_000, &[960]);
+        let (split, _) = convert(44_100, 48_000, &[7, 512, 1, 440]);
+        let step = 44_100.0 / 48_000.0;
+        for (i, (a, b)) in one.iter().zip(&split).enumerate() {
+            let expected = (i as f64 * step) as f32;
+            assert!((a - expected).abs() < 1e-3, "frame {i}: {a} vs {expected}");
+            assert!((a - b).abs() < 1e-3, "frame {i}: {a} vs {b}");
+        }
+        assert_eq!(rendered, (959.0 * step) as usize + 2);
+    }
+
+    #[test]
+    fn converting_down_skips_mixer_frames_without_losing_time() {
+        // 96 kHz into 44.1 kHz: more than two mixer frames per device frame.
+        let (out, rendered) = convert(96_000, 44_100, &[100, 3, 250]);
+        let step = 96_000.0 / 44_100.0;
+        for (i, v) in out.iter().enumerate() {
+            let expected = (i as f64 * step) as f32;
+            assert!((v - expected).abs() < 1e-2, "frame {i}: {v} vs {expected}");
+        }
+        assert!(rendered >= (352.0 * step) as usize);
+    }
+
+    #[test]
+    fn a_partial_frame_is_silent() {
+        let mut converter = RateConverter::new(44_100, 48_000, 2);
+        let mut block = [f32::NAN; 5];
+        converter.render(&mut block, |frames| frames.fill(0.5));
+        assert_eq!(block[4], 0.0);
+        assert!(block[..4].iter().all(|v| (v - 0.5).abs() < 1e-6));
+    }
 }
