@@ -46,6 +46,7 @@ The [wiki](../../wiki) has the full [setup guide](../../wiki/Setting-Up), a
 | **Song or drum stem** | Switch the waveform and playback between the song and its drum stem. hitsounds-rs can separate the stem itself or use one you import. Separation is [optional](../../wiki/Drum-Separation) and needs a model you build once with a script the app saves for you. |
 | **Preview that matches the game** | Playback resolves every hit the way osu!stable will: sample sets, additions, custom indices and greenline volume. |
 | **Mapping Tools-style export** | Merged samples, custom indices and greenlines are generated for you. The result is read back and checked before anything is written. |
+| **Six languages** | English, 日本語, 简体中文, 한국어, Русский and Español, picked from your Windows language and switched live in App settings. The command palette (**Ctrl+K**) also finds every command by its English name. |
 | **Safe writes** | Direct export backs up every changed `.osu` and sample file first, and any backup can be restored right from the Export view. Unsaved edits are backed up to a recovery copy if the app crashes. Hitsound-only export leaves the mapset alone. |
 
 | Difficulty review | Mixer | Export |

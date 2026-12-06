@@ -355,22 +355,40 @@ impl Rail {
         let left = g.rail.left() + t::SPACE;
         let right = g.rail.right() - t::GAP;
         let p = ui.painter().with_clip_rect(g.rail);
-        let title = |rect: Rect, label: &str, colour: Color32| {
-            p.text(
+        // Row labels stop short of the controls on their right, ending in "…" with the
+        // whole text on hover, since a translation can run far longer (§15.3).
+        let cut = std::cell::RefCell::new(Vec::new());
+        let fitted = |pos: egui::Pos2,
+                      align: Align2,
+                      label: &str,
+                      font: FontId,
+                      colour: Color32,
+                      until: f32| {
+            let (rect, was_cut) =
+                widgets::fitted_text(&p, pos, align, label, font, colour, until - pos.x);
+            if was_cut {
+                cut.borrow_mut().push((rect, label.to_owned()));
+            }
+            rect
+        };
+        let title = |rect: Rect, label: &str, colour: Color32, until: f32| {
+            fitted(
                 pos2(left, rect.top() + 6.0),
                 Align2::LEFT_TOP,
                 label,
                 FontId::proportional(12.0),
                 colour,
+                until,
             );
         };
-        let note = |rect: Rect, label: &str, colour: Color32| {
-            p.text(
+        let note = |rect: Rect, label: &str, colour: Color32, until: f32| {
+            fitted(
                 pos2(left, rect.top() + 24.0),
                 Align2::LEFT_TOP,
                 label,
                 FontId::proportional(t::META_SIZE),
                 colour,
+                until,
             );
         };
         let cell = |rect: Rect, width: f32| {
@@ -381,30 +399,6 @@ impl Rail {
         };
 
         // Ruler row: what the rows below are, and the view controls of the timeline.
-        let count = view.project.channels.len();
-        p.text(
-            pos2(left, g.ruler.center().y),
-            Align2::LEFT_CENTER,
-            i18n::t("rail-channels"),
-            FontId::proportional(12.0),
-            t::TEXT,
-        );
-        p.text(
-            pos2(left + 60.0, g.ruler.center().y),
-            Align2::LEFT_CENTER,
-            count.to_string(),
-            FontId::monospace(t::META_SIZE),
-            t::DIM,
-        );
-        let info = ui.interact(
-            Rect::from_min_max(
-                pos2(g.rail.left(), g.ruler.top()),
-                pos2(left + 84.0, g.ruler.bottom()),
-            ),
-            Id::new("rail-priority-note"),
-            Sense::hover(),
-        );
-        widgets::describe(info, &i18n::t("rail-priority-hint"), "");
         let mut x = right;
         for (glyph, label, shortcut, on, act) in [
             (
@@ -460,10 +454,78 @@ impl Rail {
                 emit(Intent::Editor(act));
             }
         }
+        // The count follows the word, however long it is in this language.
+        let count = view.project.channels.len().to_string();
+        let count_width = widgets::text_width(ui, &count, FontId::monospace(t::META_SIZE));
+        let channels = fitted(
+            pos2(left, g.ruler.center().y),
+            Align2::LEFT_CENTER,
+            &i18n::t("rail-channels"),
+            FontId::proportional(12.0),
+            t::TEXT,
+            x - t::GAP - count_width - 6.0,
+        );
+        p.text(
+            pos2(channels.right() + 6.0, g.ruler.center().y),
+            Align2::LEFT_CENTER,
+            count,
+            FontId::monospace(t::META_SIZE),
+            t::DIM,
+        );
+        let info = ui.interact(
+            Rect::from_min_max(
+                pos2(g.rail.left(), g.ruler.top()),
+                pos2(channels.right() + 6.0 + count_width, g.ruler.bottom()),
+            ),
+            Id::new("rail-priority-note"),
+            Sense::hover(),
+        );
+        widgets::describe(info, &i18n::t("rail-priority-hint"), "");
 
         // Waveform row: which audio you hear behind the hitsounds.
         let stems = view.project.audio.monitor == Monitor::Stems && view.stem_ready;
-        title(g.wave, &i18n::t("rail-listen-to"), t::TEXT);
+        let current = if stems {
+            Monitor::Stems
+        } else {
+            Monitor::Original
+        };
+        let words = [
+            i18n::t("rail-song"),
+            i18n::t("rail-song-hint"),
+            i18n::t("rail-stem"),
+            i18n::t(if view.stem_ready {
+                "rail-stem-hint"
+            } else {
+                "rail-no-stem-hint"
+            }),
+        ];
+        let segments = [
+            Segment {
+                value: Monitor::Original,
+                icon: "",
+                label: &words[0],
+                hint: &words[1],
+                shortcut: keys::label(Action::ToggleMonitor),
+                enabled: true,
+            },
+            Segment {
+                value: Monitor::Stems,
+                icon: "",
+                label: &words[2],
+                hint: &words[3],
+                shortcut: if view.stem_ready {
+                    keys::label(Action::ToggleMonitor)
+                } else {
+                    ""
+                },
+                enabled: true,
+            },
+        ];
+        // As wide as Song / Stem read in this language, so the switch never runs past
+        // the rail (§15.3).
+        let switch = widgets::segmented_width(ui, &segments, true);
+        let until = right - switch - t::GAP;
+        title(g.wave, &i18n::t("rail-listen-to"), t::TEXT, until);
         if state.wave {
             note(
                 g.wave,
@@ -473,6 +535,7 @@ impl Rail {
                     "rail-song-waveform"
                 }),
                 t::DIM,
+                until,
             );
         }
         // D-158: Stem stays clickable without a stem, and then offers to make one.
@@ -480,52 +543,11 @@ impl Rail {
         ui.scope_builder(
             UiBuilder::new()
                 .id_salt("monitor-switch")
-                .max_rect(cell(g.wave, 102.0))
+                .max_rect(cell(g.wave, switch))
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.add_enabled_ui(ready, |ui| {
-                    let current = if stems {
-                        Monitor::Stems
-                    } else {
-                        Monitor::Original
-                    };
-                    let words = [
-                        i18n::t("rail-song"),
-                        i18n::t("rail-song-hint"),
-                        i18n::t("rail-stem"),
-                        i18n::t(if view.stem_ready {
-                            "rail-stem-hint"
-                        } else {
-                            "rail-no-stem-hint"
-                        }),
-                    ];
-                    let picked = widgets::segmented(
-                        ui,
-                        current,
-                        &[
-                            Segment {
-                                value: Monitor::Original,
-                                icon: "",
-                                label: &words[0],
-                                hint: &words[1],
-                                shortcut: keys::label(Action::ToggleMonitor),
-                                enabled: true,
-                            },
-                            Segment {
-                                value: Monitor::Stems,
-                                icon: "",
-                                label: &words[2],
-                                hint: &words[3],
-                                shortcut: if view.stem_ready {
-                                    keys::label(Action::ToggleMonitor)
-                                } else {
-                                    ""
-                                },
-                                enabled: true,
-                            },
-                        ],
-                        true,
-                    );
+                    let picked = widgets::segmented(ui, current, &segments, true);
                     match picked {
                         Some(Monitor::Stems) if !view.stem_ready => stem_setup = true,
                         Some(source) => emit(Intent::Job(Job::Monitor(source))),
@@ -539,7 +561,7 @@ impl Rail {
             Popup::new(
                 popup_id,
                 ui.ctx().clone(),
-                cell(g.wave, 102.0),
+                cell(g.wave, switch),
                 ui.layer_id(),
             )
             .kind(PopupKind::Menu)
@@ -593,7 +615,13 @@ impl Rail {
             .as_deref()
             .and_then(|file| view.project.diff(file))
             .filter(|diff| diff.volume.is_some());
-        title(g.volume, &i18n::t("rail-hit-volume"), t::TEXT);
+        let use_shared = widgets::button_width(ui, &i18n::t("rail-use-shared")).max(96.0);
+        let until = if own.is_some() {
+            right - use_shared - t::GAP
+        } else {
+            right
+        };
+        title(g.volume, &i18n::t("rail-hit-volume"), t::TEXT, until);
         note(
             g.volume,
             &i18n::t(if own.is_some() {
@@ -602,12 +630,13 @@ impl Rail {
                 "rail-shared-curve"
             }),
             if own.is_some() { t::DIFFICULTY } else { t::DIM },
+            until,
         );
         if own.is_some() {
             ui.scope_builder(
                 UiBuilder::new()
                     .id_salt("volume-shared")
-                    .max_rect(cell(g.volume, 96.0))
+                    .max_rect(cell(g.volume, use_shared))
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
                     let response = ui.add_enabled(ready, Button::new(i18n::t("rail-use-shared")));
@@ -628,12 +657,13 @@ impl Rail {
         // neutral chrome so Base never looks like a difficulty layer (D-154).
         if g.objects.height() > 0.0 && view.layer.file.is_none() {
             let resolved = super::canvas::guide_file(state.guide.as_deref(), view);
-            p.text(
+            fitted(
                 pos2(left, g.objects.center().y),
                 Align2::LEFT_CENTER,
-                i18n::t("rail-guide"),
+                &i18n::t("rail-guide"),
                 FontId::proportional(12.0),
                 t::MUTED,
+                right - 112.0 - t::GAP,
             );
             let diff_label = |file: &str| {
                 view.project
@@ -679,12 +709,13 @@ impl Rail {
             );
         } else if g.objects.height() > 0.0 {
             // Objects row: only in a difficulty layer (D-50).
-            p.text(
+            fitted(
                 pos2(left, g.objects.center().y),
                 Align2::LEFT_CENTER,
-                i18n::t("rail-objects"),
+                &i18n::t("rail-objects"),
                 FontId::proportional(12.0),
                 t::DIFFICULTY,
+                right - 5.0 * 19.0 - t::GAP,
             );
             let mut x = right;
             for (mark, label, colour) in [
@@ -715,6 +746,10 @@ impl Rail {
             g.objects.bottom(),
         ] {
             p.hline(g.rail.x_range(), y - t::HAIRLINE, t::stroke(t::EDGE));
+        }
+        for (i, (rect, text)) in cut.into_inner().into_iter().enumerate() {
+            ui.interact(rect, Id::new(("rail-cut-label", i)), Sense::hover())
+                .on_hover_text(text);
         }
         guide_pick
     }

@@ -40,6 +40,7 @@ $Files = @(
     (Join-Path $RuntimeDir 'onnxruntime-ThirdPartyNotices.txt'),
     (Join-Path $AssetsDir 'Inter-OFL.txt'),
     (Join-Path $AssetsDir 'IBMPlexMono-OFL.txt'),
+    (Join-Path $AssetsDir 'NotoSansCJK-OFL.txt'),
     (Join-Path $AssetsDir 'Phosphor-MIT.txt'),
     (Join-Path $Root 'THIRD_PARTY_NOTICES.md')
 )

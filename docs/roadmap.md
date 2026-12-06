@@ -27,9 +27,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
 
 ## Planned milestones
 
-| Milestone | Status | Decisions | Spec | Checklist |
-|---|---|---|---|---|
-| Localization (6 languages, Fluent `.ftl`, bundled CJK font) | Planned (Phases 1–5) | [D-150 to D-153](decisions/localization.md) | [design/localization.md](design/localization.md) | [roadmap/localization.md](roadmap/localization.md) |
+None at the moment; see *Later* below.
 
 ## Later (post-v1)
 - Keysounds workflow polish and remaining features.
@@ -56,3 +54,4 @@ Full checklists and verification notes live in [roadmap/archive.md](roadmap/arch
 | Hitsound import with NNLS unmixing & per-diff overrides | [D-134 to D-141](decisions/hitsound-import.md) | [design/hitsound-import.md](design/hitsound-import.md) |
 | Custom slider ticks/slides/whistles & backup restore | [D-142 to D-149](decisions/custom-sliders.md) | [design/custom-sliders.md](design/custom-sliders.md) |
 | UX & onboarding pass | [D-154 to D-161](decisions/ux-and-onboarding.md) | [design/ux-and-onboarding.md](design/ux-and-onboarding.md) |
+| Localization (6 languages, Fluent `.ftl`, bundled CJK font); checklist in [roadmap/localization.md](roadmap/localization.md) | [D-150 to D-153](decisions/localization.md) | [design/localization.md](design/localization.md) |

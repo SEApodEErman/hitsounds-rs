@@ -33,6 +33,10 @@ const KEYBOARD_WIDTH: f32 = 72.0;
 /// The velocity lane under the notes (§12.5).
 pub const VELOCITY_HEIGHT: f32 = 48.0;
 pub(crate) const HEADER_HEIGHT: f32 = 32.0;
+/// The fewest points a channel's name or sound is cut to in the header (§15.3).
+const SHORTEST_NAME: f32 = 48.0;
+/// The hollow-note swatch beside *Not heard* in the header (D-117).
+const LEGEND_GLYPH: egui::Vec2 = vec2(14.0, 8.0);
 /// How close to a note's right end a press resizes it.
 const EDGE_GRAB: f32 = 5.0;
 /// How long a key plays when it is clicked or a note is placed.
@@ -71,6 +75,50 @@ pub struct PianoRoll {
     pub(crate) layout: Option<RollLayout>,
     /// A right-click on empty space opened the selection menu.
     menu: bool,
+    /// How much of the header's right-hand group is folded away (§15.3).
+    header: HeaderFit,
+}
+
+/// How much of the piano roll header's right-hand group is folded away, fewest words
+/// first: the hollow-note legend, then the *Check against* caption, then the Fold
+/// button's word. Like the toolbar, it folds by the room the words need in the language
+/// in use, so a long translation never runs into the panel beside it (design.md §15.3).
+struct HeaderFit {
+    /// What the widths in `seen` were measured for ([`HeaderKey`]).
+    key: HeaderKey,
+    /// 0 shows everything; [`HeaderFit::MOST`] folds every step.
+    level: usize,
+    /// The width the right-hand group took at each level, once drawn.
+    seen: [Option<f32>; 4],
+}
+
+/// What the right-hand group's widths depend on: the language in use, whether the
+/// Guide picker and its legend are shown (the Base layer with difficulties), and
+/// whether an instrument, and with it the Fold button, is shown. A change to any of
+/// them makes every width seen so far stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeaderKey {
+    locale: crate::i18n::Locale,
+    guided: bool,
+    channel: bool,
+}
+
+impl HeaderFit {
+    const MOST: usize = 3;
+}
+
+impl Default for HeaderFit {
+    fn default() -> Self {
+        Self {
+            key: HeaderKey {
+                locale: crate::i18n::current_locale(),
+                guided: false,
+                channel: false,
+            },
+            level: 0,
+            seen: [None; 4],
+        }
+    }
 }
 
 impl Default for PianoRoll {
@@ -91,6 +139,7 @@ impl Default for PianoRoll {
             hover: String::new(),
             layout: None,
             menu: false,
+            header: HeaderFit::default(),
         }
     }
 }
@@ -486,14 +535,154 @@ impl PianoRoll {
         );
         let ui = &mut header;
         ui.spacing_mut().item_spacing.x = t::GAP;
-        ui.label(t::display(i18n::t("panel-piano"), t::TITLE_SIZE));
-        if let Some(channel) = channel {
-            ui.label(t::icon(icons::PIANO_KEYS).color(t::channel_color(&channel.color)));
-            ui.add(egui::Label::new(egui::RichText::new(&channel.name).color(t::TEXT)).truncate());
-            ui.label(t::muted(source_label(channel)));
+        let full = ui.max_rect();
+        let gap = t::GAP;
+        let body = |ui: &Ui, text: &str| {
+            widgets::text_width(ui, text, egui::FontId::proportional(t::BODY_SIZE))
+        };
+        // The fewest points the left-hand group can take: the title, and the channel's
+        // icon, name and sound cut short.
+        let title = i18n::t("panel-piano");
+        let source = channel.map(source_label);
+        let title_width = widgets::text_width(
+            ui,
+            &title,
+            egui::FontId::new(t::TITLE_SIZE, t::display_family()),
+        );
+        let left_min = title_width
+            + channel.map_or(0.0, |channel| {
+                let name = body(ui, &channel.name).min(SHORTEST_NAME);
+                let source = body(ui, source.as_deref().unwrap_or_default()).min(SHORTEST_NAME);
+                // A gap after the title, the icon and the name.
+                3.0 * gap + t::ICON_SIZE + name + source
+            });
+        let guided =
+            channel.is_some() && view.layer.file.is_none() && !view.project.diffs.is_empty();
+        // A language switch, or a layer or instrument that shows other controls,
+        // changes every width the fit has seen. It starts over with every word shown and
+        // folds from what it measures, as a new header does: a width measured folded is
+        // no guide to unfolding, since the difficulty tag widens into any room it is
+        // given and so looks as if the words it gave up could not fit.
+        let key = HeaderKey {
+            locale: i18n::current_locale(),
+            guided,
+            channel: channel.is_some(),
+        };
+        if self.header.key != key {
+            self.header = HeaderFit {
+                key,
+                level: 0,
+                seen: [None; 4],
+            };
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            close = t::icon_button(ui, icons::X, &i18n::t("editor-hide-panel")).clicked();
+        let level = self.header.level;
+        // The right-hand group goes first, in the room the left-hand group can spare,
+        // so a long caption folds or ends in "…" instead of running under the title.
+        let right_room = Rect::from_min_max(
+            pos2((full.left() + left_min + gap).min(full.right()), full.top()),
+            full.max,
+        );
+        let right = ui
+            .scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(right_room)
+                    .layout(Layout::right_to_left(Align::Center)),
+                |ui| {
+                    self.header_right(ui, view, channel, level, &mut close);
+                    ui.min_rect().left()
+                },
+            )
+            .inner;
+        // Then the left-hand group, up to the right-hand one.
+        let left_room = Rect::from_min_max(
+            full.min,
+            pos2((right - gap).max(full.left()), full.bottom()),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(left_room)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.label(t::display(title, t::TITLE_SIZE));
+                if let (Some(channel), Some(source)) = (channel, source) {
+                    ui.label(t::icon(icons::PIANO_KEYS).color(t::channel_color(&channel.color)));
+                    // The name keeps what it needs unless the sound would then be cut
+                    // below its shortest; both end in "…" when short of room.
+                    let room = ui.available_width() - gap;
+                    let wants = body(ui, &source).min(SHORTEST_NAME);
+                    // Never more than the room left, so the sound stays inside it too.
+                    let name = body(ui, &channel.name)
+                        .min((room - wants).max(SHORTEST_NAME))
+                        .min(room.max(0.0));
+                    ui.allocate_ui_with_layout(
+                        vec2(name.max(0.0), t::CONTROL_HEIGHT),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&channel.name).color(t::TEXT))
+                                    .truncate(),
+                            );
+                        },
+                    );
+                    ui.add(egui::Label::new(t::muted(source)).truncate());
+                }
+            },
+        );
+        // Fold or unfold to the most words that fit, measured as drawn.
+        let used = full.right() - right;
+        self.header.seen[level] = Some(used);
+        // What each level saves over the one before it.
+        let saves = [
+            0.0,
+            if guided {
+                body(ui, &i18n::t("piano-not-heard")) + 2.0 * gap + LEGEND_GLYPH.x
+            } else {
+                0.0
+            },
+            if guided {
+                body(ui, &i18n::t("piano-check-against")) + gap
+            } else {
+                0.0
+            },
+            if channel.is_some() {
+                body(ui, &i18n::t("piano-fold")) + ui.spacing().icon_spacing
+            } else {
+                0.0
+            },
+        ];
+        let needs = |at: usize| {
+            self.header.seen[at].unwrap_or_else(|| {
+                let shift: f32 = if at < level {
+                    saves[at + 1..=level].iter().sum()
+                } else {
+                    -saves[level + 1..=at].iter().sum::<f32>()
+                };
+                used + shift
+            })
+        };
+        let best = (0..=HeaderFit::MOST)
+            .find(|&at| left_min + gap + needs(at) <= full.width())
+            .unwrap_or(HeaderFit::MOST);
+        if best != level {
+            self.header.level = best;
+            ui.ctx().request_discard("piano roll header fold changed");
+        }
+        close
+    }
+
+    /// The right-hand group of the header, drawn right to left: Close, Fold, then the
+    /// difficulty tag or the Guide picker, with `level` of them folded away
+    /// ([`HeaderFit`]).
+    fn header_right(
+        &mut self,
+        ui: &mut Ui,
+        view: &ProjectView,
+        channel: Option<&Channel>,
+        level: usize,
+        close: &mut bool,
+    ) {
+        {
+            *close = t::icon_button(ui, icons::X, &i18n::t("editor-hide-panel")).clicked();
             let Some(channel) = channel else {
                 return;
             };
@@ -502,13 +691,16 @@ impl PianoRoll {
                 .get(&channel.id)
                 .copied()
                 .unwrap_or(!channel.notes.is_empty());
-            let fold = ui.add(egui::Button::selectable(
-                folded,
-                (
-                    t::icon(icons::ARROWS_IN_LINE_VERTICAL),
-                    i18n::t("piano-fold"),
-                ),
-            ));
+            let word = i18n::t("piano-fold");
+            let icon = t::icon(icons::ARROWS_IN_LINE_VERTICAL);
+            let fold = if level >= 3 {
+                ui.add(egui::Button::selectable(folded, icon))
+            } else {
+                ui.add(egui::Button::selectable(folded, (icon, word.as_str())))
+            };
+            fold.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, true, folded, &word)
+            });
             if widgets::describe(fold, &i18n::t("piano-fold-hint"), "").clicked() {
                 self.fold.insert(channel.id, !folded);
                 self.scroll = f32::NAN;
@@ -524,18 +716,21 @@ impl PianoRoll {
                         .truncate(),
                 );
             } else if !view.project.diffs.is_empty() {
-                // D-117: what a hollow note means, beside the choice it depends on.
-                let legend = ui.label(t::muted(i18n::t("piano-not-heard")));
-                let (glyph, _) = ui.allocate_exact_size(vec2(14.0, 8.0), Sense::hover());
-                ui.painter()
-                    .rect_stroke(glyph, 2, t::stroke(t::MUTED), StrokeKind::Inside);
-                widgets::describe(legend, &i18n::t("piano-hollow-hint"), "");
+                // D-117: what a hollow note means, beside the choice it depends on. It
+                // folds away first; the notes keep their hover hint.
+                if level < 1 {
+                    let legend = ui.label(t::muted(i18n::t("piano-not-heard")));
+                    let (glyph, _) = ui.allocate_exact_size(LEGEND_GLYPH, Sense::hover());
+                    ui.painter()
+                        .rect_stroke(glyph, 2, t::stroke(t::MUTED), StrokeKind::Inside);
+                    widgets::describe(legend, &i18n::t("piano-hollow-hint"), "");
+                }
                 let current = self.guide_file(view);
                 let shown = current
                     .as_deref()
                     .and_then(|file| view.project.diff(file))
                     .map_or_else(|| i18n::t("piano-objects-none"), |d| d.label.clone());
-                egui::ComboBox::from_id_salt("piano-objects-from")
+                let picker = egui::ComboBox::from_id_salt("piano-objects-from")
                     .selected_text(shown)
                     .width(110.0)
                     .show_ui(ui, |ui| {
@@ -551,12 +746,18 @@ impl PianoRoll {
                                 self.objects_from = Some(diff.file.clone());
                             }
                         }
-                    });
-                let label = ui.label(t::muted(i18n::t("piano-check-against")));
-                widgets::describe(label, &i18n::t("piano-check-against-hint"), "");
+                    })
+                    .response;
+                let hint = i18n::t("piano-check-against-hint");
+                if level < 2 {
+                    let label = ui.label(t::muted(i18n::t("piano-check-against")));
+                    widgets::describe(label, &hint, "");
+                } else {
+                    // The caption folded away; the picker says what it is on hover.
+                    widgets::describe(picker, &hint, "");
+                }
             }
-        });
-        close
+        }
     }
 
     /// The difficulty whose objects guide the base layer: the chosen one, or the one
@@ -1596,6 +1797,12 @@ impl PianoRoll {
     #[cfg(test)]
     pub(super) fn typing(&self) -> bool {
         self.entry.is_some()
+    }
+
+    /// How many steps of the header's right-hand group are folded away ([`HeaderFit`]).
+    #[cfg(test)]
+    pub(super) fn header_level(&self) -> usize {
+        self.header.level
     }
 
     /// The panel's shortcuts. Delete, Ctrl+A, Enter, Escape, the clipboard and the

@@ -34,6 +34,15 @@ Only the update check: one request to GitHub Releases when the app starts, with 
 app's version as the user agent. Crash reports are written to a local file and never
 sent. Turn the update check off in **App settings** > **Updates**.
 
+### Can I use hitsounds-rs in my language?
+
+Yes, if it's English, Japanese, Simplified Chinese, Korean, Russian or Spanish. It
+follows your Windows display language at first. Change it any time in **App settings**
+(**Ctrl+,**) with the **Language** picker at the top, or type `language` in the command
+palette (**Ctrl+K**); the change applies at once. The palette also finds commands by
+their English names. See [[Setting Up|Setting-Up#language]]. To add a language, open a
+pull request with a new `crates/hitsounds-rs/locales/<language>.ftl`.
+
 ### Is this an official osu! tool?
 
 No. It's a fan-made tool and isn't affiliated with osu! or ppy. Its hitsound rules

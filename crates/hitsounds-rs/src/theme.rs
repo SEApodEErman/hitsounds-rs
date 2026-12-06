@@ -185,7 +185,7 @@ pub fn channel_color(hex: &str) -> Color32 {
     Color32::from_hex(hex).unwrap_or(DIM)
 }
 
-fn display_family() -> FontFamily {
+pub fn display_family() -> FontFamily {
     FontFamily::Name("Display".into())
 }
 
@@ -197,6 +197,11 @@ pub fn icon_family() -> FontFamily {
 /// so switching faces copies nothing.
 const NOTO_CJK: &[u8] = include_bytes!("../assets/NotoSansCJK-Regular.ttc");
 const NOTO_CJK_NAME: &str = "Noto Sans CJK";
+/// D-152: egui centres a fallback font's line box on the row instead of sharing the
+/// baseline, and Noto CJK's box (ascent 1.16 em, descent 0.29 em) is taller than
+/// Inter's (0.97 em, 0.24 em), so its baseline lands about 0.07 em low (0.06 em under
+/// IBM Plex Mono). Raising it that much puts ideographs and Hangul on the Latin line.
+const CJK_BASELINE_SHIFT: f32 = -0.07;
 
 /// The app's fonts, with the CJK face that suits `locale` (D-152).
 fn font_definitions(locale: Locale) -> FontDefinitions {
@@ -245,6 +250,10 @@ fn font_definitions(locale: Locale) -> FontDefinitions {
         NOTO_CJK_NAME.into(),
         FontData {
             index: locale.cjk_face(),
+            tweak: egui::FontTweak {
+                y_offset_factor: CJK_BASELINE_SHIFT,
+                ..Default::default()
+            },
             ..FontData::from_static(NOTO_CJK)
         }
         .into(),

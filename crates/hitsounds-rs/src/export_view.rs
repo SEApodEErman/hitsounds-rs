@@ -1424,6 +1424,79 @@ mod tests {
         );
     }
 
+    /// design.md §15.3, §15.6: the Export view, with Advanced options open and a review
+    /// of three difficulties and the base hitsound difficulty, fits in every language at
+    /// the default window and the D-63 minimum.
+    #[test]
+    fn export_view_fits_in_every_language() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        crate::layout_check::every_locale(|locale, size| {
+            let mut problems = crate::layout_check::Problems::new("Export", locale, size);
+            let included = ["Easy", "Hard", "Insane"]
+                .map(|label| Included {
+                    file: format!("{label}.osu"),
+                    label: label.into(),
+                    exists: true,
+                    enabled: true,
+                })
+                .into();
+            let mut page = ExportPage::new(ExportSettings::default(), included);
+            let _ = page.build(&Context::default(), 0.0);
+            let difficulty = |label: &str, base: bool| Difficulty {
+                file: format!("{label}.osu"),
+                label: label.into(),
+                base,
+                stats: DiffStats::default(),
+            };
+            page.review(Box::new(ExportReview {
+                mode: WriteMode::Direct,
+                diffs: vec![
+                    difficulty("Easy", false),
+                    difficulty("Hard", false),
+                    difficulty("Insane", false),
+                    difficulty("Base", true),
+                ],
+                samples: vec![],
+                problems: vec![],
+                warnings: vec![],
+                stale: vec![],
+                taken_over: vec![],
+            }));
+            let mut themed = false;
+            let mut harness = Harness::builder().with_size(size).build_state(
+                move |ctx, page: &mut ExportPage| {
+                    if !themed {
+                        t::install(ctx);
+                        themed = true;
+                        return;
+                    }
+                    page.show(ctx, 0.0, None, true, &[], &mut |_| {});
+                },
+                page,
+            );
+            harness.run_steps(2);
+            harness
+                .get_by_label_contains(&i18n::t("export-advanced"))
+                .click();
+            harness.run_steps(4);
+            let widgets = crate::layout_check::placed(&harness);
+            let window = harness.ctx.content_rect();
+            let panel = egui::containers::panel::PanelState::load(
+                &harness.ctx,
+                egui::Id::new("export-options"),
+            )
+            .expect("the options panel was drawn")
+            .rect;
+            if panel.width() > t::EXPORT_OPTIONS_WIDTH + 0.5 {
+                problems.fail(format_args!("the options panel grew to {panel:?}"));
+            }
+            problems.on_screen(&widgets, window.size());
+            problems.inside(&widgets, panel, "Export options panel");
+            problems.apart(&widgets, window);
+            problems.into_report()
+        });
+    }
+
     #[test]
     fn restore_backup_button_requires_inline_confirmation() {
         use egui_kittest::{Harness, kittest::Queryable};

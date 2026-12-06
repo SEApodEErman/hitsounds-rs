@@ -80,6 +80,15 @@ MIDI files are read for keysound import (D-101) with
 domain under the Unlicense. It is used as a library, unchanged, without its optional
 `rayon` feature.
 
+## Fluent
+
+The interface translations (D-150, D-151) are Fluent files formatted with
+[`fluent-bundle`](https://github.com/projectfluent/fluent-rs) and
+[`unic-langid`](https://github.com/zbraniecki/unic-locale) (each MIT or Apache-2.0,
+used under MIT). They are used as libraries, unchanged; the MIT notice above applies
+to them, with their authors' copyright lines. The translations themselves are part of
+hitsounds-rs.
+
 ## libvorbis (aoTuV) and libogg
 
 OGG sample export (D-69) compiles the aoTuV/Lancer build of libvorbis and libogg into
@@ -133,5 +142,6 @@ builds and live in `crates/hitsounds-rs/assets/` in source.
 |---|---|---|
 | Inter Regular, Inter Display Medium | [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) | [SIL OFL 1.1](crates/hitsounds-rs/assets/Inter-OFL.txt) (`Inter-OFL.txt`) |
 | IBM Plex Mono Medium | [IBM Plex 6.4.0](https://github.com/IBM/plex/releases/tag/v6.4.0) | [SIL OFL 1.1](crates/hitsounds-rs/assets/IBMPlexMono-OFL.txt) (`IBMPlexMono-OFL.txt`) |
+| Noto Sans CJK Regular (`NotoSansCJK-Regular.ttc`, JP, KR and SC faces used; D-152) | [Noto Sans CJK 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004), `notofonts/noto-cjk`. © 2014-2021 Adobe (http://www.adobe.com/) | [SIL OFL 1.1](crates/hitsounds-rs/assets/NotoSansCJK-OFL.txt) (`NotoSansCJK-OFL.txt`) |
 | Phosphor Regular | [Phosphor Icons](https://github.com/phosphor-icons/web), via `egui-phosphor` | [MIT](crates/hitsounds-rs/assets/Phosphor-MIT.txt) (`Phosphor-MIT.txt`) |
 | egui fallback fonts (`Ubuntu-Light`, `Hack-Regular`, `NotoEmoji-Regular`, `emoji-icon-font`) | [egui / epaint](https://github.com/emilk/egui), via `eframe` `default_fonts` | Ubuntu Font License 1.0, MIT (Hack), Apache-2.0 (Noto Emoji), MIT/CC-BY (emoji-icon-font) |

@@ -1,8 +1,8 @@
-# Decisions: Localization (D-150 to D-153, planned)
+# Decisions: Localization (D-150 to D-153)
 
 Index: [decisions.md](../decisions.md) · Spec: [design/localization.md](../design/localization.md)
 
-## Localization (2026-12-02, planned)
+## Localization (2026-12-02)
 
 The full spec is design.md §15.
 

@@ -12,5 +12,5 @@ and one row here.
 | §12 | Keysounds, instrument channels, piano roll, kits, SoundFonts and MIDI import (§12.18: settled Q&A) | Built | D-96 to D-118 | [design/keysounds.md](design/keysounds.md) |
 | §13 | Importing hitsounds from played/mania difficulties, with NNLS unmixing & per-diff overrides | Built | D-135 to D-141 | [design/hitsound-import.md](design/hitsound-import.md) |
 | §14 | Custom slider ticks, slides and whistles, plus osu!-style Objects timeline (§14.12: settled Q&A) | Built | D-142 to D-148 | [design/custom-sliders.md](design/custom-sliders.md) |
-| §15 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette (§15.8: settled Q&A) | **Planned** | D-150 to D-153 | [design/localization.md](design/localization.md) |
+| §15 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette (§15.8: settled Q&A; §15.9: as built) | Built | D-150 to D-153 | [design/localization.md](design/localization.md) |
 | §16 | UX & onboarding pass: Base guide lane, starter kit, smart slots, occupied matrix, direct cross-links, ruler cues, timecode jump, export & settings polish | Built | D-154 to D-161 | [design/ux-and-onboarding.md](design/ux-and-onboarding.md) |

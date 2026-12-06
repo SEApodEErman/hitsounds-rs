@@ -62,6 +62,7 @@ Source: "{#SourceDir}\onnxruntime-LICENSE.txt"; DestDir: "{app}"; Flags: ignorev
 Source: "{#SourceDir}\onnxruntime-ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Inter-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\IBMPlexMono-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\NotoSansCJK-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Phosphor-MIT.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

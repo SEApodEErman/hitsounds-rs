@@ -71,7 +71,7 @@ impl Tool {
     pub const ALL: [Self; 4] = [Self::Select, Self::Draw, Self::Paint, Self::Delete];
 
     /// The Fluent key of the tool's name (D-151).
-    fn label_key(self) -> &'static str {
+    pub(super) fn label_key(self) -> &'static str {
         match self {
             Self::Select => "tool-select",
             Self::Draw => "tool-draw",

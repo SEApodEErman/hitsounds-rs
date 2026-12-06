@@ -318,14 +318,34 @@ impl Inspector {
                     let row = ui
                         .horizontal(|ui| {
                             ui.label(t::icon(mark).size(12.0).color(colour));
-                            ui.label(RichText::new(&label).color(if active {
-                                t::TEXT
-                            } else {
-                                t::MUTED
-                            }));
+                            // The name gives way to the count: a half-width column is
+                            // narrow, and one row too wide would widen the whole panel
+                            // (§15.3).
+                            let count_text = count.to_string();
+                            let room = ui.available_width()
+                                - widgets::text_width(
+                                    ui,
+                                    &count_text,
+                                    egui::FontId::monospace(t::META_SIZE),
+                                )
+                                - ui.spacing().item_spacing.x;
+                            ui.allocate_ui_with_layout(
+                                vec2(room.max(0.0), ui.spacing().interact_size.y),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        Label::new(RichText::new(&label).color(if active {
+                                            t::TEXT
+                                        } else {
+                                            t::MUTED
+                                        }))
+                                        .truncate(),
+                                    );
+                                },
+                            );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(t::meta(
-                                    count.to_string(),
+                                    count_text,
                                     if count > 0 { t::TEXT } else { t::DIM },
                                 ));
                             });
@@ -418,7 +438,7 @@ impl Inspector {
                     return;
                 }
                 widgets::help(ui, &i18n::t("review-issues-help"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (glyph, label, shortcut, backwards) in [
                         (
                             icons::ARROW_UP,
@@ -449,12 +469,18 @@ impl Inspector {
                             emit(Intent::StepIssue { backwards });
                         }
                     }
+                    let shown = self
+                        .filter
+                        .map_or_else(|| i18n::t("review-all-kinds"), IssueKind::label);
+                    // The filter goes under the buttons when its words don't fit beside
+                    // them, as in a long translation in a narrow inspector (§15.3).
+                    let needs = widgets::button_width(ui, &shown) + ui.spacing().icon_width;
+                    if ui.available_size_before_wrap().x - 8.0 < needs {
+                        ui.end_row();
+                    }
                     ComboBox::from_id_salt("issue-filter")
-                        .selected_text(
-                            self.filter
-                                .map_or_else(|| i18n::t("review-all-kinds"), IssueKind::label),
-                        )
-                        .width(ui.available_width() - 8.0)
+                        .selected_text(shown)
+                        .width(ui.available_size_before_wrap().x - 8.0)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
                                 &mut self.filter,

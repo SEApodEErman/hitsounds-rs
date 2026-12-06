@@ -1,8 +1,8 @@
-# Design: Localization (§15, planned)
+# Design: Localization (§15, built)
 
 Index: [design.md](../design.md) · Decisions: [decisions/localization.md](../decisions/localization.md) · Roadmap: [roadmap/localization.md](../roadmap/localization.md)
 
-## 15. Localization (D-150 to D-153, planned)
+## 15. Localization (D-150 to D-153, built)
 
 Make hitsounds-rs comfortable for non-native English speakers while preserving the
 flagship polish bar (D-55), the flat portable archive (D-84, D-85), pure core crates
@@ -144,10 +144,11 @@ Initial release ships six locales:
 - **Performance & on-screen QA:**
   - Re-run ignored 144 Hz frame-budget tests (`fit_to_song_frame_budget`,
     `piano_roll_frame_budget`) to confirm zero regression.
-  - Capture screenshots with the QA hooks across all six locales at both default size
-    (1440 × 860) and `MIN_WIDTH` (940 × 560) covering home, editor, piano roll, App
-    settings, Project settings, Difficulty review and Export view to catch truncation,
-    wrapping or clipping.
+  - Check every screen in all six locales at both default size (1440 × 860) and
+    `MIN_WIDTH` (940 × 560): home, editor, piano roll, App settings, Project settings,
+    Difficulty review and Export view, to catch truncation, wrapping or clipping. As
+    built, this is a set of deterministic kittests, plus a spot check of Home in the
+    running app (§15.9).
 
 ### 15.7 Build order
 
@@ -182,3 +183,85 @@ Initial release ships six locales:
 | Translation format & loading | **Fluent (`.ftl`) embedded in the binary only** — no external `locales/` folder; new languages via PRs (D-151) |
 | Non-Latin / CJK font strategy | **Bundle an open-source CJK font** (`NotoSansCJK-Regular.ttc`, SIL OFL 1.1) inside the binary for identical rendering across all machines (D-152) |
 | Scope, osu! terms & command palette | **Full UI translation**, keeping osu! technical terms (`hitnormal`, `hitwhistle`, `hitfinish`, `hitclap`, `sliderslide`, `slidertick`, `sliderwhistle`, `.osu`, etc.) clear; **Ctrl+K searches both the active language and English** (D-153) |
+
+### 15.9 As built (after v1.1.0)
+
+What shipped, where it differs from or adds to the plan above.
+
+- **Language picker:** pinned above the four App settings tabs, so it is on every tab
+  (`views::language_picker`). Its label keeps the English word beside the translated
+  one (`言語 · Language`), and the first entry is *System default (<native name>)*.
+  The command palette has one entry per language too. `main` reads the saved choice
+  (`hs_session::settings::peek_language`) and sets the locale before the first frame.
+- **CJK faces:** `NotoSansCJK-Regular.ttc` is Noto Sans CJK 2.004, a 10-face
+  collection. The faces used are **JP = 0, KR = 1, SC = 2**, checked by PostScript
+  name in `i18n::tests` and loaded through `ab_glyph` as egui loads them. JP serves
+  `ja`, `en`, `ru` and `es`.
+- **CJK baseline:** egui centres each font's line box on the row rather than sharing
+  one baseline, so Noto's taller box (ascent 1.16 em) put ideographs about 0.1 em
+  low beside Inter. `theme::CJK_BASELINE_SHIFT` (a `FontTweak` of −0.07 em) corrects
+  it; `cjk_glyphs_centre_on_the_latin_line` checks the glyphs centre within 0.05 em at
+  body, title and heading sizes (they were 1.5 px low at 13 px).
+- **Starter drum kit names stay English.** They come from
+  `hs_core::channel::starter_drum_kit()` and are saved in the project as channel
+  names, so a project reads the same whoever opens it.
+- **Core boundary (D-48):** `hs_session::Notice` and `hs_export::Notice` are structured
+  enums that `notices.rs` maps to Fluent keys. `update::UpdateError` keeps an
+  `update-error-*` key plus any detail the system wrote, and formats only when shown,
+  so a language switch re-renders it. The panic hook formats through
+  `i18n::tf_in_panic`, which never blocks, panics or forces a lazy value, and falls
+  back to English.
+- **Layout resilience:**
+  - `widgets::field`: the label column of the rows in one `Ui` widens to the longest
+    label, from `FIELD_LABEL_WIDTH` up to 40 % of the row. A label longer than that
+    wraps to two lines, then ends in "…" with the whole label on hover. The control
+    side wraps its own text (a checkbox's) instead of widening the row.
+  - Toolbar: words fold by the room they need in the language in use, measured as
+    drawn, instead of at fixed widths: the Export label, then the Speed and Snap
+    captions, then the tool names, then the panel names (`editor::ToolbarFit`). At
+    1440 px English shows every word, the panel names included, with about 6 px to
+    spare. `widgets::tool_button` is padded like a `segmented` switch, 6 px a side
+    around a bare icon and 8 px around icon and word; the style's 10 px made Stop,
+    Undo and Redo 36 px wide and ran *Browser* into Redo.
+  - Piano roll header: the right-hand group is laid out first and folds the same way
+    (the *Not heard* legend, then the *Check against* caption, whose hint moves to the
+    Guide picker, then the Fold button's word). The channel name and its sound end in
+    "…" (`piano_roll::HeaderFit`). The fit starts over, every word shown, when the
+    language, the layer's kind (Base with a Guide picker, or a difficulty) or whether
+    an instrument is shown changes, since the widths it saw no longer apply.
+  - Rail: row labels end in "…" with the whole label on hover before the controls
+    beside them (`widgets::fitted_text`). The Song / Stem switch and *Use shared* are
+    sized to their words in the language in use.
+  - Home: the setup action column is as wide as its button reads. Difficulty review:
+    the summary names cut short before their counts in the half-width columns, and the
+    issue filter moves under Previous / Next when it does not fit beside them.
+  - Translation: Russian `rules-ticks-leave` is *Пропуск*, short enough for the Slider
+    ticks switch in a 300 px inspector.
+  - egui pitfall: a vertical `ScrollArea`, and `ui.columns`, widen to their widest row,
+    and wrapped text below then fills the extra width. One row too wide for a 300 px
+    inspector pushed the whole panel past a 940 px window, so rows that cannot wrap
+    (segmented switches, rows of buttons) must fit on their own.
+- **Layout tests (§15.6):** `layout_check.rs` draws each screen in all six languages
+  (each on its own test catalog, `i18n::with_test_locale`, so the shared locale never
+  changes) at 1440 × 860 and 940 × 560. It asserts that every named widget is on
+  screen, that no two controls overlap, and that widgets starting inside a panel or
+  modal end inside it. Tests: `home_fits_in_every_language`,
+  `app_settings_fit_in_every_language` (all four tabs, tabs on one line, inside
+  `MODAL_WIDTH`), `help_fits_in_every_language`, `project_settings_fit_in_every_language`,
+  `export_view_fits_in_every_language` (Advanced options open, inside
+  `EXPORT_OPTIONS_WIDTH`), `difficulty_workspace_fits_in_every_language` (title bar,
+  toolbar, layer strip, rail, inspector, status bar) and
+  `piano_roll_workspace_fits_in_every_language`. A negative test
+  (`the_layout_check_catches_an_overflowing_tab_bar`) proves the check catches an
+  overflowing tab bar. `piano_header_unfolds_after_switching_from_base_to_a_difficulty`
+  checks that the piano roll header fits afresh after a layer switch.
+- **On-screen spot check (2026-12-06):** Home in the running debug app, captured
+  through `HITSOUNDS_RS_QA_CAPTURE` with a throwaway `HITSOUNDS_RS_CONFIG_DIR`, in
+  Japanese and Russian at 1440 × 860 and 940 × 560. Kana, kanji and Latin in one run
+  (*osu! Songs フォルダー*, *SoundFont を追加…*) share a baseline, Cyrillic is crisp
+  in Inter and in Plex Mono, and long help lines end in "…". The other screens and
+  languages are checked by the kittests only.
+- **144 Hz frame budget (re-run after the layout fixes, release build, 2026-12-06):**
+  `fit_to_song_frame_budget` CPU p95 **1.86 ms** (fit and playing) and **1.89 ms**
+  (step pads); `piano_roll_frame_budget` (5,000 notes) p95 **1.90 ms** and
+  **3.38 ms**. All are well inside the 6.94 ms budget for 144 Hz.

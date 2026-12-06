@@ -449,6 +449,64 @@ pub struct Segment<'a, T> {
     pub enabled: bool,
 }
 
+/// How wide `text` is on one line in `font`.
+pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
+    ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, t::TEXT).size().x)
+}
+
+/// How wide a plain text button reading `text` is, so a caller can make room for it
+/// before drawing it (design.md §15.3).
+pub fn button_width(ui: &Ui, text: &str) -> f32 {
+    text_width(ui, text, FontId::proportional(t::BODY_SIZE)) + 2.0 * ui.spacing().button_padding.x
+}
+
+/// The width [`segmented`] takes, so a caller can make room for it before drawing it:
+/// a translated label can be far wider than the English one (design.md §15.3).
+pub fn segmented_width<T>(ui: &Ui, segments: &[Segment<'_, T>], labels: bool) -> f32 {
+    let measure = |text: &str, font: FontId| text_width(ui, text, font);
+    let padding = if labels { 8.0 } else { 6.0 };
+    let buttons: f32 = segments
+        .iter()
+        .map(|segment| {
+            let icon = (!segment.icon.is_empty())
+                .then(|| measure(segment.icon, FontId::new(t::ICON_SIZE, t::icon_family())));
+            let label = (labels || segment.icon.is_empty())
+                .then(|| measure(segment.label, FontId::proportional(t::BODY_SIZE)));
+            let content = match (icon, label) {
+                (Some(icon), Some(label)) => icon + ui.spacing().icon_spacing + label,
+                (Some(only), None) | (None, Some(only)) => only,
+                (None, None) => 0.0,
+            };
+            (content + 2.0 * padding).max(t::CONTROL_HEIGHT)
+        })
+        .sum();
+    let gaps = 2.0 * segments.len().saturating_sub(1) as f32;
+    // The well's 2 px margin and hairline border, both sides.
+    buttons + gaps + 2.0 * (2.0 + t::HAIRLINE)
+}
+
+/// Paints one line of `text` anchored at `pos`, ending in "…" past `max_width` so a
+/// long translation never runs under the control beside it (design.md §15.3). Returns
+/// where it went and whether it was cut short.
+pub fn fitted_text(
+    painter: &egui::Painter,
+    pos: Pos2,
+    align: Align2,
+    text: impl Into<String>,
+    font: FontId,
+    colour: Color32,
+    max_width: f32,
+) -> (Rect, bool) {
+    let mut job =
+        egui::text::LayoutJob::single_section(text.into(), egui::TextFormat::simple(font, colour));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(0.0));
+    let galley = painter.layout_job(job);
+    let rect = align.anchor_size(pos, galley.size());
+    let cut = galley.elided;
+    painter.galley(rect.min, galley, colour);
+    (rect, cut)
+}
+
 /// A row of mutually exclusive buttons in one recessed well. Returns the newly picked value.
 pub fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
@@ -520,22 +578,106 @@ pub fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
         .hline(rect.x_range(), rect.center().y, t::stroke(t::EDGE));
 }
 
-/// One form row: a fixed-width label on the left, the control on the right.
+/// The label column shared by every [`field`] row drawn in one `Ui`.
+#[derive(Clone, Copy, Default)]
+struct FieldColumn {
+    /// The pass `widest` was measured in.
+    pass: u64,
+    /// The widest one-line label seen so far in `pass`.
+    widest: f32,
+    /// The widest label of the pass before, so rows above the widest one line up too.
+    settled: f32,
+}
+
+/// The share of a row the label column may take before long labels wrap.
+const FIELD_LABEL_SHARE: f32 = 0.4;
+
+/// How wide the [`field`] label column is in `ui` (design.md §15.3): wide enough for
+/// the widest label drawn there, from [`t::FIELD_LABEL_WIDTH`] up to 40 % of the row.
+pub fn field_column(ui: &Ui) -> f32 {
+    let column: FieldColumn = ui
+        .data(|d| d.get_temp(field_column_id(ui)))
+        .unwrap_or_default();
+    column
+        .settled
+        .max(column.widest)
+        .clamp(t::FIELD_LABEL_WIDTH, field_column_cap(ui))
+}
+
+fn field_column_id(ui: &Ui) -> Id {
+    ui.id().with("field-label-column")
+}
+
+fn field_column_cap(ui: &Ui) -> f32 {
+    (ui.available_width() * FIELD_LABEL_SHARE).max(t::FIELD_LABEL_WIDTH)
+}
+
+/// One form row: a label on the left, the control on the right.
+///
+/// The labels of the rows in one `Ui` share a column that widens to the longest one,
+/// so a translation that runs 40 % longer than English (design.md §15.3) still lines
+/// up instead of painting under its control. A label longer than the column's limit
+/// wraps onto a second line, and one longer still ends in "…" with the whole label
+/// on hover.
 pub fn field<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let font = FontId::proportional(t::BODY_SIZE);
+    let natural = text_width(ui, label, font.clone());
+    let id = field_column_id(ui);
+    let pass = ui.ctx().cumulative_pass_nr();
+    let mut column: FieldColumn = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    if column.pass != pass {
+        if column.widest > 0.0 {
+            column.settled = column.widest;
+        }
+        column.widest = 0.0;
+        column.pass = pass;
+    }
+    let cap = field_column_cap(ui);
+    // A label wider than the rows above were laid out for: draw the pass again so
+    // the column never shows misaligned. The column is never narrower than
+    // FIELD_LABEL_WIDTH, so a label that fits in that needs no second pass.
+    let laid_out = column.settled.max(column.widest).max(t::FIELD_LABEL_WIDTH);
+    if natural > laid_out + 0.5 && column.settled < cap {
+        ui.ctx().request_discard("field label column widened");
+    }
+    column.widest = column.widest.max(natural);
+    ui.data_mut(|d| d.insert_temp(id, column));
+    let width = column
+        .settled
+        .max(column.widest)
+        .clamp(t::FIELD_LABEL_WIDTH, cap);
+
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(
-            vec2(t::FIELD_LABEL_WIDTH, t::CONTROL_HEIGHT),
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(font, t::MUTED),
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: width,
+            max_rows: 2,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        };
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(width, galley.size().y.max(t::CONTROL_HEIGHT)),
             Sense::hover(),
         );
-        ui.painter().text(
-            rect.left_center(),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(t::BODY_SIZE),
-            t::MUTED,
-        );
-        ui.with_layout(Layout::left_to_right(Align::Center), add)
-            .inner
+        let at = Align2::LEFT_CENTER
+            .anchor_size(rect.left_center(), galley.size())
+            .min;
+        let elided = galley.elided;
+        ui.painter().galley(at, galley, t::MUTED);
+        if elided {
+            response.on_hover_text(label);
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            // A control's own text, such as a checkbox's, wraps in the room left rather
+            // than pushing the row, and with it a narrow panel, past its edge (§15.3).
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            add(ui)
+        })
+        .inner
     })
     .inner
 }
@@ -574,7 +716,15 @@ pub fn tool_button(
         (None, true) => Button::new((icon, label)),
         (None, false) => Button::new(icon),
     };
-    let response = ui.add(button.min_size(vec2(t::CONTROL_HEIGHT + 2.0, t::CONTROL_HEIGHT + 2.0)));
+    // Padded like a `segmented` switch: 6 px a side around a bare icon, which fills the
+    // square, and 8 px around icon and word. The style's 10 px made the icon-only
+    // buttons 36 px wide and cost the toolbar its panel names at 1440 px (§15.3).
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.x = if show_label { 8.0 } else { 6.0 };
+            ui.add(button.min_size(vec2(t::CONTROL_HEIGHT + 2.0, t::CONTROL_HEIGHT + 2.0)))
+        })
+        .inner;
     response.widget_info(|| match selected {
         Some(on) => WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), on, label),
         None => WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label),

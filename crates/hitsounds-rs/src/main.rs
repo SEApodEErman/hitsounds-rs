@@ -14,6 +14,8 @@ mod export_view;
 mod i18n;
 #[cfg(windows)]
 mod keys;
+#[cfg(all(windows, test))]
+mod layout_check;
 #[cfg(windows)]
 mod mapsets;
 #[cfg(windows)]

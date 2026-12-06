@@ -77,14 +77,19 @@ impl Panel {
         i18n::t_en(self.label_key())
     }
 
-    pub fn short(self) -> String {
-        i18n::t(match self {
+    /// The Fluent key of the panel's toolbar name (D-151).
+    fn short_key(self) -> &'static str {
+        match self {
             Self::Browser => "panel-short-browser",
             Self::Channel => "panel-short-channel",
             Self::Review => "panel-short-review",
             Self::Mixer => "panel-short-mixer",
             Self::Piano => "panel-short-piano",
-        })
+        }
+    }
+
+    pub fn short(self) -> String {
+        i18n::t(self.short_key())
     }
 
     /// The shortcut that shows or hides it (D-61 defaults, rebindable by D-92).
@@ -219,6 +224,99 @@ pub struct Editor {
     presets: Option<presets::PresetPicker>,
     /// The toolbar timecode while a time is being typed into it (D-159).
     jump: Option<JumpEdit>,
+    /// How many words the toolbar has room for (D-63, design.md §15.3).
+    words: ToolbarFit,
+}
+
+/// How much of the toolbar is spelled out, fewest words first. Each step adds words to
+/// the one before it: the Export label, then the Speed and Snap captions, then the
+/// tool names, then the panel names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Words {
+    /// Icons only, packed a little tighter, so the toolbar fits the D-63 minimum window.
+    Bare,
+    Export,
+    Captions,
+    Tools,
+    Panels,
+}
+
+impl Words {
+    const ALL: [Self; 5] = [
+        Self::Bare,
+        Self::Export,
+        Self::Captions,
+        Self::Tools,
+        Self::Panels,
+    ];
+}
+
+/// The toolbar's measured fit (design.md §15.3). Words fold by the room they need in
+/// the language in use rather than at fixed window widths, since a translation can
+/// run 40 % longer than English. The width each step took when last drawn is kept, so
+/// a step is only guessed (from its text) until it has been seen once.
+struct ToolbarFit {
+    locale: i18n::Locale,
+    words: Words,
+    /// The width the toolbar's contents took at each step, once drawn.
+    seen: [Option<f32>; 5],
+}
+
+impl Default for ToolbarFit {
+    fn default() -> Self {
+        Self {
+            locale: i18n::current_locale(),
+            words: Words::Bare,
+            seen: [None; 5],
+        }
+    }
+}
+
+impl ToolbarFit {
+    /// Records that the toolbar took `used` of its `room` with the current words, and
+    /// picks the most words that fit. Returns true when that changed, so the frame can
+    /// be drawn again before anyone sees the overflow.
+    fn settle(&mut self, ui: &Ui, used: f32, room: f32) -> bool {
+        self.seen[self.words as usize] = Some(used);
+        // The extra width each step's words take over Bare, from their text.
+        let text = |key: &str| {
+            widgets::text_width(ui, &i18n::t(key), egui::FontId::proportional(t::BODY_SIZE))
+        };
+        let gap = ui.spacing().icon_spacing;
+        let mut extra = [0.0; 5];
+        let mut total = 0.0;
+        for words in Words::ALL {
+            total += match words {
+                Words::Bare => 0.0,
+                // Bare packs its 16 gaps 2 px tighter.
+                Words::Export => text("editor-export") + gap + 32.0,
+                Words::Captions => text("editor-speed") + text("editor-snap") + 2.0 * 6.0,
+                // A labelled segment is also padded 8 px a side instead of 6.
+                Words::Tools => Tool::ALL
+                    .into_iter()
+                    .map(|tool| text(tool.label_key()) + gap + 4.0)
+                    .sum(),
+                // So is a labelled `tool_button`.
+                Words::Panels => Panel::ALL
+                    .into_iter()
+                    .map(|panel| text(panel.short_key()) + gap + 4.0)
+                    .sum(),
+            };
+            extra[words as usize] = total;
+        }
+        let base = used - extra[self.words as usize];
+        let best = Words::ALL
+            .into_iter()
+            .rev()
+            .find(|&words| {
+                let needs = self.seen[words as usize].unwrap_or(base + extra[words as usize]);
+                needs <= room
+            })
+            .unwrap_or(Words::Bare);
+        let changed = best != self.words;
+        self.words = best;
+        changed
+    }
 }
 
 /// The jump box a click on the toolbar timecode opens (D-159).
@@ -261,6 +359,7 @@ impl Editor {
             difficulty: false,
             presets: None,
             jump: None,
+            words: ToolbarFit::default(),
         }
     }
 
@@ -781,9 +880,21 @@ impl Editor {
         ready: bool,
         emit: Emit<'_>,
     ) {
-        let width = ctx.content_rect().width();
-        let (captions, tool_labels, panel_labels) =
-            (width >= 1040.0, width >= 1200.0, width >= 1400.0);
+        // A language switch changes every width the fit has seen.
+        if self.words.locale != i18n::current_locale() {
+            self.words = ToolbarFit {
+                words: self.words.words,
+                ..ToolbarFit::default()
+            };
+        }
+        let words = self.words.words;
+        let (export_label, captions, tool_labels, panel_labels) = (
+            words >= Words::Export,
+            words >= Words::Captions,
+            words >= Words::Tools,
+            words >= Words::Panels,
+        );
+        let spacing = if words == Words::Bare { 4.0 } else { 6.0 };
         let status = self.status();
         egui::TopBottomPanel::top("toolbar")
             .exact_height(t::TOOLBAR_HEIGHT)
@@ -800,7 +911,7 @@ impl Editor {
                     t::stroke(t::EDGE),
                 );
                 ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = spacing;
                     transport(
                         ui,
                         view,
@@ -906,13 +1017,23 @@ impl Editor {
                             emit(Intent::Job(Job::History { redo }));
                         }
                     }
+                    let left_end = ui.min_rect().right();
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = i18n::t("editor-export");
                         let export = ui
                             .add_enabled_ui(ready, |ui| {
-                                t::primary(ui, (t::icon(icons::EXPORT), i18n::t("editor-export")))
+                                let icon = t::icon(icons::EXPORT);
+                                if export_label {
+                                    t::primary(ui, (icon, label.as_str()))
+                                } else {
+                                    t::primary(ui, icon)
+                                }
                             })
                             .inner;
+                        export.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, ready, &label)
+                        });
                         if widgets::describe(
                             export,
                             &i18n::t("editor-export-hint"),
@@ -937,7 +1058,13 @@ impl Editor {
                                 emit(Intent::Editor(Act::Toggle(panel)));
                             }
                         }
+                        ui.min_rect().left()
                     });
+                    // Both groups and a gap between them, against the bar's width.
+                    let used = (left_end - bar.left()) + (bar.right() - right.inner) + t::SPACE;
+                    if self.words.settle(ui, used, bar.width()) {
+                        ui.ctx().request_discard("toolbar words changed");
+                    }
                 });
             });
     }

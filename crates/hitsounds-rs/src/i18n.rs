@@ -381,6 +381,13 @@ pub fn with_test_catalog<R>(locale: Locale, source: &str, f: impl FnOnce() -> R)
     f()
 }
 
+/// [`with_test_catalog`] with `locale`'s own bundled translation, for layout tests
+/// that render real UI in every language (design.md §15.6).
+#[cfg(test)]
+pub fn with_test_locale<R>(locale: Locale, f: impl FnOnce() -> R) -> R {
+    with_test_catalog(locale, locale.source(), f)
+}
+
 /// A message without arguments in the active language (D-151).
 pub fn t(key: &str) -> String {
     with_catalog(|catalog| catalog.t(key))
@@ -1033,6 +1040,51 @@ mod tests {
         }
         for font in [INTER, INTER_DISPLAY, PLEX_MONO] {
             ab_glyph::FontRef::try_from_slice(font).unwrap();
+        }
+    }
+
+    /// D-152: ideographs and Hangul sit on the Latin line in a mixed label, such as a
+    /// Japanese song title beside a difficulty name. egui centres each font's line box
+    /// rather than sharing a baseline, which theme's `CJK_BASELINE_SHIFT` corrects; this
+    /// checks the visual centres of the glyphs as egui lays them out.
+    #[test]
+    fn cjk_glyphs_centre_on_the_latin_line() {
+        use eframe::egui::{Color32, Context, FontFamily, FontId, RawInput};
+        for locale in [Locale::Ja, Locale::ZhCn, Locale::Ko] {
+            with_test_catalog(locale, "", || {
+                let ctx = Context::default();
+                crate::theme::install(&ctx);
+                let _ = ctx.run(RawInput::default(), |_| {});
+                for (family, size) in [
+                    (FontFamily::Proportional, crate::theme::BODY_SIZE),
+                    (FontFamily::Proportional, crate::theme::TITLE_SIZE),
+                    (crate::theme::display_family(), crate::theme::HEADING_SIZE),
+                ] {
+                    let galley = ctx.fonts_mut(|f| {
+                        f.layout_no_wrap(
+                            "H語한H".to_owned(),
+                            FontId::new(size, family.clone()),
+                            Color32::WHITE,
+                        )
+                    });
+                    let row = &galley.rows[0];
+                    let centre = |i: usize| {
+                        let g = &row.glyphs[i];
+                        g.pos.y + g.uv_rect.offset.y + g.uv_rect.size.y / 2.0
+                    };
+                    let latin = centre(0);
+                    for i in [1, 2] {
+                        let off = centre(i) - latin;
+                        // Untweaked, 語 sat 1.5 px low at 13 px; within 0.05 em is
+                        // the pixel rounding of the glyph positions.
+                        assert!(
+                            off.abs() <= 0.05 * size,
+                            "{} at {size} px: glyph {i} sits {off:.2} px off the Latin centre",
+                            locale.tag()
+                        );
+                    }
+                }
+            });
         }
     }
 

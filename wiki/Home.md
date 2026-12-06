@@ -8,7 +8,8 @@ hitsounds-rs fits them to every difficulty and writes them into the mapset.
 
 ## Using hitsounds-rs
 
-- [[Setting Up|Setting-Up]]: install, first run, skin samples, Songs folder, updates.
+- [[Setting Up|Setting-Up]]: install, first run, skin samples, Songs folder, language,
+  updates.
 - [[First Project|First-Project]]: from an empty project to an exported mapset.
 - [[Keysounds]]: instrument channels with keysound kits or SoundFonts, the piano roll,
   and MIDI import from your DAW.

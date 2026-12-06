@@ -90,6 +90,29 @@ created there without asking. Without one, hitsounds-rs asks where to save each 
 | **Shortcuts** | Every keyboard shortcut. Type in **Search shortcuts** to filter them by name, group or key, then click **Change** and press the new key. |
 | **Updates** | The update check, described below. |
 
+### Language
+
+hitsounds-rs speaks English, 日本語 (Japanese), 简体中文 (Simplified Chinese), 한국어
+(Korean), Русский (Russian) and Español (Spanish). On first run it follows your Windows
+display language, and uses English if yours isn't one of these.
+
+To change it, open **App settings** (**Ctrl+,**). The **Language** picker sits at the
+top, above the tabs, so it's there whichever tab is open. Each language is listed in
+its own name, and the label always keeps the English word beside it (for example
+**言語 · Language**), so you can find your way back from a language you can't read.
+**System default** goes back to following Windows. The change applies at once, with no
+restart. You can also type `language` in the command palette (**Ctrl+K**).
+
+The command palette searches in English as well as in your language, so the command
+names in English guides and videos still work.
+
+Canonical osu! terms stay as osu! writes them in every language: sample file names
+such as `soft-hitclap` and `slidertick`, `.osu`, the Normal, Soft and Drum sample sets,
+SoundFont and MIDI. Japanese, Chinese and Korean text uses the bundled Noto Sans CJK
+font, so it looks the same on every PC whatever language packs Windows has. Channel
+names you type, and the names of the starter drum kit's channels, are project data and
+stay as they are when you switch.
+
 **F1** opens the shortcut and gesture list. Its **How it works** tab explains, in a few
 lines each, the Base and difficulty layers, the 3×4 osu! slots and their priority, the
 three volume controls, and how export keeps backups.

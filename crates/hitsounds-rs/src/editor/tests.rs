@@ -3925,9 +3925,22 @@ struct Workspace {
     state: Snapshot,
     clock: Clock,
     intents: Vec<Intent>,
+    /// The app mark, once the title bar has been drawn.
+    logo: Option<egui::TextureHandle>,
 }
 
 fn workspace(fixture: Fixture, editor: super::Editor) -> Harness<'static, Workspace> {
+    workspace_at(fixture, editor, vec2(1280.0, 720.0), false)
+}
+
+/// [`workspace`] in a window of `size`, under the app's title bar and over its status
+/// bar when `shell` is set.
+fn workspace_at(
+    fixture: Fixture,
+    editor: super::Editor,
+    size: egui::Vec2,
+    shell: bool,
+) -> Harness<'static, Workspace> {
     let state = Snapshot {
         settings: Default::default(),
         skin_ready: false,
@@ -3945,7 +3958,7 @@ fn workspace(fixture: Fixture, editor: super::Editor) -> Harness<'static, Worksp
     };
     let mut installed = false;
     let mut h = Harness::builder()
-        .with_size(vec2(1280.0, 720.0))
+        .with_size(size)
         .with_step_dt(1.0 / 120.0)
         .build_state(
             move |ctx, app: &mut Workspace| {
@@ -3956,6 +3969,40 @@ fn workspace(fixture: Fixture, editor: super::Editor) -> Harness<'static, Worksp
                 }
                 let view = app.state.active.clone().expect("a project");
                 let mut sent = Vec::new();
+                if shell {
+                    use crate::{views, widgets::Hint};
+                    let logo = app.logo.get_or_insert_with(|| {
+                        ctx.load_texture(
+                            "logo",
+                            egui::ColorImage::example(),
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
+                    let status = app.editor.status();
+                    let hint = Hint::new(status.tool.summary());
+                    views::title_bar(
+                        ctx,
+                        logo,
+                        &views::Shell {
+                            state: Some(&app.state),
+                            available: true,
+                            custom_frame: true,
+                            editor: Some(status),
+                            exporting: false,
+                            separating: false,
+                            hint: &hint,
+                        },
+                        &mut |i| sent.push(i),
+                    );
+                    views::status(
+                        ctx,
+                        Some(&app.state),
+                        None,
+                        true,
+                        Some(("", status)),
+                        &mut |i| sent.push(i),
+                    );
+                }
                 app.editor.show(
                     ctx,
                     &app.state,
@@ -3973,6 +4020,7 @@ fn workspace(fixture: Fixture, editor: super::Editor) -> Harness<'static, Worksp
                 state,
                 clock: fixture.clock,
                 intents: Vec::new(),
+                logo: None,
             },
         );
     h.run_steps(3);
@@ -4035,4 +4083,232 @@ fn the_timecode_jumps_to_a_typed_time() {
     h.run_steps(3);
     assert_eq!(seeks(&h), [3_000.0], "Escape cancels without seeking");
     assert!(h.state().editor.jump.is_none());
+}
+
+/// Checks one workspace for design.md §15.3: everything on screen, no control over
+/// another, and every docked panel's controls inside that panel.
+fn check_workspace(problems: &mut crate::layout_check::Problems, h: &Harness<'_, Workspace>) {
+    use crate::layout_check::placed;
+    use egui::containers::panel::PanelState;
+    let widgets = placed(h);
+    let window = h.ctx.content_rect();
+    problems.on_screen(&widgets, window.size());
+    problems.apart(&widgets, window);
+    use egui::Id;
+    for (id, what) in [
+        (Id::new("header"), "title bar"),
+        (Id::new("toolbar"), "toolbar"),
+        (Id::new("layer-bar"), "layer strip"),
+        (Id::new("library-pane"), "Browser"),
+        (Id::new("inspector-pane"), "inspector"),
+        (Id::new("piano-roll"), "piano roll"),
+        (Id::new("status"), "status bar"),
+    ] {
+        if let Some(panel) = PanelState::load(&h.ctx, id) {
+            problems.inside(&widgets, panel.rect, what);
+        }
+    }
+}
+
+/// design.md §15.3, §15.6: a difficulty layer with Difficulty review open, under the
+/// title bar, fits in every language at the default window and the D-63 minimum: the
+/// toolbar folds its words by the room they need, the rail's Song / Stem switch and
+/// Use shared button keep to the rail, and nothing runs past its panel.
+#[test]
+fn difficulty_workspace_fits_in_every_language() {
+    use super::{Panel, Words};
+    use crate::{i18n::Locale, layout_check};
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Difficulty review", locale, size);
+        let mut fixture = Fixture::new(2).diff();
+        // Its own hit volume, so the rail shows Use shared.
+        fixture.view.project.diffs[0].volume = Some(Default::default());
+        let mut editor = super::Editor::new(None);
+        editor.layer_changed(true);
+        editor.set_panel(Panel::Review, true);
+        let mut h = workspace_at(fixture, editor, size, true);
+        // The toolbar settles on its words within a few frames.
+        h.run_steps(6);
+        check_workspace(&mut problems, &h);
+        let words = h.state().editor.words.words;
+        // English spells out every word, panel names included, at the default size.
+        if locale == Locale::En && size.x >= theme::INITIAL_WIDTH && words < Words::Panels {
+            problems.fail(format_args!("the toolbar dropped words: {words:?}"));
+        }
+        for key in ["rail-song", "rail-stem", "rail-use-shared"] {
+            let text = crate::i18n::t(key);
+            if h.query_by_label(&text).is_none() {
+                problems.fail(format_args!("{key} ({text:?}) is not drawn"));
+            }
+        }
+        problems.into_report()
+    });
+}
+
+/// design.md §15.3: the piano roll header's fit forgets the widths it saw on the Base
+/// layer when a difficulty layer, which has no Guide picker, takes its place. In a
+/// 900 px window the Base header folds every step, the Fold button's word included,
+/// while a difficulty layer's has room for that word, so it must get it back.
+#[test]
+fn piano_header_unfolds_after_switching_from_base_to_a_difficulty() {
+    use super::Panel;
+    let size = vec2(900.0, 560.0);
+    let open = |editor: &mut super::Editor| {
+        editor.timeline.channel = Some(2);
+        editor.piano.fold.insert(2, false);
+        editor.set_panel(Panel::Piano, true);
+        editor.set_panel(Panel::Channel, true);
+    };
+    let mut base = with_piano();
+    base.view
+        .project
+        .diffs
+        .push(DiffProfile::new("hard.osu", "Hard"));
+    base.view.available_diffs.push("hard.osu".into());
+    let mut editor = super::Editor::new(None);
+    open(&mut editor);
+    let mut h = workspace_at(base, editor, size, true);
+    h.run_steps(6);
+    assert_eq!(
+        h.state().editor.piano.header_level(),
+        3,
+        "the Base layer's header folds every step at {size:?}"
+    );
+    // A fresh workspace on the difficulty layer, for the fit to match.
+    let mut editor = super::Editor::new(None);
+    editor.layer_changed(true);
+    open(&mut editor);
+    let mut fresh = workspace_at(with_piano().diff(), editor, size, true);
+    fresh.run_steps(6);
+    let fits = fresh.state().editor.piano.header_level();
+    assert!(
+        fits < 3,
+        "a difficulty layer's header keeps the Fold button's word"
+    );
+    // The Base layer's workspace switched to the difficulty layer.
+    h.state_mut().state.active = Some(Arc::new(with_piano().diff().view));
+    h.state_mut().editor.layer_changed(true);
+    open(&mut h.state_mut().editor);
+    h.run_steps(6);
+    assert_eq!(
+        h.state().editor.piano.header_level(),
+        fits,
+        "after the switch the header fits as a fresh one does"
+    );
+}
+
+/// design.md §15.3, §15.6: the Base layer with Channel settings and the piano roll
+/// open on an instrument fits in every language at both window sizes.
+#[test]
+fn piano_roll_workspace_fits_in_every_language() {
+    use super::Panel;
+    use crate::layout_check;
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Piano roll", locale, size);
+        let mut editor = super::Editor::new(None);
+        editor.timeline.channel = Some(2);
+        editor.piano.fold.insert(2, false);
+        editor.set_panel(Panel::Piano, true);
+        editor.set_panel(Panel::Channel, true);
+        // A difficulty to pick as the Base layer's Guide.
+        let mut fixture = with_piano();
+        fixture
+            .view
+            .project
+            .diffs
+            .push(DiffProfile::new("hard.osu", "Hard"));
+        fixture.view.available_diffs.push("hard.osu".into());
+        let mut h = workspace_at(fixture, editor, size, true);
+        h.run_steps(6);
+        if h.state().editor.piano.layout.is_none() {
+            problems.fail(format_args!("the piano roll shows no instrument"));
+        }
+        // The header folds only when short of room: English keeps every word at the
+        // default size.
+        let caption = crate::i18n::t("piano-check-against");
+        if locale == crate::i18n::Locale::En
+            && size.x >= theme::INITIAL_WIDTH
+            && h.query_by_label(&caption).is_none()
+        {
+            problems.fail(format_args!("the header folded away {caption:?}"));
+        }
+        check_workspace(&mut problems, &h);
+        problems.into_report()
+    });
+}
+
+/// design.md §15.3, §15.6: Project settings fits inside MODAL_WIDTH in every language
+/// at both window sizes.
+#[test]
+fn project_settings_fit_in_every_language() {
+    use crate::{app::Dialog, layout_check, views};
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Project settings", locale, size);
+        let mut h = workspace_at(
+            Fixture::new(2).diff(),
+            super::Editor::new(None),
+            size,
+            false,
+        );
+        // Draw the modal alone over the same project.
+        let state = &h.state().state;
+        let state = Snapshot {
+            settings: state.settings.clone(),
+            skin_ready: true,
+            model_ready: false,
+            made_model: None,
+            runtime_ready: true,
+            recent_exists: Vec::new(),
+            songs_dir: None,
+            songs_detected: false,
+            projects_ready: true,
+            warning: None,
+            active: state.active.clone(),
+            library: None,
+            soundfonts: Arc::default(),
+        };
+        let mut logo = None;
+        let mut modal = Harness::builder().with_size(size).build_ui(move |ui| {
+            let ctx = ui.ctx().clone();
+            let Some(logo) = &logo else {
+                theme::install(&ctx);
+                logo = Some(ctx.load_texture(
+                    "logo",
+                    egui::ColorImage::example(),
+                    egui::TextureOptions::LINEAR,
+                ));
+                return;
+            };
+            views::dialog(
+                &ctx,
+                Dialog::Project,
+                Some(&state),
+                true,
+                false,
+                true,
+                logo,
+                &crate::update::Status::default(),
+                &mut |_| {},
+            );
+        });
+        modal.run_steps(4);
+        h.run_steps(1);
+        let area = modal
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new(("dialog", Dialog::Project))))
+            .expect("the modal was drawn");
+        let margin = theme::overlay().total_margin();
+        let content = Rect::from_min_max(
+            area.min + vec2(margin.left, margin.top),
+            area.max - vec2(margin.right, margin.bottom),
+        );
+        if content.width() > theme::MODAL_WIDTH + 0.5 {
+            problems.fail(format_args!("the modal grew to {:.1} px", content.width()));
+        }
+        let widgets = layout_check::placed(&modal);
+        problems.on_screen(&widgets, size);
+        problems.inside(&widgets, content, "modal");
+        problems.apart(&widgets, content);
+        problems.into_report()
+    });
 }
