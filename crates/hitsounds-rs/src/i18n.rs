@@ -1,0 +1,701 @@
+//! Interface translations (D-150, D-151): the six shipped locales, Windows language
+//! detection, and the embedded Fluent catalogs behind [`t`], [`tf`] and [`t_en`].
+//!
+//! The `.ftl` files are compiled into the binary (D-151), so the portable archive stays
+//! flat (D-84, D-85) and a missing file can never break the interface.
+//!
+//! Lookups are built for the 144 Hz frame budget: the active [`Catalog`] sits behind a
+//! global `RwLock` with an atomic epoch, each thread caches its own `Arc` of it, and
+//! messages without arguments are formatted once when the locale activates. [`t`] is an
+//! atomic load plus a hash lookup; only [`tf`] runs Fluent, for messages with arguments.
+
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentBundle};
+use fluent_syntax::ast;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock, RwLock};
+use unic_langid::LanguageIdentifier;
+
+/// A shipped interface language (D-150). English is the source and the fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Locale {
+    En,
+    Ja,
+    ZhCn,
+    Ko,
+    Ru,
+    Es,
+}
+
+/// Face indices inside `NotoSansCJK-Regular.ttc` (D-152). Read from the font's own
+/// name table with `ttf-parser`; `tests::cjk_faces_are_the_named_regions` checks them.
+pub const CJK_FACE_JP: u32 = 0;
+pub const CJK_FACE_KR: u32 = 1;
+pub const CJK_FACE_SC: u32 = 2;
+
+impl Locale {
+    /// In the order the Language picker lists them (D-150).
+    pub const ALL: [Self; 6] = [Self::En, Self::Ja, Self::ZhCn, Self::Ko, Self::Ru, Self::Es];
+
+    /// The BCP 47 tag stored in `settings.json` and used to name the `.ftl` file.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Ja => "ja",
+            Self::ZhCn => "zh-CN",
+            Self::Ko => "ko",
+            Self::Ru => "ru",
+            Self::Es => "es",
+        }
+    }
+
+    /// The language's name in itself, so anyone can find their own (D-150).
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Ja => "日本語",
+            Self::ZhCn => "简体中文",
+            Self::Ko => "한국어",
+            Self::Ru => "Русский",
+            Self::Es => "Español",
+        }
+    }
+
+    /// The language's English name, so an English search finds it (D-153).
+    pub fn english_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Ja => "Japanese",
+            Self::ZhCn => "Simplified Chinese",
+            Self::Ko => "Korean",
+            Self::Ru => "Russian",
+            Self::Es => "Spanish",
+        }
+    }
+
+    /// The `NotoSansCJK-Regular.ttc` face for this locale (D-152): Japanese forms for
+    /// `ja` and every non-CJK locale, so Japanese song titles look right by default.
+    pub fn cjk_face(self) -> u32 {
+        match self {
+            Self::ZhCn => CJK_FACE_SC,
+            Self::Ko => CJK_FACE_KR,
+            Self::En | Self::Ja | Self::Ru | Self::Es => CJK_FACE_JP,
+        }
+    }
+
+    /// A stored tag back to its locale. Case-insensitive; `_` reads as `-`.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let tag = tag.trim().replace('_', "-");
+        Self::ALL
+            .into_iter()
+            .find(|locale| locale.tag().eq_ignore_ascii_case(&tag))
+    }
+
+    /// The closest shipped locale to a Windows locale name such as `ja-JP` (D-150).
+    /// Traditional Chinese has no translation yet, so it reads as English rather than
+    /// showing Simplified characters to someone who didn't choose them.
+    pub fn from_windows_tag(tag: &str) -> Self {
+        let lower = tag.trim().to_ascii_lowercase().replace('_', "-");
+        let mut parts = lower.split('-');
+        let language = parts.next().unwrap_or_default();
+        let rest: Vec<&str> = parts.collect();
+        match language {
+            "ja" => Self::Ja,
+            "ko" => Self::Ko,
+            "ru" => Self::Ru,
+            "es" => Self::Es,
+            "zh" => {
+                let simplified = rest.contains(&"hans")
+                    || (!rest.contains(&"hant")
+                        && (rest.is_empty() || rest.contains(&"cn") || rest.contains(&"sg")));
+                if simplified { Self::ZhCn } else { Self::En }
+            }
+            _ => Self::En,
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Self::En => include_str!("../locales/en.ftl"),
+            Self::Ja => include_str!("../locales/ja.ftl"),
+            Self::ZhCn => include_str!("../locales/zh-CN.ftl"),
+            Self::Ko => include_str!("../locales/ko.ftl"),
+            Self::Ru => include_str!("../locales/ru.ftl"),
+            Self::Es => include_str!("../locales/es.ftl"),
+        }
+    }
+
+    fn langid(self) -> LanguageIdentifier {
+        self.tag().parse().unwrap_or_default()
+    }
+}
+
+/// The locale the Windows display language asks for (D-150), detected once per run.
+pub fn system_locale() -> Locale {
+    static SYSTEM: OnceLock<Locale> = OnceLock::new();
+    *SYSTEM
+        .get_or_init(|| windows_locale_name().map_or(Locale::En, |n| Locale::from_windows_tag(&n)))
+}
+
+/// The user's Windows display language as a locale name, such as `ja-JP`: the UI
+/// language first, then the user locale.
+fn windows_locale_name() -> Option<String> {
+    use windows_sys::Win32::Globalization::{
+        GetUserDefaultLocaleName, GetUserDefaultUILanguage, LCIDToLocaleName,
+    };
+    // LOCALE_NAME_MAX_LENGTH.
+    const MAX: usize = 85;
+    let read = |buffer: &[u16], written: i32| -> Option<String> {
+        // `written` counts the terminating null.
+        let len = usize::try_from(written).ok()?.checked_sub(1)?;
+        let name = String::from_utf16(buffer.get(..len)?).ok()?;
+        (!name.is_empty()).then_some(name)
+    };
+    let mut buffer = [0u16; MAX];
+    // SAFETY: takes no arguments and only reads the user's language setting.
+    let language = unsafe { GetUserDefaultUILanguage() };
+    // MAKELCID(language, SORT_DEFAULT) is the language id itself.
+    // SAFETY: the buffer is valid for MAX UTF-16 units, as its length says.
+    let written =
+        unsafe { LCIDToLocaleName(u32::from(language), buffer.as_mut_ptr(), MAX as i32, 0) };
+    if let Some(name) = read(&buffer, written) {
+        return Some(name);
+    }
+    // SAFETY: as above.
+    let written = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), MAX as i32) };
+    read(&buffer, written)
+}
+
+/// The locale to show for the stored `AppSettings.language` (D-150): the stored tag
+/// if it is a shipped locale, else the Windows display language.
+pub fn resolve_locale(stored: Option<&str>) -> Locale {
+    stored
+        .and_then(Locale::from_tag)
+        .unwrap_or_else(system_locale)
+}
+
+type Bundle = FluentBundle<FluentResource>;
+
+/// One locale's messages, with every message that takes no arguments formatted ahead.
+pub struct Catalog {
+    locale: Locale,
+    /// `None` for English, which [`english`] already holds.
+    bundle: Option<Bundle>,
+    /// Plain messages, already falling back to English per key (D-151).
+    plain: HashMap<String, String>,
+}
+
+fn bundle(locale: Locale) -> Bundle {
+    bundle_from(locale, locale.source())
+}
+
+fn bundle_from(locale: Locale, source: &str) -> Bundle {
+    let resource = match FluentResource::try_new(source.to_owned()) {
+        Ok(resource) => resource,
+        // Keep what did parse; the integrity tests forbid parse errors.
+        Err((resource, _)) => resource,
+    };
+    let mut bundle = FluentBundle::new_concurrent(vec![locale.langid()]);
+    // D-151: no bidi isolation marks around arguments; egui draws them as tofu.
+    bundle.set_use_isolating(false);
+    // A duplicate id keeps the first; the tests forbid duplicates.
+    let _ = bundle.add_resource(resource);
+    bundle
+}
+
+/// A message's text without arguments, if it formats cleanly.
+fn format_plain(bundle: &Bundle, key: &str) -> Option<String> {
+    let pattern = bundle.get_message(key)?.value()?;
+    let mut errors = Vec::new();
+    let text = bundle.format_pattern(pattern, None, &mut errors);
+    errors.is_empty().then(|| text.into_owned())
+}
+
+/// A message's text with arguments, or `None` if it is missing or fails to format.
+fn format_args(bundle: &Bundle, key: &str, args: Option<&FluentArgs<'_>>) -> Option<String> {
+    let pattern = bundle.get_message(key)?.value()?;
+    let mut errors = Vec::new();
+    let text = bundle.format_pattern(pattern, args, &mut errors);
+    errors.is_empty().then(|| text.into_owned())
+}
+
+/// Every message id a resource defines.
+fn message_ids(resource: &FluentResource) -> impl Iterator<Item = &str> {
+    resource.entries().filter_map(|entry| match entry {
+        ast::Entry::Message(message) => Some(message.id.name),
+        _ => None,
+    })
+}
+
+struct English {
+    bundle: Bundle,
+    plain: HashMap<String, String>,
+}
+
+/// The English source catalog, the fallback for every other locale (D-151).
+fn english() -> &'static English {
+    static ENGLISH: OnceLock<English> = OnceLock::new();
+    ENGLISH.get_or_init(|| {
+        let bundle = bundle(Locale::En);
+        let resource = FluentResource::try_new(Locale::En.source().to_owned())
+            .unwrap_or_else(|(resource, _)| resource);
+        let plain = message_ids(&resource)
+            .filter_map(|key| Some((key.to_owned(), format_plain(&bundle, key)?)))
+            .collect();
+        English { bundle, plain }
+    })
+}
+
+impl Catalog {
+    pub fn new(locale: Locale) -> Self {
+        let english = english();
+        if locale == Locale::En {
+            return Self {
+                locale,
+                bundle: None,
+                plain: english.plain.clone(),
+            };
+        }
+        Self::with_bundle(locale, bundle(locale))
+    }
+
+    fn with_bundle(locale: Locale, bundle: Bundle) -> Self {
+        let english = english();
+        // English lists every key (the parity tests make sure), so per-key fallback is
+        // settled here once instead of on every lookup.
+        let plain = english
+            .plain
+            .iter()
+            .map(|(key, fallback)| {
+                let text = format_plain(&bundle, key).unwrap_or_else(|| fallback.clone());
+                (key.clone(), text)
+            })
+            .collect();
+        Self {
+            locale,
+            bundle: Some(bundle),
+            plain,
+        }
+    }
+
+    pub fn locale(&self) -> Locale {
+        self.locale
+    }
+
+    /// A message without arguments: this locale, else English, else the key itself.
+    pub fn t(&self, key: &str) -> String {
+        match self.plain.get(key) {
+            Some(text) => text.clone(),
+            // A message with arguments asked for without them still reads sensibly.
+            None => self.tf(key, &[]),
+        }
+    }
+
+    /// A message with arguments: this locale, else English, else the key itself.
+    pub fn tf(&self, key: &str, args: &[(&str, FluentValue<'_>)]) -> String {
+        let fluent = fluent_args(args);
+        let args = (!args.is_empty()).then_some(&fluent);
+        if let Some(text) = self.bundle.as_ref().and_then(|b| format_args(b, key, args)) {
+            return text;
+        }
+        format_english(key, args)
+    }
+}
+
+fn fluent_args<'a>(args: &[(&'a str, FluentValue<'a>)]) -> FluentArgs<'a> {
+    let mut fluent = FluentArgs::with_capacity(args.len());
+    for (name, value) in args {
+        fluent.set(*name, value.clone());
+    }
+    fluent
+}
+
+/// A message in English, else the key itself (D-151).
+fn format_english(key: &str, args: Option<&FluentArgs<'_>>) -> String {
+    let english = &english().bundle;
+    match english.get_message(key).and_then(|m| m.value()) {
+        Some(pattern) => {
+            // Best effort: Fluent shows a missing argument as `{$name}`.
+            let mut errors = Vec::new();
+            english
+                .format_pattern(pattern, args, &mut errors)
+                .into_owned()
+        }
+        None => key.to_owned(),
+    }
+}
+
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// The active catalog. Starts in English; `main` switches to the user's language
+/// before the first frame (D-150), and tests stay in English whatever the host's
+/// Windows language, so they don't depend on the machine they run on.
+static ACTIVE: LazyLock<RwLock<Arc<Catalog>>> =
+    LazyLock::new(|| RwLock::new(Arc::new(Catalog::new(Locale::En))));
+
+thread_local! {
+    static CACHED: RefCell<Option<(u64, Arc<Catalog>)>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with this thread's copy of the active catalog, refreshing it only when
+/// the locale changed since (D-151).
+fn with_catalog<R>(f: impl FnOnce(&Catalog) -> R) -> R {
+    let epoch = EPOCH.load(Ordering::Acquire);
+    CACHED.with(|cached| {
+        let mut cached = cached.borrow_mut();
+        if cached.as_ref().is_none_or(|(seen, _)| *seen != epoch) {
+            let catalog = ACTIVE.read().unwrap_or_else(|e| e.into_inner()).clone();
+            *cached = Some((epoch, catalog));
+        }
+        let (_, catalog) = cached.as_ref().expect("filled above");
+        f(catalog)
+    })
+}
+
+/// A message without arguments in the active language (D-151).
+pub fn t(key: &str) -> String {
+    with_catalog(|catalog| catalog.t(key))
+}
+
+/// A message with arguments in the active language, such as
+/// `tf("palette-language", &[("language", name.into())])` (D-151).
+pub fn tf(key: &str, args: &[(&str, FluentValue<'_>)]) -> String {
+    with_catalog(|catalog| catalog.tf(key, args))
+}
+
+/// A message in English, for the palette's second search label (D-153).
+pub fn t_en(key: &str) -> String {
+    let english = english();
+    match english.plain.get(key) {
+        Some(text) => text.clone(),
+        // Like `Catalog::t`: a message with arguments asked for without them.
+        None => format_english(key, None),
+    }
+}
+
+/// A message with arguments in English, for the palette's second search label (D-153).
+pub fn tf_en(key: &str, args: &[(&str, FluentValue<'_>)]) -> String {
+    let fluent = fluent_args(args);
+    format_english(key, (!args.is_empty()).then_some(&fluent))
+}
+
+pub fn current_locale() -> Locale {
+    with_catalog(Catalog::locale)
+}
+
+/// Switches every later lookup on every thread to `locale` (D-150).
+pub fn set_locale(locale: Locale) {
+    let mut active = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    if active.locale == locale {
+        return;
+    }
+    *active = Arc::new(Catalog::new(locale));
+    EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn resource(locale: Locale) -> FluentResource {
+        FluentResource::try_new(locale.source().to_owned()).unwrap_or_else(|(_, errors)| {
+            panic!("{}.ftl has syntax errors: {errors:?}", locale.tag())
+        })
+    }
+
+    /// Message ids, plus `id.attribute` for each attribute.
+    fn keys(resource: &FluentResource) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        for entry in resource.entries() {
+            if let ast::Entry::Message(message) = entry {
+                keys.insert(message.id.name.to_owned());
+                for attribute in &message.attributes {
+                    keys.insert(format!("{}.{}", message.id.name, attribute.id.name));
+                }
+            }
+        }
+        keys
+    }
+
+    fn pattern_variables<'s>(pattern: &ast::Pattern<&'s str>, out: &mut BTreeSet<&'s str>) {
+        for element in &pattern.elements {
+            if let ast::PatternElement::Placeable { expression } = element {
+                expression_variables(expression, out);
+            }
+        }
+    }
+
+    fn expression_variables<'s>(
+        expression: &ast::Expression<&'s str>,
+        out: &mut BTreeSet<&'s str>,
+    ) {
+        match expression {
+            ast::Expression::Inline(inline) => inline_variables(inline, out),
+            ast::Expression::Select { selector, variants } => {
+                inline_variables(selector, out);
+                for variant in variants {
+                    pattern_variables(&variant.value, out);
+                }
+            }
+        }
+    }
+
+    fn inline_variables<'s>(inline: &ast::InlineExpression<&'s str>, out: &mut BTreeSet<&'s str>) {
+        match inline {
+            ast::InlineExpression::VariableReference { id } => {
+                out.insert(id.name);
+            }
+            ast::InlineExpression::FunctionReference { arguments, .. }
+            | ast::InlineExpression::TermReference {
+                arguments: Some(arguments),
+                ..
+            } => {
+                for argument in &arguments.positional {
+                    inline_variables(argument, out);
+                }
+                for argument in &arguments.named {
+                    inline_variables(&argument.value, out);
+                }
+            }
+            ast::InlineExpression::Placeable { expression } => {
+                expression_variables(expression, out)
+            }
+            _ => {}
+        }
+    }
+
+    /// Each message's variables, by key.
+    fn variables(resource: &FluentResource) -> HashMap<String, BTreeSet<String>> {
+        let mut found = HashMap::new();
+        for entry in resource.entries() {
+            if let ast::Entry::Message(message) = entry {
+                let mut names = BTreeSet::new();
+                if let Some(value) = &message.value {
+                    pattern_variables(value, &mut names);
+                }
+                for attribute in &message.attributes {
+                    pattern_variables(&attribute.value, &mut names);
+                }
+                found.insert(
+                    message.id.name.to_owned(),
+                    names.into_iter().map(str::to_owned).collect(),
+                );
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_ftl_parses_without_errors_or_duplicates() {
+        for locale in Locale::ALL {
+            let resource = resource(locale);
+            let mut bundle = FluentBundle::new_concurrent(vec![locale.langid()]);
+            bundle.set_use_isolating(false);
+            bundle
+                .add_resource(resource)
+                .unwrap_or_else(|errors| panic!("{}.ftl: {errors:?}", locale.tag()));
+            assert!(
+                !locale.source().contains('\r'),
+                "{}.ftl must be LF",
+                locale.tag()
+            );
+        }
+    }
+
+    #[test]
+    fn every_locale_has_exactly_the_english_keys_and_variables() {
+        let english = resource(Locale::En);
+        let (english_keys, english_vars) = (keys(&english), variables(&english));
+        assert!(!english_keys.is_empty());
+        for locale in Locale::ALL.into_iter().skip(1) {
+            let resource = resource(locale);
+            let found = keys(&resource);
+            let missing: Vec<_> = english_keys.difference(&found).collect();
+            let extra: Vec<_> = found.difference(&english_keys).collect();
+            assert!(missing.is_empty(), "{}.ftl lacks {missing:?}", locale.tag());
+            assert!(extra.is_empty(), "{}.ftl has stale {extra:?}", locale.tag());
+            let vars = variables(&resource);
+            for (key, names) in &english_vars {
+                assert_eq!(&vars[key], names, "{}.ftl `{key}` arguments", locale.tag());
+            }
+        }
+    }
+
+    #[test]
+    fn every_message_formats_cleanly_with_its_arguments() {
+        let english_vars = variables(&resource(Locale::En));
+        for locale in Locale::ALL {
+            let bundle = bundle(locale);
+            for (key, names) in &english_vars {
+                let mut args = FluentArgs::new();
+                for name in names {
+                    // Numbers exercise plural selectors; Fluent formats them as text too.
+                    args.set(name.as_str(), FluentValue::from(2));
+                }
+                let pattern = bundle.get_message(key).and_then(|m| m.value());
+                let pattern =
+                    pattern.unwrap_or_else(|| panic!("{}: `{key}` has no value", locale.tag()));
+                let mut errors = Vec::new();
+                let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
+                assert!(errors.is_empty(), "{} `{key}`: {errors:?}", locale.tag());
+                assert!(
+                    !text.contains('\u{2068}') && !text.contains('\u{2069}'),
+                    "D-151 isolation marks"
+                );
+                assert!(!text.trim().is_empty(), "{} `{key}` is empty", locale.tag());
+            }
+        }
+    }
+
+    #[test]
+    fn lookups_fall_back_to_english_then_to_the_key() {
+        let catalog = Catalog::new(Locale::Ja);
+        assert_eq!(catalog.t("language-label"), "言語");
+        assert_eq!(catalog.t("no-such-message"), "no-such-message");
+        let text = catalog.tf("palette-language", &[("language", "Español".into())]);
+        assert!(text.ends_with("Español"), "{text}");
+        // A message with arguments asked for without them still reads in English.
+        // A locale missing messages reads them in English, plain or with arguments.
+        let partial = Catalog::with_bundle(
+            Locale::Ja,
+            bundle_from(Locale::Ja, "language-label = 言語\n"),
+        );
+        assert_eq!(partial.t("language-label"), "言語");
+        assert_eq!(partial.t("no-such-message"), "no-such-message");
+        assert_eq!(
+            partial.tf("language-system-default", &[("language", "日本語".into())]),
+            "System default (日本語)"
+        );
+        // Asked for without its argument, it still reads in English.
+        assert!(
+            partial
+                .t("language-system-default")
+                .starts_with("System default (")
+        );
+        assert!(t_en("language-system-default").starts_with("System default ("));
+        let english = Catalog::new(Locale::En);
+        assert_eq!(english.t("language-label"), "Language");
+        assert_eq!(t_en("language-label"), "Language");
+        assert_eq!(t_en("no-such-message"), "no-such-message");
+        assert_eq!(
+            english.tf("language-system-default", &[("language", "English".into())]),
+            "System default (English)"
+        );
+    }
+
+    #[test]
+    fn tests_start_in_english_whatever_windows_says() {
+        assert_eq!(current_locale(), Locale::En);
+        assert_eq!(t("language-label"), "Language");
+    }
+
+    #[test]
+    fn tags_round_trip_and_windows_names_map_to_shipped_locales() {
+        for locale in Locale::ALL {
+            assert_eq!(Locale::from_tag(locale.tag()), Some(locale));
+        }
+        assert_eq!(Locale::from_tag("ZH_cn"), Some(Locale::ZhCn));
+        assert_eq!(Locale::from_tag("fr"), None);
+        assert_eq!(resolve_locale(Some("ko")), Locale::Ko);
+        for (windows, expected) in [
+            ("ja-JP", Locale::Ja),
+            ("ja", Locale::Ja),
+            ("zh-CN", Locale::ZhCn),
+            ("zh-Hans-CN", Locale::ZhCn),
+            ("zh-Hans", Locale::ZhCn),
+            ("zh-SG", Locale::ZhCn),
+            ("zh-Hans-HK", Locale::ZhCn),
+            ("zh-Hant-TW", Locale::En),
+            ("zh-TW", Locale::En),
+            ("zh-HK", Locale::En),
+            ("ko-KR", Locale::Ko),
+            ("ru-RU", Locale::Ru),
+            ("ru-UA", Locale::Ru),
+            ("es-MX", Locale::Es),
+            ("es-ES", Locale::Es),
+            ("es-419", Locale::Es),
+            ("en-US", Locale::En),
+            ("en-GB", Locale::En),
+            ("fr-FR", Locale::En),
+            ("de-DE", Locale::En),
+            ("", Locale::En),
+        ] {
+            assert_eq!(Locale::from_windows_tag(windows), expected, "{windows}");
+        }
+    }
+
+    // D-152: the bundled fonts, read as egui reads them.
+    const INTER: &[u8] = include_bytes!("../assets/Inter-Regular.ttf");
+    const INTER_DISPLAY: &[u8] = include_bytes!("../assets/InterDisplay-Medium.ttf");
+    const PLEX_MONO: &[u8] = include_bytes!("../assets/IBMPlexMono-Medium.ttf");
+    const NOTO_CJK: &[u8] = include_bytes!("../assets/NotoSansCJK-Regular.ttc");
+
+    fn covers(face: &ttf_parser::Face<'_>, c: char) -> bool {
+        face.glyph_index(c).is_some_and(|g| g.0 != 0)
+    }
+
+    #[test]
+    fn cjk_faces_are_the_named_regions_and_load_in_ab_glyph() {
+        use ab_glyph::Font;
+        assert_eq!(ttf_parser::fonts_in_collection(NOTO_CJK), Some(10));
+        for (index, postscript) in [
+            (CJK_FACE_JP, "NotoSansCJKjp-Regular"),
+            (CJK_FACE_KR, "NotoSansCJKkr-Regular"),
+            (CJK_FACE_SC, "NotoSansCJKsc-Regular"),
+        ] {
+            let face = ttf_parser::Face::parse(NOTO_CJK, index).unwrap();
+            let name = face
+                .names()
+                .into_iter()
+                .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME && n.is_unicode())
+                .find_map(|n| n.to_string());
+            assert_eq!(name.as_deref(), Some(postscript), "face {index}");
+            // epaint loads fonts this way; a CFF2 face would fail here.
+            let font = ab_glyph::FontRef::try_from_slice_and_index(NOTO_CJK, index).unwrap();
+            let glyph = font.glyph_id('語').with_scale(24.0);
+            assert!(font.outline_glyph(glyph).is_some(), "face {index} draws 語");
+        }
+        for font in [INTER, INTER_DISPLAY, PLEX_MONO] {
+            ab_glyph::FontRef::try_from_slice(font).unwrap();
+        }
+    }
+
+    #[test]
+    fn latin_fonts_cover_russian_and_spanish() {
+        let letters = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя\
+                       ÁÉÍÓÚÜÑáéíóúüñ¿¡«»—–…№";
+        for (name, font) in [
+            ("Inter", INTER),
+            ("Inter Display", INTER_DISPLAY),
+            ("IBM Plex Mono", PLEX_MONO),
+        ] {
+            let face = ttf_parser::Face::parse(font, 0).unwrap();
+            let missing: String = letters.chars().filter(|&c| !covers(&face, c)).collect();
+            assert!(missing.is_empty(), "{name} lacks {missing:?}");
+        }
+    }
+
+    #[test]
+    fn every_ftl_character_has_a_glyph() {
+        let inter = ttf_parser::Face::parse(INTER, 0).unwrap();
+        // The picker lists every native name in whichever language is active.
+        let names: String = Locale::ALL.iter().map(|l| l.native_name()).collect();
+        for locale in Locale::ALL {
+            let cjk = ttf_parser::Face::parse(NOTO_CJK, locale.cjk_face()).unwrap();
+            let missing: BTreeSet<char> = locale
+                .source()
+                .chars()
+                .chain(names.chars())
+                .filter(|c| !c.is_whitespace())
+                .filter(|&c| !covers(&inter, c) && !covers(&cjk, c))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "{}.ftl would draw tofu for {missing:?}",
+                locale.tag()
+            );
+        }
+    }
+}

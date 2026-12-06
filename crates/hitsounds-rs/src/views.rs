@@ -6,10 +6,11 @@ use crate::{
     chrome,
     editor::{Act, Panel, Status, Tool, grid::DIVISORS},
     export_view::addition_only_label,
+    i18n::{self, Locale},
     keys::{self, Action},
     theme as t,
     widgets::{self, Hint},
-    worker::{Job, ProjectView, Snapshot},
+    worker::{Busy, Job, ProjectView, Snapshot},
 };
 use eframe::egui::{
     self, Align, Align2, Button, Color32, Context, Frame, Id, Layout, Margin, Rect, Response,
@@ -702,7 +703,7 @@ pub fn path_label(ui: &mut Ui, path: &Path) {
 pub fn status(
     ctx: &Context,
     state: Option<&Snapshot>,
-    busy: Option<&str>,
+    busy: Option<Busy>,
     reduced: bool,
     timeline: Option<(&str, Status)>,
     emit: Emit<'_>,
@@ -726,9 +727,9 @@ pub fn status(
                 vec2(width, t::STATUS_HEIGHT),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    if let Some(label) = busy {
+                    if let Some(busy) = busy {
                         activity(ui, reduced);
-                        ui.label(t::meta(label, t::MUTED));
+                        ui.label(t::meta(busy.label(), t::MUTED));
                     } else if let Some(project) = state.and_then(|state| state.active.as_ref()) {
                         let (label, colour) = if project.dirty {
                             ("Unsaved changes", t::WARNING)
@@ -1217,18 +1218,31 @@ pub fn dialog(
         Dialog::Palette => "Command palette",
         Dialog::Mapsets => "Choose a mapset",
     };
-    let id = Id::new(title);
+    // A stable id, whatever the title says in the active language (D-151). About
+    // and its encore share one, so the encore swaps in place.
+    let id = Id::new((
+        "dialog",
+        match dialog {
+            Dialog::Encore => Dialog::About,
+            other => other,
+        },
+    ));
     let height = ctx.content_rect().height() * 0.67;
     let width = (ctx.content_rect().width() - t::PAGE_MARGIN * 2.0).min(t::MODAL_WIDTH);
+    let frame = t::overlay();
+    // D-63: the whole modal, pinned header and tabs included, fits the smallest window
+    // with a page margin to spare.
+    let room = ctx.content_rect().height() - t::PAGE_MARGIN * 2.0 - frame.total_margin().sum().y;
     let modal = egui::Modal::new(id)
         .area(
             egui::Modal::default_area(id)
                 .default_size(vec2(width, height + t::TITLE_HEIGHT + t::GUTTER * 2.0)),
         )
-        .frame(t::overlay())
+        .frame(frame)
         .backdrop_color(t::SCRIM)
         .show(ctx, |ui| {
             ui.set_width(width);
+            let top = ui.cursor().top();
             ui.horizontal(|ui| {
                 ui.label(t::display(title, t::HEADING_SIZE));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1241,13 +1255,24 @@ pub fn dialog(
             // D-161: a modal's tab bar stays above the scroll area, so it is still there
             // when its page is long.
             let settings_tab = (dialog == Dialog::Settings && state.is_some()).then(|| {
-                ui.add_enabled_ui(available, |ui| settings_tab_bar(ui, emit))
-                    .inner
+                ui.add_enabled_ui(available, |ui| {
+                    // Read the captured key before any widget sees it, the Language
+                    // picker included (D-92).
+                    capture_key(ui, emit);
+                    if let Some(state) = state {
+                        language_picker(ui, state, emit);
+                    }
+                    settings_tab_bar(ui)
+                })
+                .inner
             });
             let help_tab = (dialog == Dialog::Help).then(|| help_tab_bar(ui));
             // A tabbed modal keeps one height, so switching tabs or filtering shortcuts
             // doesn't re-centre it under the pointer (D-161).
             let tabbed = settings_tab.is_some() || help_tab.is_some();
+            // The pinned chrome is the same on every tab, so this stays one height too.
+            let chrome = ui.cursor().top() - top;
+            let height = height.min(room - chrome).max(t::TITLE_HEIGHT);
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .auto_shrink([!tabbed, !tabbed])
@@ -1727,11 +1752,59 @@ fn drum_stem(
     }
 }
 
+/// D-150: the Language picker, pinned above the App settings tabs so it is on every
+/// tab. Each language is listed in its own name, and the label keeps the English word
+/// beside the translated one, so anyone lost in an unfamiliar language can get back.
+fn language_picker(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
+    let chosen = state
+        .settings
+        .language
+        .as_deref()
+        .and_then(Locale::from_tag);
+    let system = i18n::tf(
+        "language-system-default",
+        &[("language", i18n::system_locale().native_name().into())],
+    );
+    let label = i18n::t("language-label");
+    let english = i18n::t_en("language-label");
+    let label = if label == english {
+        label
+    } else {
+        format!("{label} · {english}")
+    };
+    ui.horizontal(|ui| {
+        ui.label(t::icon(icons::GLOBE).color(t::MUTED));
+        ui.label(t::muted(label));
+        let response = egui::ComboBox::from_id_salt("app-language")
+            .selected_text(chosen.map_or(system.clone(), |l| l.native_name().to_owned()))
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(chosen.is_none(), system.as_str())
+                    .clicked()
+                    // Also clears a tag this build doesn't know, such as a hand edit.
+                    && state.settings.language.is_some()
+                {
+                    emit(Intent::Job(Job::Language(None)));
+                }
+                for locale in Locale::ALL {
+                    if ui
+                        .selectable_label(chosen == Some(locale), locale.native_name())
+                        .clicked()
+                        && chosen != Some(locale)
+                    {
+                        emit(Intent::Job(Job::Language(Some(locale.tag().to_owned()))));
+                    }
+                }
+            })
+            .response;
+        widgets::describe(response, &i18n::t("language-hint"), "");
+    });
+    ui.add_space(t::SMALL);
+}
+
 /// The App settings tab bar, kept above the page's scroll area (D-161). Returns the
 /// tab to show.
-fn settings_tab_bar(ui: &mut Ui, emit: Emit<'_>) -> SettingsTab {
-    // Read the captured key before any widget sees it (D-92).
-    capture_key(ui, emit);
+fn settings_tab_bar(ui: &mut Ui) -> SettingsTab {
     widgets::help(
         ui,
         "These settings apply to every project on this computer.",
@@ -2890,5 +2963,108 @@ mod tests {
         assert!(matches!(stored(&ctx), (None, None)));
         show_settings_tab(&ctx, SettingsTab::Setup);
         assert!(matches!(stored(&ctx), (Some(SettingsTab::Setup), None)));
+    }
+
+    struct SettingsState {
+        snapshot: Snapshot,
+        logo: Option<TextureHandle>,
+        picked: Vec<Option<String>>,
+    }
+
+    /// App settings drawn alone in a window of `size`, recording picked languages.
+    fn settings_harness(size: egui::Vec2) -> egui_kittest::Harness<'static, SettingsState> {
+        use eframe::egui::{ColorImage, TextureOptions};
+        let snapshot = Snapshot {
+            settings: Default::default(),
+            skin_ready: false,
+            model_ready: false,
+            made_model: None,
+            runtime_ready: false,
+            recent_exists: Vec::new(),
+            songs_dir: None,
+            songs_detected: false,
+            projects_ready: false,
+            warning: None,
+            active: None,
+            library: None,
+            soundfonts: Default::default(),
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_state(
+                |ctx, s: &mut SettingsState| {
+                    // Fonts apply from the next pass, so draw nothing until then.
+                    if ctx.cumulative_pass_nr() == 0 {
+                        t::install(ctx);
+                        return;
+                    }
+                    let logo = s.logo.get_or_insert_with(|| {
+                        ctx.load_texture("logo", ColorImage::example(), TextureOptions::LINEAR)
+                    });
+                    let updates = crate::update::Status::default();
+                    dialog(
+                        ctx,
+                        Dialog::Settings,
+                        Some(&s.snapshot),
+                        true,
+                        false,
+                        true,
+                        logo,
+                        &updates,
+                        &mut |intent| {
+                            if let Intent::Job(Job::Language(tag)) = intent {
+                                s.picked.push(tag);
+                            }
+                        },
+                    );
+                },
+                SettingsState {
+                    snapshot,
+                    logo: None,
+                    picked: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+        harness
+    }
+
+    /// D-150: the Language picker sits above the App settings tabs, lists every
+    /// language in its own name, and saves the choice as a tag.
+    #[test]
+    fn language_picker_lists_native_names_and_saves_the_tag() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = settings_harness(vec2(t::INITIAL_WIDTH, t::INITIAL_HEIGHT));
+        let system = format!("System default ({})", i18n::system_locale().native_name());
+        // The closed picker shows the current choice: following Windows.
+        harness.get_by_value(&system).click();
+        harness.run_steps(2);
+        for locale in Locale::ALL {
+            harness.get_by_label(locale.native_name());
+        }
+        harness.get_by_label("日本語").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().picked, vec![Some("ja".to_owned())]);
+    }
+
+    /// D-63, D-161: App settings, with its pinned language picker and tabs, fits the
+    /// smallest window with its page margin to spare, whether it opens there or the
+    /// window shrinks while it is open.
+    #[test]
+    fn app_settings_fit_the_smallest_window() {
+        let fits = |harness: &egui_kittest::Harness<'_, SettingsState>| {
+            let id = Id::new(("dialog", Dialog::Settings));
+            let rect = harness
+                .ctx
+                .memory(|m| m.area_rect(id))
+                .expect("the modal was drawn");
+            let room = harness.ctx.content_rect().shrink(t::PAGE_MARGIN - 0.5);
+            assert!(room.contains_rect(rect), "{rect:?} in {room:?}");
+        };
+        fits(&settings_harness(vec2(t::MIN_WIDTH, t::MIN_HEIGHT)));
+        let mut harness = settings_harness(vec2(t::INITIAL_WIDTH, t::INITIAL_HEIGHT));
+        fits(&harness);
+        harness.set_size(vec2(t::MIN_WIDTH, t::MIN_HEIGHT));
+        harness.run_steps(4);
+        fits(&harness);
     }
 }

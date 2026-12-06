@@ -4,12 +4,13 @@ use crate::{
     chrome,
     editor::{Act, Editor, Panel, Tool},
     export_view::{ExportPage, Included},
+    i18n,
     keys::{self, Action},
     mapsets::{self, Picker, Purpose, Songs},
     palette::{Offer, Palette},
     theme as t, update, views,
     widgets::{self, Hint},
-    worker::{Job, Outcome, Snapshot, Worker},
+    worker::{Busy, Job, Outcome, Snapshot, Worker},
 };
 use eframe::egui::{
     self, Align, ColorImage, Context, Event, Frame, IconData, Key, Layout, Modifiers,
@@ -25,7 +26,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dialog {
     Settings,
     Project,
@@ -132,7 +133,7 @@ enum Departure {
 pub struct Studio {
     worker: Worker,
     state: Option<Snapshot>,
-    busy: Option<&'static str>,
+    busy: Option<Busy>,
     offline: bool,
     logo: TextureHandle,
     startup_line: &'static str,
@@ -213,7 +214,7 @@ impl Studio {
         Ok(Self {
             worker,
             state: None,
-            busy: Some("Loading settings"),
+            busy: Some(Busy::LoadingSettings),
             offline: false,
             logo,
             startup_line: startup_lines[std::process::id() as usize % startup_lines.len()],
@@ -443,9 +444,9 @@ impl Studio {
             self.made_model_at = Some(now);
         }
         if self.ready() {
-            let label = job.label();
+            let busy = job.busy();
             if self.worker.jobs.send(job).is_ok() {
-                self.busy = Some(label);
+                self.busy = Some(busy);
             } else {
                 self.worker_lost(now);
             }
@@ -676,15 +677,7 @@ impl Studio {
             }
             Err(error) => {
                 if let Some(export) = self.export.as_mut()
-                    && matches!(
-                        job,
-                        Some(
-                            "Building export preview"
-                                | "Comparing .osu lines"
-                                | "Writing export"
-                                | "Restoring backup"
-                        )
-                    )
+                    && job.is_some_and(Busy::is_export)
                 {
                     export.fail(error.clone());
                 }
@@ -865,11 +858,7 @@ impl Studio {
                     self.export = Some(ExportPage::new(options, included));
                 }
             }
-            Intent::CloseExport
-                if !matches!(self.busy, Some("Writing export" | "Restoring backup")) =>
-            {
-                self.export = None
-            }
+            Intent::CloseExport if !self.busy.is_some_and(Busy::locks_export) => self.export = None,
             Intent::HideExportDiff => {
                 if let Some(export) = self.export.as_mut() {
                     export.hide_diff();
@@ -966,6 +955,21 @@ impl Studio {
             .as_ref()
             .and_then(|s| s.settings.ui_scale)
             .unwrap_or(1.0)
+    }
+
+    /// D-150: follows the stored language, or Windows when none is stored, switching
+    /// strings and the CJK font face live without closing anything that is open.
+    fn apply_language(&mut self, ctx: &Context) {
+        let Some(state) = self.state.as_ref() else {
+            // Until settings load, keep the language `main` chose before the window.
+            return;
+        };
+        let wanted = i18n::resolve_locale(state.settings.language.as_deref());
+        if wanted != i18n::current_locale() {
+            i18n::set_locale(wanted);
+            t::set_locale_fonts(ctx, wanted);
+            ctx.request_repaint();
+        }
     }
 
     /// Applies the interface scale and keeps the D-63 minimum window in scaled points.
@@ -1227,6 +1231,7 @@ impl eframe::App for Studio {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.request_exit(ctx, now);
         }
+        self.apply_language(ctx);
         self.apply_scale(ctx);
         // §12.9: a .mid dropped on the window opens the import tab.
         let (hovering, dropped) = ctx.input(|i| {

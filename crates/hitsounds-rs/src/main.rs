@@ -11,6 +11,8 @@ mod editor;
 #[cfg(windows)]
 mod export_view;
 #[cfg(windows)]
+mod i18n;
+#[cfg(windows)]
 mod keys;
 #[cfg(windows)]
 mod mapsets;
@@ -49,6 +51,10 @@ fn main() {
     harden_dll_search();
     crash::install();
     update::tidy();
+    // D-150: pick the language before the window opens, so the first frame already
+    // has its strings and CJK font face (theme::install reads it).
+    let stored = worker::settings_file().and_then(|file| hs_session::settings::peek_language(&file));
+    i18n::set_locale(i18n::resolve_locale(stored.as_deref()));
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
         .expect("bundled app icon is a PNG");
     let size = vec2(theme::INITIAL_WIDTH, theme::INITIAL_HEIGHT);

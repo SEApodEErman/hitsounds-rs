@@ -36,6 +36,138 @@ use std::{
     time::Duration,
 };
 
+/// What the app is waiting on: a running job, or the settings load at startup. Control
+/// flow matches on this, never on the text the status bar shows, so the text can be
+/// translated (D-151).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Busy {
+    LoadingSettings,
+    CreatingProject,
+    ReadingHitsounds,
+    SplittingHitsounds,
+    UpdatingHitsoundImport,
+    Auditioning,
+    ImportingHitsounds,
+    ChangingMapset,
+    OpeningProject,
+    ClosingProject,
+    RestoringRecovery,
+    DiscardingRecovery,
+    ClosingApp,
+    SavingProject,
+    RefreshingMapset,
+    UpdatingSkinFolder,
+    UpdatingSongsFolder,
+    UpdatingProjectsFolder,
+    UpdatingLibraryFolders,
+    SavingSettings,
+    UpdatingStem,
+    CheckingModel,
+    CopyingToLibrary,
+    AddingChannels,
+    AddingStarterKit,
+    WritingModelScript,
+    PreparingSeparation,
+    UpdatingFallback,
+    Undoing,
+    Redoing,
+    SwitchingMonitor,
+    SwitchingLayer,
+    UpdatingTimeline,
+    AddingChannel,
+    LoadingSample,
+    LoadingKit,
+    RenderingSoundFont,
+    UpdatingKit,
+    UpdatingSoundFonts,
+    ReadingMidi,
+    UpdatingMidiImport,
+    SavingMidiMap,
+    CheckingMidiLinks,
+    ReloadingMidi,
+    UnlinkingMidi,
+    ImportingMidi,
+    ScanningLibrary,
+    BuildingExportPreview,
+    ComparingOsuLines,
+    WritingExport,
+    RestoringBackup,
+}
+
+impl Busy {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LoadingSettings => "Loading settings",
+            Self::CreatingProject => "Creating project",
+            Self::ReadingHitsounds => "Reading hitsounds",
+            Self::SplittingHitsounds => "Taking merged hitsounds apart",
+            Self::UpdatingHitsoundImport => "Updating hitsound import",
+            Self::Auditioning => "Auditioning sample",
+            Self::ImportingHitsounds => "Importing hitsounds",
+            Self::ChangingMapset => "Changing mapset",
+            Self::OpeningProject => "Opening project",
+            Self::ClosingProject => "Closing project",
+            Self::RestoringRecovery => "Restoring unsaved changes",
+            Self::DiscardingRecovery => "Discarding unsaved changes",
+            Self::ClosingApp => "Closing hitsounds-rs",
+            Self::SavingProject => "Saving project",
+            Self::RefreshingMapset => "Refreshing mapset",
+            Self::UpdatingSkinFolder => "Updating skin folder",
+            Self::UpdatingSongsFolder => "Updating Songs folder",
+            Self::UpdatingProjectsFolder => "Updating projects folder",
+            Self::UpdatingLibraryFolders => "Updating library folders",
+            Self::SavingSettings => "Saving settings",
+            Self::UpdatingStem => "Updating drum stem",
+            Self::CheckingModel => "Checking the drums model",
+            Self::CopyingToLibrary => "Copying into the library",
+            Self::AddingChannels => "Adding channels",
+            Self::AddingStarterKit => "Adding starter drum kit",
+            Self::WritingModelScript => "Writing the model script",
+            Self::PreparingSeparation => "Preparing drum separation",
+            Self::UpdatingFallback => "Updating default fallback",
+            Self::Undoing => "Undoing change",
+            Self::Redoing => "Redoing change",
+            Self::SwitchingMonitor => "Switching monitor source",
+            Self::SwitchingLayer => "Switching layer",
+            Self::UpdatingTimeline => "Updating timeline",
+            Self::AddingChannel => "Adding channel",
+            Self::LoadingSample => "Loading sample",
+            Self::LoadingKit => "Loading kit",
+            Self::RenderingSoundFont => "Rendering SoundFont notes",
+            Self::UpdatingKit => "Updating kit",
+            Self::UpdatingSoundFonts => "Updating SoundFonts",
+            Self::ReadingMidi => "Reading MIDI file",
+            Self::UpdatingMidiImport => "Updating MIDI import",
+            Self::SavingMidiMap => "Saving MIDI mapping",
+            Self::CheckingMidiLinks => "Checking linked MIDI files",
+            Self::ReloadingMidi => "Reloading MIDI",
+            Self::UnlinkingMidi => "Unlinking MIDI",
+            Self::ImportingMidi => "Importing MIDI",
+            Self::ScanningLibrary => "Scanning sample folders",
+            Self::BuildingExportPreview => "Building export preview",
+            Self::ComparingOsuLines => "Comparing .osu lines",
+            Self::WritingExport => "Writing export",
+            Self::RestoringBackup => "Restoring backup",
+        }
+    }
+
+    /// The export page stays put while these run.
+    pub fn locks_export(self) -> bool {
+        matches!(self, Self::WritingExport | Self::RestoringBackup)
+    }
+
+    /// A failure of these belongs on the export page as well as in a toast.
+    pub fn is_export(self) -> bool {
+        matches!(
+            self,
+            Self::BuildingExportPreview
+                | Self::ComparingOsuLines
+                | Self::WritingExport
+                | Self::RestoringBackup
+        )
+    }
+}
+
 pub enum Job {
     /// A new project; asks for the mapset folder.
     Create,
@@ -106,6 +238,8 @@ pub enum Job {
     /// Save the changed keyboard shortcuts (D-92).
     Keybinds(std::collections::BTreeMap<String, Vec<String>>),
     UiScale(Option<f32>),
+    /// Save the interface language (D-150); `None` follows Windows.
+    Language(Option<String>),
     /// Save and apply the listening levels (D-77).
     Levels(Levels),
     ImportStem,
@@ -273,29 +407,30 @@ impl Job {
         }
     }
 
-    pub fn label(&self) -> &'static str {
+    /// What the status bar shows while this job runs.
+    pub fn busy(&self) -> Busy {
         match self {
-            Self::Create | Self::CreateFrom(_) => "Creating project",
-            Self::ImportHitsounds(_) => "Reading hitsounds",
-            Self::HitsoundImport(_) => "Taking merged hitsounds apart",
+            Self::Create | Self::CreateFrom(_) => Busy::CreatingProject,
+            Self::ImportHitsounds(_) => Busy::ReadingHitsounds,
+            Self::HitsoundImport(_) => Busy::SplittingHitsounds,
             Self::HsImport(hs_session::hs_import::HsChange::Settings(_)) => {
-                "Taking merged hitsounds apart"
+                Busy::SplittingHitsounds
             }
-            Self::HsImport(_) | Self::CancelHs => "Updating hitsound import",
-            Self::HsAudition(_) | Self::HsAuditionMix { .. } => "Auditioning sample",
-            Self::CommitHs => "Importing hitsounds",
-            Self::ChangeMapset | Self::SetMapset(_) => "Changing mapset",
-            Self::Open | Self::OpenRecent(_) | Self::OpenRelocated { .. } => "Opening project",
-            Self::Close => "Closing project",
-            Self::Recover(_) => "Restoring unsaved changes",
-            Self::DiscardRecovery(_) => "Discarding unsaved changes",
-            Self::Shutdown => "Closing hitsounds-rs",
-            Self::Save => "Saving project",
-            Self::Refresh { .. } => "Refreshing mapset",
-            Self::ChooseSkin | Self::ClearSkin => "Updating skin folder",
-            Self::ChooseSongs | Self::ClearSongs => "Updating Songs folder",
-            Self::ChooseProjectsDir | Self::ClearProjectsDir => "Updating projects folder",
-            Self::AddLibrary | Self::RemoveLibrary(_) => "Updating library folders",
+            Self::HsImport(_) | Self::CancelHs => Busy::UpdatingHitsoundImport,
+            Self::HsAudition(_) | Self::HsAuditionMix { .. } => Busy::Auditioning,
+            Self::CommitHs => Busy::ImportingHitsounds,
+            Self::ChangeMapset | Self::SetMapset(_) => Busy::ChangingMapset,
+            Self::Open | Self::OpenRecent(_) | Self::OpenRelocated { .. } => Busy::OpeningProject,
+            Self::Close => Busy::ClosingProject,
+            Self::Recover(_) => Busy::RestoringRecovery,
+            Self::DiscardRecovery(_) => Busy::DiscardingRecovery,
+            Self::Shutdown => Busy::ClosingApp,
+            Self::Save => Busy::SavingProject,
+            Self::Refresh { .. } => Busy::RefreshingMapset,
+            Self::ChooseSkin | Self::ClearSkin => Busy::UpdatingSkinFolder,
+            Self::ChooseSongs | Self::ClearSongs => Busy::UpdatingSongsFolder,
+            Self::ChooseProjectsDir | Self::ClearProjectsDir => Busy::UpdatingProjectsFolder,
+            Self::AddLibrary | Self::RemoveLibrary(_) => Busy::UpdatingLibraryFolders,
             Self::ForgetRecent(_)
             | Self::ReduceMotion(_)
             | Self::UpdateChecks(_)
@@ -304,52 +439,53 @@ impl Job {
             | Self::SetClashWarnings(_)
             | Self::Keybinds(_)
             | Self::UiScale(_)
-            | Self::Levels(_) => "Saving settings",
-            Self::ImportStem | Self::RemoveStem | Self::ApplySeparation(_) => "Updating drum stem",
-            Self::ChooseModel(_) => "Checking the drums model",
-            Self::AddToLibrary { .. } => "Copying into the library",
-            Self::NewChannels(_) => "Adding channels",
-            Self::AddStarterKit => "Adding starter drum kit",
-            Self::MakeModelScript => "Writing the model script",
-            Self::ClearModel => "Saving settings",
-            Self::Separate => "Preparing drum separation",
-            Self::Fallback(_) => "Updating default fallback",
-            Self::History { redo: false } => "Undoing change",
-            Self::History { redo: true } => "Redoing change",
-            Self::Monitor(_) => "Switching monitor source",
-            Self::SelectLayer(_) => "Switching layer",
-            Self::Edit(_) => "Updating timeline",
-            Self::AddChannel => "Adding channel",
+            | Self::Levels(_)
+            | Self::Language(_) => Busy::SavingSettings,
+            Self::ImportStem | Self::RemoveStem | Self::ApplySeparation(_) => Busy::UpdatingStem,
+            Self::ChooseModel(_) => Busy::CheckingModel,
+            Self::AddToLibrary { .. } => Busy::CopyingToLibrary,
+            Self::NewChannels(_) => Busy::AddingChannels,
+            Self::AddStarterKit => Busy::AddingStarterKit,
+            Self::MakeModelScript => Busy::WritingModelScript,
+            Self::ClearModel => Busy::SavingSettings,
+            Self::Separate => Busy::PreparingSeparation,
+            Self::Fallback(_) => Busy::UpdatingFallback,
+            Self::History { redo: false } => Busy::Undoing,
+            Self::History { redo: true } => Busy::Redoing,
+            Self::Monitor(_) => Busy::SwitchingMonitor,
+            Self::SelectLayer(_) => Busy::SwitchingLayer,
+            Self::Edit(_) => Busy::UpdatingTimeline,
+            Self::AddChannel => Busy::AddingChannel,
             Self::UseSample { .. }
             | Self::UseSliderDefaultSample { .. }
-            | Self::UseSliderBodySample { .. } => "Loading sample",
+            | Self::UseSliderBodySample { .. } => Busy::LoadingSample,
             Self::AuditionFile(_)
             | Self::AuditionKit(_)
             | Self::AuditionChannel(_)
             | Self::AuditionNote { .. }
-            | Self::AuditionSliderSample { .. } => "Auditioning sample",
-            Self::UseKit { .. } => "Loading kit",
-            Self::UseSoundFont { .. } => "Rendering SoundFont notes",
-            Self::KitMiddleC { .. } => "Updating kit",
-            Self::AddSoundFont(_) | Self::RemoveSoundFont(_) => "Updating SoundFonts",
-            Self::ImportMidi(_) => "Reading MIDI file",
+            | Self::AuditionSliderSample { .. } => Busy::Auditioning,
+            Self::UseKit { .. } => Busy::LoadingKit,
+            Self::UseSoundFont { .. } => Busy::RenderingSoundFont,
+            Self::KitMiddleC { .. } => Busy::UpdatingKit,
+            Self::AddSoundFont(_) | Self::RemoveSoundFont(_) => Busy::UpdatingSoundFonts,
+            Self::ImportMidi(_) => Busy::ReadingMidi,
             Self::MidiImport(_)
             | Self::MidiSample { .. }
             | Self::MidiKit { .. }
             | Self::MidiSoundFont { .. }
             | Self::UseMidiMap(_)
-            | Self::CancelMidi => "Updating MIDI import",
-            Self::SaveMidiMap(_) => "Saving MIDI mapping",
-            Self::CheckMidiLinks => "Checking linked MIDI files",
-            Self::ReloadMidi(_) => "Reloading MIDI",
-            Self::EditMidiLink(_) => "Reading MIDI file",
-            Self::UnlinkMidi(_) => "Unlinking MIDI",
-            Self::CommitMidi => "Importing MIDI",
-            Self::ScanLibrary => "Scanning sample folders",
-            Self::BuildExport(_) => "Building export preview",
-            Self::ReadDiff(_) => "Comparing .osu lines",
-            Self::WriteExport => "Writing export",
-            Self::RestoreBackup(_) => "Restoring backup",
+            | Self::CancelMidi => Busy::UpdatingMidiImport,
+            Self::SaveMidiMap(_) => Busy::SavingMidiMap,
+            Self::CheckMidiLinks => Busy::CheckingMidiLinks,
+            Self::ReloadMidi(_) => Busy::ReloadingMidi,
+            Self::EditMidiLink(_) => Busy::ReadingMidi,
+            Self::UnlinkMidi(_) => Busy::UnlinkingMidi,
+            Self::CommitMidi => Busy::ImportingMidi,
+            Self::ScanLibrary => Busy::ScanningLibrary,
+            Self::BuildExport(_) => Busy::BuildingExportPreview,
+            Self::ReadDiff(_) => Busy::ComparingOsuLines,
+            Self::WriteExport => Busy::WritingExport,
+            Self::RestoreBackup(_) => Busy::RestoringBackup,
         }
     }
 
@@ -364,6 +500,7 @@ impl Job {
                 | Self::PlainClickVolume(_)
                 | Self::Keybinds(_)
                 | Self::UiScale(_)
+                | Self::Language(_)
                 | Self::Levels(_)
                 | Self::ForgetRecent(_)
                 | Self::ChooseSongs
@@ -1306,10 +1443,15 @@ pub fn config_folder() -> Option<PathBuf> {
         .or_else(|| dirs::config_dir().map(|d| d.join("dev.hitsounds-rs.app")))
 }
 
+/// App-wide settings (D-40), also peeked at by `main` for the language (D-150).
+pub fn settings_file() -> Option<PathBuf> {
+    config_folder().map(|d| d.join("settings.json"))
+}
+
 impl State {
     fn new(ctx: Context, owner: Owner) -> Self {
         // App-wide settings: skin folder, recent projects, library (D-40, D-41, D-45).
-        let settings = Settings::load(config_folder().map(|d| d.join("settings.json")));
+        let settings = Settings::load(settings_file());
         Self {
             ctx,
             owner,
@@ -1986,6 +2128,10 @@ impl State {
             }
             Job::UiScale(value) => {
                 self.change_settings(|settings| settings.set_ui_scale(value))?;
+                return Ok(None);
+            }
+            Job::Language(tag) => {
+                self.change_settings(|settings| settings.set_language(tag))?;
                 return Ok(None);
             }
             Job::Levels(levels) => {

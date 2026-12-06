@@ -3,7 +3,8 @@
 //! drums model for separation (D-71), the listening levels (D-77), and the osu!
 //! Songs folder and projects folder (D-82), whether to check for updates (D-84), and
 //! whether slowed playback keeps the song's pitch (D-90), and the user's keyboard
-//! shortcuts (D-92). Nothing here belongs to a project.
+//! shortcuts (D-92), and the interface language (D-150). Nothing here belongs to a
+//! project.
 
 use hs_core::paths::NetworkTrust;
 use serde::{Deserialize, Serialize};
@@ -191,6 +192,11 @@ pub struct AppSettings {
     /// folders above; any other network path counts as missing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_servers: Vec<String>,
+    /// The interface language as a BCP 47 tag such as `ja` (D-150). None = follow the
+    /// Windows display language. The app maps the tag to a locale, so this crate stays
+    /// free of locale handling (D-48).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl AppSettings {
@@ -318,6 +324,17 @@ impl Settings {
             return Ok(());
         }
         self.update(|v| v.keybinds = keybinds)
+    }
+
+    /// `None` follows the Windows display language (D-150). A blank tag counts as `None`.
+    pub fn set_language(&mut self, language: Option<String>) -> Result<(), String> {
+        let clean = language
+            .map(|tag| tag.trim().to_owned())
+            .filter(|tag| !tag.is_empty());
+        if self.value.language == clean {
+            return Ok(());
+        }
+        self.update(|v| v.language = clean)
     }
 
     pub fn set_reduce_motion(&mut self, preference: Option<bool>) -> Result<(), String> {
@@ -483,6 +500,24 @@ impl Settings {
     }
 }
 
+/// The stored interface language (D-150), read before the window opens so the first
+/// frame is already in the right language. Unlike [`Settings::load`] it never warns
+/// or backs up an unreadable file; the full load does that a moment later.
+pub fn peek_language(path: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Peek {
+        #[serde(default)]
+        language: Option<String>,
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    // Cleaned the way `set_language` stores it.
+    serde_json::from_str::<Peek>(&text)
+        .ok()?
+        .language
+        .map(|tag| tag.trim().to_owned())
+        .filter(|tag| !tag.is_empty())
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -611,6 +646,37 @@ mod tests {
         assert_eq!(settings.value.ui_scale, None);
         settings.set_ui_scale(Some(9.0)).unwrap();
         assert_eq!(settings.value.ui_scale, Some(3.0));
+    }
+
+    #[test]
+    fn language_round_trips_and_is_omitted_when_following_windows() {
+        let json = serde_json::to_string(&AppSettings::default()).unwrap();
+        assert!(!json.contains("language"), "None is not stored: {json}");
+        let chosen = AppSettings { language: Some("ja".into()), ..AppSettings::default() };
+        let json = serde_json::to_string(&chosen).unwrap();
+        assert!(json.contains(r#""language":"ja""#), "{json}");
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.language.as_deref(), Some("ja"));
+        let old: AppSettings = serde_json::from_str(r#"{"recent":[]}"#).unwrap();
+        assert_eq!(old.language, None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert_eq!(peek_language(&path), None, "no file yet");
+        let mut settings = Settings::load(Some(path.clone()));
+        settings.set_language(Some(" zh-CN ".into())).unwrap();
+        assert_eq!(Settings::load(Some(path.clone())).value.language.as_deref(), Some("zh-CN"));
+        assert_eq!(peek_language(&path).as_deref(), Some("zh-CN"));
+        settings.set_language(Some(String::new())).unwrap();
+        assert_eq!(settings.value.language, None);
+        assert_eq!(peek_language(&path), None);
+        std::fs::write(&path, r#"{"language":" ja "}"#).unwrap();
+        assert_eq!(peek_language(&path).as_deref(), Some("ja"), "trimmed like a save");
+        std::fs::write(&path, r#"{"language":"  "}"#).unwrap();
+        assert_eq!(peek_language(&path), None);
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(peek_language(&path), None);
+        assert!(!path.with_extension("json.bak").exists(), "peeking has no side effects");
     }
 
     #[test]

@@ -164,14 +164,17 @@ pub fn show(
                                 FontId::monospace(t::META_SIZE),
                                 t::MUTED,
                             );
-                            for (i, (label, on, colour, hint)) in [
+                            // The tag, not the drawn letter, keys the id (D-151).
+                            for (i, (tag, label, on, colour, hint)) in [
                                 (
+                                    "mute",
                                     "M",
                                     channel.muted,
                                     t::ERROR,
                                     "Mute while listening. Export is not affected",
                                 ),
                                 (
+                                    "solo",
                                     "S",
                                     channel.solo,
                                     t::WARNING,
@@ -189,7 +192,7 @@ pub fn show(
                                     ui,
                                     &p,
                                     cell,
-                                    Id::new(("mixer-toggle", channel.id, label)),
+                                    Id::new(("mixer-toggle", channel.id, tag)),
                                     label,
                                     on,
                                     colour,

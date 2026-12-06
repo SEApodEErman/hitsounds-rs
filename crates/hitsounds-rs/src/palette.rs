@@ -6,6 +6,7 @@
 use crate::{
     app::{Dialog, Intent},
     editor::{Act, Panel, Tool},
+    i18n::{self, Locale},
     keys::{self, Action},
     theme as t,
     views::Emit,
@@ -22,6 +23,9 @@ const MAX_LIST_HEIGHT: f32 = 340.0;
 
 pub struct Command {
     label: String,
+    /// The English label, when the active language's differs, so English searches
+    /// still find the command (D-153).
+    english: Option<String>,
     shortcut: &'static str,
     icon: &'static str,
     intent: Intent,
@@ -36,10 +40,59 @@ impl Command {
     ) -> Self {
         Self {
             label: label.into(),
+            english: None,
             shortcut,
             icon,
             intent,
         }
+    }
+
+    /// Lets an English search find this command too (D-153).
+    fn english(mut self, english: String) -> Self {
+        if english != self.label {
+            self.english = Some(english);
+        }
+        self
+    }
+
+    /// What the search matches: the label, then the English label if different, one per
+    /// line. [`rank`] scores each line on its own (D-153).
+    fn search_text(&self) -> String {
+        match &self.english {
+            Some(english) => format!("{}\n{english}", self.label),
+            None => self.label.clone(),
+        }
+    }
+}
+
+/// D-150: one command per language, each in its own name, plus following Windows.
+fn languages(list: &mut Vec<Command>) {
+    let language = |name: String| i18n::tf("palette-language", &[("language", name.into())]);
+    let english = |name: String| i18n::tf_en("palette-language", &[("language", name.into())]);
+    let system = i18n::system_locale();
+    let following = |english_name: bool| {
+        let name = if english_name { system.english_name() } else { system.native_name() };
+        let args = [("language", name.into())];
+        if english_name {
+            english(i18n::tf_en("language-system-default", &args))
+        } else {
+            language(i18n::tf("language-system-default", &args))
+        }
+    };
+    list.push(
+        Command::new(following(false), "", icons::GLOBE, Intent::Job(Job::Language(None)))
+            .english(following(true)),
+    );
+    for locale in Locale::ALL {
+        list.push(
+            Command::new(
+                language(locale.native_name().to_owned()),
+                "",
+                icons::GLOBE,
+                Intent::Job(Job::Language(Some(locale.tag().to_owned()))),
+            )
+            .english(english(locale.english_name().to_owned())),
+        );
     }
 }
 
@@ -149,6 +202,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Job(Job::AddLibrary),
         ));
         scales(&mut list);
+        languages(&mut list);
         dialogs(&mut list);
         return list;
     };
@@ -476,34 +530,38 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         Intent::Job(Job::Open),
     ));
     scales(&mut list);
+    languages(&mut list);
     dialogs(&mut list);
     list
 }
 
 /// Indices of the commands matching `query`, best first. Every word must appear in the
 /// label; matches at the start of the label or of a word rank higher, and ties keep the
-/// list's own order so the result is predictable.
+/// list's own order so the result is predictable. A label of several lines (the
+/// translated label, then the English one) scores each line on its own and keeps the
+/// best, so an English search ranks the same in every language (D-153).
 pub fn rank(labels: &[&str], query: &str) -> Vec<usize> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let score = |line: &str| {
+        let line = line.to_lowercase();
+        let mut score = 0;
+        for word in &words {
+            let at = line.find(word.as_str())?;
+            let boundary = at == 0 || !line[..at].chars().next_back()?.is_alphanumeric();
+            score += if at == 0 {
+                0
+            } else if boundary {
+                1
+            } else {
+                3
+            };
+        }
+        Some(score)
+    };
     let mut scored: Vec<(usize, usize)> = labels
         .iter()
         .enumerate()
-        .filter_map(|(i, label)| {
-            let label = label.to_lowercase();
-            let mut score = 0;
-            for word in &words {
-                let at = label.find(word.as_str())?;
-                let boundary = at == 0 || !label[..at].chars().next_back()?.is_alphanumeric();
-                score += if at == 0 {
-                    0
-                } else if boundary {
-                    1
-                } else {
-                    3
-                };
-            }
-            Some((score, i))
-        })
+        .filter_map(|(i, label)| Some((label.split('\n').filter_map(score).min()?, i)))
         .collect();
     scored.sort_by_key(|&(score, i)| (score, i));
     scored.into_iter().map(|(_, i)| i).collect()
@@ -512,7 +570,8 @@ pub fn rank(labels: &[&str], query: &str) -> Vec<usize> {
 impl Palette {
     pub fn show(&mut self, ctx: &Context, cx: &Offer<'_>, reduced: bool, emit: Emit<'_>) {
         let mut list = commands(cx);
-        let labels: Vec<&str> = list.iter().map(|c| c.label.as_str()).collect();
+        let searched: Vec<String> = list.iter().map(Command::search_text).collect();
+        let labels: Vec<&str> = searched.iter().map(String::as_str).collect();
         let matches = rank(&labels, &self.query);
         self.selected = self.selected.min(matches.len().saturating_sub(1));
 
@@ -649,6 +708,57 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("Save") || l.contains("export"))
         );
+    }
+
+    /// D-150, D-153: every language has a command in its own name, and an English
+    /// search finds it.
+    #[test]
+    fn language_commands_use_native_names_and_match_english_searches() {
+        let cx = Offer {
+            project: None,
+            ready: true,
+            exporting: false,
+            playing: false,
+            separating: false,
+            larger: None,
+            smaller: None,
+            levels: hs_session::Levels::default(),
+        };
+        let list = commands(&cx);
+        let tagged = |tag: Option<&str>| {
+            list.iter()
+                .position(|c| {
+                    matches!(&c.intent, Intent::Job(Job::Language(t)) if t.as_deref() == tag)
+                })
+                .unwrap_or_else(|| panic!("no command for {tag:?}"))
+        };
+        let japanese = tagged(Some("ja"));
+        assert_eq!(list[japanese].label, "Language: 日本語");
+        // Following Windows names the Windows language, which may itself be Japanese,
+        // so it is left out to keep the test the same on every machine.
+        let system = tagged(None);
+        let searched: Vec<String> = list.iter().map(Command::search_text).collect();
+        let labels: Vec<&str> = searched.iter().map(String::as_str).collect();
+        let found = |query: &str| -> Vec<usize> {
+            rank(&labels, query).into_iter().filter(|&i| i != system).collect()
+        };
+        assert_eq!(found("japanese"), vec![japanese]);
+        assert_eq!(found("日本"), vec![japanese]);
+        // Every language plus following Windows.
+        assert_eq!(rank(&labels, "language").len(), Locale::ALL.len() + 1);
+    }
+
+    /// D-153: the English line of a translated label ranks a start-of-label match as
+    /// high as the translated line would.
+    #[test]
+    fn english_lines_rank_like_the_label_itself() {
+        // Listed first, but "open" only starts a word here, not the label.
+        let labels = ["Recent: open project", "Ouvrir le projet\nOpen project"];
+        assert_eq!(rank(&labels, "open"), vec![1, 0]);
+        assert_eq!(rank(&labels, "open project"), vec![1, 0]);
+        assert_eq!(rank(&labels, "projet"), vec![1]);
+        // Every word must match within one line.
+        assert!(rank(&labels, "ouvrir open").is_empty());
     }
 
     #[test]

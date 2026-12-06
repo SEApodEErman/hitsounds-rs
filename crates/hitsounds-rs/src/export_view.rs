@@ -3,7 +3,7 @@
 use crate::{
     app::{Dialog, Intent},
     theme as t, views, widgets,
-    worker::Job,
+    worker::{Busy, Job},
 };
 use eframe::egui::{self, Align, Button, Context, Frame, Layout, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as icons;
@@ -273,7 +273,7 @@ impl ExportPage {
         &mut self,
         ctx: &Context,
         now: f64,
-        busy: Option<&str>,
+        busy: Option<Busy>,
         reduced: bool,
         backups: &[BackupEntry],
         emit: views::Emit<'_>,
@@ -285,7 +285,7 @@ impl ExportPage {
         {
             self.confirm_restore = None;
         }
-        let locked = matches!(busy, Some("Writing export" | "Restoring backup"));
+        let locked = busy.is_some_and(Busy::locks_export);
         egui::TopBottomPanel::top("export-title")
             .frame(Frame::new().fill(t::CHROME).inner_margin(t::SPACE))
             .show(ctx, |ui| {
@@ -300,9 +300,9 @@ impl ExportPage {
                         emit(Intent::CloseExport);
                     }
                     ui.label(t::display("Export hitsounds", t::HEADING_SIZE));
-                    if let Some(action) = busy {
+                    if let Some(busy) = busy {
                         views::activity(ui, reduced);
-                        ui.label(t::muted(action));
+                        ui.label(t::muted(busy.label()));
                     }
                 });
             });
@@ -365,7 +365,7 @@ impl ExportPage {
             });
     }
 
-    fn preview(&self, ui: &mut Ui, plan: &ExportReview, busy: Option<&str>, emit: views::Emit<'_>) {
+    fn preview(&self, ui: &mut Ui, plan: &ExportReview, busy: Option<Busy>, emit: views::Emit<'_>) {
         let count = plan.diffs.iter().filter(|d| !d.base).count();
         let base = plan.diffs.iter().any(|d| d.base);
         ui.horizontal_wrapped(|ui| {
@@ -539,6 +539,8 @@ fn options(
     // D-160: the rarely changed options sit behind one collapsed header, with a one-line
     // summary of anything that differs from the defaults while it is closed.
     let advanced = egui::CollapsingHeader::new(t::display("Advanced options", t::TITLE_SIZE))
+        // A stable id, so the open state survives a language switch (D-151).
+        .id_salt("export-advanced")
         .default_open(false)
         .show(ui, |ui| {
             // D-69: the file type of generated samples, as in Mapping Tools' Hitsound Studio.

@@ -1,5 +1,6 @@
 //! Shared colour, type, spacing, elevation and motion tokens (D-55, D-60, D-63).
 
+use crate::i18n::{self, Locale};
 use eframe::egui::{
     self, Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
     Frame, IntoAtoms, Margin, Response, RichText, Stroke, TextStyle, Ui, Vec2, WidgetInfo,
@@ -192,7 +193,13 @@ pub fn icon_family() -> FontFamily {
     FontFamily::Name("Icons".into())
 }
 
-pub fn install(ctx: &Context) {
+/// D-152: Noto Sans CJK (SIL OFL 1.1), one face per region. Shared as a static slice,
+/// so switching faces copies nothing.
+const NOTO_CJK: &[u8] = include_bytes!("../assets/NotoSansCJK-Regular.ttc");
+const NOTO_CJK_NAME: &str = "Noto Sans CJK";
+
+/// The app's fonts, with the CJK face that suits `locale` (D-152).
+fn font_definitions(locale: Locale) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     // Inter assigns some of the same private-use codepoints to stylistic alternates.
     // Select the icon family explicitly so text fallback never replaces a symbol.
@@ -231,7 +238,39 @@ pub fn install(ctx: &Context) {
         }
         entry.insert(0, name.into());
     }
-    ctx.set_fonts(fonts);
+    // D-152: CJK last, behind Inter / Inter Display / IBM Plex Mono and egui's own
+    // fallbacks, so it only draws what nothing before it has and Latin, Cyrillic and
+    // symbol rendering stay exactly as they were.
+    fonts.font_data.insert(
+        NOTO_CJK_NAME.into(),
+        FontData {
+            index: locale.cjk_face(),
+            ..FontData::from_static(NOTO_CJK)
+        }
+        .into(),
+    );
+    for family in [
+        FontFamily::Proportional,
+        FontFamily::Monospace,
+        display_family(),
+    ] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push(NOTO_CJK_NAME.into());
+    }
+    fonts
+}
+
+/// Swaps in the CJK face for `locale` (D-150, D-152). egui applies it from the next
+/// frame; every face covers the same characters, so only glyph forms change.
+pub fn set_locale_fonts(ctx: &Context, locale: Locale) {
+    ctx.set_fonts(font_definitions(locale));
+}
+
+pub fn install(ctx: &Context) {
+    set_locale_fonts(ctx, i18n::current_locale());
 
     let mut visuals = egui::Visuals::dark();
     visuals.override_text_color = Some(TEXT);
