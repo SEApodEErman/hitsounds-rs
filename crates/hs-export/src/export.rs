@@ -136,20 +136,15 @@ impl Manifest {
     }
 }
 
+/// Whether two mapset folders are one, as this computer keys paths (D-165): on Windows
+/// ignoring case, slash style and the verbatim prefix; elsewhere by the text, where `\`
+/// is a character of a name, not a separator.
 fn same_mapset_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let text = resolved.to_string_lossy();
-        let stripped = hs_core::paths::strip_verbatim(&text);
-        let normalized = stripped
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_owned();
-        if cfg!(windows) {
-            normalized.to_ascii_lowercase()
-        } else {
-            normalized
-        }
+        let key = hs_core::paths::host_key(&resolved);
+        let separator = if cfg!(windows) { '\\' } else { '/' };
+        key.trim_end_matches(separator).to_owned()
     };
     norm(a) == norm(b)
 }
@@ -2191,14 +2186,23 @@ mod tests {
     }
 
     #[test]
-    fn a_mapset_is_the_same_under_any_spelling_of_its_verbatim_prefix() {
-        // The folder does not exist, so `canonicalize` leaves the text as it is.
+    fn a_mapset_is_the_same_path_as_this_computer_keys_it() {
+        // The folders do not exist, so `canonicalize` leaves the text as it is.
         let same = |a: &str, b: &str| same_mapset_path(Path::new(a), Path::new(b));
-        assert!(same(r"\\?\UNC\NAS\Songs\Map", r"\\NAS\Songs\Map"));
-        assert!(same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Map"));
-        assert!(same(r"\\?\Unc\NAS\Songs\Map\", r"\\NAS\Songs\Map"));
-        assert!(same(r"\\?\C:\Songs\Map", r"C:\Songs\Map"));
-        assert!(!same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Other"));
+        if cfg!(windows) {
+            // Any spelling of the verbatim prefix, any case, either slash (D-165).
+            assert!(same(r"\\?\UNC\NAS\Songs\Map", r"\\NAS\Songs\Map"));
+            assert!(same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Map"));
+            assert!(same(r"\\?\Unc\NAS\Songs\Map\", r"\\NAS\Songs\Map"));
+            assert!(same(r"\\?\C:\Songs\Map", r"C:\Songs\Map"));
+            assert!(same(r"C:\Songs\CAFÉ", "c:/songs/café/"));
+            assert!(!same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Other"));
+        } else {
+            // `\` is a character of a name here, and case is part of the name.
+            assert!(same("/songs/map/", "/songs/map"));
+            assert!(!same("/tmp/a\\b", "/tmp/a/b"));
+            assert!(!same("/songs/Map", "/songs/map"));
+        }
     }
 
     #[test]

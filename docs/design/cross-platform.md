@@ -132,6 +132,8 @@ even when the window works.
     (`hs-export::disk::ignores_case` probes the temp folder), so Linux CI covers the
     case-sensitive side and Windows and macOS CI the other. To run the other side on
     Linux, point `TMPDIR` at an NTFS mount (under WSL, `/mnt/c/...`).
+  - `same_mapset_path` keys both folders with `host_key` (D-165), so off Windows `\` is
+    part of a name, not a separator.
 - **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) used
   `DirEntry::file_type()`, which skips symlinked folders and `.osu` files. Symlinks
   are common with Wine setups. *Built:* reading follows them (the scan is only two
