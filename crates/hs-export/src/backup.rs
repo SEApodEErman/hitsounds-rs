@@ -4,7 +4,7 @@ use crate::export::{ExportError, Manifest, audio_filename, osu_file, unix_ms};
 use crate::names::parse_sample_name;
 use crate::slider;
 use crate::write::{Change, commit, snapshot};
-use hs_core::paths::{is_plain_name, name_key, pick_name};
+use hs_core::paths::{claim_owned, is_plain_name, name_key, owns, pick_name};
 use osu_format::OsuDocument;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,31 +198,14 @@ pub fn restore_backup(
         osu_file(file) || parse_sample_name(file).is_some()
     })?;
 
-    // Where each backed-up file goes in the mapset (D-166): onto the file of that name,
-    // ignoring case, as osu! reads them. A file whose exact name is in the mapset takes
-    // it first, and each mapset file takes at most one backup file, so two backup files
-    // that differ only in case never write to one path. A file the mapset has no match
-    // for is written under its own name.
-    let mut claimed: BTreeSet<&str> = BTreeSet::new();
-    let mut target_of: BTreeMap<&str, &str> = BTreeMap::new();
-    for name in files.keys().filter(|n| mapset_files.contains_key(*n)) {
-        claimed.insert(name);
-        target_of.insert(name, name);
-    }
-    let unplaced: Vec<&String> = files
-        .keys()
-        .filter(|n| !target_of.contains_key(n.as_str()))
-        .collect();
-    for name in unplaced {
-        let free = mapset_files
-            .keys()
-            .map(String::as_str)
-            .filter(|f| !claimed.contains(f));
-        let target = pick_name(free, name).unwrap_or(name);
-        claimed.insert(target);
-        target_of.insert(name, target);
-    }
-    let restored: BTreeSet<String> = files.keys().map(|n| name_key(n)).collect();
+    // Where each backed-up file goes in the mapset (D-166), and which mapset files that
+    // takes. See `restore_targets`.
+    let targets = restore_targets(
+        files.keys().map(String::as_str),
+        mapset_files.keys().map(String::as_str),
+        cfg!(windows),
+    );
+    let claimed: BTreeSet<&str> = targets.values().copied().collect();
 
     // Never delete any song audio file referenced by an existing or restored `.osu`.
     let mut protected_audio = BTreeSet::new();
@@ -256,17 +239,20 @@ pub fn restore_backup(
     let mut unchanged = 0usize;
 
     let manifest_applies = manifest.applies_to(mapset_dir);
-    // What the export wrote: each manifest entry claims the file of exactly that name
-    // first, else one that differs in case, and a file that only differs in case from one
-    // of ours is the user's and stays (D-166).
+    // What the export wrote, by the ownership rule: off Windows only a file of exactly
+    // the recorded name, so a file that differs only in case is the user's and stays
+    // (D-166).
     let mut removing: BTreeSet<String> =
         manifest.owned(mapset_dir, mapset_files.keys().map(String::as_str));
     if manifest_applies
         && let Some(diff) = &manifest.hitsound_diff
         && osu_file(diff)
-        && let Some(existing) = pick_name(mapset_files.keys().map(String::as_str), diff)
     {
-        removing.insert(existing.to_owned());
+        removing.extend(
+            claim_owned([diff.as_str()], mapset_files.keys().map(String::as_str))
+                .into_iter()
+                .map(str::to_owned),
+        );
     }
     for existing in &removing {
         if claimed.contains(existing.as_str()) || protected_audio.contains(&name_key(existing)) {
@@ -279,7 +265,7 @@ pub fn restore_backup(
     }
 
     for (name, bytes) in &files {
-        let target = target_of.get(name.as_str()).copied().unwrap_or(name);
+        let target = targets.get(name.as_str()).copied().unwrap_or(name);
         if let Some(change) =
             Change::prepare_if_changed(mapset_dir.join(target), Some(bytes.as_slice()))?
         {
@@ -308,24 +294,22 @@ pub fn restore_backup(
         safety_backup = Some(backup.keep());
     }
 
-    // Update the manifest to reflect the restored mapset state.
+    // Update the manifest to reflect the restored mapset state: an entry stays only while
+    // the file it recorded is in the backup, so it is back (or never left), or is song
+    // audio that is protected. The ownership rule decides, not a folded name, so off
+    // Windows a restored `SOFT-HITCLAP.WAV` does not keep `soft-hitclap.wav` on the list.
+    let restored_file = |recorded: &str| files.keys().any(|file| owns(recorded, file));
     let manifest_bytes = if manifest_applies {
         let updated = Manifest {
             files: manifest
                 .files
                 .iter()
-                .filter(|f| {
-                    let key = name_key(f);
-                    restored.contains(&key) || protected_audio.contains(&key)
-                })
+                .filter(|f| restored_file(f) || protected_audio.contains(&name_key(f)))
                 .cloned()
                 .collect(),
             mapset_dir: manifest.mapset_dir.clone(),
             sliders: slider::History::default(),
-            hitsound_diff: manifest
-                .hitsound_diff
-                .clone()
-                .filter(|d| restored.contains(&name_key(d))),
+            hitsound_diff: manifest.hitsound_diff.clone().filter(|d| restored_file(d)),
         };
         if updated != manifest {
             Some(serde_json::to_vec_pretty(&updated).map_err(std::io::Error::other)?)
@@ -356,6 +340,43 @@ pub fn restore_backup(
         files_removed,
         unchanged,
     })
+}
+
+/// Where each backed-up file is written in the mapset (D-166), by name. Off Windows it is
+/// the file of exactly that name: a mapset file that only differs in case is another
+/// file, possibly the user's, and a restore does not write onto it. On Windows the
+/// spellings are one file, so a backed-up file goes onto the mapset's file of its name in
+/// any case; the exact name takes it first, each mapset file takes at most one backed-up
+/// file (so two that differ only in case never write to one path), and a file with no
+/// match is written under its own name.
+fn restore_targets<'a>(
+    backup: impl IntoIterator<Item = &'a str>,
+    mapset: impl IntoIterator<Item = &'a str>,
+    windows: bool,
+) -> BTreeMap<&'a str, &'a str> {
+    let backup: Vec<&str> = backup.into_iter().collect();
+    if !windows {
+        return backup.into_iter().map(|name| (name, name)).collect();
+    }
+    let mapset: Vec<&str> = mapset.into_iter().collect();
+    let mut claimed: BTreeSet<&str> = BTreeSet::new();
+    let mut targets: BTreeMap<&str, &str> = BTreeMap::new();
+    for name in backup.iter().copied().filter(|n| mapset.contains(n)) {
+        claimed.insert(name);
+        targets.insert(name, name);
+    }
+    let unplaced: Vec<&str> = backup
+        .iter()
+        .copied()
+        .filter(|n| !targets.contains_key(n))
+        .collect();
+    for name in unplaced {
+        let free = mapset.iter().copied().filter(|f| !claimed.contains(f));
+        let target = pick_name(free, name).unwrap_or(name);
+        claimed.insert(target);
+        targets.insert(name, target);
+    }
+    targets
 }
 
 #[cfg(test)]
@@ -476,33 +497,42 @@ mod tests {
         assert!(mapset.join("soft-hitclap.wav").exists());
     }
 
+    /// Whether `dir` treats `A` and `a` as one name, as Windows and default macOS do.
+    fn ignores_case(dir: &Path) -> bool {
+        fs::write(dir.join("Probe.TMP"), "").unwrap();
+        let same = dir.join("probe.tmp").exists();
+        fs::remove_file(dir.join("Probe.TMP")).unwrap();
+        same
+    }
+
     #[test]
     fn restore_keeps_both_of_two_backup_files_that_differ_only_in_case() {
-        // D-166: a case-sensitive disk can hold both, and neither may be dropped.
+        // D-166: a case-sensitive disk can hold both, and neither may be dropped. Each
+        // is written under its own name, and the mapset's `Soft-hitclap.wav`, which is
+        // neither, is left alone.
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("proj.hsproj");
         let mapset = temp.path().join("mapset");
         let backup = root.join("backups").join("1700000000000-case");
         fs::create_dir_all(&backup).unwrap();
         fs::create_dir_all(&mapset).unwrap();
+        if ignores_case(&mapset) {
+            return; // This disk cannot hold both.
+        }
         fs::write(backup.join("Hard.osu"), MAP).unwrap();
         fs::write(backup.join("SOFT-HITCLAP.wav"), b"upper").unwrap();
-        if backup.join("soft-hitclap.wav").exists() {
-            return; // This disk ignores case, so the backup cannot hold both.
-        }
         fs::write(backup.join("soft-hitclap.wav"), b"lower").unwrap();
         fs::write(mapset.join("Soft-hitclap.wav"), b"old").unwrap();
 
         let report = restore_backup(&root, &mapset, "1700000000000-case").unwrap();
         assert_eq!(report.samples_restored, 2, "{report:?}");
-        // The first in sorted order takes the mapset's file, the other its own name.
-        assert_eq!(fs::read(mapset.join("Soft-hitclap.wav")).unwrap(), b"upper");
+        assert_eq!(fs::read(mapset.join("SOFT-HITCLAP.wav")).unwrap(), b"upper");
         assert_eq!(fs::read(mapset.join("soft-hitclap.wav")).unwrap(), b"lower");
-        assert!(!mapset.join("SOFT-HITCLAP.wav").exists());
+        assert_eq!(fs::read(mapset.join("Soft-hitclap.wav")).unwrap(), b"old");
     }
 
     #[test]
-    fn restore_writes_onto_the_mapsets_file_of_that_name_ignoring_case() {
+    fn restore_writes_onto_the_file_of_that_name_and_only_a_case_blind_disk_ignores_case() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("proj.hsproj");
         let mapset = temp.path().join("mapset");
@@ -515,15 +545,78 @@ mod tests {
 
         let report = restore_backup(&root, &mapset, "1700000000000-one").unwrap();
         assert_eq!(report.samples_restored, 1, "{report:?}");
+        let names = fs::read_dir(&mapset).unwrap().count();
+        if ignores_case(&mapset) {
+            // The disk makes them one file.
+            assert_eq!(
+                fs::read(mapset.join("Soft-HitClap.wav")).unwrap(),
+                b"restored"
+            );
+            assert_eq!(names, 2);
+        } else {
+            // Another file, possibly the user's: it is not written onto (D-166).
+            assert_eq!(fs::read(mapset.join("Soft-HitClap.wav")).unwrap(), b"old");
+            assert_eq!(
+                fs::read(mapset.join("soft-hitclap.wav")).unwrap(),
+                b"restored"
+            );
+            assert_eq!(names, 3);
+        }
+    }
+
+    #[test]
+    fn restore_targets_follow_the_ownership_rule_of_each_os() {
+        // Pure: both rule sets run on every OS.
+        let backup = ["soft-hitclap.wav", "SOFT-HITCLAP.WAV", "new.wav"];
+        let mapset = ["Soft-HitClap.wav", "soft-hitclap.wav"];
+        let targets = |windows| restore_targets(backup, mapset, windows);
+        // Off Windows every file goes to its own name.
+        let own: BTreeMap<&str, &str> = backup.iter().map(|n| (*n, *n)).collect();
+        assert_eq!(targets(false), own);
+        // On Windows the exact name takes its file first, the other the first free file of
+        // another spelling, and a name with no match its own.
+        let windows = targets(true);
+        assert_eq!(windows["soft-hitclap.wav"], "soft-hitclap.wav");
+        assert_eq!(windows["SOFT-HITCLAP.WAV"], "Soft-HitClap.wav");
+        assert_eq!(windows["new.wav"], "new.wav");
+        let claimed: BTreeSet<&str> = windows.values().copied().collect();
+        assert_eq!(claimed.len(), 3, "no two files write to one path");
+    }
+
+    #[test]
+    fn restore_prunes_the_manifest_by_the_files_that_are_back() {
+        // D-166: ours is `soft-hitclap.wav` and the user has `SOFT-HITCLAP.WAV`. The
+        // backup has the user's. Restoring removes ours, so the manifest must not keep
+        // `soft-hitclap.wav`, or the next export would take the user's file for ours.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("proj.hsproj");
+        let mapset = temp.path().join("mapset");
+        let backup = root.join("backups").join("1700000000000-prune");
+        fs::create_dir_all(&backup).unwrap();
+        fs::create_dir_all(&mapset).unwrap();
+        if ignores_case(&mapset) {
+            return;
+        }
+        fs::write(backup.join("Hard.osu"), MAP).unwrap();
+        fs::write(backup.join("SOFT-HITCLAP.WAV"), b"theirs from backup").unwrap();
+        fs::write(mapset.join("soft-hitclap.wav"), b"ours").unwrap();
+        fs::write(mapset.join("SOFT-HITCLAP.WAV"), b"theirs now").unwrap();
+        let manifest = Manifest {
+            files: vec!["soft-hitclap.wav".into()],
+            mapset_dir: Some(mapset.clone()),
+            ..Manifest::default()
+        };
+        let path = Manifest::path(&root);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+        restore_backup(&root, &mapset, "1700000000000-prune").unwrap();
+        assert!(!mapset.join("soft-hitclap.wav").exists(), "ours is removed");
         assert_eq!(
-            fs::read(mapset.join("Soft-HitClap.wav")).unwrap(),
-            b"restored"
+            fs::read(mapset.join("SOFT-HITCLAP.WAV")).unwrap(),
+            b"theirs from backup"
         );
-        let names: Vec<String> = fs::read_dir(&mapset)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(Manifest::load(&root).files.is_empty());
     }
 
     #[test]
