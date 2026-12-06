@@ -65,7 +65,9 @@ even when the window works.
   paths. It guards a project inside a mapset, the projects folder inside Songs, and
   drops into sample-library folders. *Built:* `hs_core::paths::is_under` compares
   whole names and does no I/O, so it is tested on every OS. Windows folds case and
-  drops the verbatim prefix there. `worker.rs` resolves both paths with
+  drops the verbatim prefix there. It reads the root from the text (`/`, `\`, `C:\`,
+  `C:`, `\\server\share`), so two paths with different roots are never nested, and an
+  empty path or `.` contains nothing. `worker.rs` resolves both paths with
   `canonicalize` and then calls it.
 - **Host path keys** (`songs.rs` `path_key`, `session.rs`, `keysounds.rs`,
   `recovery.rs`, `settings.rs`, `update.rs`): fold case only on Windows. *Built:* one
@@ -76,16 +78,21 @@ even when the window works.
   `hs_core::paths::from_stored` and `join_stored` split on both separators (a no-op on
   Windows, and for rooted, drive and UNC paths), and every place that joins a stored
   sample, stem, link, kit-copy, `legacy_skin_dir` or `mapset_dir` path to the project
-  folder uses them. A network path is never joined. `export.rs` `is_keysound` reads
+  folder uses them. Only a relative path is joined: a network path, or one with a
+  drive or root this OS does not read, comes back unchanged and fails as missing
+  (`..` is still caught by `is_inside`, D-126). `export.rs` `is_keysound` reads
   `samples`/`kits` through `stored_parts`.
 - **Ignoring case (D-166)** applies in these places. *Built* with one shared rule,
   `hs_core::paths::pick_name` (exact name, then same in NFC, then same ignoring case,
   and the first in sorted order when several remain). `NameIndex` is the same rule over
   a map, and `hs_export::lookup` is the same rule over a folder on disk (the exact name
-  first, one `read_dir` only on a miss). Names are compared in Unicode NFC through
+  first, one `read_dir` only on a miss, and only entries of the wanted kind are
+  candidates, so a folder cannot hide a file). `SampleLibrary` keeps one such lookup for
+  the skin folder. Names are compared in Unicode NFC through
   `unicode-normalization`, because macOS often stores Japanese and Korean names
   decomposed.
-  - `mapset.rs` `AudioFilename`, matched name by name, with `\` or `/` between names
+  - `mapset.rs` `AudioFilename`, matched name by name, with `\` or `/` between names, and
+    a doubled separator or an inner `.` skipped, as `Path::components` did on Windows
   - the audio copy in `export.rs` `execute_hitsound_only`, where two spellings count
     as one file only if they resolve to the same file
   - skin samples in `hs-export::library::find_sample`: any case of the stem and of
@@ -95,6 +102,13 @@ even when the window works.
     which kept only one of two names that differ only in case. A sample or backup file
     now takes the mapset file of its name (exact first), and each mapset file takes at
     most one, so the other file is kept or removed on its own account
+  - export ownership: `manifest.json` records the file names as written, and
+    `Manifest::owned` maps them to the mapset's own files (the exact name first, then
+    the first unclaimed one that differs in case, one file per entry). Any other
+    variant is foreign: reported, or taken over with *take over samples*. A manifest
+    written with lower-cased names still finds its files, which is how Windows keeps
+    working. On a case-sensitive disk the fallback can claim a user's file that only
+    differs in case when ours has been deleted; that is the cost of the fallback
 - **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) used
   `DirEntry::file_type()`, which skips symlinked folders and `.osu` files. Symlinks
   are common with Wine setups. *Built:* reading follows them (the scan is only two
