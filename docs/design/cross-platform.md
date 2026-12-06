@@ -1,0 +1,239 @@
+# Design: macOS and Linux (§17)
+
+Index: [design.md](../design.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md) · Checklist: [roadmap/cross-platform.md](../roadmap/cross-platform.md)
+
+Status: **planned** (D-163 to D-168; OQ-14 to OQ-17 open).
+
+## 17. macOS and Linux (D-163 to D-168, planned)
+
+### 17.1 Goal and scope
+
+hitsounds-rs runs on Windows, macOS and Linux (D-163). osu!stable itself runs under
+Wine on macOS and Linux, so the app must find a Wine install and write files that
+osu! reads correctly through Wine. Windows behaviour stays as it is.
+
+Not in scope: osu!lazer (still *Later*), and Linux and macOS versions older than the
+oldest that eframe, cpal and ONNX Runtime support.
+
+### 17.2 Where the code stands
+
+- **Portable already:** `osu-format`, `hs-core`, `hs-audio` (cpal, symphonia),
+  `hs-export`, `hs-session` (`notify`, `dirs`), `hs-separate` (`ort` with
+  `load-dynamic`), egui, the bundled fonts and the Fluent catalog. `ureq` uses rustls,
+  so it needs no OpenSSL. `egui_kittest` needs no GPU, so UI tests can run on any CI
+  runner.
+- **Windows only:**
+  - `crates/hitsounds-rs`: every module is gated `#[cfg(windows)]` in `main.rs`,
+    and every dependency sits under `[target.'cfg(windows)'.dependencies]`.
+  - `build.rs` copies the ONNX Runtime only inside its Windows branch.
+  - Packaging (`package.ps1`, Inno Setup) and CI (`windows-latest` only).
+
+### 17.3 Platform layer and window frame (D-164)
+
+`chrome.rs` subclasses the Win32 window procedure for the custom title bar (D-57).
+It does more than that, and each job needs a version for every OS:
+
+| Job | Windows (now) | macOS | Linux |
+|---|---|---|---|
+| Caption drag, maximize, resize edges | `WM_NCHITTEST`, snap hover, `fit_maximized` | Full-size content view, transparent title bar, native traffic lights | OQ-14: egui `StartDrag` / `BeginResize` with 8 edge zones and double-click maximize, or system decorations |
+| Top bar layout (`views.rs`) | Own min/max/close on the right | Left gap for the traffic lights, in OS points: divide by `ctx.zoom_factor()` because of D-68 scale, and drop the gap in full screen. No own buttons, so a separate flag from `custom_frame` | Same as Windows if we draw our own frame |
+| File paste (D-124) | `CF_HDROP` | `NSPasteboard` file URLs | `text/uri-list`, best effort |
+| Drop position (D-124) | `GetCursorPos` | Window pointer | Wayland has no global cursor, so `app.rs` must fall back to `pointer.latest_pos()` and not drop the files |
+| Alt+Space playback (D-46) | `take_alt_space` from the window procedure | Read `Alt+Space` from egui input | Same as macOS; many window managers take it first |
+| Dialog owner | `Owner(HWND)` | No raw handle across threads (see 17.9) | Same |
+| Saved window size | Own `restore_rect` / `scale_factor` | `None`, so eframe saves it | Same |
+| Reduce motion | `SPI_GETCLIENTAREAANIMATION` | `NSWorkspace` setting | GTK or portal setting, else off |
+
+The layer also holds: reveal a file and open a folder (`explorer.exe` → `open -R`, and
+`xdg-open` or D-Bus `FileManager1.ShowItems`), open URL (`ShellExecuteW` → `open` /
+`xdg-open`; used by update notes and the F1 wiki link), "is this PID this app"
+(`update::runs_this_app`, used by crash recovery D-131), local time (`GetLocalTime`;
+the non-Windows stub in `export_view.rs` returns UTC today), and the UI locale.
+
+### 17.4 Paths and file names (D-165, D-166)
+
+Paths are the most important part of the port: path bugs break core features silently
+even when the window works.
+
+- **`hs-core::paths`:** `is_inside`, `is_network` and `network_server` rely on Windows
+  path parsing. On Unix a `\` is part of a name and there is no `Prefix` component, so
+  `samples\kits\…` is rejected, and `\\?\C:\…` reads as a network path. Parse stored
+  paths with Windows rules on every OS (D-165). The tests in `paths.rs` and
+  `hs-export/src/library.rs` cover this and must pass on all three OSes.
+- **`is_under` (`worker.rs`)** swaps `/` for `\` and calls `Path::starts_with`. On
+  Unix the whole path is then one component, so the check only passes for equal paths.
+  It guards a project inside a mapset, the projects folder inside Songs, and drops
+  into sample-library folders. Compare normalized components instead.
+- **Host path keys** (`songs.rs` `path_key`, `session.rs`, `keysounds.rs`,
+  `recovery.rs`, `settings.rs`, `update.rs`): fold case only on Windows. The
+  `osu!.db` lookup in `songs.rs` stays lowercase with `\` (D-165).
+- **Project files from Windows** may store `samples\kick.wav`. Split on both
+  separators when loading, and add a round-trip test. `export.rs` `is_keysound`
+  matches `samples`/`kits` components the same way.
+- **Ignoring case (D-166)** applies in these places:
+  - `mapset.rs` `AudioFilename`
+  - the audio copy in `export.rs` `execute_hitsound_only`
+  - skin samples in `hs-export::library::find_sample`, which today tries only
+    lowercase extensions
+  - the sample takeover and cleanup maps in `export.rs` and `backup.rs`, which
+    today keep only one of two names that differ only in case
+- **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) use
+  `DirEntry::file_type()`, which skips symlinked folders and `.osu` files. Symlinks
+  are common with Wine setups. Follow them for reading (the scan is only two levels
+  deep, so it can't loop), and keep refusing them for writes (D-126).
+- **File watching:** macOS FSEvents reports resolved paths, such as `/private/tmp/…`.
+  Canonicalize the linked MIDI paths before comparing them (`session.rs`
+  `watch_links`).
+
+### 17.5 osu!stable under Wine (D-167)
+
+- `detect_songs_dir` and `detect_skins_dir` (`songs.rs`) read only
+  `%LOCALAPPDATA%\osu!`. The registry fallback (`worker.rs` `registered_install`)
+  reads `HKCR`. On macOS and Linux, search the usual prefixes:
+  - osu-winello, Lutris and Bottles on Linux, and plain `~/.wine`
+  - the osu! macOS app and Whisky or CrossOver on macOS
+  - optionally, the `.osz` association in the prefix's `system.reg`
+- `songs_dir_of` joins the `BeatmapDirectory` value directly. Under Wine it is a
+  Windows path (`Z:\home\…\Songs`), which must go through `<prefix>/dosdevices/z:`.
+- **Unverified:** the prefix locations, the `BeatmapDirectory` styles, and whether
+  osu! under Wine saves `.osu` files in place or by rename (the file-watcher events
+  differ). Record what we confirm in `findings.md`.
+
+### 17.6 Audio
+
+- `hs-audio/src/engine.rs` restarts the stream after `StreamInvalidated` or
+  `DeviceNotAvailable` only `if cfg!(windows)`. Off Windows, playback stays silent
+  after headphones are unplugged or PipeWire restarts. Restart on every OS.
+- Reopening forces the old sample rate. WASAPI shared mode resamples for us, but
+  CoreAudio and ALSA can refuse the rate. Agree on a rate the device supports instead.
+- Handle all `cpal::SampleFormat` values. Some USB interfaces offer 24-bit only.
+- Linux builds need `libasound2-dev`. `vorbis_rs` builds C code, so CI needs a C
+  compiler.
+
+### 17.7 Input and shortcuts
+
+- The input checks already accept Ctrl or Cmd (`keys.rs`, `canvas.rs`,
+  `piano_roll.rs`), and saved bindings already read `cmd`. Still to do on macOS:
+  - Show `⌘ ⌥ ⇧` in labels and keycaps.
+  - IBM Plex Mono has no `⌘`, so add Inter as a Monospace fallback before Noto CJK,
+    or write `Cmd`.
+  - `theme::keycaps` splits on `+`.
+- Text written into the UI: `Alt+F4` and `Ctrl+X/C/V` in `views.rs`, and the
+  `Ctrl+…` strings in the `.ftl` files.
+- Defaults: MacBooks have no Delete or Home key, so add Backspace for
+  *Delete selection*. F1 and F6–F10 are media keys on macOS by default. winit's app
+  menu takes Cmd+H, Cmd+M and Cmd+Q.
+- The Easter egg in `app.rs` checks `Modifiers::CTRL` only.
+
+### 17.8 Drum separation (D-168)
+
+- Runtime names per OS: `worker.rs` `runtime_path`, `build.rs`, the `main.rs` DLL
+  test, and the "onnxruntime.dll is missing" text.
+- The fetch script gets a POSIX version. ONNX Runtime 1.31.1 comes from NuGet
+  (`Microsoft.ML.OnnxRuntime`), and its RIDs for `linux-x64`, `linux-arm64`,
+  `osx-arm64` and `osx-x64` are **unverified**.
+- macOS signing: the dylib must be signed with the same team ID, or library
+  validation refuses to load it (OQ-15).
+- `make-drums-model.ps1` uses `uv.exe`, `winget` and `.venv\Scripts`, and
+  `requirements.txt` is locked for `x86_64-pc-windows-msvc`. Add
+  `make-drums-model.sh` (mode `0755`) and lock files for each platform, chosen by
+  `target_os` when the app writes them out.
+
+### 17.9 Quit, dialogs and threads (macOS)
+
+- **Unverified:** Cmd+Q may end the app without `close_requested`. That would skip
+  the save prompt (`app.rs`) and `update::apply_on_exit`. The D-131 recovery copy
+  should survive, because `exit()` does not run `Worker::drop`, but check it.
+  Route Quit through `request_exit`.
+- `rfd` runs a dialog started from another thread on the main thread on macOS. The
+  worker opens about 19 dialogs, and `Worker::drop` joins the worker from the main
+  thread, so the two can deadlock. Open dialogs from the UI thread, or start an
+  `AsyncFileDialog` there.
+- `crash::tell_user` shows an `rfd::MessageDialog` from the thread that panicked.
+  On macOS it may hang, or panic if the app has not started yet. Write `crash.log`
+  and stderr first.
+- The project-creation flow saves `.hsproj` through `save_file` and then creates a
+  folder. Check this against NSSavePanel and the portal dialog.
+
+### 17.10 Copy
+
+All six `.ftl` files name Windows, File Explorer, PowerShell, `make-drums-model.ps1`,
+`onnxruntime.dll` and Ctrl/Alt. Use OS-neutral wording, or a Fluent argument for the
+OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
+`i18n.rs` apply as before.
+
+### 17.11 Build, packaging and updates
+
+- `eframe` is built with `default-features = false`, so Linux needs `x11` and
+  `wayland`, plus the winit `wayland-dlopen` and `wayland-csd-adwaita` features if we
+  keep system decorations. `rfd` needs `xdg-portal`, `wayland` and an async runtime.
+  Its message dialogs need `zenity` or `kdialog`, so also print startup errors to
+  stderr.
+- `winresource` moves to a Windows-only build dependency. The icon on macOS is a
+  `.icns` with an `Info.plist`. On Linux it is a `.desktop` file whose name matches
+  the app id `dev.hitsounds-rs.app`.
+- Crash symbols: `.pdb` on Windows, `.dSYM` on macOS, and `split-debuginfo` or
+  `objcopy --only-keep-debug` on Linux. Linux binaries otherwise carry their debug
+  info inside.
+- On macOS, `dirs` puts config and local data in the same folder
+  (`Application Support`). That is fine. Put `updates/` in the cache folder.
+- Packages: `.dmg` with a signed and notarized `.app`, and AppImage on Linux (OQ-15,
+  OQ-16). CI gets `macos-latest` and `ubuntu-latest` jobs, and `package.sh` sits
+  beside `package.ps1`.
+- Updater (`update.rs`, D-84, D-128):
+  - It refuses to check when the app folder is read-only, before it even asks
+    GitHub. An `.app` bundle and an AppImage are read-only, so that check applies
+    only to in-place updates.
+  - It filters releases for `setup.exe` and `portable.zip` assets.
+  - How updates arrive on macOS and Linux is OQ-17.
+
+### 17.12 Tests and verification
+
+- CI runs `cargo clippy --workspace --all-targets` and `cargo test --workspace` on all
+  three OSes, UI tests included.
+- Remove the `cfg(windows)` gates from tests that are not about Win32. Give the
+  `C:\Windows\System32\where.exe` copy in the `update.rs` test, the `D:\Games\osu!`
+  command tests in `worker.rs`, and the `paths.rs` tests a version for each OS.
+- Round-trip tests: a project with `\` paths saved on Windows loads on Unix. Lookups
+  ignore case on a case-sensitive temporary folder. `BeatmapDirectory` is converted
+  through `dosdevices`.
+- **By hand, on real machines:**
+  - export on macOS and Linux, then play in osu! under Wine
+  - drag and drop, and file paste (X11, Wayland, macOS)
+  - CJK input methods (IBus/Fcitx5, macOS)
+  - the window frame at 125% and 150% scale
+  - trackpad scrolling
+  - audio hotplug (AirPods, USB, PipeWire restart)
+  - drum separation on Apple Silicon and Linux aarch64
+  - byte-identical `vorbis_rs` output on ARM (`encode.rs` tests)
+
+### 17.13 Build order
+
+1. **Paths and file names** (17.4), on Windows first. These are pure-crate changes
+   that tests can cover now, and they are safe on Windows.
+2. **Compiles everywhere:** remove the gates, add `platform/` with no-op versions,
+   fix the Cargo features and `build.rs`, and add the CI matrix. Move the audio
+   restart (17.6) and the updater check (17.11) here too.
+3. **Platform layer:** the window frame for each OS, file paste and drop, dialogs on
+   the UI thread, Quit, locale, reveal, open URL and process lookup.
+4. **osu! under Wine** (17.5), checked on real installs.
+5. **Shortcuts and copy** (17.7, 17.10).
+6. **Drum separation** (17.8).
+7. **Packaging, signing and updates** (17.11).
+8. **Hands-on QA** (17.12). Then update `CLAUDE.md`, the crate description, and the
+   Windows wording in D-74, D-132 and D-133.
+
+### 17.14 Open questions
+
+| ID | Question | Proposed default |
+|---|---|---|
+| OQ-14 | Linux window frame: support Wayland natively, or run under XWayland at first? Draw our own frame or use system decorations? | Native Wayland and X11. Draw our own frame (matches Windows), with system decorations as a setting |
+| OQ-15 | Is there a paid Apple Developer account for signing and notarizing? | Without one, the macOS build is unsigned and opened with right-click → Open |
+| OQ-16 | Linux packages: AppImage only, or also `.deb`, Flatpak or the AUR? | AppImage. Flatpak's sandbox makes reaching Wine prefixes awkward |
+| OQ-17 | Updates on macOS and Linux: notify only, or update in place? | Phase 1: check, verify the signed checksums (D-128), and open the release page |
+
+### 17.15 Settled in planning (don't ask again)
+
+| Question | Answer |
+|---|---|
+| Should hitsounds-rs run on macOS and Linux? | **Yes**, with Windows unchanged as the reference (D-163) |

@@ -20,6 +20,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-142 to D-149 | Custom slider ticks/slides/whistles, format 3, osu!-style Objects lane, slider import, in-app backup restore | [decisions/custom-sliders.md](decisions/custom-sliders.md) |
 | D-150 to D-153 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette | [decisions/localization.md](decisions/localization.md) |
 | D-154 to D-162 | UX & onboarding pass: Base reference objects (drawn osu!-style), starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |
+| D-163 to D-168 | macOS and Linux (planned): replaces D-58, platform layer, Windows-style stored paths, case-insensitive osu! names, osu! under Wine, per-OS ONNX Runtime | [decisions/cross-platform.md](decisions/cross-platform.md) |
 
 ## Answered questions
 
@@ -43,3 +44,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | ID | Question | Current default |
 |---|---|---|
 | OQ-7 | 5 % greenline volume is floored to **8 %** by stable (×0.8 for hitnormal), so "muted" ends are very quiet, not silent. Is that acceptable, or should muted ends point at an index with a 44-byte blank `hitnormal`? | 5 %, as in Hitsound Copier. A blank-index option is possible later |
+| OQ-14 | Linux window frame: native Wayland or XWayland first; own frame or system decorations? (design.md §17.14) | Native Wayland and X11, own frame, system decorations as a setting |
+| OQ-15 | Is there a paid Apple Developer account for signing and notarizing? | Unsigned macOS build, opened with right-click → Open |
+| OQ-16 | Linux packages: AppImage only, or also `.deb`, Flatpak, AUR? | AppImage |
+| OQ-17 | Updates on macOS and Linux: notify only, or in place? | Check, verify (D-128), open the release page |

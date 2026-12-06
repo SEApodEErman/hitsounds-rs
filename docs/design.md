@@ -14,3 +14,4 @@ and one row here.
 | §14 | Custom slider ticks, slides and whistles, plus osu!-style Objects timeline (§14.12: settled Q&A) | Built | D-142 to D-148 | [design/custom-sliders.md](design/custom-sliders.md) |
 | §15 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette (§15.8: settled Q&A; §15.9: as built) | Built | D-150 to D-153 | [design/localization.md](design/localization.md) |
 | §16 | UX & onboarding pass: Base guide lane, starter kit, smart slots, occupied matrix, direct cross-links, ruler cues, timecode jump, export & settings polish | Built | D-154 to D-162 | [design/ux-and-onboarding.md](design/ux-and-onboarding.md) |
+| §17 | macOS and Linux: platform layer, paths and file names, osu! under Wine, audio, shortcuts, packaging (§17.14: open questions) | Planned | D-163 to D-168 | [design/cross-platform.md](design/cross-platform.md) |

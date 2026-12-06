@@ -27,7 +27,9 @@ Active and planned milestones live here; each larger planned feature gets its ow
 
 ## Planned milestones
 
-None at the moment; see *Later* below.
+| Milestone | Decisions | Checklist |
+|---|---|---|
+| macOS and Linux (open questions OQ-14 to OQ-17) | [D-163 to D-168](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
 
 ## Later (post-v1)
 - Keysounds workflow polish and remaining features.
