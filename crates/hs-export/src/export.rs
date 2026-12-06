@@ -144,7 +144,11 @@ fn same_mapset_path(a: &Path, b: &Path) -> bool {
         let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
         let key = hs_core::paths::host_key(&resolved);
         let separator = if cfg!(windows) { '\\' } else { '/' };
-        key.trim_end_matches(separator).to_owned()
+        // A root (`/`) stays itself rather than becoming "".
+        match key.trim_end_matches(separator) {
+            "" => key,
+            trimmed => trimmed.to_owned(),
+        }
     };
     norm(a) == norm(b)
 }
@@ -428,8 +432,8 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             return out;
         }
     };
-    // The files that are ours, spelled as the mapset spells them. A file that only differs
-    // in case from one of ours is not (D-166).
+    // The files that are ours, spelled as the mapset spells them. On a case-sensitive
+    // disk a file that only differs in case from one of ours is not (D-166).
     let ours = manifest.owned(mapset, out.inputs.keys().map(String::as_str));
     let direct = settings.write_mode == WriteMode::Direct;
     let foreign: Vec<Foreign> = out
@@ -2256,6 +2260,9 @@ mod tests {
             assert!(same("/songs/map/", "/songs/map"));
             assert!(!same("/tmp/a\\b", "/tmp/a/b"));
             assert!(!same("/songs/Map", "/songs/map"));
+            // The root is not shortened to "", which would match an empty path.
+            assert!(same("/", "/"));
+            assert!(!same("/", ""));
         }
     }
 
