@@ -65,6 +65,20 @@ impl Command {
         Self::new(i18n::tf(key, args), shortcut, icon, intent).english(i18n::tf_en(key, args))
     }
 
+    /// [`Command::args`] for an argument that is itself translated, such as a tool's
+    /// name: `english` holds the arguments in English, so an English search finds it
+    /// in every language (D-153).
+    fn args_en(
+        key: &str,
+        args: &[(&str, FluentValue<'_>)],
+        english: &[(&str, FluentValue<'_>)],
+        shortcut: &'static str,
+        icon: &'static str,
+        intent: Intent,
+    ) -> Self {
+        Self::new(i18n::tf(key, args), shortcut, icon, intent).english(i18n::tf_en(key, english))
+    }
+
     /// Lets an English search find this command too (D-153).
     fn english(mut self, english: String) -> Self {
         if english != self.label {
@@ -134,6 +148,33 @@ pub struct Offer<'a> {
     pub smaller: Option<f32>,
     /// Listening levels, for the mute commands (D-77).
     pub levels: hs_session::Levels,
+}
+
+/// A command per pointer tool and per panel. Their names are translated too, so the
+/// English line is built from their English names (D-153): "draw" and "mixer" find
+/// them in every language.
+fn tool_and_panel_commands() -> Vec<Command> {
+    let tools = Tool::ALL.into_iter().map(|tool| {
+        Command::args_en(
+            "palette-tool",
+            &[("tool", tool.label().into())],
+            &[("tool", tool.label_en().into())],
+            tool.shortcut(),
+            icons::CURSOR,
+            Intent::Editor(Act::Tool(tool)),
+        )
+    });
+    let panels = Panel::ALL.into_iter().map(|panel| {
+        Command::args_en(
+            "palette-toggle-panel",
+            &[("panel", panel.label().into())],
+            &[("panel", panel.label_en().into())],
+            panel.shortcut(),
+            panel.icon(),
+            Intent::Editor(Act::Toggle(panel)),
+        )
+    });
+    tools.chain(panels).collect()
 }
 
 /// Every command that currently makes sense, in the order they show with an empty query.
@@ -397,24 +438,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Job(Job::History { redo: true }),
         ));
     }
-    for tool in Tool::ALL {
-        list.push(Command::args(
-            "palette-tool",
-            &[("tool", tool.label().into())],
-            tool.shortcut(),
-            icons::CURSOR,
-            Intent::Editor(Act::Tool(tool)),
-        ));
-    }
-    for panel in Panel::ALL {
-        list.push(Command::args(
-            "palette-toggle-panel",
-            &[("panel", panel.label().into())],
-            panel.shortcut(),
-            panel.icon(),
-            Intent::Editor(Act::Toggle(panel)),
-        ));
-    }
+    list.extend(tool_and_panel_commands());
     list.push(Command::text(
         "palette-group-notes",
         keys::label(Action::GroupNotes),
@@ -819,6 +843,36 @@ mod tests {
         assert!(commands(&cx).iter().all(|c| {
             c.english.is_none() || matches!(c.intent, Intent::Job(Job::Language(_)))
         }));
+    }
+
+    /// D-153: tools and panels have translated names inside a translated message, and
+    /// still answer to their English names.
+    #[test]
+    fn english_searches_find_translated_tools_and_panels() {
+        let source = "palette-tool = Herramienta: { $tool }\n\
+                      palette-toggle-panel = Mostrar u ocultar: { $panel }\n\
+                      tool-draw = Dibujar\n\
+                      panel-mixer = Mezclador\n";
+        let list = i18n::with_test_catalog(Locale::Es, source, tool_and_panel_commands);
+        let searched: Vec<String> = list.iter().map(Command::search_text).collect();
+        let labels: Vec<&str> = searched.iter().map(String::as_str).collect();
+        let find = |act: Act| {
+            list.iter()
+                .position(|c| matches!(c.intent, Intent::Editor(a) if a == act))
+                .unwrap()
+        };
+        let draw = find(Act::Tool(Tool::Draw));
+        let mixer = find(Act::Toggle(Panel::Mixer));
+        assert_eq!(list[draw].label, "Herramienta: Dibujar");
+        assert_eq!(list[draw].english.as_deref(), Some("Tool: Draw"));
+        assert_eq!(rank(&labels, "draw"), vec![draw]);
+        assert_eq!(rank(&labels, "dibujar"), vec![draw]);
+        assert_eq!(list[mixer].label, "Mostrar u ocultar: Mezclador");
+        assert_eq!(rank(&labels, "mixer"), vec![mixer]);
+        // A tool whose name isn't translated still reads in English.
+        let paint = find(Act::Tool(Tool::Paint));
+        assert_eq!(list[paint].label, "Herramienta: Paint");
+        assert_eq!(rank(&labels, "paint"), vec![paint]);
     }
 
     /// D-153: the English line of a translated label ranks a start-of-label match as

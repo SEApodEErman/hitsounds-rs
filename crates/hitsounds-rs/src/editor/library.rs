@@ -4,7 +4,7 @@
 use super::{OsDrop, rail::DragItem};
 use crate::{
     app::Intent,
-    theme as t,
+    i18n, theme as t,
     views::Emit,
     widgets,
     worker::{Job, Snapshot},
@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icons;
 use hs_core::Channel;
-use hs_session::library::LibraryFolder;
+use hs_session::{keysounds::KitFolder, library::LibraryFolder};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -28,8 +28,8 @@ const ROW: f32 = 22.0;
 pub struct Library {
     listing: Option<Arc<Vec<LibraryFolder>>>,
     expanded: HashSet<PathBuf>,
-    /// Kit folders by absolute path, with their summary (*88 keys · A1–C9*).
-    kits: HashMap<PathBuf, String>,
+    /// Kit folders by absolute path, worded as *88 keys · A1–C9* when shown (D-151).
+    kits: HashMap<PathBuf, KitFolder>,
     /// The one subfolder a kit keeps its files in, by the kit's path (D-114).
     inner: HashMap<PathBuf, String>,
     rows: Vec<Row>,
@@ -54,14 +54,35 @@ enum Row {
         path: PathBuf,
         depth: usize,
         count: Option<usize>,
-        /// The summary when the folder is a keysound kit.
-        kit: Option<String>,
+        /// The kit, when the folder is a keysound kit.
+        kit: Option<KitFolder>,
     },
     Sample {
         path: PathBuf,
         depth: usize,
     },
-    Note(String),
+    Note(Note),
+}
+
+/// A line of the listing that isn't a file, put into words when drawn so a language
+/// switch rewords it at once (D-151).
+enum Note {
+    /// The search found more than [`MAX_RESULTS`].
+    Limit,
+    /// A folder listing stopped at this many files.
+    Truncated(usize),
+    /// A folder could not be read: the operating system's words.
+    Error(String),
+}
+
+impl Note {
+    fn text(&self) -> String {
+        match self {
+            Self::Limit => i18n::t("browser-limit"),
+            Self::Truncated(count) => i18n::tf("browser-truncated", &[("count", (*count).into())]),
+            Self::Error(error) => error.clone(),
+        }
+    }
 }
 
 impl Library {
@@ -77,22 +98,17 @@ impl Library {
         let roots = &state.settings.library;
         if self.drop_here() && roots.is_empty() {
             self.drop = None;
-            emit(Intent::Notice(
-                "Add a sample folder first, then drop files on it to copy them there".into(),
-            ));
+            emit(Intent::Notice(i18n::t("browser-add-folder-first")));
         }
         if state.settings.library.is_empty() {
             ui.add_space(t::GAP);
-            ui.label(t::display("No sample folders yet", t::TITLE_SIZE));
-            widgets::help(
-                ui,
-                "Add the folders where you keep your hitsound samples. You can then preview them here and drag them onto channels.",
-            );
+            ui.label(t::display(i18n::t("browser-no-folders"), t::TITLE_SIZE));
+            widgets::help(ui, &i18n::t("browser-no-folders-help"));
             ui.add_space(t::SMALL);
             if ui
                 .add_enabled(
                     ready,
-                    Button::new((t::icon(icons::FOLDER_PLUS), "Add folder…")),
+                    Button::new((t::icon(icons::FOLDER_PLUS), i18n::t("browser-add-folder"))),
                 )
                 .clicked()
             {
@@ -112,7 +128,7 @@ impl Library {
         let search = ui.add(
             TextEdit::singleline(&mut self.query)
                 .id(search_id())
-                .hint_text("Search samples")
+                .hint_text(i18n::t("browser-search"))
                 .desired_width(ui.available_width()),
         );
         if search.changed() {
@@ -127,40 +143,54 @@ impl Library {
             .show_separator_line(true)
             .show_inside(ui, |ui| {
                 let Some(path) = self.selected.clone() else {
-                    widgets::help(
-                        ui,
-                        "Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument. Drop or paste (Ctrl+V) files from Explorer on a folder to copy them in.",
-                    );
+                    widgets::help(ui, &i18n::t("browser-help"));
                     return;
                 };
-                if let Some(summary) = self.kits.get(&path) {
-                    kit_actions(ui, &path, &self.kit_name(&path), summary, channel, ready, emit);
+                if let Some(kit) = self.kits.get(&path) {
+                    let summary = super::rail::kit_summary(kit);
+                    kit_actions(
+                        ui,
+                        &path,
+                        &self.kit_name(&path),
+                        &summary,
+                        channel,
+                        ready,
+                        emit,
+                    );
                     return;
                 }
-                let name = path
-                    .file_name()
-                    .map_or_else(|| "Sample".into(), |name| name.to_string_lossy());
+                let name = path.file_name().map_or_else(
+                    || i18n::t("rail-sample"),
+                    |name| name.to_string_lossy().into_owned(),
+                );
                 ui.add(egui::Label::new(t::meta(name, t::TEXT)).truncate());
                 ui.horizontal(|ui| {
                     ui.add_enabled_ui(ready, |ui| {
-                        if t::icon_button(ui, icons::PLAY, "Preview the selected sample").clicked()
+                        if t::icon_button(ui, icons::PLAY, &i18n::t("browser-preview-selected"))
+                            .clicked()
                         {
                             emit(Intent::Job(Job::AuditionFile(path.clone())));
                         }
                         if let Some(channel) = channel {
-                            let load = t::primary(ui, format!("Load into {}", channel.name));
+                            let load = t::primary(
+                                ui,
+                                i18n::tf(
+                                    "browser-load-into",
+                                    &[("channel", channel.name.as_str().into())],
+                                ),
+                            );
                             if widgets::describe(
                                 load,
-                                "Replace the selected channel's sample with this file",
-                                "Double-click",
+                                &i18n::t("browser-load-into-hint"),
+                                &i18n::t("key-double-click"),
                             )
                             .clicked()
                             {
                                 use_sample(emit, &path, Some(channel));
                             }
                         }
-                        let create = ui.button("New channel");
-                        if widgets::describe(create, "Create a channel that plays this sample", "")
+                        let create = ui.button(i18n::t("browser-new-channel"));
+                        if widgets::describe(create, &i18n::t("browser-new-channel-hint"), "")
                             .clicked()
                         {
                             use_sample(emit, &path, None);
@@ -179,9 +209,7 @@ impl Library {
             let drop = self.drop.take().expect("checked above");
             match roots.as_slice() {
                 [root] => add_files(emit, root, drop.files),
-                _ => emit(Intent::Notice(
-                    "Drop the files on a folder to copy them into it".into(),
-                )),
+                _ => emit(Intent::Notice(i18n::t("browser-drop-on-folder"))),
             }
         }
         if self
@@ -238,11 +266,11 @@ impl Library {
     fn rows(&mut self, ui: &mut Ui, channel: Option<&Channel>, ready: bool, emit: Emit<'_>) {
         let search_focused = ui.memory(|memory| memory.has_focus(search_id()));
         if self.listing.is_none() {
-            ui.label(t::muted("Reading folders…"));
+            ui.label(t::muted(i18n::t("browser-reading")));
             return;
         }
         if self.rows.is_empty() {
-            ui.label(t::muted("No samples match."));
+            ui.label(t::muted(i18n::t("browser-no-match")));
             return;
         }
         let focused = search_focused
@@ -290,7 +318,10 @@ impl Library {
                 );
                 widgets::hint(
                     ui.ctx(),
-                    widgets::Hint::new(format!("Drop to copy the files into {name}")),
+                    widgets::Hint::new(i18n::tf(
+                        "browser-drop-into",
+                        &[("folder", name.as_str().into())],
+                    )),
                 );
             }
             if drop.is_some_and(|at| rect.contains(at)) {
@@ -318,7 +349,8 @@ impl Library {
                             icons::CARET_RIGHT
                         };
                         let caret = t::icon(glyph).size(t::META_SIZE);
-                        if let Some(summary) = kit {
+                        if let Some(kit) = kit {
+                            let summary = super::rail::kit_summary(kit);
                             let name = self.kit_name(path);
                             let selected = self.selected.as_ref() == Some(path);
                             let response = row_button(
@@ -330,7 +362,7 @@ impl Library {
                                         .size(t::META_SIZE)
                                         .color(t::ACCENT),
                                     name,
-                                    t::meta(summary, t::MUTED),
+                                    t::meta(&summary, t::MUTED),
                                 ),
                                 selected,
                                 None,
@@ -340,12 +372,12 @@ impl Library {
                             if response.contains_pointer() {
                                 widgets::hint(
                                     ui.ctx(),
-                                    widgets::Hint::new(format!("Keysound kit  ·  {summary}"))
-                                        .key("Click", "Select and open")
-                                        .key(
-                                            "Drag",
-                                            "Drop on Add channel or an instrument channel",
-                                        ),
+                                    widgets::Hint::new(i18n::tf(
+                                        "browser-kit-hint",
+                                        &[("summary", summary.as_str().into())],
+                                    ))
+                                    .key(i18n::t("key-click"), i18n::t("browser-do-select-open"))
+                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-kit")),
                                 );
                             }
                             if ready {
@@ -368,9 +400,10 @@ impl Library {
                         }
                     }
                     Row::Sample { path, depth } => {
-                        let name = path
-                            .file_name()
-                            .map_or_else(|| "Sample".into(), |name| name.to_string_lossy());
+                        let name = path.file_name().map_or_else(
+                            || i18n::t("rail-sample").into(),
+                            |name| name.to_string_lossy(),
+                        );
                         let selected = self.selected.as_ref() == Some(path);
                         let response = row_button(
                             ui,
@@ -388,10 +421,10 @@ impl Library {
                         if response.contains_pointer() {
                             widgets::hint(
                                 ui.ctx(),
-                                widgets::Hint::new("Sample")
-                                    .key("Click", "Preview")
-                                    .key("Double-click", "Load into the selected channel")
-                                    .key("Drag", "Drop on a channel"),
+                                widgets::Hint::new(i18n::t("rail-sample"))
+                                    .key(i18n::t("key-click"), i18n::t("browser-do-preview"))
+                                    .key(i18n::t("key-double-click"), i18n::t("browser-do-load"))
+                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-sample")),
                             );
                         }
                         if selected && self.focus {
@@ -410,9 +443,10 @@ impl Library {
                         }
                     }
                     Row::Note(note) => {
+                        let note = note.text();
                         ui.add_sized(
                             [ui.available_width(), ROW],
-                            egui::Label::new(t::muted(note)).truncate(),
+                            egui::Label::new(t::muted(&note)).truncate(),
                         )
                         .on_hover_text(note);
                     }
@@ -502,7 +536,7 @@ impl Library {
                 folder
                     .kits
                     .iter()
-                    .map(|kit| (kit_path(&folder.root, &kit.path), kit.summary.clone()))
+                    .map(|kit| (kit_path(&folder.root, &kit.path), kit.clone()))
             })
             .collect();
         let terms: Vec<_> = self
@@ -521,17 +555,14 @@ impl Library {
                     );
                     if terms.iter().all(|term| lower.contains(term)) {
                         if self.rows.len() >= MAX_RESULTS {
-                            self.rows.push(Row::Note(
-                                "Showing the first 500 results. Refine the search to see others."
-                                    .into(),
-                            ));
+                            self.rows.push(Row::Note(Note::Limit));
                             return;
                         }
                         self.rows.push(Row::Folder {
                             path,
                             depth: 0,
                             count: None,
-                            kit: Some(kit.summary.clone()),
+                            kit: Some(kit.clone()),
                         });
                     }
                 }
@@ -541,10 +572,7 @@ impl Library {
                     let lower = file.to_lowercase();
                     if terms.iter().all(|term| lower.contains(term)) {
                         if self.rows.len() >= MAX_RESULTS {
-                            self.rows.push(Row::Note(
-                                "Showing the first 500 results. Refine the search to see others."
-                                    .into(),
-                            ));
+                            self.rows.push(Row::Note(Note::Limit));
                             return;
                         }
                         self.rows.push(Row::Sample {
@@ -566,12 +594,10 @@ impl Library {
                     continue;
                 }
                 if let Some(error) = &folder.error {
-                    self.rows.push(Row::Note(error.clone()));
+                    self.rows.push(Row::Note(Note::Error(error.clone())));
                 } else if folder.truncated {
-                    self.rows.push(Row::Note(format!(
-                        "Showing the first {} files.",
-                        folder.files.len()
-                    )));
+                    self.rows
+                        .push(Row::Note(Note::Truncated(folder.files.len())));
                 }
                 let mut ancestors: Vec<(&str, PathBuf, bool)> = Vec::new();
                 for file in &folder.files {
@@ -708,35 +734,23 @@ fn kit_actions(
     ui.horizontal(|ui| {
         ui.add_enabled_ui(ready, |ui| {
             // Hear a kit before using it, as a sample is heard before loading it.
-            if t::icon_button(
-                ui,
-                icons::PLAY,
-                "Preview this kit: a few notes around middle C",
-            )
-            .clicked()
-            {
+            if t::icon_button(ui, icons::PLAY, &i18n::t("browser-preview-kit")).clicked() {
                 emit(Intent::Job(Job::AuditionKit(path.to_owned())));
             }
             if let Some(channel) = channel.filter(|c| c.is_instrument()) {
-                let load = t::primary(ui, format!("Use on {}", channel.name));
-                if widgets::describe(
-                    load,
-                    "Play the selected instrument channel's notes with this kit",
-                    "",
-                )
-                .clicked()
-                {
+                let load = t::primary(
+                    ui,
+                    i18n::tf(
+                        "browser-use-on",
+                        &[("channel", channel.name.as_str().into())],
+                    ),
+                );
+                if widgets::describe(load, &i18n::t("browser-use-on-hint"), "").clicked() {
                     use_kit(emit, path, Some(channel));
                 }
             }
-            let create = ui.button("New instrument channel");
-            if widgets::describe(
-                create,
-                "Create an instrument channel that plays this kit",
-                "",
-            )
-            .clicked()
-            {
+            let create = ui.button(i18n::t("browser-new-instrument"));
+            if widgets::describe(create, &i18n::t("browser-new-instrument-hint"), "").clicked() {
                 use_kit(emit, path, None);
             }
         });

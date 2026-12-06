@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     app::Intent,
-    theme as t,
+    i18n, theme as t,
     views::Emit,
     widgets::{self, Hint},
     worker::Job,
@@ -49,7 +49,7 @@ pub fn show(
                 let total = view.project.channels.len();
                 if total == 0 {
                     ui.add_space(t::SPACE);
-                    ui.label(t::muted("Add a channel to see its mixer strip."));
+                    ui.label(t::muted(i18n::t("mixer-empty")));
                 } else {
                     let pitch = t::STRIP_WIDTH + t::SMALL;
                     let origin_x = ui.cursor().left();
@@ -131,19 +131,24 @@ pub fn show(
                                 WidgetInfo::labeled(
                                     WidgetType::Slider,
                                     ready,
-                                    format!("Fader of {}", channel.name),
+                                    i18n::tf(
+                                        "mixer-fader-of",
+                                        &[("channel", channel.name.as_str().into())],
+                                    ),
                                 )
                             });
                             if fader.contains_pointer() || fader.dragged() {
                                 widgets::hint(
                                     ui.ctx(),
-                                    Hint::new(format!(
-                                        "{} volume {:.0}%",
-                                        channel.name,
-                                        shown * 100.0
+                                    Hint::new(i18n::tf(
+                                        "mixer-channel-volume",
+                                        &[
+                                            ("channel", channel.name.as_str().into()),
+                                            ("volume", (shown * 100.0).round().into()),
+                                        ],
                                     ))
-                                    .key("Drag", "Change")
-                                    .key("Double-click", "Reset"),
+                                    .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                                    .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
                                 );
                             }
                             if ready && let Some(volume) = commit {
@@ -168,17 +173,17 @@ pub fn show(
                             for (i, (tag, label, on, colour, hint)) in [
                                 (
                                     "mute",
-                                    "M",
+                                    "mixer-mute-letter",
                                     channel.muted,
                                     t::ERROR,
-                                    "Mute while listening. Export is not affected",
+                                    "mixer-mute-hint",
                                 ),
                                 (
                                     "solo",
-                                    "S",
+                                    "rail-solo-letter",
                                     channel.solo,
                                     t::WARNING,
-                                    "Solo: listen to this channel alone",
+                                    "rail-solo-hint",
                                 ),
                             ]
                             .into_iter()
@@ -193,11 +198,12 @@ pub fn show(
                                     &p,
                                     cell,
                                     Id::new(("mixer-toggle", channel.id, tag)),
-                                    label,
+                                    &i18n::t(label),
                                     on,
                                     colour,
                                 );
-                                if ready && widgets::describe(button, hint, "").clicked() {
+                                if ready && widgets::describe(button, &i18n::t(hint), "").clicked()
+                                {
                                     edit(
                                         emit,
                                         Edit::SetMonitor {
@@ -277,7 +283,7 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
     p.text(
         pos2(rect.left() + 7.0, rect.top() + 12.0),
         Align2::LEFT_TOP,
-        "Listening",
+        i18n::t("mixer-listening"),
         FontId::proportional(t::META_SIZE + 1.0),
         t::TEXT,
     );
@@ -285,38 +291,35 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
     p.text(
         pos2(rect.left() + 7.0, rect.top() + 27.0),
         Align2::LEFT_TOP,
-        if all_muted {
-            "All channels muted"
+        i18n::t(if all_muted {
+            "mixer-all-muted"
         } else {
-            "Not exported"
-        },
+            "mixer-not-exported"
+        }),
         FontId::proportional(t::META_SIZE),
         if all_muted { t::ERROR } else { t::DIM },
     );
-    widgets::describe(
-        response,
-        "Listening levels, like osu!'s volume options. They only change what you hear here",
-        "",
-    );
+    widgets::describe(response, &i18n::t("mixer-listening-hint"), "");
 
     let defaults = Levels::default();
     let foot = rect.bottom() - 54.0;
     let columns = [
-        ("Master", levels.master, defaults.master, None),
+        ("mixer-master", levels.master, defaults.master, None),
         (
-            "Music",
+            "mixer-music",
             levels.music,
             defaults.music,
             Some(levels.music_muted),
         ),
         (
-            "Effects",
+            "mixer-effects",
             levels.effects,
             defaults.effects,
             Some(levels.hits_muted),
         ),
     ];
     for (i, (name, value, reset, muted)) in columns.into_iter().enumerate() {
+        let name = i18n::t(name);
         let left = rect.left() + 4.0 + i as f32 * LEVEL_COLUMN;
         let centre = left + LEVEL_COLUMN / 2.0;
         let set = |levels: &mut Levels, v: f32| match i {
@@ -327,7 +330,7 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
         p.text(
             pos2(centre, rect.top() + 46.0),
             Align2::CENTER_TOP,
-            name,
+            &name,
             FontId::proportional(t::META_SIZE),
             t::MUTED,
         );
@@ -345,19 +348,26 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             if silent { t::DIM } else { t::MUTED },
         );
         fader.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Slider, ready, format!("{name} volume"))
+            WidgetInfo::labeled(
+                WidgetType::Slider,
+                ready,
+                i18n::tf("mixer-level-volume", &[("level", name.as_str().into())]),
+            )
         });
         if fader.contains_pointer() || fader.dragged() {
             let what = match i {
-                0 => "everything you hear",
-                1 => "the song or drum stem",
-                _ => "hitsounds and sample auditions",
+                0 => "mixer-master-hint",
+                1 => "mixer-music-hint",
+                _ => "mixer-effects-hint",
             };
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!("{name} volume {:.0}%: {what}", shown * 100.0))
-                    .key("Drag", "Change")
-                    .key("Double-click", "Reset"),
+                Hint::new(i18n::tf(
+                    what,
+                    &[("volume", (shown * 100.0).round().into())],
+                ))
+                .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
             );
         }
         // D-87: the readout takes a typed value as well as the fader.
@@ -369,13 +379,23 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             if silent { t::DIM } else { t::MUTED },
         );
         readout.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::TextEdit, ready, format!("{name} volume value"))
+            WidgetInfo::labeled(
+                WidgetType::TextEdit,
+                ready,
+                i18n::tf("mixer-level-value", &[("level", name.as_str().into())]),
+            )
         });
         if readout.contains_pointer() {
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!("{name} volume {:.0}%", shown * 100.0))
-                    .key("Click", "Type a value"),
+                Hint::new(i18n::tf(
+                    "mixer-level-at",
+                    &[
+                        ("level", name.as_str().into()),
+                        ("volume", (shown * 100.0).round().into()),
+                    ],
+                ))
+                .key(i18n::t("key-click"), i18n::t("mixer-do-type")),
             );
         }
         if ready {
@@ -395,20 +415,20 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             &p,
             cell,
             Id::new(("listening-mute", i)),
-            "M",
+            &i18n::t("mixer-mute-letter"),
             on,
             t::ERROR,
         );
         let (label, hint) = if i == 1 {
-            ("Mute music", "Mute the music while listening")
-        } else {
             (
-                "Mute all channels",
-                "Mute all channels while listening. Their own mute and solo stay as they are",
+                i18n::t("mixer-mute-music"),
+                i18n::t("mixer-mute-music-hint"),
             )
+        } else {
+            (i18n::t("mixer-mute-all"), i18n::t("mixer-mute-all-hint"))
         };
-        button.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ready, on, label));
-        if ready && widgets::describe(button, hint, "").clicked() {
+        button.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ready, on, &label));
+        if ready && widgets::describe(button, &hint, "").clicked() {
             let mut next = *levels;
             if i == 1 {
                 next.music_muted = !on;
@@ -440,14 +460,14 @@ fn master(ui: &mut Ui, view: &ProjectView, clock: &Clock, height: f32) {
     p.text(
         pos2(rect.left() + 7.0, rect.top() + 12.0),
         Align2::LEFT_TOP,
-        "Hit volume",
+        i18n::t("rail-hit-volume"),
         FontId::proportional(t::META_SIZE + 1.0),
         t::TEXT,
     );
     p.text(
         pos2(rect.left() + 7.0, rect.top() + 27.0),
         Align2::LEFT_TOP,
-        "at playhead",
+        i18n::t("mixer-at-playhead"),
         FontId::proportional(t::META_SIZE),
         t::DIM,
     );
@@ -469,9 +489,5 @@ fn master(ui: &mut Ui, view: &ProjectView, clock: &Clock, height: f32) {
         FontId::monospace(t::META_SIZE),
         colour,
     );
-    widgets::describe(
-        response,
-        "The hit volume curve at the playhead. Draw it on the Hit volume lane of the timeline",
-        "",
-    );
+    widgets::describe(response, &i18n::t("mixer-hit-volume-hint"), "");
 }

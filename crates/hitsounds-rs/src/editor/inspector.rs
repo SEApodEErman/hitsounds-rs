@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     app::Intent,
+    i18n,
     keys::{self, Action},
     theme as t,
     views::Emit,
@@ -75,20 +76,38 @@ impl Inspector {
             self.tab = Tab::Channel;
         }
         ui.horizontal(|ui| {
+            let words = [
+                (
+                    i18n::t("inspector-tab-channel"),
+                    i18n::t("panel-summary-channel"),
+                ),
+                (
+                    i18n::t("inspector-tab-difficulty"),
+                    i18n::t("panel-summary-review"),
+                ),
+                (
+                    i18n::t("inspector-tab-midi"),
+                    i18n::t("inspector-tab-midi-hint"),
+                ),
+                (
+                    i18n::t("inspector-tab-import"),
+                    i18n::t("inspector-tab-import-hint"),
+                ),
+            ];
             let mut tabs = vec![
                 Segment {
                     value: Tab::Channel,
                     icon: icons::SLIDERS_HORIZONTAL,
-                    label: "Channel",
-                    hint: "Channel settings: sample, osu! hitsound, volume and colour",
+                    label: &words[0].0,
+                    hint: &words[0].1,
                     shortcut: Panel::Channel.shortcut(),
                     enabled: true,
                 },
                 Segment {
                     value: Tab::Review,
                     icon: icons::LIST_CHECKS,
-                    label: "Difficulty",
-                    hint: "Difficulty review: issues, rules and changes for one difficulty",
+                    label: &words[1].0,
+                    hint: &words[1].1,
                     shortcut: Panel::Review.shortcut(),
                     enabled: true,
                 },
@@ -97,8 +116,8 @@ impl Inspector {
                 tabs.push(Segment {
                     value: Tab::Midi,
                     icon: icons::FILE_AUDIO,
-                    label: "MIDI import",
-                    hint: "MIDI import: line the file up with the song, map its sounds, then import",
+                    label: &words[2].0,
+                    hint: &words[2].1,
                     shortcut: "",
                     enabled: true,
                 });
@@ -107,8 +126,8 @@ impl Inspector {
                 tabs.push(Segment {
                     value: Tab::Hitsounds,
                     icon: icons::FILE_ARROW_DOWN,
-                    label: "Import",
-                    hint: "Hitsound import: check each sound's slot and order, then import",
+                    label: &words[3].0,
+                    hint: &words[3].1,
                     shortcut: "",
                     enabled: true,
                 });
@@ -118,7 +137,7 @@ impl Inspector {
                 self.tab = tab;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                close = t::icon_button(ui, icons::X, "Hide this panel").clicked();
+                close = t::icon_button(ui, icons::X, &i18n::t("editor-hide-panel")).clicked();
             });
         });
         ui.add_space(t::SMALL);
@@ -165,11 +184,17 @@ impl Inspector {
                     } else {
                         empty(
                             ui,
-                            "No channel selected",
-                            "A channel is one sound: a sample and the osu! hitsound it becomes. Add one, then click steps on its row to place hits.",
+                            &i18n::t("inspector-no-channel"),
+                            &i18n::t("inspector-no-channel-detail"),
                         );
                         if ui
-                            .add_enabled(ready, Button::new((t::icon(icons::PLUS), "Add channel")))
+                            .add_enabled(
+                                ready,
+                                Button::new((
+                                    t::icon(icons::PLUS),
+                                    i18n::t("inspector-add-channel"),
+                                )),
+                            )
                             .clicked()
                         {
                             emit(Intent::Job(Job::AddChannel));
@@ -177,7 +202,11 @@ impl Inspector {
                     }
                 }
                 Tab::Review => {
-                    if let Some(diff) = view.layer.file.as_deref().and_then(|f| view.project.diff(f))
+                    if let Some(diff) = view
+                        .layer
+                        .file
+                        .as_deref()
+                        .and_then(|f| view.project.diff(f))
                     {
                         self.review(ui, view, diff, timeline, ready, emit);
                     } else {
@@ -203,19 +232,16 @@ impl Inspector {
         });
         ui.horizontal_wrapped(|ui| {
             if profile.enabled {
-                widgets::tag(ui, "Included in export", t::MATCHED);
+                widgets::tag(ui, i18n::t("review-included"), t::MATCHED);
             } else {
-                widgets::tag(ui, "Left out of export", t::DIM);
+                widgets::tag(ui, i18n::t("review-left-out"), t::DIM);
             }
         });
         if !view.available_diffs.contains(&profile.file) {
-            ui.colored_label(
-                t::WARNING,
-                "This difficulty's .osu file is missing. Restore it, then use Tools, Refresh from mapset.",
-            );
+            ui.colored_label(t::WARNING, i18n::t("review-osu-missing"));
         }
 
-        widgets::section(ui, "How the base layer lands here", |ui| {
+        widgets::section(ui, &i18n::t("review-how-base-lands"), |ui| {
             let (mut matched, mut fallback, mut muted, mut empty) = (0, 0, 0, 0);
             let mut ticks = 0;
             if let Some(objects) = &view.layer.objects {
@@ -236,50 +262,50 @@ impl Inspector {
                 for (i, (mark, label, count, colour, what, kind)) in [
                     (
                         icons::CHECK,
-                        "Matched",
+                        i18n::t("review-matched"),
                         matched,
                         t::MATCHED,
-                        "Objects with a hit from the base layer or this difficulty",
+                        i18n::t("review-matched-hint"),
                         None,
                     ),
                     (
                         icons::X,
-                        "Empty",
+                        i18n::t("review-empty"),
                         empty,
                         t::EMPTY_HIT,
-                        "Objects with no hitsound. They play the default hitnormal",
+                        i18n::t("review-empty-hint"),
                         Some(IssueKind::Empty),
                     ),
                     (
                         icons::CARET_RIGHT,
-                        "Fallback",
+                        i18n::t("review-fallback"),
                         fallback,
                         t::FALLBACK,
-                        "Objects with no hit that are filled by the fallback channel",
+                        i18n::t("review-fallback-hint"),
                         Some(IssueKind::Fallback),
                     ),
                     (
                         icons::DIAMOND,
-                        "Orphaned",
+                        i18n::t("review-orphaned"),
                         orphaned,
                         t::ORPHAN_HIT,
-                        "Hits with no object under them in this difficulty. They are not exported",
+                        i18n::t("review-orphaned-hint"),
                         Some(IssueKind::Orphaned),
                     ),
                     (
                         icons::MINUS,
-                        "Muted ends",
+                        i18n::t("review-muted-ends"),
                         muted,
                         t::MUTED_HIT,
-                        "Slider ends silenced by the slider end rule below",
+                        i18n::t("review-muted-ends-hint"),
                         None,
                     ),
                     (
                         icons::DOT,
-                        "Custom ticks",
+                        i18n::t("review-custom-ticks"),
                         ticks,
                         t::TICK_HIT,
-                        "Slider ticks that get their own sample",
+                        i18n::t("review-custom-ticks-hint"),
                         Some(IssueKind::Tick),
                     ),
                 ]
@@ -292,7 +318,7 @@ impl Inspector {
                     let row = ui
                         .horizontal(|ui| {
                             ui.label(t::icon(mark).size(12.0).color(colour));
-                            ui.label(RichText::new(label).color(if active {
+                            ui.label(RichText::new(&label).color(if active {
                                 t::TEXT
                             } else {
                                 t::MUTED
@@ -306,7 +332,7 @@ impl Inspector {
                         })
                         .response;
                     let Some(kind) = kind else {
-                        widgets::describe(row, what, "");
+                        widgets::describe(row, &what, "");
                         continue;
                     };
                     // A kind with nothing to show can't be filtered to, unless it is the
@@ -314,7 +340,9 @@ impl Inspector {
                     let inert = count == 0 && !active;
                     let response = ui.interact(
                         row.rect.expand2(vec2(3.0, 1.0)),
-                        ui.id().with(("review-stat", label)),
+                        // By position, not the localized label, so a language switch
+                        // keeps the id (D-151).
+                        ui.id().with(("review-stat", i)),
                         if inert {
                             Sense::hover()
                         } else {
@@ -327,7 +355,7 @@ impl Inspector {
                             egui::WidgetType::Button,
                             enabled,
                             active,
-                            format!("Filter issues to {label}"),
+                            i18n::tf("review-filter-to", &[("kind", label.as_str().into())]),
                         )
                     });
                     let rect = response.rect;
@@ -360,18 +388,14 @@ impl Inspector {
                     } else {
                         response.on_hover_cursor(egui::CursorIcon::PointingHand)
                     };
-                    let hint = if inert {
-                        format!("{what}. No issues of this kind")
+                    let key = if inert {
+                        "review-stat-none"
+                    } else if active {
+                        "review-stat-clear"
                     } else {
-                        format!(
-                            "{what}. Click to filter issues below{}",
-                            if active {
-                                " (click again to clear)"
-                            } else {
-                                ""
-                            }
-                        )
+                        "review-stat-filter"
                     };
+                    let hint = i18n::tf(key, &[("what", what.as_str().into())]);
                     if widgets::describe(response, &hint, "").clicked() {
                         filter = if active { None } else { Some(kind) };
                     }
@@ -385,119 +409,128 @@ impl Inspector {
         }
 
         let issues = view.layer.issues.len();
-        widgets::section(ui, &format!("Issues  {issues}"), |ui| {
-            if issues == 0 {
-                widgets::help(ui, "Nothing left to review in this difficulty.");
-                return;
-            }
-            widgets::help(
-                ui,
-                "Objects and hits that still need a decision. Click one to jump to it.",
-            );
-            ui.horizontal(|ui| {
-                for (glyph, label, shortcut, backwards) in [
-                    (
-                        icons::ARROW_UP,
-                        "Previous",
-                        keys::label(Action::PreviousIssue),
-                        true,
-                    ),
-                    (
-                        icons::ARROW_DOWN,
-                        "Next",
-                        keys::label(Action::NextIssue),
-                        false,
-                    ),
-                ] {
-                    let response =
-                        ui.add_enabled(ready, Button::new((t::icon(glyph).size(13.0), label)));
-                    if widgets::describe(
-                        response,
-                        if backwards {
-                            "Jump to the previous issue"
-                        } else {
-                            "Jump to the next issue"
-                        },
-                        shortcut,
-                    )
-                    .clicked()
-                    {
-                        emit(Intent::StepIssue { backwards });
-                    }
+        widgets::section(
+            ui,
+            &i18n::tf("review-issues", &[("count", issues.into())]),
+            |ui| {
+                if issues == 0 {
+                    widgets::help(ui, &i18n::t("review-nothing-left"));
+                    return;
                 }
-                ComboBox::from_id_salt("issue-filter")
-                    .selected_text(self.filter.map_or("All kinds", IssueKind::label))
-                    .width(ui.available_width() - 8.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.filter, None, "All kinds");
-                        for kind in IssueKind::ALL {
-                            ui.selectable_value(&mut self.filter, Some(kind), kind.label());
+                widgets::help(ui, &i18n::t("review-issues-help"));
+                ui.horizontal(|ui| {
+                    for (glyph, label, shortcut, backwards) in [
+                        (
+                            icons::ARROW_UP,
+                            i18n::t("review-previous"),
+                            keys::label(Action::PreviousIssue),
+                            true,
+                        ),
+                        (
+                            icons::ARROW_DOWN,
+                            i18n::t("review-next"),
+                            keys::label(Action::NextIssue),
+                            false,
+                        ),
+                    ] {
+                        let response =
+                            ui.add_enabled(ready, Button::new((t::icon(glyph).size(13.0), label)));
+                        if widgets::describe(
+                            response,
+                            &i18n::t(if backwards {
+                                "editor-previous-issue"
+                            } else {
+                                "editor-next-issue"
+                            }),
+                            shortcut,
+                        )
+                        .clicked()
+                        {
+                            emit(Intent::StepIssue { backwards });
                         }
-                    });
-            });
-            let group = self.filter.map(|kind| {
-                let idx = IssueKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
-                view.layer.issue_groups[idx].as_slice()
-            });
-            let total = group.map_or(view.layer.issues.len(), |g| g.len());
-            if total == 0 {
-                widgets::help(ui, "No issues of this kind.");
-                return;
-            }
-            egui::Frame::new()
-                .fill(t::INSET)
-                .stroke(t::stroke(t::EDGE))
-                .corner_radius(t::CONTROL_RADIUS)
-                .inner_margin(2)
-                .show(ui, |ui| {
-                    ScrollArea::vertical()
-                        .id_salt("issue-list")
-                        .max_height(t::DIFF_VIEW_HEIGHT)
-                        .auto_shrink([false, true])
-                        .show_rows(ui, 22.0, total, |ui, range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for pos in range {
-                                let issue = match group {
-                                    Some(indices) => view.layer.issues[indices[pos]],
-                                    None => view.layer.issues[pos],
-                                };
-                                let colour = issue_color(issue.kind);
-                                let (bar, beat) = view.layer.grid.bar_beat(f64::from(issue.time));
-                                // The current issue is tinted in the difficulty colour, so the
-                                // list shows where N and Shift+N have taken you.
-                                let current = timeline.issue == Some(issue);
-                                let response = ui.add_enabled(
-                                    ready,
-                                    Button::new((
-                                        t::icon(issue_mark(issue)).size(12.0).color(colour),
-                                        t::meta(timecode(f64::from(issue.time)), t::TEXT),
-                                        RichText::new(issue.kind.label())
-                                            .size(12.0)
-                                            .color(t::MUTED),
-                                    ))
-                                    .right_text(t::meta(format!("{bar}:{beat}"), t::DIM))
-                                    .fill(if current {
-                                        t::DIFFICULTY.gamma_multiply(0.2)
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    })
-                                    .frame_when_inactive(current)
-                                    .min_size(vec2(ui.available_width(), 22.0)),
-                                );
-                                let response =
-                                    match view.layer.merges.get(&(issue.time, issue.channel)) {
-                                        Some(text) if issue.kind == IssueKind::SetsMerged => {
-                                            response.on_hover_text(text)
-                                        }
-                                        _ => response,
-                                    };
-                                if response.clicked() {
-                                    timeline.select_issue(view, issue, emit);
-                                }
+                    }
+                    ComboBox::from_id_salt("issue-filter")
+                        .selected_text(
+                            self.filter
+                                .map_or_else(|| i18n::t("review-all-kinds"), IssueKind::label),
+                        )
+                        .width(ui.available_width() - 8.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.filter,
+                                None,
+                                i18n::t("review-all-kinds"),
+                            );
+                            for kind in IssueKind::ALL {
+                                ui.selectable_value(&mut self.filter, Some(kind), kind.label());
                             }
                         });
                 });
-        });
+                let group = self.filter.map(|kind| {
+                    let idx = IssueKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+                    view.layer.issue_groups[idx].as_slice()
+                });
+                let total = group.map_or(view.layer.issues.len(), |g| g.len());
+                if total == 0 {
+                    widgets::help(ui, &i18n::t("review-no-issues-of-kind"));
+                    return;
+                }
+                egui::Frame::new()
+                    .fill(t::INSET)
+                    .stroke(t::stroke(t::EDGE))
+                    .corner_radius(t::CONTROL_RADIUS)
+                    .inner_margin(2)
+                    .show(ui, |ui| {
+                        ScrollArea::vertical()
+                            .id_salt("issue-list")
+                            .max_height(t::DIFF_VIEW_HEIGHT)
+                            .auto_shrink([false, true])
+                            .show_rows(ui, 22.0, total, |ui, range| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                for pos in range {
+                                    let issue = match group {
+                                        Some(indices) => view.layer.issues[indices[pos]],
+                                        None => view.layer.issues[pos],
+                                    };
+                                    let colour = issue_color(issue.kind);
+                                    let (bar, beat) =
+                                        view.layer.grid.bar_beat(f64::from(issue.time));
+                                    // The current issue is tinted in the difficulty colour, so the
+                                    // list shows where N and Shift+N have taken you.
+                                    let current = timeline.issue == Some(issue);
+                                    let response = ui.add_enabled(
+                                        ready,
+                                        Button::new((
+                                            t::icon(issue_mark(issue)).size(12.0).color(colour),
+                                            t::meta(timecode(f64::from(issue.time)), t::TEXT),
+                                            RichText::new(issue.kind.label())
+                                                .size(12.0)
+                                                .color(t::MUTED),
+                                        ))
+                                        .right_text(t::meta(format!("{bar}:{beat}"), t::DIM))
+                                        .fill(if current {
+                                            t::DIFFICULTY.gamma_multiply(0.2)
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        })
+                                        .frame_when_inactive(current)
+                                        .min_size(vec2(ui.available_width(), 22.0)),
+                                    );
+                                    let response =
+                                        match view.layer.merges.get(&(issue.time, issue.channel)) {
+                                            Some(merge) if issue.kind == IssueKind::SetsMerged => {
+                                                response.on_hover_text(merge.describe())
+                                            }
+                                            _ => response,
+                                        };
+                                    if response.clicked() {
+                                        timeline.select_issue(view, issue, emit);
+                                    }
+                                }
+                            });
+                    });
+            },
+        );
 
         if let Some(target) = timeline.object
             && let Some(objects) = &view.layer.objects
@@ -505,32 +538,32 @@ impl Inspector {
         {
             let kind = match target {
                 hs_core::Target::Edge(i) => super::edge_name(objects.timeline.edges[i].kind),
-                hs_core::Target::Tick(_) => "Slider tick",
+                hs_core::Target::Tick(_) => i18n::t("edge-slider-tick"),
             };
             ui.add_space(t::SMALL);
             ui.horizontal_wrapped(|ui| {
-                ui.label(t::muted("Selected object"));
+                ui.label(t::muted(i18n::t("review-selected-object")));
                 ui.label(t::meta(
                     format!("{kind}  {}", timecode(f64::from(time))),
                     t::DIFFICULTY,
                 ));
             });
-            widgets::help(ui, "Right-click it in the Objects lane to add a hit there.");
+            widgets::help(ui, &i18n::t("review-selected-object-help"));
         }
 
         ui.add_enabled_ui(ready, |ui| {
-            widgets::section(ui, "Rules for this difficulty", |ui| {
+            widgets::section(ui, &i18n::t("review-rules"), |ui| {
                 diff_settings(ui, view, profile, emit)
             });
             widgets::section(
                 ui,
-                &format!("Changes from the base layer  {}", profile.overrides.len()),
+                &i18n::tf(
+                    "review-changes",
+                    &[("count", profile.overrides.len().into())],
+                ),
                 |ui| {
                     if profile.overrides.is_empty() {
-                        widgets::help(
-                            ui,
-                            "None yet. Place, move or delete hits while this difficulty is open and they are listed here.",
-                        );
+                        widgets::help(ui, &i18n::t("review-no-changes"));
                     } else {
                         egui::Frame::new()
                             .fill(t::INSET)
@@ -553,14 +586,16 @@ impl Inspector {
                                                         - t::CONTROL_HEIGHT
                                                         - t::GAP;
                                                     let jump = ui.add(
-                                                        Button::new(RichText::new(label).size(12.0))
-                                                            .frame_when_inactive(false)
-                                                            .truncate()
-                                                            .min_size(vec2(width.max(60.0), 22.0)),
+                                                        Button::new(
+                                                            RichText::new(label).size(12.0),
+                                                        )
+                                                        .frame_when_inactive(false)
+                                                        .truncate()
+                                                        .min_size(vec2(width.max(60.0), 22.0)),
                                                     );
                                                     if widgets::describe(
                                                         jump,
-                                                        "Jump to this change",
+                                                        &i18n::t("review-jump-to-change"),
                                                         "",
                                                     )
                                                     .clicked()
@@ -571,7 +606,7 @@ impl Inspector {
                                                     if t::icon_button(
                                                         ui,
                                                         icons::X,
-                                                        "Undo this change for the difficulty",
+                                                        &i18n::t("review-undo-change"),
                                                     )
                                                     .clicked()
                                                     {
@@ -606,11 +641,11 @@ fn empty(ui: &mut Ui, title: &str, body: &str) {
 fn pick_difficulty(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>) {
     empty(
         ui,
-        "You are on the base layer",
-        "Hits on the base layer play in every difficulty, wherever that difficulty has an object. Open a difficulty to see how they land, fix what is missing and make changes for that difficulty only.",
+        &i18n::t("review-on-base"),
+        &i18n::t("review-on-base-detail"),
     );
     if view.project.diffs.is_empty() {
-        widgets::help(ui, "This mapset has no difficulties yet.");
+        widgets::help(ui, &i18n::t("review-no-difficulties"));
     }
     for diff in &view.project.diffs {
         let exists = view.available_diffs.contains(&diff.file);
@@ -626,10 +661,14 @@ fn pick_difficulty(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>)
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 match view.layer.badges.get(&diff.file).copied() {
-                    _ if !exists => widgets::tag(ui, "Missing", t::WARNING),
-                    Some(0) => widgets::tag(ui, "Clear", t::MATCHED),
-                    Some(count) => widgets::tag(ui, format!("{count} issues"), t::EMPTY_HIT),
-                    None => widgets::tag(ui, "Not checked", t::DIM),
+                    _ if !exists => widgets::tag(ui, i18n::t("review-badge-missing"), t::WARNING),
+                    Some(0) => widgets::tag(ui, i18n::t("review-badge-clear"), t::MATCHED),
+                    Some(count) => widgets::tag(
+                        ui,
+                        i18n::tf("review-badge-issues", &[("count", count.into())]),
+                        t::EMPTY_HIT,
+                    ),
+                    None => widgets::tag(ui, i18n::t("review-badge-not-checked"), t::DIM),
                 };
             });
         });
@@ -672,20 +711,23 @@ fn channel_settings(
             sample_section(ui, channel, &mut props, emit);
         }
 
-        widgets::section(ui, "Hitsound in osu!", |ui| {
+        widgets::section(ui, &i18n::t("channel-hitsound-in-osu"), |ui| {
             slot_matrix(ui, &view.project.channels, channel, emit);
             ui.add_space(2.0);
             widgets::help(
                 ui,
-                &format!(
-                    "Exports as {}. Rows are sample sets, columns are sounds.",
-                    slot_file(channel.sample_set, channel.hitsound)
+                &i18n::tf(
+                    "channel-exports-as",
+                    &[(
+                        "file",
+                        slot_file(channel.sample_set, channel.hitsound).into(),
+                    )],
                 ),
             );
         });
 
-        widgets::section(ui, "Level", |ui| {
-            widgets::field(ui, "Volume", |ui| {
+        widgets::section(ui, &i18n::t("channel-level"), |ui| {
+            widgets::field(ui, &i18n::t("channel-volume"), |ui| {
                 let percent = (props.volume * 100.0).round() as u32;
                 if let Some(value) = committed(ui, "volume", percent, |ui, value| {
                     ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(60.0);
@@ -694,14 +736,14 @@ fn channel_settings(
                     props.volume = value as f32 / 100.0;
                 }
             });
-            widgets::field(ui, "Listening", |ui| {
+            widgets::field(ui, &i18n::t("channel-listening"), |ui| {
                 let mut muted = channel.muted;
                 let mut solo = channel.solo;
-                let mute = ui.add(Button::selectable(muted, "Mute"));
+                let mute = ui.add(Button::selectable(muted, i18n::t("channel-mute")));
                 if mute.clicked() {
                     muted = !muted;
                 }
-                let solo_button = ui.add(Button::selectable(solo, "Solo"));
+                let solo_button = ui.add(Button::selectable(solo, i18n::t("channel-solo")));
                 if solo_button.clicked() {
                     solo = !solo;
                 }
@@ -716,20 +758,19 @@ fn channel_settings(
                     );
                 }
             });
-            widgets::help(
-                ui,
-                "Mute and solo only change what you hear. A muted channel is still exported.",
-            );
+            widgets::help(ui, &i18n::t("channel-listening-help"));
         });
 
-        widgets::section(ui, "Appearance", |ui| {
-            if let Some(name) = text_field(ui, "Name", &channel.name) {
+        widgets::section(ui, &i18n::t("channel-appearance"), |ui| {
+            if let Some(name) =
+                text_field(ui, "channel-name", &i18n::t("channel-name"), &channel.name)
+            {
                 let name = name.trim();
                 if !name.is_empty() {
                     props.name = name.into();
                 }
             }
-            widgets::field(ui, "Colour", |ui| {
+            widgets::field(ui, &i18n::t("channel-colour"), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 for hex in SWATCHES {
                     let (rect, response) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
@@ -771,56 +812,38 @@ fn channel_settings(
         ui.add_space(t::GAP);
         let delete = ui.button((
             t::icon(icons::TRASH).size(13.0).color(t::ERROR),
-            RichText::new("Delete channel").color(t::ERROR),
+            RichText::new(i18n::t("channel-delete")).color(t::ERROR),
         ));
-        if widgets::describe(
-            delete,
-            "Remove this channel and all of its hits. Undo brings it back",
-            "",
-        )
-        .clicked()
-        {
+        if widgets::describe(delete, &i18n::t("channel-delete-hint"), "").clicked() {
             edit(emit, Edit::RemoveChannel { id: channel.id });
         }
     });
 }
 
 fn sample_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps, emit: Emit<'_>) {
-    widgets::section(ui, "Sample", |ui| {
-        widgets::field(ui, "Plays", |ui| {
+    widgets::section(ui, &i18n::t("channel-sample"), |ui| {
+        widgets::field(ui, &i18n::t("channel-plays"), |ui| {
             ui.add(Label::new(sample_name(&channel.sample)).truncate())
                 .on_hover_text(match &channel.sample {
-                    SampleSource::SkinDefault => "The sample from your skin folder".to_owned(),
+                    SampleSource::SkinDefault => i18n::t("channel-skin-sample-hint"),
                     SampleSource::File { path } => path.display().to_string(),
                 });
         });
         ui.horizontal_wrapped(|ui| {
-            let preview = ui.button((t::icon(icons::PLAY).size(13.0), "Preview"));
-            if widgets::describe(preview, "Play this channel's sample once", "").clicked() {
+            let preview = ui.button((t::icon(icons::PLAY).size(13.0), i18n::t("channel-preview")));
+            if widgets::describe(preview, &i18n::t("channel-preview-hint"), "").clicked() {
                 emit(Intent::Job(Job::AuditionChannel(channel.id)));
             }
-            let browse = ui.button("Choose file…");
-            if widgets::describe(
-                browse,
-                "Pick an audio file. You can also drag one from the browser onto the channel",
-                "",
-            )
-            .clicked()
-            {
+            let browse = ui.button(i18n::t("channel-choose-file"));
+            if widgets::describe(browse, &i18n::t("channel-choose-file-hint"), "").clicked() {
                 emit(Intent::Job(Job::UseSample {
                     channel: Some(channel.id),
                     path: None,
                 }));
             }
             if props.sample != SampleSource::SkinDefault {
-                let skin = ui.button("Use skin sample");
-                if widgets::describe(
-                    skin,
-                    "Drop the custom file and play the skin's sample for the slot below",
-                    "",
-                )
-                .clicked()
-                {
+                let skin = ui.button(i18n::t("channel-use-skin"));
+                if widgets::describe(skin, &i18n::t("channel-use-skin-hint"), "").clicked() {
                     props.sample = SampleSource::SkinDefault;
                 }
             }
@@ -840,12 +863,9 @@ fn instrument_sound(
     props: &mut ChannelProps,
     emit: Emit<'_>,
 ) {
-    widgets::section(ui, "Sound", |ui| {
+    widgets::section(ui, &i18n::t("channel-sound"), |ui| {
         match &channel.instrument {
-            None => widgets::help(
-                ui,
-                "No sound yet. Choose a keysound kit, drag one from the Browser onto this channel, or pick a SoundFont preset.",
-            ),
+            None => widgets::help(ui, &i18n::t("channel-no-sound")),
             Some(InstrumentSource::Kit(kit)) => kit_fields(ui, channel, kit, props, emit),
             Some(InstrumentSource::SoundFont(sf)) => {
                 soundfont_fields(ui, sf, soundfonts, channel.id, props, emit)
@@ -855,28 +875,27 @@ fn instrument_sound(
         if missing > 0 {
             ui.add(
                 Label::new(t::meta(
-                    format!(
-                        "{missing} {} on keys this sound has no sample for. They make no sound.",
-                        if missing == 1 { "note is" } else { "notes are" }
-                    ),
+                    i18n::tf("channel-missing-keys", &[("count", missing.into())]),
                     t::WARNING,
                 ))
                 .wrap(),
             );
         }
         ui.horizontal_wrapped(|ui| {
-            let label = if matches!(channel.instrument, Some(InstrumentSource::Kit(_))) {
-                "Change kit"
-            } else {
-                "Kit"
-            };
+            let label = i18n::t(
+                if matches!(channel.instrument, Some(InstrumentSource::Kit(_))) {
+                    "channel-change-kit"
+                } else {
+                    "channel-kit"
+                },
+            );
             // D-115: the library's kits, then a folder. Notes are kept either way.
-            super::rail::kit_menu(ui, library, Some(channel.id), label, emit);
+            super::rail::kit_menu(ui, library, Some(channel.id), &label, emit);
             soundfont_menu(
                 ui,
                 soundfonts,
                 super::presets::PresetFor::Channel(Some(channel.id)),
-                "SoundFont preset",
+                &i18n::t("channel-soundfont-preset"),
                 emit,
             );
         });
@@ -888,7 +907,7 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
         || kit.name.clone(),
         |name| name.to_string_lossy().into_owned(),
     );
-    widgets::field(ui, "Kit", |ui| {
+    widgets::field(ui, &i18n::t("channel-kit"), |ui| {
         ui.add(Label::new(folder).truncate())
             .on_hover_text(kit.library_path.display().to_string());
     });
@@ -897,15 +916,22 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
         .iter()
         .flat_map(|v| v.keys.keys().copied())
         .collect();
-    widgets::field(ui, "Keys", |ui| {
-        let mut text = format!("{} keys", keys.len());
-        if kit.variants.len() > 1 {
-            text.push_str(&format!(" · {} lengths", kit.variants.len()));
-        }
+    widgets::field(ui, &i18n::t("channel-keys"), |ui| {
+        let text = if kit.variants.len() > 1 {
+            i18n::tf(
+                "channel-keys-lengths",
+                &[
+                    ("count", keys.len().into()),
+                    ("lengths", kit.variants.len().into()),
+                ],
+            )
+        } else {
+            i18n::tf("channel-keys-count", &[("count", keys.len().into())])
+        };
         ui.label(text);
     });
     if let Some(current) = kit.middle_c {
-        widgets::field(ui, "Middle C", |ui| {
+        widgets::field(ui, &i18n::t("channel-middle-c"), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for middle_c in MiddleC::ALL {
                 let label = format!("C{}", middle_c.octave());
@@ -928,12 +954,15 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
                 super::piano_roll::nearest(&cs, 60).or_else(|| super::piano_roll::nearest(&has, 60))
             };
             let tip = match key {
-                Some(60) => "Play middle C (MIDI 60) with this kit".to_owned(),
-                Some(key) => format!(
-                    "This kit has no middle C here. Play {} (MIDI {key}), its nearest",
-                    super::piano_roll::key_name(channel, key)
+                Some(60) => i18n::t("channel-play-middle-c"),
+                Some(key) => i18n::tf(
+                    "channel-play-nearest-c",
+                    &[
+                        ("note", super::piano_roll::key_name(channel, key).into()),
+                        ("key", key.into()),
+                    ],
                 ),
-                None => "This kit has no keys under this setting".to_owned(),
+                None => i18n::t("channel-no-keys"),
             };
             let play = ui
                 .add_enabled_ui(key.is_some(), |ui| t::icon_button(ui, icons::PLAY, &tip))
@@ -948,30 +977,30 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
                 }));
             }
         });
-        widgets::help(
-            ui,
-            "The name this kit's files give middle C. 88 keys from A1 to C9 is C5 (FL Studio), A0 to C8 is C4. Changing it moves the kit's files by octaves; your notes stay on their keys.",
-        );
+        widgets::help(ui, &i18n::t("channel-middle-c-help"));
     } else {
-        widgets::help(
-            ui,
-            "Files are named by MIDI number, so there's no middle C to set.",
-        );
+        widgets::help(ui, &i18n::t("channel-midi-numbered"));
     }
     if kit.variants.len() > 1 {
         let text = |rule: &VariantRule| match rule {
-            VariantRule::ByLength => "By note length".to_owned(),
+            VariantRule::ByLength => i18n::t("channel-by-note-length"),
             VariantRule::Fixed { variant } => {
                 let length = kit
                     .variants
                     .iter()
                     .find(|v| &v.name == variant)
                     .map_or(0, |v| v.length_ms);
-                format!("{variant} ({length} ms)")
+                i18n::tf(
+                    "channel-variant",
+                    &[
+                        ("variant", variant.as_str().into()),
+                        ("length", length.into()),
+                    ],
+                )
             }
         };
         let mut rule = kit.variant_rule.clone();
-        widgets::field(ui, "Length", |ui| {
+        widgets::field(ui, &i18n::t("channel-length"), |ui| {
             ComboBox::from_id_salt("variant-rule")
                 .selected_text(text(&rule))
                 .width(ui.available_width() - 8.0)
@@ -990,10 +1019,7 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
                     }
                 });
         });
-        widgets::help(
-            ui,
-            "By note length plays the shortest variant at least as long as each note, or the longest.",
-        );
+        widgets::help(ui, &i18n::t("channel-by-note-length-help"));
         if rule != kit.variant_rule {
             if let Some(InstrumentSource::Kit(current)) = &mut props.instrument {
                 current.variant_rule = rule;
@@ -1007,7 +1033,10 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
     }
     // D-107: a kit note ends where the piano roll or MIDI says, like a SoundFont note.
     let mut cut = kit.cut_at_note_end;
-    if ui.checkbox(&mut cut, "Cut at note end").changed() {
+    if ui
+        .checkbox(&mut cut, i18n::t("channel-cut-at-end"))
+        .changed()
+    {
         if let Some(InstrumentSource::Kit(current)) = &mut props.instrument {
             current.cut_at_note_end = cut;
         } else {
@@ -1019,11 +1048,11 @@ fn kit_fields(ui: &mut Ui, channel: &Channel, kit: &Kit, props: &mut ChannelProp
     }
     widgets::help(
         ui,
-        if cut {
-            "Each note stops at its length, rounded up to 125, 250, 500, 1000, 2000 or 4000 ms, with a short fade. Notes held longer, or longer than the sample, play it whole."
+        &i18n::t(if cut {
+            "channel-cut-at-end-on"
         } else {
-            "Each note plays its sample to the end, however long it's held, as osu! plays any hitsound."
-        },
+            "channel-cut-at-end-off"
+        }),
     );
 }
 
@@ -1035,11 +1064,11 @@ fn soundfont_fields(
     props: &mut ChannelProps,
     emit: Emit<'_>,
 ) {
-    widgets::field(ui, "SoundFont", |ui| {
-        let name = sf
-            .path
-            .file_stem()
-            .map_or_else(|| "SoundFont".into(), |stem| stem.to_string_lossy());
+    widgets::field(ui, &i18n::t("channel-soundfont"), |ui| {
+        let name = sf.path.file_stem().map_or_else(
+            || i18n::t("channel-soundfont"),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
         ui.add(Label::new(name).truncate())
             .on_hover_text(sf.path.display().to_string());
     });
@@ -1047,43 +1076,42 @@ fn soundfont_fields(
     let listed = index.map(|i| &soundfonts[i]);
     let presets = listed.and_then(|(_, presets)| presets.as_ref().ok());
     let label = |bank: u16, preset: u8, name: &str| format!("{bank:03}:{preset:03}  {name}");
-    widgets::field(ui, "Preset", |ui| match (index, presets) {
-        (Some(index), Some(presets)) => {
-            let current = presets
-                .iter()
-                .find(|p| p.bank == sf.bank && p.preset == sf.preset)
-                .map_or_else(
-                    || label(sf.bank, sf.preset, ""),
-                    |p| label(p.bank, p.preset, &p.name),
+    widgets::field(ui, &i18n::t("channel-preset"), |ui| {
+        match (index, presets) {
+            (Some(index), Some(presets)) => {
+                let current = presets
+                    .iter()
+                    .find(|p| p.bank == sf.bank && p.preset == sf.preset)
+                    .map_or_else(
+                        || label(sf.bank, sf.preset, ""),
+                        |p| label(p.bank, p.preset, &p.name),
+                    );
+                // D-116: the searchable picker rather than a list of every preset.
+                let button = ui.add(
+                    Button::new(current)
+                        .right_text(t::icon(icons::MAGNIFYING_GLASS).size(13.0))
+                        .min_size(vec2(ui.available_width() - 8.0, 0.0)),
                 );
-            // D-116: the searchable picker rather than a list of every preset.
-            let button = ui.add(
-                Button::new(current)
-                    .right_text(t::icon(icons::MAGNIFYING_GLASS).size(13.0))
-                    .min_size(vec2(ui.available_width() - 8.0, 0.0)),
-            );
-            if widgets::describe(button, "Choose another preset of this SoundFont", "").clicked() {
-                emit(Intent::Editor(super::Act::PickPreset(
-                    index,
-                    super::presets::PresetFor::Channel(Some(channel)),
-                )));
+                if widgets::describe(button, &i18n::t("channel-preset-hint"), "").clicked() {
+                    emit(Intent::Editor(super::Act::PickPreset(
+                        index,
+                        super::presets::PresetFor::Channel(Some(channel)),
+                    )));
+                }
             }
-        }
-        _ => {
-            ui.label(label(sf.bank, sf.preset, ""));
+            _ => {
+                ui.label(label(sf.bank, sf.preset, ""));
+            }
         }
     });
     match listed {
-        None => widgets::help(
-            ui,
-            "Add this SoundFont in App settings to choose another of its presets.",
-        ),
+        None => widgets::help(ui, &i18n::t("channel-soundfont-not-listed")),
         Some((_, Err(error))) => {
             ui.add(Label::new(t::meta(error, t::WARNING)).wrap());
         }
         Some(_) => {}
     }
-    widgets::field(ui, "Render velocity", |ui| {
+    widgets::field(ui, &i18n::t("channel-render-velocity"), |ui| {
         if let Some(velocity) = committed(ui, "render-velocity", sf.render_velocity, |ui, value| {
             ui.add(DragValue::new(value).range(1..=127))
         }) {
@@ -1093,10 +1121,7 @@ fn soundfont_fields(
             }));
         }
     });
-    widgets::help(
-        ui,
-        "Every note is rendered at this velocity. A note's own velocity sets its hit volume instead, so it never counts twice.",
-    );
+    widgets::help(ui, &i18n::t("channel-render-velocity-help"));
 }
 
 fn custom_colour(ui: &mut Ui, props: &mut ChannelProps) {
@@ -1108,7 +1133,7 @@ fn custom_colour(ui: &mut Ui, props: &mut ChannelProps) {
         &mut color,
         egui::color_picker::Alpha::Opaque,
     );
-    widgets::describe(response, "Pick any colour", "");
+    widgets::describe(response, &i18n::t("channel-pick-colour"), "");
     if ui.input(|i| i.pointer.any_down()) {
         ui.data_mut(|d| d.insert_temp(id, color));
     } else {
@@ -1124,11 +1149,11 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
         let original = DiffProps::from(profile);
         let mut props = original.clone();
 
-        widgets::field(ui, "Export", |ui| {
-            ui.checkbox(&mut props.enabled, "Include this difficulty");
+        widgets::field(ui, &i18n::t("rules-export"), |ui| {
+            ui.checkbox(&mut props.enabled, i18n::t("rules-include"));
         });
 
-        widgets::field(ui, "Match within", |ui| {
+        widgets::field(ui, &i18n::t("rules-match-within"), |ui| {
             if let Some(value) = committed(ui, "leniency", props.match_leniency_ms, |ui, value| {
                 ui.add(
                     DragValue::new(value)
@@ -1141,32 +1166,40 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                 props.match_leniency_ms = value;
             }
         });
-        widgets::help(
-            ui,
-            "How far a hit may sit from an object and still count as landing on it.",
-        );
+        widgets::help(ui, &i18n::t("rules-match-within-help"));
 
-        widgets::field(ui, "Empty objects", |ui| {
+        widgets::field(ui, &i18n::t("rules-empty-objects"), |ui| {
             let fallback = props
                 .fallback
                 .and_then(|id| view.project.channel(id))
-                .map_or("Project fallback", |c| c.name.as_str());
+                .map_or_else(|| i18n::t("rules-project-fallback"), |c| c.name.clone());
             ComboBox::from_id_salt("diff-fallback")
                 .selected_text(fallback)
                 .width(ui.available_width() - 8.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut props.fallback, None, "Project fallback");
+                    ui.selectable_value(
+                        &mut props.fallback,
+                        None,
+                        i18n::t("rules-project-fallback"),
+                    );
                     for channel in &view.project.channels {
                         ui.selectable_value(&mut props.fallback, Some(channel.id), &channel.name);
                     }
                 });
         });
-        widgets::help(
-            ui,
-            "The channel that fills objects no hit lands on. The project fallback is set in File, Project settings.",
-        );
+        widgets::help(ui, &i18n::t("rules-empty-objects-help"));
 
-        widgets::field(ui, "Slider ticks", |ui| {
+        widgets::field(ui, &i18n::t("rules-slider-ticks"), |ui| {
+            let words = [
+                (
+                    i18n::t("rules-ticks-leave"),
+                    i18n::t("rules-ticks-leave-hint"),
+                ),
+                (
+                    i18n::t("rules-ticks-custom"),
+                    i18n::t("rules-ticks-custom-hint"),
+                ),
+            ];
             let picked = widgets::segmented(
                 ui,
                 props.tick_policy,
@@ -1174,16 +1207,16 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                     Segment {
                         value: TickPolicy::Ignore,
                         icon: "",
-                        label: "Leave",
-                        hint: "Hits on slider ticks are ignored in this difficulty",
+                        label: &words[0].0,
+                        hint: &words[0].1,
                         shortcut: "",
                         enabled: true,
                     },
                     Segment {
                         value: TickPolicy::Render,
                         icon: "",
-                        label: "Custom sound",
-                        hint: "Hits on slider ticks become custom slidertick samples",
+                        label: &words[1].0,
+                        hint: &words[1].1,
                         shortcut: "",
                         enabled: true,
                     },
@@ -1195,9 +1228,9 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
             }
         });
 
-        widgets::field(ui, "Slider ends", |ui| {
+        widgets::field(ui, &i18n::t("rules-slider-ends"), |ui| {
             let mut mute = props.slider_end_mute.is_some();
-            if ui.checkbox(&mut mute, "Mute ends without a hit").changed() {
+            if ui.checkbox(&mut mute, i18n::t("rules-mute-ends")).changed() {
                 props.slider_end_mute = mute.then(Default::default);
             }
         });
@@ -1208,18 +1241,15 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                 .corner_radius(t::CONTROL_RADIUS)
                 .inner_margin(t::GAP)
                 .show(ui, |ui| {
-                    widgets::help(
-                        ui,
-                        "A slider end is muted when it has no hit and sits on one of the chosen snaps.",
-                    );
-                    widgets::field(ui, "Shortest slider", |ui| {
+                    widgets::help(ui, &i18n::t("rules-mute-ends-help"));
+                    widgets::field(ui, &i18n::t("rules-shortest-slider"), |ui| {
                         if let Some(value) =
                             committed(ui, "min-length", rule.min_length_beats, |ui, value| {
                                 ui.add(
                                     DragValue::new(value)
                                         .range(0.0..=256.0)
                                         .speed(0.1)
-                                        .suffix(" beats")
+                                        .suffix(i18n::t("rules-beats-suffix"))
                                         .update_while_editing(false),
                                 )
                             })
@@ -1227,8 +1257,8 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                             rule.min_length_beats = value;
                         }
                     });
-                    widgets::field(ui, "Spinners", |ui| {
-                        ui.checkbox(&mut rule.spinner_ends, "Mute spinner ends too");
+                    widgets::field(ui, &i18n::t("rules-spinners"), |ui| {
+                        ui.checkbox(&mut rule.spinner_ends, i18n::t("rules-mute-spinners"));
                     });
                     let priority = rule
                         .divisors
@@ -1236,7 +1266,12 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                         .map(u32::to_string)
                         .collect::<Vec<_>>()
                         .join(", ");
-                    if let Some(text) = text_field(ui, "Snaps to test", &priority) {
+                    if let Some(text) = text_field(
+                        ui,
+                        "snaps-to-test",
+                        &i18n::t("rules-snaps-to-test"),
+                        &priority,
+                    ) {
                         let parsed: Option<Vec<u32>> = text
                             .split(',')
                             .map(|part| part.trim().parse::<u32>().ok().filter(|d| *d > 0))
@@ -1253,16 +1288,10 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                         }
                     }
                     if ui.data(|d| d.get_temp::<bool>(ui.id().with("bad-divisors"))) == Some(true) {
-                        ui.colored_label(
-                            t::WARNING,
-                            "Enter snap divisors separated by commas, such as 1, 2, 4.",
-                        );
+                        ui.colored_label(t::WARNING, i18n::t("rules-snaps-invalid"));
                     }
-                    widgets::help(
-                        ui,
-                        "Snap divisors in the order they are tried. The first one an end sits on decides.",
-                    );
-                    widgets::field(ui, "Mute on", |ui| {
+                    widgets::help(ui, &i18n::t("rules-snaps-help"));
+                    widgets::field(ui, &i18n::t("rules-mute-on"), |ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         for &divisor in &rule.divisors {
                             let selected = rule.muted.contains(&divisor);
@@ -1278,7 +1307,7 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                             }
                         }
                     });
-                    widgets::field(ui, "Muted set", |ui| {
+                    widgets::field(ui, &i18n::t("rules-muted-set"), |ui| {
                         ComboBox::from_id_salt("muted-set")
                             .selected_text(set_name(rule.sample_set))
                             .show_ui(ui, |ui| {
@@ -1287,9 +1316,12 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                                 }
                             });
                     });
-                    widgets::field(ui, "Muted index", |ui| {
+                    widgets::field(ui, &i18n::t("rules-muted-index"), |ui| {
                         let mut use_index = rule.index.is_some();
-                        if ui.checkbox(&mut use_index, "Set").changed() {
+                        if ui
+                            .checkbox(&mut use_index, i18n::t("rules-set-index"))
+                            .changed()
+                        {
                             rule.index = use_index.then_some(0);
                         }
                         if let Some(index) = rule.index
@@ -1304,7 +1336,7 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                             rule.index = Some(value);
                         }
                     });
-                    widgets::field(ui, "Muted volume", |ui| {
+                    widgets::field(ui, &i18n::t("rules-muted-volume"), |ui| {
                         if let Some(value) =
                             committed(ui, "muted-volume", rule.volume, |ui, value| {
                                 ui.add(
@@ -1325,7 +1357,7 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                             .count()
                     });
                     ui.label(t::meta(
-                        format!("{muted} ends muted right now"),
+                        i18n::tf("rules-ends-muted-now", &[("count", muted.into())]),
                         t::MUTED_HIT,
                     ));
                 });
@@ -1384,8 +1416,10 @@ pub fn committed<T: Copy + PartialEq + Send + Sync + 'static>(
 }
 
 /// A labelled one-line text field that applies on Enter or when it loses focus.
-pub fn text_field(ui: &mut Ui, label: &str, original: &str) -> Option<String> {
-    let id = ui.id().with(label);
+/// A text box that applies on Enter or leaving it. `salt` names its draft, so the
+/// localized `label` can change without losing it (D-151).
+pub fn text_field(ui: &mut Ui, salt: &str, label: &str, original: &str) -> Option<String> {
+    let id = ui.id().with(salt);
     let mut draft = ui
         .data(|data| data.get_temp::<String>(id))
         .unwrap_or_else(|| original.into());
@@ -1425,14 +1459,14 @@ enum BodySampleMode {
 }
 
 impl BodySampleMode {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Mixed => "Mixed",
-            Self::ProjectDefault => "Project default",
-            Self::SkinDefault => "Skin default",
-            Self::Silent => "Silent (blank)",
-            Self::File => "Custom file",
-        }
+    fn label(self) -> String {
+        i18n::t(match self {
+            Self::Mixed => "body-mixed",
+            Self::ProjectDefault => "body-project-default",
+            Self::SkinDefault => "body-skin-default",
+            Self::Silent => "body-silent-blank",
+            Self::File => "body-custom-file",
+        })
     }
 }
 
@@ -1510,19 +1544,20 @@ fn batch_update_slider_bodies(
     }
 }
 
-fn origin_tag(from: hs_export::SliderSampleOrigin) -> &'static str {
-    match from {
-        hs_export::SliderSampleOrigin::Override => "override",
-        hs_export::SliderSampleOrigin::ProjectDefault => "project default",
-        hs_export::SliderSampleOrigin::Mapset => "mapset",
-    }
+/// Where a slider body's sample comes from, as its readout says (D-148).
+fn origin_tag(from: hs_export::SliderSampleOrigin) -> String {
+    i18n::t(match from {
+        hs_export::SliderSampleOrigin::Override => "body-from-override",
+        hs_export::SliderSampleOrigin::ProjectDefault => "body-from-project-default",
+        hs_export::SliderSampleOrigin::Mapset => "body-from-mapset",
+    })
 }
 
 fn resolved_slider_label(sample: &hs_export::ResolvedSliderSample) -> String {
     match sample {
-        hs_export::ResolvedSliderSample::Skin => "Skin default".into(),
+        hs_export::ResolvedSliderSample::Skin => i18n::t("body-skin-default"),
         hs_export::ResolvedSliderSample::Silent { from } => {
-            format!("Silent ({})", origin_tag(*from))
+            i18n::tf("body-silent-from", &[("from", origin_tag(*from).into())])
         }
         hs_export::ResolvedSliderSample::File {
             path,
@@ -1534,9 +1569,19 @@ fn resolved_slider_label(sample: &hs_export::ResolvedSliderSample) -> String {
                 |n| n.to_string_lossy().into_owned(),
             );
             if *volume_pct < 100 {
-                format!("{name} {volume_pct}% ({})", origin_tag(*from))
+                i18n::tf(
+                    "body-file-gain-from",
+                    &[
+                        ("file", name.into()),
+                        ("volume", (*volume_pct).into()),
+                        ("from", origin_tag(*from).into()),
+                    ],
+                )
             } else {
-                format!("{name} ({})", origin_tag(*from))
+                i18n::tf(
+                    "body-file-from",
+                    &[("file", name.into()), ("from", origin_tag(*from).into())],
+                )
             }
         }
     }
@@ -1586,9 +1631,12 @@ fn selected_slider_bodies(
         })
         .flatten();
     let title = if times.len() == 1 {
-        format!("Selected slider body · {}", timecode(f64::from(times[0])))
+        i18n::tf(
+            "body-selected-one",
+            &[("time", timecode(f64::from(times[0])).into())],
+        )
     } else {
-        format!("Selected slider bodies ({})", times.len())
+        i18n::tf("body-selected-many", &[("count", times.len().into())])
     };
     widgets::section(ui, &title, |ui| {
         ui.add_enabled_ui(ready, |ui| {
@@ -1596,13 +1644,13 @@ fn selected_slider_bodies(
             // currently plays, whether from an override, project default, mapset file,
             // or skin default.
             if let Some(play) = single_play {
-                widgets::field(ui, "Plays", |ui| {
+                widgets::field(ui, &i18n::t("channel-plays"), |ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             if let Some(sample) = resolved_slider_audition(&play.slide)
                                 && ui
                                     .small_button(t::icon(icons::PLAY).size(11.0))
-                                    .on_hover_text("Play slide sample")
+                                    .on_hover_text(i18n::t("body-play-slide"))
                                     .clicked()
                             {
                                 emit(Intent::Job(Job::AuditionSliderSample {
@@ -1611,10 +1659,12 @@ fn selected_slider_bodies(
                                     sound: SliderSound::Slide,
                                 }));
                             }
-                            let text = format!(
-                                "{} · {}",
-                                set_name(play.set),
-                                resolved_slider_label(&play.slide)
+                            let text = i18n::tf(
+                                "body-set-sample",
+                                &[
+                                    ("set", set_name(play.set).into()),
+                                    ("sample", resolved_slider_label(&play.slide).into()),
+                                ],
                             );
                             let lbl = ui.add(Label::new(t::meta(text, t::TEXT)).truncate());
                             if let hs_export::ResolvedSliderSample::File { path, .. } = &play.slide
@@ -1627,7 +1677,7 @@ fn selected_slider_bodies(
                                 if let Some(sample) = resolved_slider_audition(whistle)
                                     && ui
                                         .small_button(t::icon(icons::PLAY).size(11.0))
-                                        .on_hover_text("Play whistle sample")
+                                        .on_hover_text(i18n::t("body-play-whistle"))
                                         .clicked()
                                 {
                                     emit(Intent::Job(Job::AuditionSliderSample {
@@ -1636,7 +1686,10 @@ fn selected_slider_bodies(
                                         sound: SliderSound::Whistle,
                                     }));
                                 }
-                                let text = format!("Whistle · {}", resolved_slider_label(whistle));
+                                let text = i18n::tf(
+                                    "body-whistle-sample",
+                                    &[("sample", resolved_slider_label(whistle).into())],
+                                );
                                 let lbl = ui.add(Label::new(t::meta(text, t::TICK_HIT)).truncate());
                                 if let hs_export::ResolvedSliderSample::File { path, .. } = whistle
                                 {
@@ -1673,21 +1726,21 @@ fn selected_slider_bodies(
                     }
                 }
                 let mut summary = Vec::new();
-                if custom > 0 {
-                    summary.push(format!("{custom} custom"));
-                }
-                if silent > 0 {
-                    summary.push(format!("{silent} silent"));
-                }
-                if whistles > 0 {
-                    summary.push(format!("{whistles} whistle"));
+                for (count, key) in [
+                    (custom, "body-count-custom"),
+                    (silent, "body-count-silent"),
+                    (whistles, "body-count-whistle"),
+                ] {
+                    if count > 0 {
+                        summary.push(i18n::tf(key, &[("count", count.into())]));
+                    }
                 }
                 let text = if summary.is_empty() {
-                    "Skin default".to_owned()
+                    i18n::t("body-skin-default")
                 } else {
                     summary.join(" · ")
                 };
-                widgets::field(ui, "Plays", |ui| {
+                widgets::field(ui, &i18n::t("channel-plays"), |ui| {
                     ui.label(t::meta(text, t::MUTED));
                 });
             }
@@ -1702,13 +1755,13 @@ fn selected_slider_bodies(
             };
             let set_label = match (common_set, single_play) {
                 (Some(SampleSet::Auto), Some(play)) => {
-                    format!("Auto ({})", set_name(play.set))
+                    i18n::tf("body-auto-set", &[("set", set_name(play.set).into())])
                 }
                 (Some(set), _) => set_name(set).to_owned(),
-                (None, _) => "Mixed".to_owned(),
+                (None, _) => i18n::t("body-mixed"),
             };
             let mut next_set = common_set;
-            widgets::field(ui, "Sample set", |ui| {
+            widgets::field(ui, &i18n::t("body-sample-set"), |ui| {
                 ComboBox::from_id_salt("slider-body-set")
                     .selected_text(set_label)
                     .width(ui.available_width() - 8.0)
@@ -1742,14 +1795,14 @@ fn selected_slider_bodies(
             let all_whistle = states.iter().all(|s| s.whistle);
             let map_whistle = single_play.is_some_and(|p| p.whistle);
             let mut whistle = all_whistle;
-            widgets::field(ui, "Whistle", |ui| {
-                let label = if any_whistle && !all_whistle {
-                    "Play sliderwhistle (mixed)"
+            widgets::field(ui, &i18n::t("body-whistle"), |ui| {
+                let label = i18n::t(if any_whistle && !all_whistle {
+                    "body-play-whistle-mixed"
                 } else if !all_whistle && map_whistle {
-                    "Play sliderwhistle (on in .osu)"
+                    "body-play-whistle-in-osu"
                 } else {
-                    "Play sliderwhistle"
-                };
+                    "body-play-whistle-check"
+                });
                 if ui.checkbox(&mut whistle, label).changed() {
                     batch_update_slider_bodies(profile, &times, emit, |slider_time, st| {
                         Some(Override::SliderBody {
@@ -1765,10 +1818,10 @@ fn selected_slider_bodies(
 
             // Slide and whistle sample rows
             for (sound, label, enabled) in [
-                (SliderSound::Slide, "Slide sample", true),
+                (SliderSound::Slide, i18n::t("body-slide-sample"), true),
                 (
                     SliderSound::Whistle,
-                    "Whistle sample",
+                    i18n::t("body-whistle-sample-row"),
                     any_whistle || map_whistle,
                 ),
             ] {
@@ -1798,7 +1851,7 @@ fn selected_slider_bodies(
                         let mut picked = mode;
                         let drop_box = ui
                             .group(|ui| {
-                                widgets::field(ui, label, |ui| {
+                                widgets::field(ui, &label, |ui| {
                                     ComboBox::from_id_salt(("body-sample-mode", sound))
                                         .selected_text(picked.label())
                                         .width(ui.available_width() - 8.0)
@@ -1911,7 +1964,7 @@ fn selected_slider_bodies(
                                     ui.horizontal(|ui| {
                                         if ui
                                             .button(t::icon(icons::PLAY).size(12.0))
-                                            .on_hover_text("Play sample")
+                                            .on_hover_text(i18n::t("body-play-sample"))
                                             .clicked()
                                         {
                                             emit(Intent::Job(Job::AuditionSliderSample {
@@ -1927,7 +1980,7 @@ fn selected_slider_bodies(
                                             .on_hover_text(path.display().to_string());
                                     });
                                     ui.horizontal(|ui| {
-                                        if ui.button("Choose…").clicked() {
+                                        if ui.button(i18n::t("body-choose")).clicked() {
                                             emit(Intent::Job(Job::UseSliderBodySample {
                                                 file: profile.file.clone(),
                                                 slider_times: times.clone(),
@@ -1984,9 +2037,12 @@ fn selected_slider_bodies(
                                     if let Some(sample) = resolved {
                                         ui.add(
                                             Label::new(t::meta(
-                                                format!(
-                                                    "Currently: {}",
-                                                    resolved_slider_label(sample)
+                                                i18n::tf(
+                                                    "body-currently",
+                                                    &[(
+                                                        "sample",
+                                                        resolved_slider_label(sample).into(),
+                                                    )],
                                                 ),
                                                 t::DIM,
                                             ))
@@ -2025,7 +2081,7 @@ fn selected_slider_bodies(
 
             if states.iter().any(|s| s.override_index.is_some()) {
                 ui.add_space(t::SMALL);
-                if ui.button("Clear override").clicked() {
+                if ui.button(i18n::t("body-clear-override")).clicked() {
                     batch_update_slider_bodies(profile, &times, emit, |_, _| None);
                 }
             }
@@ -2039,13 +2095,24 @@ fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
             .rows
             .get(&id)
             .and_then(|&row| view.project.channels.get(row))
-            .map_or("Removed channel", |channel| channel.name.as_str())
+            .map_or_else(
+                || i18n::t("change-removed-channel"),
+                |channel| channel.name.clone(),
+            )
     };
     let at = |time: Ms| timecode(f64::from(time));
     let span = |range: &Option<TimeRange>| {
         range.map_or_else(
-            || "whole difficulty".into(),
-            |range| format!("{}–{}", at(range.start), at(range.end)),
+            || i18n::t("change-whole-difficulty"),
+            |range| {
+                i18n::tf(
+                    "change-span",
+                    &[
+                        ("start", at(range.start).into()),
+                        ("end", at(range.end).into()),
+                    ],
+                )
+            },
         )
     };
     let slider_file = |s: &Option<hs_core::SliderSample>| match s {
@@ -2053,24 +2120,50 @@ fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         )),
-        Some(hs_core::SliderSample::Silent) => Some("silent".into()),
-        Some(hs_core::SliderSample::SkinDefault) => Some("skin".into()),
+        Some(hs_core::SliderSample::Silent) => Some(i18n::t("canvas-body-silent")),
+        Some(hs_core::SliderSample::SkinDefault) => Some(i18n::t("canvas-body-skin")),
         None => None,
     };
     match value {
-        Override::AddEvent { channel, time } => {
-            (format!("Added {} at {}", name(*channel), at(*time)), *time)
-        }
+        Override::AddEvent { channel, time } => (
+            i18n::tf(
+                "change-added",
+                &[
+                    ("channel", name(*channel).into()),
+                    ("time", at(*time).into()),
+                ],
+            ),
+            *time,
+        ),
         Override::RemoveEvent { channel, time } => (
-            format!("Removed {} at {}", name(*channel), at(*time)),
+            i18n::tf(
+                "change-removed",
+                &[
+                    ("channel", name(*channel).into()),
+                    ("time", at(*time).into()),
+                ],
+            ),
             *time,
         ),
         Override::MuteChannel { channel, range } => (
-            format!("Muted {}, {}", name(*channel), span(range)),
+            i18n::tf(
+                "change-muted",
+                &[
+                    ("channel", name(*channel).into()),
+                    ("span", span(range).into()),
+                ],
+            ),
             range.map_or(0, |range| range.start),
         ),
         Override::ReplaceChannel { from, to, range } => (
-            format!("{} plays as {}, {}", name(*from), name(*to), span(range)),
+            i18n::tf(
+                "change-replaced",
+                &[
+                    ("channel", name(*from).into()),
+                    ("other", name(*to).into()),
+                    ("span", span(range).into()),
+                ],
+            ),
             range.map_or(0, |range| range.start),
         ),
         Override::SliderBody {
@@ -2085,23 +2178,23 @@ fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
                 details.push(s);
             }
             if *whistle && let Some(w) = slider_file(whistle_sample) {
-                details.push(format!("whistle: {w}"));
+                details.push(i18n::tf("change-body-whistle-file", &[("file", w.into())]));
             }
-            let suffix = if details.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", details.join(", "))
-            };
-            (
-                format!(
-                    "Slider body {} {}{} at {}",
-                    set_name(*sample_set),
-                    if *whistle { "slide + whistle" } else { "slide" },
-                    suffix,
-                    at(*slider_time)
+            let args = [
+                ("set", set_name(*sample_set).into()),
+                (
+                    "sounds",
+                    if *whistle { "slide-whistle" } else { "slide" }.into(),
                 ),
-                *slider_time,
-            )
+                ("files", crate::notices::list(&details).into()),
+                ("time", at(*slider_time).into()),
+            ];
+            let key = if details.is_empty() {
+                "change-slider-body"
+            } else {
+                "change-slider-body-files"
+            };
+            (i18n::tf(key, &args), *slider_time)
         }
     }
 }

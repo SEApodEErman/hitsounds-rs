@@ -17,6 +17,8 @@ mod keys;
 #[cfg(windows)]
 mod mapsets;
 #[cfg(windows)]
+mod notices;
+#[cfg(windows)]
 mod palette;
 #[cfg(windows)]
 mod theme;

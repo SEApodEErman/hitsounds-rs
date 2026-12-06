@@ -17,6 +17,7 @@ pub mod encode;
 pub mod export;
 pub mod library;
 pub mod names;
+pub mod notice;
 pub mod plan;
 pub mod simulate;
 mod slider;
@@ -31,6 +32,7 @@ pub use checks::{
 };
 pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
 pub use library::{RenderError, SampleLibrary};
+pub use notice::Notice;
 pub use plan::{
     DiffPlan, PreviewDiff, PreviewHit, PreviewSound, ResolvedSliderSample, SliderBodyPlay,
     SliderSampleOrigin, custom_index_count, preview, preview_in_project,

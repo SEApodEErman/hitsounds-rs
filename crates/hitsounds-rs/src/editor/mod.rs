@@ -19,6 +19,7 @@ mod tests;
 
 use crate::{
     app::Intent,
+    i18n,
     keys::{self, Action},
     theme as t,
     views::Emit,
@@ -55,24 +56,35 @@ impl Panel {
         Self::Piano,
     ];
 
-    pub fn label(self) -> &'static str {
+    /// The Fluent key of the panel's name (D-151).
+    fn label_key(self) -> &'static str {
         match self {
-            Self::Browser => "Browser",
-            Self::Channel => "Channel settings",
-            Self::Review => "Difficulty review",
-            Self::Mixer => "Mixer",
-            Self::Piano => "Piano roll",
+            Self::Browser => "panel-browser",
+            Self::Channel => "panel-channel",
+            Self::Review => "panel-review",
+            Self::Mixer => "panel-mixer",
+            Self::Piano => "panel-piano",
         }
     }
 
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Browser => "Browser",
-            Self::Channel => "Channel",
-            Self::Review => "Review",
-            Self::Mixer => "Mixer",
-            Self::Piano => "Piano",
-        }
+    /// The panel's name in the active language (D-151).
+    pub fn label(self) -> String {
+        i18n::t(self.label_key())
+    }
+
+    /// The panel's name in English, so an English palette search finds it (D-153).
+    pub fn label_en(self) -> String {
+        i18n::t_en(self.label_key())
+    }
+
+    pub fn short(self) -> String {
+        i18n::t(match self {
+            Self::Browser => "panel-short-browser",
+            Self::Channel => "panel-short-channel",
+            Self::Review => "panel-short-review",
+            Self::Mixer => "panel-short-mixer",
+            Self::Piano => "panel-short-piano",
+        })
     }
 
     /// The shortcut that shows or hides it (D-61 defaults, rebindable by D-92).
@@ -100,14 +112,14 @@ impl Panel {
         }
     }
 
-    fn summary(self) -> &'static str {
-        match self {
-            Self::Browser => "Browser: find and preview samples, then drag them onto channels",
-            Self::Channel => "Channel settings: sample, osu! hitsound, volume and colour",
-            Self::Review => "Difficulty review: issues, rules and changes for one difficulty",
-            Self::Mixer => "Mixer: a volume fader for every channel",
-            Self::Piano => "Piano roll: draw and edit an instrument channel's notes",
-        }
+    fn summary(self) -> String {
+        i18n::t(match self {
+            Self::Browser => "panel-summary-browser",
+            Self::Channel => "panel-summary-channel",
+            Self::Review => "panel-summary-review",
+            Self::Mixer => "panel-summary-mixer",
+            Self::Piano => "panel-summary-piano",
+        })
     }
 }
 
@@ -275,12 +287,10 @@ impl Editor {
         }
         match self.library.paste_target(roots) {
             Some(folder) => emit(Intent::Job(Job::AddToLibrary { folder, files })),
-            None if roots.is_empty() => emit(Intent::Notice(
-                "Add a sample folder first, then paste files into it".into(),
-            )),
-            None => emit(Intent::Notice(
-                "Click a folder in the Browser first, then paste".into(),
-            )),
+            None if roots.is_empty() => {
+                emit(Intent::Notice(i18n::t("editor-paste-needs-folder")));
+            }
+            None => emit(Intent::Notice(i18n::t("editor-paste-pick-folder"))),
         }
     }
 
@@ -584,7 +594,7 @@ impl Editor {
             .exact_height(t::MIXER_HEIGHT)
             .frame(Frame::new().fill(t::CHROME).inner_margin(t::GAP));
         let mut draw_mixer = |ui: &mut Ui| {
-            close_mixer = dock_heading(ui, "Mixer", |_| {});
+            close_mixer = dock_heading(ui, &Panel::Mixer.label(), |_| {});
             mixer::show(
                 ui,
                 view,
@@ -630,14 +640,16 @@ impl Editor {
                 .frame(frame()),
             self.browser_open,
             &mut |ui| {
-                close_browser = dock_heading(ui, "Browser", |ui| {
+                close_browser = dock_heading(ui, &Panel::Browser.label(), |ui| {
                     ui.add_enabled_ui(ready, |ui| {
-                        if t::icon_button(ui, icons::ARROWS_CLOCKWISE, "Rescan the sample folders")
+                        if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("editor-rescan"))
                             .clicked()
                         {
                             emit(Intent::Job(Job::ScanLibrary));
                         }
-                        if t::icon_button(ui, icons::FOLDER_PLUS, "Add a sample folder").clicked() {
+                        if t::icon_button(ui, icons::FOLDER_PLUS, &i18n::t("editor-add-folder"))
+                            .clicked()
+                        {
                             emit(Intent::Job(Job::AddLibrary));
                         }
                     });
@@ -714,9 +726,7 @@ impl Editor {
                 self.timeline.show(ui, view, clock, ready, reduced, emit);
             });
         if self.timeline.rail.drop.take().is_some() {
-            emit(Intent::Notice(
-                "Drop samples on a sample channel, on Add channel, on a slider body, or on a Browser folder".into(),
-            ));
+            emit(Intent::Notice(i18n::t("editor-drop-where")));
         }
         if let Some(picker) = &mut self.presets {
             let (title, current, suggested) = match picker.target {
@@ -731,19 +741,22 @@ impl Editor {
                         _ => None,
                     });
                     (
-                        format!(
-                            "for {}",
-                            channel.map_or("this channel", |c| c.name.as_str())
-                        ),
+                        match channel {
+                            Some(c) => i18n::tf(
+                                "presets-for-channel",
+                                &[("channel", c.name.as_str().into())],
+                            ),
+                            None => i18n::t("presets-for-this-channel"),
+                        },
                         current,
                         None,
                     )
                 }
                 presets::PresetFor::Channel(None) => {
-                    ("for a new instrument channel".to_owned(), None, None)
+                    (i18n::t("presets-for-new-channel"), None, None)
                 }
                 presets::PresetFor::Import(source) => (
-                    "for this MIDI track".to_owned(),
+                    i18n::t("presets-for-midi-track"),
                     None,
                     match source {
                         hs_core::midi::SourceKey::Instrument { bank, program, .. } => {
@@ -799,7 +812,7 @@ impl Editor {
                     widgets::divider(ui);
 
                     if captions {
-                        ui.label(t::muted("Speed"));
+                        ui.label(t::muted(i18n::t("editor-speed")));
                     }
                     let rate = if clock.rate > 0.0 { clock.rate } else { 1.0 };
                     let speed = egui::ComboBox::from_id_salt("playback-speed")
@@ -820,10 +833,10 @@ impl Editor {
                             }
                         })
                         .response;
-                    widgets::describe(speed, "Playback speed. Slow down to place hits by ear", "");
+                    widgets::describe(speed, &i18n::t("editor-speed-hint"), "");
 
                     if captions {
-                        ui.label(t::muted("Snap"));
+                        ui.label(t::muted(i18n::t("editor-snap")));
                     }
                     let snap = egui::ComboBox::from_id_salt("snap-divisor")
                         .selected_text(t::meta(format!("1/{}", self.timeline.divisor), t::TEXT))
@@ -840,18 +853,23 @@ impl Editor {
                         .response;
                     widgets::describe(
                         snap,
-                        "Beat snap divisor: how many steps each beat is split into",
-                        "Ctrl+Wheel",
+                        &i18n::t("editor-snap-hint"),
+                        &i18n::t("key-ctrl-wheel"),
                     );
                     widgets::divider(ui);
 
+                    let words: Vec<_> = Tool::ALL
+                        .into_iter()
+                        .map(|tool| (tool.label(), tool.summary()))
+                        .collect();
                     let tools: Vec<_> = Tool::ALL
                         .into_iter()
-                        .map(|tool| Segment {
+                        .zip(&words)
+                        .map(|(tool, (label, hint))| Segment {
                             value: tool,
                             icon: tool_icon(tool),
-                            label: tool.label(),
-                            hint: tool.summary(),
+                            label,
+                            hint,
                             shortcut: tool.shortcut(),
                             enabled: true,
                         })
@@ -868,23 +886,23 @@ impl Editor {
                             false,
                             view.can_undo,
                             icons::ARROW_U_UP_LEFT,
-                            "Undo",
+                            i18n::t("editor-undo"),
                             keys::label(Action::Undo),
                         ),
                         (
                             true,
                             view.can_redo,
                             icons::ARROW_U_UP_RIGHT,
-                            "Redo",
+                            i18n::t("editor-redo"),
                             keys::label(Action::Redo),
                         ),
                     ] {
                         let response = ui
                             .add_enabled_ui(ready && enabled, |ui| {
-                                widgets::tool_button(ui, glyph, label, false, None)
+                                widgets::tool_button(ui, glyph, &label, false, None)
                             })
                             .inner;
-                        if widgets::describe(response, label, shortcut).clicked() {
+                        if widgets::describe(response, &label, shortcut).clicked() {
                             emit(Intent::Job(Job::History { redo }));
                         }
                     }
@@ -892,12 +910,12 @@ impl Editor {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let export = ui
                             .add_enabled_ui(ready, |ui| {
-                                t::primary(ui, (t::icon(icons::EXPORT), "Export"))
+                                t::primary(ui, (t::icon(icons::EXPORT), i18n::t("editor-export")))
                             })
                             .inner;
                         if widgets::describe(
                             export,
-                            "Review what will be written to the mapset, then export",
+                            &i18n::t("editor-export-hint"),
                             keys::label(Action::Export),
                         )
                         .clicked()
@@ -909,11 +927,11 @@ impl Editor {
                             let response = widgets::tool_button(
                                 ui,
                                 panel.icon(),
-                                panel.short(),
+                                &panel.short(),
                                 panel_labels,
                                 Some(status.open(panel)),
                             );
-                            if widgets::describe(response, panel.summary(), panel.shortcut())
+                            if widgets::describe(response, &panel.summary(), panel.shortcut())
                                 .clicked()
                             {
                                 emit(Intent::Editor(Act::Toggle(panel)));
@@ -940,7 +958,7 @@ fn dock_heading(ui: &mut Ui, title: &str, extra: impl FnOnce(&mut Ui)) -> bool {
     ui.horizontal(|ui| {
         ui.label(t::display(title, t::TITLE_SIZE));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            close = t::icon_button(ui, icons::X, "Hide this panel").clicked();
+            close = t::icon_button(ui, icons::X, &i18n::t("editor-hide-panel")).clicked();
             extra(ui);
         });
     });
@@ -958,9 +976,9 @@ fn transport(
 ) {
     ui.add_enabled_ui(ready && clock.length_ms > 0.0, |ui| {
         let (icon, label) = if clock.playing {
-            (icons::PAUSE, "Pause")
+            (icons::PAUSE, i18n::t("editor-pause"))
         } else {
-            (icons::PLAY, "Play")
+            (icons::PLAY, i18n::t("editor-play"))
         };
         let play = ui
             .scope(|ui| {
@@ -969,15 +987,15 @@ fn transport(
             })
             .inner;
         play.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
         });
-        if widgets::describe(play, label, keys::label(Action::PlayPause)).clicked() {
+        if widgets::describe(play, &label, keys::label(Action::PlayPause)).clicked() {
             emit(Intent::TogglePlayback);
         }
-        let stop = widgets::tool_button(ui, icons::STOP, "Stop", false, None);
+        let stop = widgets::tool_button(ui, icons::STOP, &i18n::t("editor-stop"), false, None);
         if widgets::describe(
             stop,
-            "Stop and return to the start",
+            &i18n::t("editor-stop-hint"),
             keys::label(Action::GoToStart),
         )
         .clicked()
@@ -1020,7 +1038,7 @@ fn transport(
     if jump.is_none() {
         let click = ui.interact(display.rect, ui.id().with("timecode"), egui::Sense::click());
         click.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ready, "Jump to a time")
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ready, i18n::t("editor-jump"))
         });
         let click = if ready {
             click.on_hover_cursor(egui::CursorIcon::Text)
@@ -1036,12 +1054,12 @@ fn transport(
         }
     }
     if display.contains_pointer() {
-        let hint = Hint::new("Song position in minutes:seconds, then bar:beat")
-            .key("Wheel", "Step by snap on the timeline");
+        let hint = Hint::new(i18n::t("editor-timecode-hint"))
+            .key(i18n::t("key-wheel"), i18n::t("editor-timecode-wheel"));
         widgets::hint(
             ui.ctx(),
             if ready {
-                hint.key("Click", "Jump to timestamp")
+                hint.key(i18n::t("key-click"), i18n::t("editor-timecode-click"))
             } else {
                 hint
             },
@@ -1063,7 +1081,7 @@ fn jump_box(
         egui::TextEdit::singleline(&mut edit.text)
             .id(egui::Id::new("timecode-jump"))
             .font(egui::FontId::monospace(t::TIME_SIZE))
-            .hint_text(t::meta("01:23.456 or b34:2", t::DIM))
+            .hint_text(t::meta(i18n::t("editor-jump-placeholder"), t::DIM))
             .desired_width((edit.width - TIMECODE_MARGIN * 2.0).max(60.0))
             .frame(false),
     );
@@ -1092,9 +1110,7 @@ fn jump_box(
             }
             None => {
                 // Keep the box so the typo can be fixed.
-                emit(Intent::Notice(
-                    "That isn't a time. Try 01:23.456, 00:11:272, 11272 or b34:2".into(),
-                ));
+                emit(Intent::Notice(i18n::t("editor-jump-invalid")));
                 response.request_focus();
             }
         }
@@ -1130,7 +1146,7 @@ fn layer_strip(ctx: &Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
             );
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = t::SMALL;
-                ui.label(t::muted("Editing"));
+                ui.label(t::muted(i18n::t("editor-editing")));
                 ui.add_space(t::SMALL);
                 let tabs = (ui.available_width() * 0.6).max(200.0);
                 ui.allocate_ui_with_layout(
@@ -1145,40 +1161,47 @@ fn layer_strip(ctx: &Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
                             for (glyph, label, shortcut, backwards) in [
                                 (
                                     icons::CARET_DOWN,
-                                    "Jump to the next issue",
+                                    i18n::t("editor-next-issue"),
                                     keys::label(Action::NextIssue),
                                     false,
                                 ),
                                 (
                                     icons::CARET_UP,
-                                    "Jump to the previous issue",
+                                    i18n::t("editor-previous-issue"),
                                     keys::label(Action::PreviousIssue),
                                     true,
                                 ),
                             ] {
                                 let response = ui
                                     .add_enabled_ui(ready, |ui| {
-                                        widgets::tool_button(ui, glyph, label, false, None)
+                                        widgets::tool_button(ui, glyph, &label, false, None)
                                     })
                                     .inner;
-                                if widgets::describe(response, label, shortcut).clicked() {
+                                if widgets::describe(response, &label, shortcut).clicked() {
                                     emit(Intent::StepIssue { backwards });
                                 }
                             }
-                            widgets::tag(ui, format!("{issues} to review"), t::EMPTY_HIT);
+                            widgets::tag(
+                                ui,
+                                i18n::tf("editor-to-review", &[("count", issues.into())]),
+                                t::EMPTY_HIT,
+                            );
                         } else {
-                            widgets::tag(ui, "Nothing to review", t::MATCHED);
+                            widgets::tag(ui, i18n::t("editor-nothing-to-review"), t::MATCHED);
                         }
                         ui.add(
                             Label::new(
-                                RichText::new(format!("Changes here apply to {} only", diff.label))
-                                    .color(t::DIFFICULTY),
+                                RichText::new(i18n::tf(
+                                    "editor-changes-apply-to",
+                                    &[("difficulty", diff.label.as_str().into())],
+                                ))
+                                .color(t::DIFFICULTY),
                             )
                             .truncate(),
                         );
                     } else {
                         ui.add(
-                            Label::new(t::muted("Hits on the base layer play in every difficulty"))
+                            Label::new(t::muted(i18n::t("editor-base-plays-everywhere")))
                                 .truncate(),
                         );
                     }
@@ -1195,14 +1218,8 @@ fn layer_tabs(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>) {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let base = view.layer.file.is_none();
-                let response = layer_tab(ui, "Base", None, base, t::ACCENT, ready);
-                if widgets::describe(
-                    response,
-                    "Base layer: the hitsounds shared by every difficulty",
-                    "",
-                )
-                .clicked()
-                    && !base
+                let response = layer_tab(ui, &i18n::t("editor-base"), None, base, t::ACCENT, ready);
+                if widgets::describe(response, &i18n::t("editor-base-hint"), "").clicked() && !base
                 {
                     emit(Intent::Job(Job::SelectLayer(None)));
                 }
@@ -1212,21 +1229,21 @@ fn layer_tabs(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>) {
                     let (badge, note) = if !exists {
                         (
                             Some((icons::WARNING.to_owned(), t::WARNING, true)),
-                            "Its .osu file is missing from the mapset folder",
+                            "editor-diff-missing",
                         )
                     } else if !diff.enabled {
-                        (None, "Left out of export")
+                        (None, "editor-diff-left-out")
                     } else {
                         match view.layer.badges.get(&diff.file).copied() {
                             Some(0) => (
                                 Some((icons::CHECK.to_owned(), t::MATCHED, true)),
-                                "Nothing left to review",
+                                "editor-diff-nothing-left",
                             ),
                             Some(count) => (
                                 Some((count.to_string(), t::EMPTY_HIT, false)),
-                                "Objects or hits still to review",
+                                "editor-diff-still-to-review",
                             ),
-                            None => (None, "Not checked yet"),
+                            None => (None, "editor-diff-not-checked"),
                         }
                     };
                     let colour = if !diff.enabled || !exists {
@@ -1238,8 +1255,11 @@ fn layer_tabs(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>) {
                     if response.contains_pointer() {
                         widgets::hint(
                             ui.ctx(),
-                            Hint::new(format!("{}: {note}", diff.label))
-                                .key("Click", "Review and edit this difficulty only"),
+                            Hint::new(i18n::tf(
+                                note,
+                                &[("difficulty", diff.label.as_str().into())],
+                            ))
+                            .key(i18n::t("key-click"), i18n::t("editor-diff-click")),
                         );
                     }
                     if response.on_hover_text(&diff.file).clicked() && !active {
@@ -1294,12 +1314,12 @@ fn layer_tab(
     response
 }
 
-pub fn edge_name(kind: EdgeKind) -> &'static str {
-    match kind {
-        EdgeKind::Circle => "Circle",
-        EdgeKind::SliderHead => "Slider head",
-        EdgeKind::SliderRepeat => "Slider repeat",
-        EdgeKind::SliderTail => "Slider end",
-        EdgeKind::SpinnerEnd => "Spinner end",
-    }
+pub fn edge_name(kind: EdgeKind) -> String {
+    i18n::t(match kind {
+        EdgeKind::Circle => "edge-circle",
+        EdgeKind::SliderHead => "edge-slider-head",
+        EdgeKind::SliderRepeat => "edge-slider-repeat",
+        EdgeKind::SliderTail => "edge-slider-end",
+        EdgeKind::SpinnerEnd => "edge-spinner-end",
+    })
 }

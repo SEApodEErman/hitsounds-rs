@@ -11,6 +11,7 @@ pub mod keysounds;
 pub mod library;
 pub mod mapset;
 pub mod midi_import;
+pub mod notice;
 mod osudb;
 pub mod playback;
 pub mod recovery;
@@ -19,6 +20,7 @@ pub mod session;
 pub mod settings;
 pub mod songs;
 
+pub use notice::Notice;
 pub use playback::{Clock, Waveform};
 pub use session::{
     CompletedExport, GuideCues, ImportStatus, LinkReport, MovedMapset, OnMapsetChange, OpenOutcome,

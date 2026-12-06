@@ -5,7 +5,7 @@
 use super::{grid::timecode, rail::DragItem, rail::SETS, rail::set_name, rail::sound_name};
 use crate::{
     app::Intent,
-    theme as t,
+    i18n, theme as t,
     views::Emit,
     widgets::{self, Hint, Segment},
     worker::{ImportView, Job, ProjectView, SoundFonts},
@@ -62,7 +62,7 @@ pub fn show(
                         mapping(ui, view, import, soundfonts, library, maps, emit);
                         timing(ui, import, clock, emit);
                         egui::CollapsingHeader::new(t::display(
-                            "Snap, grouping and velocity",
+                            i18n::t("midi-advanced"),
                             t::TITLE_SIZE,
                         ))
                         .id_salt("midi-advanced")
@@ -77,14 +77,12 @@ pub fn show(
 /// Snap, grouping and velocity scaling (§12.10, §12.11, §12.7): defaults that suit most
 /// imports, so they start folded away (D-118).
 fn advanced(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
-    widgets::section(ui, "Snap", |ui| {
+    widgets::section(ui, &i18n::t("editor-snap"), |ui| {
         let snap = import.settings.snap;
         let mut on = snap.enabled;
         if ui
-            .checkbox(&mut on, "Snap to the beat grid")
-            .on_hover_text(
-                "Each note or chord moves to the nearest 1/1 to 1/16 tick within the tolerance",
-            )
+            .checkbox(&mut on, i18n::t("midi-snap-to-grid"))
+            .on_hover_text(i18n::t("midi-snap-to-grid-hint"))
             .changed()
         {
             change(
@@ -96,7 +94,7 @@ fn advanced(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
             );
         }
         if on
-            && let Some(ms) = widgets::field(ui, "Tolerance", |ui| {
+            && let Some(ms) = widgets::field(ui, &i18n::t("midi-tolerance"), |ui| {
                 ms_field(ui, Id::new("midi-snap"), snap.tolerance_ms, 0.0..=20.0)
             })
         {
@@ -109,8 +107,8 @@ fn advanced(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
             );
         }
     });
-    widgets::section(ui, "Grouping", |ui| {
-        if let Some(ms) = widgets::field(ui, "Leniency", |ui| {
+    widgets::section(ui, &i18n::t("midi-grouping"), |ui| {
+        if let Some(ms) = widgets::field(ui, &i18n::t("midi-leniency"), |ui| {
             ms_field(
                 ui,
                 Id::new("midi-group"),
@@ -120,23 +118,17 @@ fn advanced(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
         }) {
             change(emit, ImportChange::Grouping(ms));
         }
-        widgets::help(
-            ui,
-            "Notes this close together become one moment, at the time of the note on the highest channel, as export does. A chord played a few ms apart then lands on one object in every difficulty. 0 turns it off.",
-        );
+        widgets::help(ui, &i18n::t("midi-grouping-help"));
     });
-    widgets::section(ui, "Velocity", |ui| {
+    widgets::section(ui, &i18n::t("piano-velocity"), |ui| {
         let mut scale = import.settings.scale_velocity;
         if ui
-            .checkbox(&mut scale, "Scale so the loudest note is 100 %")
+            .checkbox(&mut scale, i18n::t("midi-scale-velocity"))
             .changed()
         {
             change(emit, ImportChange::ScaleVelocity(scale));
         }
-        widgets::help(
-            ui,
-            "A note's velocity sets its hit volume. Drum hits keep their channel's volume.",
-        );
+        widgets::help(ui, &i18n::t("midi-velocity-help"));
     });
 }
 
@@ -146,17 +138,7 @@ fn headline(ui: &mut Ui, import: &ImportView) {
     let Ok(summary) = &import.summary else {
         return;
     };
-    let plural =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    ui.label(
-        RichText::new(format!(
-            "{} · {} · {}",
-            plural(import.new_ids.len(), "new channel", "new channels"),
-            plural(summary.hits, "hit", "hits"),
-            plural(summary.notes, "note", "notes"),
-        ))
-        .color(t::TEXT),
-    );
+    ui.label(RichText::new(totals(import, summary)).color(t::TEXT));
     let warnings = usize::from(import.settings.snap.enabled && summary.off_grid > 0)
         + usize::from(summary.outside_song > 0)
         + usize::from(import.status.out_of_range > 0)
@@ -170,42 +152,53 @@ fn headline(ui: &mut Ui, import: &ImportView) {
         + summary.off_beat.len();
     if warnings > 0 {
         ui.label(t::meta(
-            format!(
-                "{}: see Summary, at the end",
-                plural(warnings, "warning", "warnings")
-            ),
+            i18n::tf("midi-see-summary", &[("count", warnings.into())]),
             t::WARNING,
         ));
     }
 }
 
+/// The summary's first line: new channels, hits and notes.
+fn totals(import: &ImportView, summary: &hs_core::midi::Summary) -> String {
+    i18n::tf(
+        "midi-totals",
+        &[
+            ("channels", import.new_ids.len().into()),
+            ("hits", summary.hits.into()),
+            ("notes", summary.notes.into()),
+        ],
+    )
+}
+
 fn file(ui: &mut Ui, import: &ImportView) {
-    widgets::section(ui, "File", |ui| {
+    widgets::section(ui, &i18n::t("midi-file"), |ui| {
         ui.add(egui::Label::new(RichText::new(&import.file_name).color(t::TEXT)).truncate());
         if import.link.is_some() {
-            widgets::help(
-                ui,
-                "Editing this linked file's settings. Apply reloads it with them: only what changes is applied, and anything you edited in the app stays.",
-            );
+            widgets::help(ui, &i18n::t("midi-editing-link"));
         }
         let division = match import.division {
-            Division::Ticks(ppq) => format!("{ppq} ticks per beat"),
-            Division::Smpte { fps, per_frame } => format!("SMPTE {fps} fps × {per_frame}"),
+            Division::Ticks(ppq) => i18n::tf("midi-ticks-per-beat", &[("count", ppq.into())]),
+            Division::Smpte { fps, per_frame } => i18n::tf(
+                "midi-smpte",
+                &[("fps", fps.into()), ("per-frame", per_frame.into())],
+            ),
         };
-        let tracks = import.tracks.len();
-        ui.label(t::muted(format!(
-            "Format {} · {tracks} track{} · {} notes · {} long",
-            import.format,
-            if tracks == 1 { "" } else { "s" },
-            import.notes,
-            timecode(import.length_ms),
+        ui.label(t::muted(i18n::tf(
+            "midi-file-info",
+            &[
+                ("format", import.format.into()),
+                ("tracks", import.tracks.len().into()),
+                ("notes", import.notes.into()),
+                ("length", timecode(import.length_ms).into()),
+            ],
         )));
-        ui.label(t::muted(format!(
-            "{} tempo change{} · {} time signature{} · {division}",
-            import.tempo_changes,
-            if import.tempo_changes == 1 { "" } else { "s" },
-            import.signatures,
-            if import.signatures == 1 { "" } else { "s" },
+        ui.label(t::muted(i18n::tf(
+            "midi-file-timing",
+            &[
+                ("tempos", import.tempo_changes.into()),
+                ("signatures", import.signatures.into()),
+                ("division", division.into()),
+            ],
         )));
     });
 }
@@ -213,7 +206,17 @@ fn file(ui: &mut Ui, import: &ImportView) {
 fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
     let timing = import.settings.timing;
     let smpte = matches!(import.division, Division::Smpte { .. });
-    widgets::section(ui, "Timing", |ui| {
+    widgets::section(ui, &i18n::t("midi-timing"), |ui| {
+        let words = [
+            i18n::t("midi-absolute"),
+            i18n::t("midi-absolute-hint"),
+            i18n::t("midi-map-timing"),
+            i18n::t(if smpte {
+                "midi-map-timing-smpte"
+            } else {
+                "midi-map-timing-hint"
+            }),
+        ];
         let picked = widgets::segmented(
             ui,
             timing.mode,
@@ -221,20 +224,16 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                 Segment {
                     value: TimingMode::Absolute,
                     icon: icons::CLOCK,
-                    label: "Absolute",
-                    hint: "Absolute: times from the MIDI's own tempo map, for a DAW project lined up with the song",
+                    label: &words[0],
+                    hint: &words[1],
                     shortcut: "",
                     enabled: true,
                 },
                 Segment {
                     value: TimingMode::Map,
                     icon: icons::METRONOME,
-                    label: "Map timing",
-                    hint: if smpte {
-                        "Map timing needs beats, and this file is timed in SMPTE frames"
-                    } else {
-                        "Map timing: the MIDI's beats laid onto the map's red lines from an anchor"
-                    },
+                    label: &words[2],
+                    hint: &words[3],
                     shortcut: "",
                     enabled: !smpte,
                 },
@@ -248,7 +247,7 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
             }
             change(emit, ImportChange::Timing(next));
         }
-        let offset = widgets::field(ui, "Offset", |ui| {
+        let offset = widgets::field(ui, &i18n::t("midi-offset"), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let mut set = None;
             for step in [-10.0, -1.0] {
@@ -276,14 +275,11 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                 }),
             );
         }
-        widgets::help(
-            ui,
-            "Play the song and nudge until the notes line up. The arrow keys nudge by 1 ms while the field has focus, with Shift by 10.",
-        );
+        widgets::help(ui, &i18n::t("midi-offset-help"));
         if ui
             .button((
                 t::icon(icons::ARROW_LINE_RIGHT),
-                "Align first note to playhead",
+                i18n::t("midi-align-first-note"),
             ))
             .clicked()
         {
@@ -291,7 +287,7 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
         }
         if timing.mode == TimingMode::Map {
             let anchor = timing.anchor;
-            let moved = widgets::field(ui, "Anchor", |ui| {
+            let moved = widgets::field(ui, &i18n::t("midi-anchor"), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let drag_u32 = |ui: &mut Ui, id: Id, value: u32, range: std::ops::RangeInclusive<u32>| {
                     let mut draft = ui.data(|d| d.get_temp::<u32>(id)).unwrap_or(value);
@@ -306,9 +302,9 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                         (draft, commit)
                     }
                 };
-                ui.label(t::muted("Bar"));
+                ui.label(t::muted(i18n::t("midi-bar")));
                 let (bar, a_commit) = drag_u32(ui, Id::new("midi-anchor-bar"), anchor.bar, 1..=9999);
-                ui.label(t::muted("beat"));
+                ui.label(t::muted(i18n::t("midi-beat")));
                 let (beat, b_commit) = drag_u32(ui, Id::new("midi-anchor-beat"), anchor.beat, 1..=32);
                 (a_commit || b_commit).then_some((bar, beat))
             });
@@ -320,9 +316,9 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                 };
                 change(emit, ImportChange::Timing(Timing { anchor, ..timing }));
             }
-            let at = widgets::field(ui, "On map time", |ui| {
+            let at = widgets::field(ui, &i18n::t("midi-on-map-time"), |ui| {
                 let mut set = ms_field(ui, Id::new("midi-anchor"), anchor.ms, 0.0..=3_600_000.0);
-                if ui.small_button("Set to playhead").clicked() {
+                if ui.small_button(i18n::t("midi-set-to-playhead")).clicked() {
                     set = Some(clock.position_ms.round());
                 }
                 set
@@ -331,10 +327,7 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                 let anchor = Anchor { ms, ..anchor };
                 change(emit, ImportChange::Timing(Timing { anchor, ..timing }));
             }
-            widgets::help(
-                ui,
-                "That bar and beat of the MIDI lands on this map time, and every quarter note after it is one beat of the map's red lines.",
-            );
+            widgets::help(ui, &i18n::t("midi-anchor-help"));
         }
     });
 }
@@ -386,12 +379,9 @@ fn mapping(
     maps: &[String],
     emit: Emit<'_>,
 ) {
-    widgets::section(ui, "Mapping", |ui| {
+    widgets::section(ui, &i18n::t("midi-mapping"), |ui| {
         saved_maps(ui, import, maps, emit);
-        widgets::help(
-            ui,
-            "One row per drum sound and per instrument. Drop a Browser sample on a drum row, or pick or drop a kit on an instrument row, to make its new channel play it.",
-        );
+        widgets::help(ui, &i18n::t("midi-mapping-help"));
         for row in &import.rows {
             mapping_row(ui, view, import, row, soundfonts, library, emit);
         }
@@ -401,13 +391,21 @@ fn mapping(
 /// Saved mappings (§12.9): start the rows from one, or save these rows as one, so a
 /// DAW kit layout carries over to the next song.
 fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>) {
-    widgets::field(ui, "Saved mapping", |ui| {
+    widgets::field(ui, &i18n::t("midi-saved-mapping"), |ui| {
         let mut picked = None;
         ComboBox::from_id_salt("midi-saved-map")
-            .selected_text(import.map.as_deref().unwrap_or("None"))
+            .selected_text(
+                import
+                    .map
+                    .clone()
+                    .unwrap_or_else(|| i18n::t("midi-saved-map-none")),
+            )
             .width(ui.available_width() - 8.0)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(import.map.is_none(), "None").clicked() {
+                if ui
+                    .selectable_label(import.map.is_none(), i18n::t("midi-saved-map-none"))
+                    .clicked()
+                {
                     picked = Some(None);
                 }
                 for name in maps {
@@ -438,11 +436,11 @@ fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>)
     ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         let save = ui.add_enabled(
             !draft.trim().is_empty(),
-            Button::new((t::icon(icons::FLOPPY_DISK), "Save as")),
+            Button::new((t::icon(icons::FLOPPY_DISK), i18n::t("midi-save-as"))),
         );
         let field = ui.add(
             egui::TextEdit::singleline(&mut draft)
-                .hint_text("Name this mapping")
+                .hint_text(i18n::t("midi-name-mapping"))
                 .desired_width(ui.available_width()),
         );
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -458,15 +456,15 @@ fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>)
 
 fn choice_label(view: &ProjectView, choice: &Choice, drum: bool) -> String {
     match choice {
-        Choice::Skip => "Skip".to_owned(),
+        Choice::Skip => i18n::t("midi-skip"),
         Choice::Existing(id) => view
             .project
             .channel(*id)
-            .map_or_else(|| "A deleted channel".to_owned(), |c| c.name.clone()),
+            .map_or_else(|| i18n::t("midi-deleted-channel"), |c| c.name.clone()),
         Choice::NewSample { .. } | Choice::NewInstrument { .. } if drum => {
-            "New sample channel".to_owned()
+            i18n::t("midi-new-sample-channel")
         }
-        _ => "New instrument channel".to_owned(),
+        _ => i18n::t("browser-new-instrument"),
     }
 }
 
@@ -494,27 +492,36 @@ fn mapping_row(
                 ui.label(t::icon(glyph).color(t::MUTED));
                 ui.add(egui::Label::new(RichText::new(&row.info.name).color(t::TEXT)).truncate());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(t::meta(format!("{} notes", row.info.notes), t::DIM));
+                    ui.label(t::meta(
+                        i18n::tf("midi-notes", &[("count", row.info.notes.into())]),
+                        t::DIM,
+                    ));
                 });
             });
             let (low, high) = row.info.keys;
-            let keys = if low == high {
-                format!("key {low}")
-            } else {
-                format!("keys {low}–{high}")
-            };
             let (vlow, vhigh) = row.info.velocity;
-            let channel = match source {
-                SourceKey::Drum { channel, track, .. } | SourceKey::Instrument { channel, track, .. } => {
-                    format!("track {track} · channel {channel}")
-                }
-            };
-            ui.label(t::meta(format!("{channel} · {keys} · velocity {vlow}–{vhigh}"), t::DIM));
+            let (SourceKey::Drum { channel, track, .. }
+            | SourceKey::Instrument { channel, track, .. }) = source;
+            ui.label(t::meta(
+                i18n::tf(
+                    if low == high {
+                        "midi-row-info-key"
+                    } else {
+                        "midi-row-info-keys"
+                    },
+                    &[
+                        ("track", track.into()),
+                        ("channel", channel.into()),
+                        ("low", low.into()),
+                        ("high", high.into()),
+                        ("vlow", vlow.into()),
+                        ("vhigh", vhigh.into()),
+                    ],
+                ),
+                t::DIM,
+            ));
             if instrument_locked {
-                widgets::help(
-                    ui,
-                    "Notes are imported on the base layer. In a difficulty only drums import, as that difficulty's hits.",
-                );
+                widgets::help(ui, &i18n::t("midi-instrument-locked"));
                 return;
             }
             target_combo(ui, view, row, emit);
@@ -553,7 +560,7 @@ fn mapping_row(
                                 }
                             });
                         let plays = match sample {
-                            SampleSource::SkinDefault => "Skin sample".to_owned(),
+                            SampleSource::SkinDefault => i18n::t("rail-skin-sample"),
                             SampleSource::File { path } => path
                                 .file_name()
                                 .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
@@ -564,11 +571,16 @@ fn mapping_row(
                 Choice::NewInstrument { source: sound, .. } => {
                     ui.horizontal_wrapped(|ui| {
                         let plays = match sound {
-                            None => "No sound yet: pick a kit or SoundFont".to_owned(),
-                            Some(InstrumentSource::Kit(kit)) => format!("Kit {}", kit.name),
+                            None => i18n::t("midi-no-sound"),
+                            Some(InstrumentSource::Kit(kit)) => {
+                                i18n::tf("rail-kit-named", &[("kit", kit.name.as_str().into())])
+                            }
                             Some(InstrumentSource::SoundFont(sf)) => format!(
                                 "{} {}:{}",
-                                sf.path.file_stem().map_or_else(|| "SoundFont".into(), |s| s.to_string_lossy()),
+                                sf.path.file_stem().map_or_else(
+                                    || i18n::t("channel-soundfont"),
+                                    |s| s.to_string_lossy().into_owned()
+                                ),
                                 sf.bank,
                                 sf.preset
                             ),
@@ -581,9 +593,13 @@ fn mapping_row(
                             .truncate(),
                         );
                         // D-118: a kit can be picked here, not only dropped.
-                        super::rail::kit_menu_with(ui, library, "Kit", emit, |path| {
-                            path.map(|path| Intent::Job(Job::MidiKit { source, path }))
-                        });
+                        super::rail::kit_menu_with(
+                            ui,
+                            library,
+                            &i18n::t("channel-kit"),
+                            emit,
+                            |path| path.map(|path| Intent::Job(Job::MidiKit { source, path })),
+                        );
                         soundfont_picker(ui, source, soundfonts, emit);
                     });
                 }
@@ -593,8 +609,8 @@ fn mapping_row(
             match source {
                 SourceKey::Instrument { .. } => {
                     if ui
-                        .add(Button::new((t::icon(icons::DISC), "Treat this track as drums")).small())
-                        .on_hover_text("Split the track into one row per key, like channel 10")
+                        .add(Button::new((t::icon(icons::DISC), i18n::t("midi-as-drums"))).small())
+                        .on_hover_text(i18n::t("midi-as-drums-hint"))
                         .clicked()
                     {
                         change(emit, ImportChange::DrumTrack { track, drums: true });
@@ -603,8 +619,11 @@ fn mapping_row(
                 SourceKey::Drum { channel, .. } if channel != gm::DRUM_CHANNEL => {
                     if ui
                         .add(
-                            Button::new((t::icon(icons::PIANO_KEYS), "Treat this track as instruments"))
-                                .small(),
+                            Button::new((
+                                t::icon(icons::PIANO_KEYS),
+                                i18n::t("midi-as-instruments"),
+                            ))
+                            .small(),
                         )
                         .clicked()
                     {
@@ -631,11 +650,11 @@ fn mapping_row(
         } else {
             widgets::hint(
                 ui.ctx(),
-                Hint::new(if drum {
-                    "Drop a sample on a drum row"
+                Hint::new(i18n::t(if drum {
+                    "midi-drop-sample-drum"
                 } else {
-                    "Drop a kit on an instrument row"
-                }),
+                    "midi-drop-kit-instrument"
+                })),
             );
         }
     }
@@ -689,7 +708,7 @@ fn target_combo(ui: &mut Ui, view: &ProjectView, row: &Row, emit: Emit<'_>) {
                 picked = Some(new_choice());
             }
             if ui
-                .selectable_label(row.choice == Choice::Skip, "Skip")
+                .selectable_label(row.choice == Choice::Skip, i18n::t("midi-skip"))
                 .clicked()
             {
                 picked = Some(Choice::Skip);
@@ -729,13 +748,13 @@ fn soundfont_picker(ui: &mut Ui, source: SourceKey, soundfonts: &SoundFonts, emi
         ui,
         soundfonts,
         super::presets::PresetFor::Import(source),
-        "SoundFont",
+        &i18n::t("channel-soundfont"),
         emit,
     );
 }
 
 fn summary(ui: &mut Ui, import: &ImportView) {
-    widgets::section(ui, "Summary", |ui| {
+    widgets::section(ui, &i18n::t("midi-summary"), |ui| {
         let summary = match &import.summary {
             Ok(summary) => summary,
             Err(e) => {
@@ -743,79 +762,48 @@ fn summary(ui: &mut Ui, import: &ImportView) {
                 return;
             }
         };
-        let plural =
-            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let line = |ui: &mut Ui, text: String, colour| {
             ui.label(RichText::new(text).color(colour));
         };
-        line(
-            ui,
-            format!(
-                "{} · {} · {}",
-                plural(import.new_ids.len(), "new channel", "new channels"),
-                plural(summary.hits, "hit", "hits"),
-                plural(summary.notes, "note", "notes"),
-            ),
-            t::TEXT,
-        );
+        let count = |key: &str, count: usize| i18n::tf(key, &[("count", count.into())]);
+        line(ui, totals(import, summary), t::TEXT);
         if summary.skipped > 0 {
-            line(
-                ui,
-                format!(
-                    "{} from skipped sounds left out",
-                    plural(summary.skipped, "note", "notes")
-                ),
-                t::MUTED,
-            );
+            line(ui, count("midi-skipped", summary.skipped), t::MUTED);
         }
         if summary.chords_grouped > 0 {
             line(
                 ui,
-                format!(
-                    "{} grouped, widest {:.0} ms",
-                    plural(summary.chords_grouped, "chord", "chords"),
-                    summary.widest_ms
+                i18n::tf(
+                    "midi-chords-grouped",
+                    &[
+                        ("count", summary.chords_grouped.into()),
+                        ("widest", summary.widest_ms.round().into()),
+                    ],
                 ),
                 t::MUTED,
             );
         }
         if import.settings.snap.enabled && summary.off_grid > 0 {
-            line(
-                ui,
-                format!(
-                    "{} off the grid, left where they are",
-                    plural(summary.off_grid, "note", "notes")
-                ),
-                t::WARNING,
-            );
+            line(ui, count("midi-off-grid", summary.off_grid), t::WARNING);
         }
         if summary.outside_song > 0 {
             line(
                 ui,
-                format!(
-                    "{} outside the song, left out",
-                    plural(summary.outside_song, "note", "notes")
-                ),
+                count("midi-outside-song", summary.outside_song),
                 t::WARNING,
             );
         }
         if summary.merged > 0 {
             line(
                 ui,
-                format!(
-                    "{} merged",
-                    plural(summary.merged, "duplicate", "duplicates")
-                ),
+                count("midi-duplicates-merged", summary.merged),
                 t::MUTED,
             );
         }
         if import.status.out_of_range > 0 {
             line(
                 ui,
-                format!(
-                    "{} on keys their kit has no sample for",
-                    plural(import.status.out_of_range, "note", "notes")
-                ),
+                count("midi-out-of-range", import.status.out_of_range),
                 t::WARNING,
             );
         }
@@ -824,9 +812,12 @@ fn summary(ui: &mut Ui, import: &ImportView) {
         {
             line(
                 ui,
-                format!(
-                    "{} on no object in {diff}, never heard there",
-                    plural(*missed, "moment", "moments")
+                i18n::tf(
+                    "midi-on-no-object",
+                    &[
+                        ("count", (*missed).into()),
+                        ("difficulty", diff.as_str().into()),
+                    ],
                 ),
                 t::WARNING,
             );
@@ -834,13 +825,16 @@ fn summary(ui: &mut Ui, import: &ImportView) {
         let (before, after) = import.status.indices;
         line(
             ui,
-            format!("Custom indices: {before} now, {after} with the import"),
+            i18n::tf(
+                "midi-custom-indices",
+                &[("before", before.into()), ("after", after.into())],
+            ),
             t::MUTED,
         );
         for &red in &summary.off_beat {
             line(
                 ui,
-                format!("Red line at {} isn't on a beat", timecode(red)),
+                i18n::tf("midi-red-line-off-beat", &[("time", timecode(red).into())]),
                 t::WARNING,
             );
         }
@@ -853,23 +847,27 @@ fn footer(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
     let mut linked = import.keep_linked;
     let checkbox = ui.add_enabled(
         import.layer.is_none() && !editing_link,
-        egui::Checkbox::new(&mut linked, "Keep linked"),
+        egui::Checkbox::new(&mut linked, i18n::t("midi-keep-linked")),
     );
     if checkbox.changed() {
         change(emit, ImportChange::KeepLinked(linked));
     }
     widgets::help(
         ui,
-        if import.layer.is_some() {
-            "An import into a difficulty is one-off: only base layer imports stay linked."
+        &i18n::t(if import.layer.is_some() {
+            "midi-link-one-off"
         } else {
-            "When the file changes, you're offered a reload that applies only what changed."
-        },
+            "midi-link-reload"
+        }),
     );
     ui.add_space(t::SMALL);
     ui.horizontal(|ui| {
         let ok = editing_link || import.summary.as_ref().is_ok_and(|s| s.hits + s.notes > 0);
-        let label = if editing_link { "Apply" } else { "Import" };
+        let label = i18n::t(if editing_link {
+            "midi-apply"
+        } else {
+            "midi-import"
+        });
         let import_button = ui
             .add_enabled_ui(ok, |ui| {
                 t::primary(ui, (t::icon(icons::DOWNLOAD_SIMPLE), label))
@@ -878,7 +876,7 @@ fn footer(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
         if import_button.clicked() {
             emit(Intent::Job(Job::CommitMidi));
         }
-        if ui.add(Button::new("Cancel")).clicked() {
+        if ui.add(Button::new(i18n::t("canvas-cancel"))).clicked() {
             emit(Intent::Job(Job::CancelMidi));
         }
     });

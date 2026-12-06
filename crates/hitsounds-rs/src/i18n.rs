@@ -486,7 +486,14 @@ mod tests {
         keys
     }
 
-    fn pattern_variables<'s>(pattern: &ast::Pattern<&'s str>, out: &mut BTreeSet<&'s str>) {
+    /// A message's variables: all of them, and those it shows (not only selects on).
+    #[derive(Default)]
+    struct Vars<'s> {
+        all: BTreeSet<&'s str>,
+        shown: BTreeSet<&'s str>,
+    }
+
+    fn pattern_variables<'s>(pattern: &ast::Pattern<&'s str>, out: &mut Vars<'s>) {
         for element in &pattern.elements {
             if let ast::PatternElement::Placeable { expression } = element {
                 expression_variables(expression, out);
@@ -494,14 +501,11 @@ mod tests {
         }
     }
 
-    fn expression_variables<'s>(
-        expression: &ast::Expression<&'s str>,
-        out: &mut BTreeSet<&'s str>,
-    ) {
+    fn expression_variables<'s>(expression: &ast::Expression<&'s str>, out: &mut Vars<'s>) {
         match expression {
-            ast::Expression::Inline(inline) => inline_variables(inline, out),
+            ast::Expression::Inline(inline) => inline_variables(inline, true, out),
             ast::Expression::Select { selector, variants } => {
-                inline_variables(selector, out);
+                inline_variables(selector, false, out);
                 for variant in variants {
                     pattern_variables(&variant.value, out);
                 }
@@ -509,10 +513,17 @@ mod tests {
         }
     }
 
-    fn inline_variables<'s>(inline: &ast::InlineExpression<&'s str>, out: &mut BTreeSet<&'s str>) {
+    fn inline_variables<'s>(
+        inline: &ast::InlineExpression<&'s str>,
+        shown: bool,
+        out: &mut Vars<'s>,
+    ) {
         match inline {
             ast::InlineExpression::VariableReference { id } => {
-                out.insert(id.name);
+                out.all.insert(id.name);
+                if shown {
+                    out.shown.insert(id.name);
+                }
             }
             ast::InlineExpression::FunctionReference { arguments, .. }
             | ast::InlineExpression::TermReference {
@@ -520,10 +531,10 @@ mod tests {
                 ..
             } => {
                 for argument in &arguments.positional {
-                    inline_variables(argument, out);
+                    inline_variables(argument, shown, out);
                 }
                 for argument in &arguments.named {
-                    inline_variables(&argument.value, out);
+                    inline_variables(&argument.value, shown, out);
                 }
             }
             ast::InlineExpression::Placeable { expression } => {
@@ -533,25 +544,37 @@ mod tests {
         }
     }
 
-    /// Each message's variables, by key.
-    fn variables(resource: &FluentResource) -> HashMap<String, BTreeSet<String>> {
+    /// Each message's variables, by key: all of them, and those it shows.
+    #[allow(clippy::type_complexity)]
+    fn variables_split(
+        resource: &FluentResource,
+    ) -> HashMap<String, (BTreeSet<String>, BTreeSet<String>)> {
+        let owned = |set: BTreeSet<&str>| set.into_iter().map(str::to_owned).collect();
         let mut found = HashMap::new();
         for entry in resource.entries() {
             if let ast::Entry::Message(message) = entry {
-                let mut names = BTreeSet::new();
+                let mut vars = Vars::default();
                 if let Some(value) = &message.value {
-                    pattern_variables(value, &mut names);
+                    pattern_variables(value, &mut vars);
                 }
                 for attribute in &message.attributes {
-                    pattern_variables(&attribute.value, &mut names);
+                    pattern_variables(&attribute.value, &mut vars);
                 }
                 found.insert(
                     message.id.name.to_owned(),
-                    names.into_iter().map(str::to_owned).collect(),
+                    (owned(vars.all), owned(vars.shown)),
                 );
             }
         }
         found
+    }
+
+    /// Each message's variables, by key.
+    fn variables(resource: &FluentResource) -> HashMap<String, BTreeSet<String>> {
+        variables_split(resource)
+            .into_iter()
+            .map(|(key, (all, _))| (key, all))
+            .collect()
     }
 
     #[test]
@@ -571,12 +594,141 @@ mod tests {
         }
     }
 
+    /// The argument names each formatting call passes, by literal key, from every call
+    /// site. Some are only there for a locale's plural selector (`matching_count` for
+    /// `mapsets-count-filtered`), so English need not name them.
+    /// Returns the slice body inside `&[ ... ]`, starting just after `&[`, stopping at its
+    /// matching `]` while ignoring brackets inside string literals.
+    fn slice_body(text: &str) -> &str {
+        let mut depth = 1usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        for (idx, ch) in text.char_indices() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_string = true,
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &text[..idx];
+                    }
+                }
+                _ => {}
+            }
+        }
+        ""
+    }
+
+    /// Extracts argument names from top-level `("name", expr)` tuples inside an `&[...]` slice.
+    fn tuple_arg_names(args: &str, names: &mut BTreeSet<String>) {
+        let mut paren = 0usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        let bytes = args.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_string = false;
+                }
+                i += 1;
+                continue;
+            }
+            match b {
+                b'"' => in_string = true,
+                b'(' => {
+                    paren += 1;
+                    if paren == 1
+                        && let Some(rest) = args[i + 1..].trim_start().strip_prefix('"')
+                        && let Some((name, after)) = rest.split_once('"')
+                        && after.trim_start().starts_with(',')
+                    {
+                        names.insert(name.to_owned());
+                    }
+                }
+                b')' => paren = paren.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    fn call_args() -> HashMap<String, BTreeSet<String>> {
+        const CALLS: [&str; 3] = ["i18n::tf(", "i18n::tf_en(", "i18n::tf_in_panic("];
+        let mut found: HashMap<String, BTreeSet<String>> = HashMap::new();
+        for (_, source) in sources() {
+            for call in CALLS {
+                for (at, _) in source
+                    .match_indices(call)
+                    .filter(|(at, _)| !source[..*at].ends_with('"'))
+                {
+                    let Some(rest) = source[at + call.len()..].trim_start().strip_prefix('"')
+                    else {
+                        continue;
+                    };
+                    let Some((key, rest)) = rest.split_once('"') else {
+                        continue;
+                    };
+                    let Some(args) = rest
+                        .trim_start()
+                        .strip_prefix(',')
+                        .and_then(|r| r.trim_start().strip_prefix("&["))
+                    else {
+                        continue;
+                    };
+                    let body = slice_body(args);
+                    let names = found.entry(key.to_owned()).or_default();
+                    tuple_arg_names(body, names);
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn call_args_see_extra_plural_counts() {
+        let args = call_args();
+        let expected_filtered: BTreeSet<String> = ["count", "matching", "matching_count", "shown"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(args["mapsets-count-filtered"], expected_filtered);
+        assert!(
+            !args["mapsets-count"].contains("matching_count"),
+            "slice scan must not bleed past multi-line `],` into later calls"
+        );
+        let expected_unreadable: BTreeSet<String> =
+            ["count", "files"].into_iter().map(str::to_owned).collect();
+        assert_eq!(args["hsimport-unreadable"], expected_unreadable);
+    }
+
+    /// Every locale has the English keys. Each message shows every variable English
+    /// shows, and uses no variable beyond English's and what its call sites pass, so a
+    /// locale may select on an extra plural count, or leave out one English only
+    /// selects on (`ja` has no plural forms).
     #[test]
     #[ignore = "Phase 4 translates non-English locales"]
     fn every_locale_has_exactly_the_english_keys_and_variables() {
         let english = resource(Locale::En);
-        let (english_keys, english_vars) = (keys(&english), variables(&english));
+        let (english_keys, english_vars) = (keys(&english), variables_split(&english));
         assert!(!english_keys.is_empty());
+        let passed = call_args();
+        let none = BTreeSet::new();
         for locale in Locale::ALL.into_iter().skip(1) {
             let resource = resource(locale);
             let found = keys(&resource);
@@ -584,9 +736,24 @@ mod tests {
             let extra: Vec<_> = found.difference(&english_keys).collect();
             assert!(missing.is_empty(), "{}.ftl lacks {missing:?}", locale.tag());
             assert!(extra.is_empty(), "{}.ftl has stale {extra:?}", locale.tag());
-            let vars = variables(&resource);
-            for (key, names) in &english_vars {
-                assert_eq!(&vars[key], names, "{}.ftl `{key}` arguments", locale.tag());
+            let vars = variables_split(&resource);
+            for (key, (all, shown)) in &english_vars {
+                let tag = locale.tag();
+                let (their_all, their_shown) = &vars[key];
+                let unshown: Vec<_> = shown.difference(their_shown).collect();
+                assert!(
+                    unshown.is_empty(),
+                    "{tag}.ftl `{key}` never shows {unshown:?}"
+                );
+                let passed = passed.get(key).unwrap_or(&none);
+                let unknown: Vec<_> = their_all
+                    .iter()
+                    .filter(|v| !all.contains(*v) && !passed.contains(*v))
+                    .collect();
+                assert!(
+                    unknown.is_empty(),
+                    "{tag}.ftl `{key}` uses unknown {unknown:?}"
+                );
             }
         }
     }
@@ -594,11 +761,12 @@ mod tests {
     #[test]
     fn every_message_formats_cleanly_with_its_arguments() {
         let english_vars = variables(&resource(Locale::En));
+        let passed = call_args();
         for locale in Locale::ALL {
             let bundle = bundle(locale);
             for (key, names) in &english_vars {
                 let mut args = FluentArgs::new();
-                for name in names {
+                for name in names.iter().chain(passed.get(key).into_iter().flatten()) {
                     // Numbers exercise plural selectors; Fluent formats them as text too.
                     args.set(name.as_str(), FluentValue::from(2));
                 }
@@ -622,32 +790,81 @@ mod tests {
         }
     }
 
-    /// The files whose text has moved into `en.ftl` (design.md §15.7, Phase 2).
-    const EXTRACTED: [&str; 9] = [
-        include_str!("views.rs"),
-        include_str!("palette.rs"),
-        include_str!("mapsets.rs"),
-        include_str!("keys.rs"),
-        include_str!("update.rs"),
-        include_str!("crash.rs"),
-        include_str!("main.rs"),
-        include_str!("export_view.rs"),
-        include_str!("i18n.rs"),
-    ];
+    /// Every `.rs` file under `src/`, editor included (design.md §15.7, Phases 2 and 3).
+    fn sources() -> Vec<(std::path::PathBuf, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push((path, text));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut out,
+        );
+        assert!(out.len() > 20, "found only {} sources", out.len());
+        out
+    }
 
-    /// Every string literal in `source` shaped like a message id, leaving out egui ids,
-    /// which share the look (`"export-advanced"` names a header's open state).
-    fn named_keys(source: &str) -> BTreeSet<String> {
-        const PREFIXES: [&str; 18] = [
-            "menu", "status", "home", "dialog", "project", "settings", "help", "about", "toast",
-            "keys", "palette", "mapsets", "export", "update", "crash", "startup", "language", "no",
+    /// The literal first argument of every `i18n::t`, `tf`, `t_en`, `tf_en` and
+    /// `tf_in_panic` call in `source`, whatever its prefix and whatever else shares its
+    /// line, so a misspelt key is caught even where the line scan below skips.
+    fn called_keys(source: &str) -> BTreeSet<String> {
+        const CALLS: [&str; 5] = [
+            "i18n::t(",
+            "i18n::tf(",
+            "i18n::t_en(",
+            "i18n::tf_en(",
+            "i18n::tf_in_panic(",
+        ];
+        let mut found = BTreeSet::new();
+        for call in CALLS {
+            // A call names its key; these tables name the calls, in quotes.
+            for (at, _) in source
+                .match_indices(call)
+                .filter(|(at, _)| !source[..*at].ends_with('"'))
+            {
+                let rest = source[at + call.len()..].trim_start();
+                if let Some(literal) = rest.strip_prefix('"') {
+                    let key = literal.split('"').next().unwrap_or_default();
+                    found.insert(key.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    /// Every string literal in `source` shaped like a message id whose first word starts
+    /// some English key, leaving out egui ids and storage keys, which share the look
+    /// (`"export-advanced"` names a header's open state, and a panel's id is one too).
+    /// This finds keys kept in tables and constants; `called_keys` covers direct calls.
+    fn named_keys(source: &str, prefixes: &BTreeSet<&str>) -> BTreeSet<String> {
+        const IDS: [&str; 15] = [
+            "Id::new(",
+            "id_salt(",
+            "::top(",
+            "::left(",
+            "::right(",
+            "::bottom(",
+            "Area::new(",
+            ".with(",
+            "push_id(",
+            "set_string(",
+            "get_string(",
+            "flag(",
+            "committed(",
+            "text_field(",
+            "make_persistent_id(",
         ];
         let mut found = BTreeSet::new();
         for line in source.lines() {
-            if ["Id::new(", "id_salt(", "::top(", "::left(", "Area::new("]
-                .iter()
-                .any(|id| line.contains(id))
-            {
+            if IDS.iter().any(|id| line.contains(id)) {
                 continue;
             }
             for literal in line.split('"').skip(1).step_by(2) {
@@ -657,7 +874,7 @@ mod tests {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
                 let prefix = literal.split('-').next().unwrap_or_default();
-                if shaped && PREFIXES.contains(&prefix) && literal != "no-such-message" {
+                if shaped && prefixes.contains(prefix) && literal != "no-such-message" {
                     found.insert(literal.to_owned());
                 }
             }
@@ -668,7 +885,15 @@ mod tests {
     #[test]
     fn every_key_the_code_names_is_in_english_and_every_english_key_is_used() {
         let english = keys(&resource(Locale::En));
-        let named: BTreeSet<String> = EXTRACTED.iter().flat_map(|s| named_keys(s)).collect();
+        let prefixes: BTreeSet<&str> = english
+            .iter()
+            .filter_map(|key| key.split('-').next())
+            .collect();
+        let named: BTreeSet<String> = sources()
+            .iter()
+            .flat_map(|(_, s)| named_keys(s, &prefixes).into_iter().chain(called_keys(s)))
+            .filter(|key| key != "no-such-message")
+            .collect();
         let missing: Vec<_> = named.difference(&english).collect();
         assert!(missing.is_empty(), "en.ftl lacks {missing:?}");
         // `keys-action-*` ids are built from `Action::id`; keys.rs tests those.

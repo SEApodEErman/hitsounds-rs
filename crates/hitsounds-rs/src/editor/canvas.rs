@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     app::Intent,
+    i18n,
     keys::{self, Action},
     theme as t,
     views::Emit,
@@ -69,13 +70,24 @@ pub enum Tool {
 impl Tool {
     pub const ALL: [Self; 4] = [Self::Select, Self::Draw, Self::Paint, Self::Delete];
 
-    pub fn label(self) -> &'static str {
+    /// The Fluent key of the tool's name (D-151).
+    fn label_key(self) -> &'static str {
         match self {
-            Self::Select => "Select",
-            Self::Draw => "Draw",
-            Self::Paint => "Paint",
-            Self::Delete => "Delete",
+            Self::Select => "tool-select",
+            Self::Draw => "tool-draw",
+            Self::Paint => "tool-paint",
+            Self::Delete => "tool-delete",
         }
+    }
+
+    /// The tool's name in the active language (D-151).
+    pub fn label(self) -> String {
+        crate::i18n::t(self.label_key())
+    }
+
+    /// The tool's name in English, so an English palette search finds it (D-153).
+    pub fn label_en(self) -> String {
+        crate::i18n::t_en(self.label_key())
     }
 
     /// The shortcut that picks the tool (D-86 defaults, rebindable by D-92).
@@ -92,13 +104,13 @@ impl Tool {
         keys::label(self.action())
     }
 
-    pub fn summary(self) -> &'static str {
-        match self {
-            Self::Select => "Select: drag a box around hits, then move, copy or delete them",
-            Self::Draw => "Draw: click to place a hit, drag a hit to move it",
-            Self::Paint => "Paint: drag to place a hit on every snap step",
-            Self::Delete => "Delete: click or drag across hits to delete them",
-        }
+    pub fn summary(self) -> String {
+        crate::i18n::t(match self {
+            Self::Select => "tool-summary-select",
+            Self::Draw => "tool-summary-draw",
+            Self::Paint => "tool-summary-paint",
+            Self::Delete => "tool-summary-delete",
+        })
     }
 }
 
@@ -617,7 +629,7 @@ impl Timeline {
                 .or_else(|| marks.first())
         };
         let Some(&mark) = target else {
-            emit(Intent::Notice("No bookmarks in this map".into()));
+            emit(Intent::Notice(i18n::t("canvas-no-bookmarks")));
             return;
         };
         self.jump(view, mark);
@@ -949,10 +961,7 @@ impl Timeline {
             })
             .collect();
         let count = self.clipboard.len();
-        self.clipboard_text = Some(format!(
-            "hitsounds-rs: {count} hit{} copied",
-            if count == 1 { "" } else { "s" }
-        ));
+        self.clipboard_text = Some(i18n::tf("canvas-hits-copied", &[("count", count.into())]));
     }
 
     pub fn cut_selection(&mut self, view: &ProjectView, emit: Emit<'_>) {
@@ -1081,7 +1090,9 @@ impl Timeline {
             all_muted: self.all_muted,
         };
         let response = ui.interact(geometry.plot, surface_id(), Sense::click_and_drag());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, ready, "Editing timeline"));
+        response.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Other, ready, i18n::t("canvas-editing-timeline"))
+        });
         self.width = geometry.plot.width().max(1.0);
         let max_scroll = geometry.max_scroll(view.project.channels.len());
         self.scroll = self.scroll.clamp(0.0, max_scroll);
@@ -1327,7 +1338,7 @@ impl Timeline {
         if let Some(target) = self.context {
             response.context_menu(|ui| match target {
                 ContextTarget::Empty(hit) => {
-                    if ui.button("Place hit here").clicked() {
+                    if ui.button(i18n::t("canvas-place-hit-here")).clicked() {
                         self.place(view, hit, emit);
                         ui.close();
                     }
@@ -1628,13 +1639,25 @@ impl Timeline {
             self.drop_slider = Some(slider_time);
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!(
-                    "Drop {} on slider body at {}",
-                    path.file_name()
-                        .map_or_else(|| "sample".into(), |n| n.to_string_lossy()),
-                    grid::timecode(f64::from(slider_time)),
+                Hint::new(i18n::tf(
+                    "canvas-drop-on-body",
+                    &[
+                        (
+                            "file",
+                            path.file_name()
+                                .map_or_else(
+                                    || i18n::t("canvas-sample"),
+                                    |n| n.to_string_lossy().into_owned(),
+                                )
+                                .into(),
+                        ),
+                        ("time", grid::timecode(f64::from(slider_time)).into()),
+                    ],
                 ))
-                .key("Release", "Choose Slide or Whistle"),
+                .key(
+                    i18n::t("key-release"),
+                    i18n::t("canvas-do-choose-slide-or-whistle"),
+                ),
             );
             if ui.input(|i| i.pointer.any_released()) {
                 let path = path.clone();
@@ -1664,11 +1687,14 @@ impl Timeline {
             self.drop_slider = Some(slider_time);
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!(
-                    "Drop audio on slider body at {}",
-                    grid::timecode(f64::from(slider_time)),
+                Hint::new(i18n::tf(
+                    "canvas-drop-audio-on-body",
+                    &[("time", grid::timecode(f64::from(slider_time)).into())],
                 ))
-                .key("Release", "Choose Slide or Whistle"),
+                .key(
+                    i18n::t("key-release"),
+                    i18n::t("canvas-do-choose-slide-or-whistle"),
+                ),
             );
         }
         if let Some(drop) = &self.rail.drop
@@ -1695,9 +1721,7 @@ impl Timeline {
                 });
                 emit(Intent::ShowDifficulty);
             } else {
-                emit(Intent::Notice(
-                    "Drop a WAV, OGG, MP3 or FLAC file onto a slider body".into(),
-                ));
+                emit(Intent::Notice(i18n::t("canvas-drop-audio-kinds")));
             }
         }
     }
@@ -1713,10 +1737,10 @@ impl Timeline {
         };
         let pos = drop.pos;
         let count = drop.slider_times.len();
-        let name = drop
-            .path
-            .file_name()
-            .map_or_else(|| "sample".into(), |n| n.to_string_lossy().into_owned());
+        let name = drop.path.file_name().map_or_else(
+            || i18n::t("canvas-sample"),
+            |n| n.to_string_lossy().into_owned(),
+        );
         let opened_frame = drop.opened_frame;
         let mut chosen: Option<hs_core::packing::SliderSound> = None;
         let mut cancel = false;
@@ -1733,21 +1757,22 @@ impl Timeline {
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
-                            let target = if count == 1 {
-                                "slider".to_owned()
-                            } else {
-                                format!("{count} sliders")
-                            };
-                            ui.label(t::meta(format!("Set {name} on {target} as:"), t::MUTED));
+                            ui.label(t::meta(
+                                i18n::tf(
+                                    "canvas-set-file-as",
+                                    &[("file", name.as_str().into()), ("count", count.into())],
+                                ),
+                                t::MUTED,
+                            ));
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                if ui.button("Slide").clicked() {
+                                if ui.button(i18n::t("canvas-slide")).clicked() {
                                     chosen = Some(hs_core::packing::SliderSound::Slide);
                                 }
-                                if ui.button("Whistle").clicked() {
+                                if ui.button(i18n::t("canvas-whistle")).clicked() {
                                     chosen = Some(hs_core::packing::SliderSound::Whistle);
                                 }
-                                if ui.button("Cancel").clicked() {
+                                if ui.button(i18n::t("canvas-cancel")).clicked() {
                                     cancel = true;
                                 }
                             });
@@ -2487,28 +2512,34 @@ impl Timeline {
         let g = canvas.geometry;
         let line = Hint::new(self.hover.clone());
         if g.hscroll.contains(point) {
-            Hint::new("Song overview")
-                .key("Drag", "Scroll")
-                .key("Alt+Wheel", "Zoom")
+            Hint::new(i18n::t("canvas-song-overview"))
+                .key(i18n::t("key-drag"), i18n::t("canvas-do-scroll"))
+                .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.volume.contains(point) {
             let on_point = self.volume_point(g, envelope(canvas.view), point).is_some();
             if on_point {
-                line.key("Click", "Ramp or step")
-                    .key("Double-click", "Type value")
-                    .key("Drag", "Move point")
-                    .key("Right-click", "Delete point")
+                line.key(i18n::t("key-click"), i18n::t("canvas-do-ramp-or-step"))
+                    .key(i18n::t("key-double-click"), i18n::t("canvas-do-type-value"))
+                    .key(i18n::t("key-drag"), i18n::t("canvas-do-move-point"))
+                    .key(
+                        i18n::t("key-right-click"),
+                        i18n::t("canvas-do-delete-point"),
+                    )
             } else {
                 let add = if self.plain_click_adds {
-                    "Click"
+                    "key-click"
                 } else {
-                    "Ctrl+Click"
+                    "key-ctrl-click"
                 };
-                let line = line.key(add, "Add point");
+                let line = line.key(i18n::t(add), i18n::t("canvas-do-add-point"));
                 if self
                     .volume_segment(g, envelope(canvas.view), point)
                     .is_some()
                 {
-                    line.key("Right-click", "Ramp or step")
+                    line.key(
+                        i18n::t("key-right-click"),
+                        i18n::t("canvas-do-ramp-or-step"),
+                    )
                 } else {
                     line
                 }
@@ -2519,37 +2550,40 @@ impl Timeline {
                 // The readout already says "Click to seek".
                 line
             } else {
-                Hint::new("Guide: another difficulty's objects, read-only")
-                    .key("Wheel", "Seek")
-                    .key("Alt+Wheel", "Zoom")
+                Hint::new(i18n::t("canvas-guide-hint"))
+                    .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
+                    .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
             }
         } else if g.objects.contains(point) {
             if self.object_at(canvas, point).is_some() {
-                line.key("Click", "Select and seek")
-                    .key("Right-click", "Add a hit or slider sound")
+                line.key(i18n::t("key-click"), i18n::t("canvas-do-select-and-seek"))
+                    .key(i18n::t("key-right-click"), i18n::t("canvas-do-add-sound"))
             } else if self.slider_body_at(canvas, point).is_some() {
-                line.key("Click", "Select slider body")
-                    .key("Ctrl+Click", "Multi-select")
-                    .key("Drop sample", "Slide or whistle")
-                    .key("Right-click", "Slider body sound")
+                line.key(i18n::t("key-click"), i18n::t("canvas-do-select-body"))
+                    .key(i18n::t("key-ctrl-click"), i18n::t("canvas-do-multi-select"))
+                    .key(
+                        i18n::t("key-drop-sample"),
+                        i18n::t("canvas-do-slide-or-whistle"),
+                    )
+                    .key(i18n::t("key-right-click"), i18n::t("canvas-do-body-sound"))
             } else {
-                line.key("Drag", "Select slider bodies")
-                    .key("Click", "Seek")
+                line.key(i18n::t("key-drag"), i18n::t("canvas-do-select-bodies"))
+                    .key(i18n::t("key-click"), i18n::t("canvas-do-seek"))
             }
         } else if self.bookmark_at(canvas, point).is_some() {
             line
         } else if !g.lanes.contains(point) {
-            line.key("Click", "Seek")
-                .key("Wheel", "Step by snap")
-                .key("Alt+Wheel", "Zoom")
-                .key("Ctrl+Wheel", "Change snap")
+            line.key(i18n::t("key-click"), i18n::t("canvas-do-seek"))
+                .key(i18n::t("key-wheel"), i18n::t("canvas-do-step-by-snap"))
+                .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
+                .key(i18n::t("key-ctrl-wheel"), i18n::t("canvas-do-change-snap"))
         } else if g
             .row_at(point.y, self.scroll)
             .is_none_or(|row| row >= canvas.view.project.channels.len())
         {
-            Hint::new("Below the last channel")
-                .key("Wheel", "Seek")
-                .key("Alt+Wheel", "Zoom")
+            Hint::new(i18n::t("canvas-below-last-channel"))
+                .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
+                .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g
             .row_at(point.y, self.scroll)
             .and_then(|row| canvas.view.project.channels.get(row))
@@ -2557,40 +2591,51 @@ impl Timeline {
         {
             // An instrument lane's tools act on moments (design.md §12.4).
             match (self.tool, on_hit) {
-                (Tool::Delete, _) => line.key("Click or drag", "Delete moments"),
+                (Tool::Delete, _) => line.key(
+                    i18n::t("key-click-or-drag"),
+                    i18n::t("canvas-do-delete-moments"),
+                ),
                 (_, true) => line
-                    .key("Drag", "Move")
-                    .key("Double-click", "Open piano roll")
-                    .key("Right-click", "Delete"),
+                    .key(i18n::t("key-drag"), i18n::t("canvas-do-move"))
+                    .key(i18n::t("key-double-click"), i18n::t("canvas-do-open-piano"))
+                    .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),
                 // D-117: a Draw click opens the piano roll here.
-                (Tool::Draw, false) => Hint::new(format!(
-                    "{}  ·  Notes are drawn in the piano roll",
-                    self.hover
+                (Tool::Draw, false) => Hint::new(i18n::tf(
+                    "canvas-notes-in-piano-roll",
+                    &[("hover", self.hover.as_str().into())],
                 ))
-                .key("Click", "Open piano roll")
-                .key("Drag", "Select moments"),
-                (_, false) => Hint::new(format!(
-                    "{}  ·  Notes are drawn in the piano roll",
-                    self.hover
+                .key(i18n::t("key-click"), i18n::t("canvas-do-open-piano"))
+                .key(i18n::t("key-drag"), i18n::t("canvas-do-select-moments")),
+                (_, false) => Hint::new(i18n::tf(
+                    "canvas-notes-in-piano-roll",
+                    &[("hover", self.hover.as_str().into())],
                 ))
-                .key("Double-click", "Open piano roll")
-                .key("Drag", "Select moments"),
+                .key(i18n::t("key-double-click"), i18n::t("canvas-do-open-piano"))
+                .key(i18n::t("key-drag"), i18n::t("canvas-do-select-moments")),
             }
         } else {
             match (self.tool, on_hit) {
                 (Tool::Paint, _) => line
-                    .key("Drag", "Paint hits on every snap step")
-                    .key("Right-click", "Delete"),
-                (Tool::Delete, _) => line.key("Click or drag", "Delete hits"),
+                    .key(i18n::t("key-drag"), i18n::t("canvas-do-paint"))
+                    .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),
+                (Tool::Delete, _) => line.key(
+                    i18n::t("key-click-or-drag"),
+                    i18n::t("canvas-do-delete-hits"),
+                ),
                 (_, true) => line
-                    .key("Drag", "Move")
-                    .key("Right-click", "Delete")
-                    .key("Ctrl+Click", "Add to selection"),
+                    .key(i18n::t("key-drag"), i18n::t("canvas-do-move"))
+                    .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete"))
+                    .key(
+                        i18n::t("key-ctrl-click"),
+                        i18n::t("canvas-do-add-to-selection"),
+                    ),
                 (Tool::Draw, false) => line
-                    .key("Click", "Place hit")
-                    .key("Drag", "Select")
-                    .key("Wheel", "Seek"),
-                (Tool::Select, false) => line.key("Drag", "Select hits").key("Wheel", "Seek"),
+                    .key(i18n::t("key-click"), i18n::t("canvas-do-place-hit"))
+                    .key(i18n::t("key-drag"), i18n::t("canvas-do-select"))
+                    .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek")),
+                (Tool::Select, false) => line
+                    .key(i18n::t("key-drag"), i18n::t("canvas-do-select-hits"))
+                    .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek")),
             }
         }
     }
@@ -2601,23 +2646,27 @@ impl Timeline {
         let time = self.viewport.time(g.plot, point.x);
         if let Some(Gesture::Volume { draft, index, .. }) = &self.gesture {
             let node = draft.points[*index];
-            return format!(
-                "Volume {}% at {}",
-                node.volume,
-                grid::timecode(f64::from(node.time))
+            return i18n::tf(
+                "canvas-volume-at",
+                &[
+                    ("volume", node.volume.into()),
+                    ("time", grid::timecode(f64::from(node.time)).into()),
+                ],
             );
         }
         if g.volume.contains(point) {
-            return format!(
-                "Volume {:.0}% at {}",
-                envelope(view).at(time),
-                grid::timecode(time)
+            return i18n::tf(
+                "canvas-volume-at",
+                &[
+                    ("volume", envelope(view).at(time).round().into()),
+                    ("time", grid::timecode(time).into()),
+                ],
             );
         }
         if let Some(mark) = self.bookmark_at(canvas, point) {
-            return format!(
-                "Bookmark at {}  ·  Click to seek",
-                grid::timecode(f64::from(mark))
+            return i18n::tf(
+                "canvas-bookmark-at",
+                &[("time", grid::timecode(f64::from(mark)).into())],
             );
         }
         if let Some((file, time)) = self.guide_tick_at(canvas, point) {
@@ -2625,9 +2674,12 @@ impl Timeline {
                 .project
                 .diff(file)
                 .map_or(file, |diff| diff.label.as_str());
-            return format!(
-                "{}  ·  Reference object from {label}  ·  Click to seek",
-                grid::timecode(f64::from(time))
+            return i18n::tf(
+                "canvas-guide-object",
+                &[
+                    ("time", grid::timecode(f64::from(time)).into()),
+                    ("difficulty", label.into()),
+                ],
             );
         }
         if g.objects.contains(point)
@@ -2636,11 +2688,18 @@ impl Timeline {
             if let Some(target) = self.object_at(canvas, point) {
                 let label = match target {
                     Target::Edge(i) => super::edge_name(objects.timeline.edges[i].kind),
-                    Target::Tick(_) => "Slider tick",
+                    Target::Tick(_) => i18n::t("edge-slider-tick"),
                 };
-                return format!(
-                    "{label} at {}",
-                    grid::timecode(f64::from(objects.time(target).unwrap_or_default()))
+                return i18n::tf(
+                    "canvas-object-at",
+                    &[
+                        ("object", label.into()),
+                        (
+                            "time",
+                            grid::timecode(f64::from(objects.time(target).unwrap_or_default()))
+                                .into(),
+                        ),
+                    ],
                 );
             }
             if let Some(slider_time) = self.slider_body_at(canvas, point)
@@ -2652,28 +2711,29 @@ impl Timeline {
                     .get(&slider_time)
                     .map(|play| {
                         let label = |s: &hs_export::ResolvedSliderSample| match s {
-                            hs_export::ResolvedSliderSample::Skin => "skin".into(),
-                            hs_export::ResolvedSliderSample::Silent { .. } => "silent".into(),
+                            hs_export::ResolvedSliderSample::Skin => i18n::t("canvas-body-skin"),
+                            hs_export::ResolvedSliderSample::Silent { .. } => {
+                                i18n::t("canvas-body-silent")
+                            }
                             hs_export::ResolvedSliderSample::File {
                                 path, volume_pct, ..
                             } => {
                                 let name = path.file_name().map_or_else(
-                                    || "file".into(),
+                                    || i18n::t("canvas-body-file"),
                                     |n| n.to_string_lossy().into_owned(),
                                 );
                                 if *volume_pct < 100 {
-                                    format!("{name} {volume_pct}%")
+                                    file_gain(name, u32::from(*volume_pct))
                                 } else {
                                     name
                                 }
                             }
                         };
-                        let mut desc =
-                            format!("{} slide: {}", rail::set_name(play.set), label(&play.slide));
-                        if let Some(w) = &play.whistle_sample {
-                            desc.push_str(&format!(", whistle: {}", label(w)));
-                        }
-                        desc
+                        body_sounds(
+                            rail::set_name(play.set),
+                            label(&play.slide),
+                            play.whistle_sample.as_ref().map(label),
+                        )
                     })
                     .or_else(|| {
                         view.layer
@@ -2690,43 +2750,44 @@ impl Timeline {
                                         whistle_sample,
                                     } if *t == slider_time => {
                                         let name = |s: &Option<SliderSample>| match s {
-                                            Some(SliderSample::File { path, volume }) => format!(
-                                                "{} {}%",
+                                            Some(SliderSample::File { path, volume }) => file_gain(
                                                 path.file_name().map_or_else(
-                                                    || "file".into(),
-                                                    |n| n.to_string_lossy()
+                                                    || i18n::t("canvas-body-file"),
+                                                    |n| n.to_string_lossy().into_owned(),
                                                 ),
-                                                (volume * 100.0).round() as u32
+                                                (volume * 100.0).round() as u32,
                                             ),
-                                            Some(SliderSample::Silent) => "silent".into(),
-                                            Some(SliderSample::SkinDefault) => "skin".into(),
-                                            None => "default".into(),
+                                            Some(SliderSample::Silent) => {
+                                                i18n::t("canvas-body-silent")
+                                            }
+                                            Some(SliderSample::SkinDefault) => {
+                                                i18n::t("canvas-body-skin")
+                                            }
+                                            None => i18n::t("canvas-body-default"),
                                         };
-                                        let mut desc = format!(
-                                            "{} slide: {}",
+                                        Some(body_sounds(
                                             rail::set_name(*sample_set),
-                                            name(slide)
-                                        );
-                                        if *whistle {
-                                            desc.push_str(&format!(
-                                                ", whistle: {}",
-                                                name(whistle_sample)
-                                            ));
-                                        }
-                                        Some(desc)
+                                            name(slide),
+                                            whistle.then(|| name(whistle_sample)),
+                                        ))
                                     }
                                     _ => None,
                                 })
                             })
                     });
+                let at = grid::timecode(f64::from(slider_time));
                 return match detail {
-                    Some(desc) => format!(
-                        "Slider body at {} ({dur} ms)  ·  {desc}",
-                        grid::timecode(f64::from(slider_time))
+                    Some(desc) => i18n::tf(
+                        "canvas-slider-body-sounds",
+                        &[
+                            ("time", at.into()),
+                            ("duration", dur.into()),
+                            ("sounds", desc.into()),
+                        ],
                     ),
-                    None => format!(
-                        "Slider body at {} ({dur} ms)",
-                        grid::timecode(f64::from(slider_time))
+                    None => i18n::tf(
+                        "canvas-slider-body",
+                        &[("time", at.into()), ("duration", dur.into())],
                     ),
                 };
             }
@@ -2736,11 +2797,24 @@ impl Timeline {
         {
             let hit = self.hit_at(canvas, point);
             let at = hit.map_or_else(|| self.snap(view, time), |hit| hit.1);
-            let line = format!("{} at {}", channel.name, grid::timecode(f64::from(at)));
+            let at = grid::timecode(f64::from(at));
             // D-134: a merged hit says which set it plays in, and under whom.
             return match hit.and_then(|hit| view.layer.merged.get(&hit)) {
-                Some(merge) => format!("{line}  ·  {}", merge.note),
-                None => line,
+                Some(merge) => i18n::tf(
+                    "canvas-hit-at-merged",
+                    &[
+                        ("channel", channel.name.as_str().into()),
+                        ("time", at.into()),
+                        ("merge", merge.note().into()),
+                    ],
+                ),
+                None => i18n::tf(
+                    "canvas-hit-at",
+                    &[
+                        ("channel", channel.name.as_str().into()),
+                        ("time", at.into()),
+                    ],
+                ),
             };
         }
         grid::timecode(time)
@@ -2986,6 +3060,32 @@ pub fn seek(emit: Emit<'_>, time: f64) {
     emit(Intent::Transport(Transport::Seek { ms: time.max(0.0) }));
 }
 
+/// A slider body sample file at a reduced volume, such as `slide.wav 60%`.
+fn file_gain(name: String, volume: u32) -> String {
+    i18n::tf(
+        "canvas-body-file-gain",
+        &[("file", name.into()), ("volume", volume.into())],
+    )
+}
+
+/// A slider body's sounds for the readout: its set's slide, and its whistle if it has one.
+fn body_sounds(set: &str, slide: String, whistle: Option<String>) -> String {
+    match whistle {
+        Some(whistle) => i18n::tf(
+            "canvas-body-slide-whistle",
+            &[
+                ("set", set.into()),
+                ("slide", slide.into()),
+                ("whistle", whistle.into()),
+            ],
+        ),
+        None => i18n::tf(
+            "canvas-body-slide",
+            &[("set", set.into()), ("slide", slide.into())],
+        ),
+    }
+}
+
 fn set_volume(emit: Emit<'_>, view: &ProjectView, points: Vec<VolumePoint>) {
     edit(
         emit,
@@ -2999,43 +3099,35 @@ fn set_volume(emit: Emit<'_>, view: &ProjectView, points: Vec<VolumePoint>) {
 /// What the empty-timeline card says and offers (D-155): the starter kit first, then
 /// a blank channel and the two imports.
 fn empty_card_body(ui: &mut Ui, emit: Emit<'_>) {
-    ui.label(t::display("Start building hitsounds", t::TITLE_SIZE));
-    ui.add(
-        egui::Label::new(t::muted(
-            "Starter channels use your skin samples until you drop your own samples onto them.",
-        ))
-        .wrap(),
-    );
+    ui.label(t::display(i18n::t("canvas-start-title"), t::TITLE_SIZE));
+    ui.add(egui::Label::new(t::muted(i18n::t("canvas-start-detail"))).wrap());
     ui.add_space(t::SMALL);
     ui.horizontal_wrapped(|ui| {
-        let kit = t::primary(ui, (t::icon(icons::PLUS), "Add starter drum kit"));
-        if widgets::describe(
-            kit,
-            "Add four channels, Kick, Snare, Hat and Finish, in one step",
-            "",
-        )
-        .clicked()
-        {
+        let kit = t::primary(
+            ui,
+            (t::icon(icons::PLUS), i18n::t("canvas-add-starter-kit")),
+        );
+        if widgets::describe(kit, &i18n::t("canvas-add-starter-kit-hint"), "").clicked() {
             emit(Intent::Job(Job::AddStarterKit));
         }
         for (label, hint, job) in [
             (
-                "Add blank channel",
-                "Add one empty sample channel",
+                "canvas-add-blank-channel",
+                "canvas-add-blank-channel-hint",
                 Job::AddChannel,
             ),
             (
-                "Import hitsounds…",
-                "Take the hitsounds of an existing difficulty apart into channels",
+                "canvas-import-hitsounds",
+                "canvas-import-hitsounds-hint",
                 Job::HitsoundImport(None),
             ),
             (
-                "Import MIDI…",
-                "Turn a MIDI file into channels and hits",
+                "canvas-import-midi",
+                "canvas-import-midi-hint",
                 Job::ImportMidi(None),
             ),
         ] {
-            if widgets::describe(ui.button(label), hint, "").clicked() {
+            if widgets::describe(ui.button(i18n::t(label)), &i18n::t(hint), "").clicked() {
                 emit(Intent::Job(job));
             }
         }

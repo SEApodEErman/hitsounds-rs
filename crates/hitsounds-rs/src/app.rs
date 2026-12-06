@@ -136,6 +136,8 @@ pub struct Studio {
     busy: Option<Busy>,
     offline: bool,
     logo: TextureHandle,
+    /// The Fluent key of this run's startup line (D-56), worded when drawn so a
+    /// language switch rewords it (D-151).
     startup_line: &'static str,
     custom_frame: bool,
     dialog: Option<Dialog>,
@@ -207,9 +209,9 @@ impl Studio {
         }
         // D-56: a startup line with the launch parody's tone.
         let startup_lines = [
-            "Preparing the stage for one.",
-            "Checking the front row.",
-            "Counting in the audience.",
+            "app-startup-stage",
+            "app-startup-front-row",
+            "app-startup-audience",
         ];
         Ok(Self {
             worker,
@@ -289,7 +291,11 @@ impl Studio {
                 });
                 self.toast = None;
             }
-            Err(e) => self.announce(format!("Could not start the separation: {e}"), true, now),
+            Err(e) => self.announce(
+                i18n::tf("app-separation-failed", &[("detail", e.to_string().into())]),
+                true,
+                now,
+            ),
         }
     }
 
@@ -321,11 +327,7 @@ impl Studio {
         if !dropped.is_empty() {
             if !open {
                 if self.active().is_none() {
-                    self.announce(
-                        "Open a project first, then drop samples on a channel or the Browser.",
-                        true,
-                        now,
-                    );
+                    self.announce(i18n::t("app-drop-samples-no-project"), true, now);
                 }
             } else if let Some(pos) = at {
                 self.editor.os_drop = Some(crate::editor::OsDrop {
@@ -385,7 +387,9 @@ impl Studio {
                 self.separation = None;
                 match result {
                     Ok(stem) => self.separated = Some(Box::new(stem)),
-                    Err(_) if cancelled => self.announce("Separation cancelled", false, now),
+                    Err(_) if cancelled => {
+                        self.announce(i18n::t("app-separation-cancelled"), false, now)
+                    }
                     Err(error) => self.announce(error, true, now),
                 }
             }
@@ -403,23 +407,30 @@ impl Studio {
         let running = self.separation.as_ref()?;
         let stage = running.job.stage()?;
         let detail = match stage {
-            Stage::Preparing => "Reading the song and loading the model".to_owned(),
+            Stage::Preparing => i18n::t("app-separation-preparing"),
             Stage::Separating(p) if p.total > 0 => {
-                let mut text = format!("Segment {} of {}", (p.done + 1).min(p.total), p.total);
-                if let Some(from) = running.segments_from
-                    && p.done > 0
-                {
-                    let left = (now - from) / p.done as f64 * (p.total - p.done) as f64;
-                    text.push_str(&if left < 60.0 {
-                        " · under a minute left".to_owned()
-                    } else {
-                        format!(" · about {:.0} min left", (left / 60.0).ceil())
-                    });
+                let args = [
+                    ("segment", (p.done + 1).min(p.total).into()),
+                    ("total", p.total.into()),
+                ];
+                match running.segments_from.filter(|_| p.done > 0) {
+                    Some(from) => {
+                        let left = (now - from) / p.done as f64 * (p.total - p.done) as f64;
+                        if left < 60.0 {
+                            i18n::tf("app-separation-segment-soon", &args)
+                        } else {
+                            let [segment, total] = args;
+                            i18n::tf(
+                                "app-separation-segment-minutes",
+                                &[segment, total, ("minutes", (left / 60.0).ceil().into())],
+                            )
+                        }
+                    }
+                    None => i18n::tf("app-separation-segment", &args),
                 }
-                text
             }
-            Stage::Separating(_) => "Starting".to_owned(),
-            Stage::Writing => "Writing and checking stems/drums.ogg".to_owned(),
+            Stage::Separating(_) => i18n::t("app-separation-starting"),
+            Stage::Writing => i18n::t("app-separation-writing"),
         };
         Some(SeparationCard {
             fraction: stage.fraction(),
@@ -432,11 +443,7 @@ impl Studio {
         self.offline = true;
         self.busy = None;
         self.after_save = None;
-        self.announce(
-            "The project worker stopped. Restart hitsounds-rs to open or save projects.",
-            true,
-            now,
-        );
+        self.announce(i18n::t("app-worker-lost"), true, now);
     }
 
     fn start(&mut self, job: Job, now: f64) {
@@ -506,9 +513,9 @@ impl Studio {
         {
             self.update_announced = true;
             self.toast = Some(Toast {
-                message: format!(
-                    "hitsounds-rs {} is ready. It installs when you close the app.",
-                    ready.version
+                message: i18n::tf(
+                    "app-update-ready",
+                    &[("version", ready.version.to_string().into())],
                 ),
                 error: false,
                 since: now,
@@ -587,9 +594,9 @@ impl Studio {
                     Some(Outcome::Notice(message)) => self.announce(message, false, now),
                     Some(Outcome::Recoverable(copy)) => {
                         self.toast = Some(Toast {
-                            message: format!(
-                                "hitsounds-rs closed with unsaved changes to {}. Restore them?",
-                                copy.name
+                            message: i18n::tf(
+                                "app-recovery-offer",
+                                &[("project", copy.name.as_str().into())],
                             ),
                             error: false,
                             since: now,
@@ -606,9 +613,7 @@ impl Studio {
                     Some(Outcome::LinksChanged(reports)) => {
                         let text: Vec<String> = reports
                             .iter()
-                            .map(|r| {
-                                crate::worker::reload_summary(r).replacen(": ", " changed: ", 1)
-                            })
+                            .map(|r| crate::worker::reload_summary(r, true))
                             .collect();
                         self.toast = Some(Toast {
                             message: text.join("\n"),
@@ -634,7 +639,7 @@ impl Studio {
                         }
                     }
                     Some(Outcome::Exported(result)) => {
-                        self.announce("Export written", false, now);
+                        self.announce(i18n::t("app-export-written"), false, now);
                         if let Some(export) = self.export.as_mut() {
                             export.finish(result);
                         }
@@ -737,7 +742,7 @@ impl Studio {
             Intent::OpenWiki => update::open_wiki(),
             Intent::OpenFolder(path) => {
                 if !crate::crash::open_folder_in_explorer(&path) {
-                    self.announce("That folder no longer exists.", false, now);
+                    self.announce(i18n::t("app-folder-gone"), false, now);
                 }
             }
             Intent::Show(dialog) => {
@@ -806,15 +811,11 @@ impl Studio {
                 }
             }
             Intent::Job(Job::Separate) if self.separation.is_some() => {
-                self.announce("A drum separation is already running.", false, now);
+                self.announce(i18n::t("app-separation-running"), false, now);
             }
             // The stem is about to be replaced by the separation's result.
             Intent::Job(Job::ImportStem) if self.separation.is_some() => {
-                self.announce(
-                    "Wait for drum separation to finish or cancel it first.",
-                    false,
-                    now,
-                );
+                self.announce(i18n::t("app-separation-wait"), false, now);
             }
             Intent::SelectChannel(id) => self.editor.select_channel(id),
             Intent::ShowDifficulty => self.editor.show_difficulty(),
@@ -881,7 +882,7 @@ impl Studio {
                         _ => {
                             // Keep the pending departure while busy so the user's choice isn't lost.
                             self.pending_departure = Some(departure);
-                            self.announce("Wait for the current action to finish.", true, now);
+                            self.announce(i18n::t("app-wait-busy"), true, now);
                         }
                     }
                 } else {
@@ -1274,11 +1275,7 @@ impl eframe::App for Studio {
             if self.active().is_some() && self.ready() && self.export.is_none() {
                 self.start(Job::ImportMidi(Some(path)), now);
             } else if self.active().is_none() {
-                self.announce(
-                    "Open a project first, then drop the MIDI file on it.",
-                    true,
-                    now,
-                );
+                self.announce(i18n::t("app-drop-midi-no-project"), true, now);
             }
         }
         let alt_space = chrome::take_alt_space();
@@ -1405,37 +1402,58 @@ impl eframe::App for Studio {
                 emit,
             );
         } else {
-            egui::CentralPanel::default().frame(Frame::new().fill(t::BASE)).show(ctx, |ui| {
-            egui::ScrollArea::vertical().id_salt("home-page").show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let width = (ui.available_width() - t::PAGE_MARGIN * 2.0).min(t::PAGE_WIDTH);
-                ui.vertical_centered(|ui| {
-                    ui.add_space(t::PAGE_MARGIN);
-                    ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
-                        ui.set_width(width);
-                        match self.state.as_ref() {
-                            Some(state) => views::landing(ui, &self.logo, state, ready, entrance, emit),
-                            None => {
-                                ui.vertical_centered(|ui| {
-                                    ui.add_space(t::SECTION);
-                                    ui.image((self.logo.id(), vec2(t::HERO_SIZE, t::HERO_SIZE)));
-                                    ui.label(t::display("hitsounds-rs", t::HEADING_SIZE));
-                                    if self.offline {
-                                        ui.label(t::muted("Settings are unavailable. Restart hitsounds-rs to try again."));
-                                    } else {
-                                        // D-56: the startup line is separate from the loading status.
-                                        ui.label(t::muted(self.startup_line));
-                                        ui.add_space(t::GAP);
-                                        views::activity(ui, reduced);
-                                    }
-                                });
-                            }
-                        }
-                    });
-                    ui.add_space(t::PAGE_MARGIN);
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(t::BASE))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("home-page")
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            let width =
+                                (ui.available_width() - t::PAGE_MARGIN * 2.0).min(t::PAGE_WIDTH);
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(t::PAGE_MARGIN);
+                                ui.allocate_ui_with_layout(
+                                    vec2(width, 0.0),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.set_width(width);
+                                        match self.state.as_ref() {
+                                            Some(state) => views::landing(
+                                                ui, &self.logo, state, ready, entrance, emit,
+                                            ),
+                                            None => {
+                                                ui.vertical_centered(|ui| {
+                                                    ui.add_space(t::SECTION);
+                                                    ui.image((
+                                                        self.logo.id(),
+                                                        vec2(t::HERO_SIZE, t::HERO_SIZE),
+                                                    ));
+                                                    ui.label(t::display(
+                                                        "hitsounds-rs",
+                                                        t::HEADING_SIZE,
+                                                    ));
+                                                    if self.offline {
+                                                        ui.label(t::muted(i18n::t(
+                                                            "app-settings-unavailable",
+                                                        )));
+                                                    } else {
+                                                        // D-56: the startup line is separate from the loading status.
+                                                        ui.label(t::muted(i18n::t(
+                                                            self.startup_line,
+                                                        )));
+                                                        ui.add_space(t::GAP);
+                                                        views::activity(ui, reduced);
+                                                    }
+                                                });
+                                            }
+                                        }
+                                    },
+                                );
+                                ui.add_space(t::PAGE_MARGIN);
+                            });
+                        });
                 });
-            });
-        });
         }
         if self.dialog == Some(Dialog::Palette) {
             let offer = Offer {
@@ -1551,50 +1569,19 @@ struct SavedWindow {
     inner_size_points: Option<egui::Vec2>,
 }
 
+/// What restoring a backup did (D-149), as one Fluent message with plural selectors.
 fn restore_notice(report: &hs_export::RestoreReport) -> String {
     if !report.changed() {
-        return "Mapset already matches this backup".into();
+        return i18n::t("app-restore-matches");
     }
-    let mut parts = Vec::new();
-    if report.diffs_restored > 0 {
-        parts.push(format!(
-            "{} {}",
-            report.diffs_restored,
-            if report.diffs_restored == 1 {
-                "difficulty"
-            } else {
-                "difficulties"
-            }
-        ));
-    }
-    if report.samples_restored > 0 {
-        parts.push(format!(
-            "{} {}",
-            report.samples_restored,
-            if report.samples_restored == 1 {
-                "sample"
-            } else {
-                "samples"
-            }
-        ));
-    }
-    let mut text = if parts.is_empty() {
-        "Backup restored".into()
-    } else {
-        format!("Restored {} from backup", parts.join(" and "))
-    };
-    if report.files_removed > 0 {
-        text.push_str(&format!(
-            " ({} generated {} removed)",
-            report.files_removed,
-            if report.files_removed == 1 {
-                "file"
-            } else {
-                "files"
-            }
-        ));
-    }
-    text
+    i18n::tf(
+        "app-restored",
+        &[
+            ("diffs", report.diffs_restored.into()),
+            ("samples", report.samples_restored.into()),
+            ("removed", report.files_removed.into()),
+        ],
+    )
 }
 
 #[cfg(debug_assertions)]

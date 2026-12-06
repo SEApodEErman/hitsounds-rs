@@ -1,5 +1,6 @@
 //! Read-only mapset discovery and parsed views for the editor.
 
+use crate::Notice;
 use hs_core::{DiffProfile, DiffTimeline, Ms, Project};
 use osu_format::{HitObject, OsuDocument, SampleSet, TimingPoint};
 use std::collections::BTreeMap;
@@ -110,7 +111,7 @@ impl Difficulty {
 
 pub struct Mapset {
     pub diffs: BTreeMap<String, Difficulty>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Notice>,
 }
 
 pub fn is_osu(path: &Path) -> bool {
@@ -148,31 +149,33 @@ impl Mapset {
                 Ok(Some(diff)) => {
                     out.diffs.insert(file, diff);
                 }
-                Ok(None) => out.warnings.push(format!(
-                    "Skipped {file} (only standard and catch are supported)."
-                )),
-                Err(e) => out.warnings.push(format!("Could not read {file}: {e}")),
+                Ok(None) => out.warnings.push(Notice::SkippedMode { file }),
+                Err(e) => out.warnings.push(Notice::DiffUnreadable {
+                    file,
+                    detail: e.to_string(),
+                }),
             }
         }
         if let Some(reference) = out.reference() {
             let mut warnings = Vec::new();
             for diff in out.diffs.values().skip(1) {
                 if diff.timeline.redlines != reference.timeline.redlines {
-                    warnings.push(format!(
-                        "{} has different timing. The base layer uses {}'s redlines.",
-                        diff.label, reference.label
-                    ));
+                    warnings.push(Notice::DifferentTiming {
+                        diff: diff.label.clone(),
+                        reference: reference.label.clone(),
+                    });
                 }
                 if diff.audio != reference.audio {
-                    warnings.push(format!(
-                        "{} uses a different audio file. Monitoring uses {}'s song.",
-                        diff.label, reference.label
-                    ));
+                    warnings.push(Notice::DifferentAudio {
+                        diff: diff.label.clone(),
+                        reference: reference.label.clone(),
+                    });
                 }
             }
             out.warnings.extend(warnings);
         }
-        out.warnings.sort();
+        // In the order of their English text, as before they had structure.
+        out.warnings.sort_by_cached_key(Notice::to_string);
         Ok(out)
     }
 

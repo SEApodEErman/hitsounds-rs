@@ -1,11 +1,13 @@
 //! Render data prepared on the worker. The canvas only visits the visible ranges.
 
 use super::grid::BeatGrid;
+use crate::i18n;
 use hs_core::{
     ChannelId, DiffTimeline, HitKind, Ms, NoteKey, Override, Project, ProjectedHit, Projection,
     SliderSample, Target, Warning,
 };
 use hs_session::{Session, Waveform};
+use osu_format::SampleSet;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub type Hit = (ChannelId, Ms);
@@ -37,16 +39,16 @@ impl IssueKind {
         Self::SetsMerged,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Empty => "Empty",
-            Self::Fallback => "Fallback",
-            Self::Orphaned => "Orphaned",
-            Self::Tick => "Custom tick",
-            Self::MissingKey => "No sample for this key",
-            Self::CutShort => "Cut short",
-            Self::SetsMerged => "Sets merged",
-        }
+    pub fn label(self) -> String {
+        i18n::t(match self {
+            Self::Empty => "issue-empty",
+            Self::Fallback => "issue-fallback",
+            Self::Orphaned => "issue-orphaned",
+            Self::Tick => "issue-tick",
+            Self::MissingKey => "issue-missing-key",
+            Self::CutShort => "issue-cut-short",
+            Self::SetsMerged => "issue-sets-merged",
+        })
     }
 }
 
@@ -115,7 +117,7 @@ pub struct Layer {
     pub issues: Vec<Issue>,
     pub issue_groups: [Vec<usize>; 7],
     /// What a merge of sample sets did, by issue time and merged channel (D-125).
-    pub merges: HashMap<(Ms, Option<ChannelId>), String>,
+    pub merges: HashMap<(Ms, Option<ChannelId>), SetMerge>,
     /// Hits whose sample set is mixed into a higher channel's here, marked on their
     /// lane (D-134).
     pub merged: BTreeMap<Hit, Merge>,
@@ -125,12 +127,86 @@ pub struct Layer {
     pub orphans: BTreeSet<Hit>,
 }
 
-/// One merged hit (D-134).
+/// One merged hit (D-134). Kept as data and put into words when shown, so a language
+/// switch rewords it at once (D-151).
 pub struct Merge {
     /// The object it plays on.
     pub target: Target,
+    /// The set it plays in: the highest channel's.
+    pub set: SampleSet,
+    /// The highest channel playing here, by name.
+    pub winner: Option<String>,
+}
+
+impl Merge {
     /// Words for the hint bar, such as "Plays in the normal set here, under Kick".
-    pub note: String,
+    pub fn note(&self) -> String {
+        i18n::tf(
+            "issue-merge-note",
+            &[
+                ("set", set_word(self.set).into()),
+                ("channel", winner_name(self.winner.as_deref()).into()),
+            ],
+        )
+    }
+}
+
+/// What a merge of sample sets did at one moment (D-125), put into words when shown.
+pub struct SetMerge {
+    /// Each merged channel's name and its sample file, such as `Kick (soft-hitnormal)`.
+    pub merged: Vec<(String, String)>,
+    /// The set they are mixed into: the highest channel's.
+    pub set: SampleSet,
+    /// The highest channel playing here, by name.
+    pub winner: Option<String>,
+    /// Additions merged, rather than hitnormals.
+    pub additions: bool,
+}
+
+impl SetMerge {
+    /// The issue list's hover text for the merge.
+    pub fn describe(&self) -> String {
+        let merged: Vec<String> = self
+            .merged
+            .iter()
+            .map(|(name, file)| {
+                i18n::tf(
+                    "issue-merged-channel",
+                    &[
+                        ("channel", name.as_str().into()),
+                        ("file", file.as_str().into()),
+                    ],
+                )
+            })
+            .collect();
+        i18n::tf(
+            "issue-merge-detail",
+            &[
+                ("channels", crate::notices::list(&merged).into()),
+                ("count", merged.len().into()),
+                ("set", set_word(self.set).into()),
+                ("winner", winner_name(self.winner.as_deref()).into()),
+                (
+                    "kind",
+                    if self.additions {
+                        "additions"
+                    } else {
+                        "hitnormals"
+                    }
+                    .into(),
+                ),
+            ],
+        )
+    }
+}
+
+/// A sample set as the merge notes name it: the osu! set name in lower case (D-153).
+fn set_word(set: SampleSet) -> String {
+    format!("{set:?}").to_lowercase()
+}
+
+fn winner_name(name: Option<&str>) -> String {
+    name.map_or_else(|| i18n::t("issue-a-channel"), str::to_owned)
 }
 
 #[derive(Default)]
@@ -550,38 +626,30 @@ impl Layer {
                 .get(&id)
                 .and_then(|&row| project.channels.get(row))
         };
-        let name = |id: ChannelId| channel_of(id).map_or("A channel", |c| c.name.as_str());
+        let name = |id: ChannelId| channel_of(id).map(|c| c.name.clone());
         for clash in clashes {
             let channel = clash.merged.first().copied();
-            let merged: Vec<String> = clash
+            let merged: Vec<(String, String)> = clash
                 .merged
                 .iter()
                 .filter_map(|&id| channel_of(id))
                 .map(|c| {
-                    format!(
-                        "{} ({})",
-                        c.name,
+                    (
+                        c.name.clone(),
                         osu_format::sample::sample_file_stem(c.sample_set, c.hitsound, 0)
-                            .unwrap_or_default()
+                            .unwrap_or_default(),
                     )
                 })
                 .collect();
-            let set = channel_of(clash.winner).map_or_else(String::new, |c| {
-                format!("{:?}", c.sample_set).to_lowercase()
-            });
-            let kind = if clash.additions {
-                "additions"
-            } else {
-                "hitnormals"
-            };
+            let set = channel_of(clash.winner).map_or(SampleSet::Auto, |c| c.sample_set);
             self.merges.insert(
                 (clash.time, channel),
-                format!(
-                    "{} {} mixed into the {set} set, because {} is the highest channel playing {kind} here. Players who ignore beatmap hitsounds hear the {set} skin sound.",
-                    merged.join(", "),
-                    if merged.len() == 1 { "is" } else { "are" },
-                    name(clash.winner),
-                ),
+                SetMerge {
+                    merged,
+                    set,
+                    winner: name(clash.winner),
+                    additions: clash.additions,
+                },
             );
             self.issues.push(Issue {
                 kind: IssueKind::SetsMerged,
@@ -595,10 +663,8 @@ impl Layer {
                         hit,
                         Merge {
                             target: clash.target,
-                            note: format!(
-                                "Plays in the {set} set here, under {}",
-                                name(clash.winner)
-                            ),
+                            set,
+                            winner: name(clash.winner),
                         },
                     );
                 }

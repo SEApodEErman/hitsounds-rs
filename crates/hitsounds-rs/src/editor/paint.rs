@@ -6,7 +6,7 @@ use super::{
     grid::{self, Ticks},
     model::{IssueKind, Objects},
 };
-use crate::{theme as t, worker::ProjectView};
+use crate::{i18n, theme as t, worker::ProjectView};
 use eframe::egui::{
     Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
@@ -54,7 +54,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         painter.with_clip_rect(g.wave).text(
             pos2(g.plot.left() + t::SPACE, g.wave.center().y),
             Align2::LEFT_CENTER,
-            "Waveform hidden",
+            i18n::t("lane-waveform-hidden"),
             FontId::proportional(t::META_SIZE),
             t::DIM,
         );
@@ -169,11 +169,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     // D-155: an empty timeline gets an interactive card, drawn by `Timeline::show`.
     if !view.project.channels.is_empty() && view.layer.lanes.iter().all(|lane| lane.hits.is_empty())
     {
-        notice(
-            &lanes,
-            g,
-            "No hits yet. Click a step to place one, or press Space to listen first.",
-        );
+        notice(&lanes, g, &i18n::t("lane-no-hits"));
     }
     let x = state.viewport.x(g.plot, canvas.clock.position_ms);
     if g.plot.x_range().contains(x) {
@@ -451,7 +447,7 @@ fn waveform(
         wave.text(
             g.wave.center(),
             Align2::CENTER_CENTER,
-            "No waveform available",
+            i18n::t("lane-no-waveform"),
             FontId::proportional(t::META_SIZE),
             t::DIM,
         );
@@ -574,11 +570,11 @@ fn volume(
         p.text(
             pos2(g.plot.left() + t::SPACE, (y(100.0) + floor) / 2.0),
             Align2::LEFT_CENTER,
-            if lane.plain_click_adds {
-                "Every hit at full volume. Click here to add a volume point"
+            i18n::t(if lane.plain_click_adds {
+                "lane-volume-empty-click"
             } else {
-                "Every hit at full volume. Ctrl+click here to add a volume point"
-            },
+                "lane-volume-empty-ctrl-click"
+            }),
             FontId::proportional(t::META_SIZE),
             t::TEXT.gamma_multiply(0.8),
         );
@@ -713,7 +709,7 @@ fn guide_lane(
         p.text(
             pos2(g.plot.left() + t::SPACE, y),
             Align2::LEFT_CENTER,
-            "Guide off",
+            i18n::t("lane-guide-off"),
             FontId::proportional(t::META_SIZE),
             t::DIM,
         );

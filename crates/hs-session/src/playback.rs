@@ -1,5 +1,6 @@
 //! Binds project audio and the export simulator to the real-time mixer.
 
+use crate::Notice;
 use hs_audio::{
     AudioBuffer, Command, Engine, FILE_VOICES, MonitorSource, Mp3Trim, SKIN_DEFAULT_VOICES,
     Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
@@ -49,7 +50,7 @@ struct Track {
     decoded: Option<(u32, usize)>,
     audio: Option<Arc<AudioBuffer>>,
     peaks: Vec<i8>,
-    warning: Option<String>,
+    warning: Option<Notice>,
 }
 
 impl Track {
@@ -57,7 +58,7 @@ impl Track {
         &mut self,
         path: Option<&Path>,
         rate: Option<u32>,
-        label: &str,
+        stem: bool,
         song_trim: Option<SongTrim>,
     ) -> bool {
         let stamp = path
@@ -100,7 +101,10 @@ impl Track {
                 Err(e) => {
                     // Don't cache failed loads so transient errors (e.g. locked file) retry.
                     self.stamp = None;
-                    self.warning = Some(format!("{label}: {e}"));
+                    self.warning = Some(Notice::TrackFailed {
+                        stem,
+                        detail: e.to_string(),
+                    });
                 }
             }
         }
@@ -180,9 +184,9 @@ impl Playback {
         stem_matches_song: bool,
     ) {
         let rate = self.engine.as_ref().ok().map(Engine::sample_rate);
-        let song_changed = self.original.load(original, rate, "Song", None);
+        let song_changed = self.original.load(original, rate, false, None);
         let song_trim = self.original.mp3_trim.filter(|_| stem_matches_song);
-        let stem_changed = self.stem.load(stem, rate, "Stem", song_trim);
+        let stem_changed = self.stem.load(stem, rate, true, song_trim);
         if song_changed || stem_changed {
             self.waveform_version += 1;
             if let Ok(engine) = &self.engine {
@@ -235,13 +239,15 @@ impl Playback {
         }
     }
 
-    pub fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<Notice> {
         let mut warnings = Vec::new();
         if let Err(e) = &self.engine {
-            warnings.push(format!("Audio output: {e}"));
+            warnings.push(Notice::AudioOutput {
+                detail: e.to_string(),
+            });
         }
         if self.original.path.is_none() {
-            warnings.push("The reference difficulty has no readable AudioFilename. Hitsound preview can play on its own.".into());
+            warnings.push(Notice::NoAudioFilename);
         }
         warnings.extend(
             self.original
@@ -253,12 +259,11 @@ impl Playback {
         let original = self.original.length_ms();
         let stem = self.stem.length_ms();
         if original > 0.0 && stem > 0.0 && (original - stem).abs() > 100.0 {
-            warnings.push(format!(
-                "The song and stem differ in length by {:.0} ms. Check that the stem is aligned.",
-                (original - stem).abs()
-            ));
+            warnings.push(Notice::LengthDiffers {
+                ms: (original - stem).abs().round() as u32,
+            });
         }
-        warnings.extend(self.preview_warnings.iter().cloned());
+        warnings.extend(self.preview_warnings.iter().cloned().map(Notice::Other));
         warnings
     }
 

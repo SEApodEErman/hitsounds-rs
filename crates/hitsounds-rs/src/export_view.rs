@@ -20,8 +20,8 @@ pub struct ExportReview {
     mode: WriteMode,
     diffs: Vec<Difficulty>,
     samples: Vec<Sample>,
-    problems: Vec<String>,
-    warnings: Vec<String>,
+    problems: Vec<hs_export::Notice>,
+    warnings: Vec<hs_export::Notice>,
     stale: Vec<String>,
     taken_over: Vec<String>,
 }
@@ -36,7 +36,8 @@ struct Difficulty {
 
 struct Sample {
     name: String,
-    content: String,
+    mixes: Vec<hs_core::packing::SourceMix>,
+    copied: bool,
     size: usize,
     issues: Vec<SampleIssue>,
     fixes: Vec<SampleFix>,
@@ -61,7 +62,8 @@ impl ExportReview {
                 .iter()
                 .map(|s| Sample {
                     name: s.name.clone(),
-                    content: s.content.clone(),
+                    mixes: s.mixes.clone(),
+                    copied: s.copied,
                     size: s.size,
                     issues: s.issues.clone(),
                     fixes: s.fixes.clone(),
@@ -394,7 +396,7 @@ impl ExportPage {
                 if !plan.problems.is_empty() {
                     ui.label(t::display(i18n::t("export-blocked"), t::TITLE_SIZE).color(t::ERROR));
                     for problem in &plan.problems {
-                        ui.colored_label(t::ERROR, problem);
+                        ui.colored_label(t::ERROR, crate::notices::export(problem));
                     }
                 }
                 if !plan.warnings.is_empty() {
@@ -404,7 +406,7 @@ impl ExportPage {
                         .id_salt("export-warnings-list")
                         .show(ui, |ui| {
                             for warning in &plan.warnings {
-                                ui.colored_label(t::WARNING, warning);
+                                ui.colored_label(t::WARNING, crate::notices::export(warning));
                             }
                         });
                 }
@@ -492,7 +494,11 @@ impl ExportPage {
                         ui.label(t::muted(i18n::tf(
                             "export-sample-size",
                             &[
-                                ("content", sample.content.as_str().into()),
+                                (
+                                    "content",
+                                    crate::notices::sample_content(&sample.mixes, sample.copied)
+                                        .into(),
+                                ),
                                 ("bytes", sample.size.into()),
                             ],
                         )));
@@ -978,7 +984,7 @@ fn done(
         widgets::help(ui, &i18n::t("export-reload-hint"));
     }
     if let Some(warning) = &completed.warning {
-        ui.colored_label(t::WARNING, warning);
+        ui.colored_label(t::WARNING, crate::notices::session(warning));
     }
 }
 

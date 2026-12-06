@@ -1016,3 +1016,1437 @@ crash-details = The details are in { $path }. Include that file when you report 
 crash-show-in-explorer = Show it in File Explorer?
 crash-no-log = The crash log could not be written.
 startup-error-title = hitsounds-rs could not start
+
+## Shared list formatting
+
+# Joins the items of a list, such as channel names or index numbers. Keep the quotes:
+# they hold the trailing space.
+list-separator = {", "}
+
+## Warnings dialog: project, mapset and App settings warnings (D-48). $detail is an
+## operating system or decoder error and stays as it is.
+
+notice-skipped-mode = Skipped { $file } (only standard and catch are supported).
+notice-diff-unreadable = Could not read { $file }: { $detail }
+# $difficulty and $reference are difficulty names; redlines are uninherited timing points.
+notice-different-timing = { $difficulty } has different timing. The base layer uses { $reference }'s redlines.
+notice-different-audio = { $difficulty } uses a different audio file. Monitoring uses { $reference }'s song.
+notice-audio-output = Audio output: { $detail }
+notice-no-audio-filename = The reference difficulty has no readable AudioFilename. Hitsound preview can play on its own.
+notice-song-failed = Song: { $detail }
+notice-stem-failed = Stem: { $detail }
+notice-length-differs = The song and stem differ in length by { $ms } ms. Check that the stem is aligned.
+notice-live-sync = Live sync unavailable: { $detail }. Use Refresh mapset to rescan.
+notice-stem-song-changed = The song changed since the drum stem was separated from it. Separate it again in Project settings.
+notice-stem-drifted = The drum stem is not the song's length: an older build decoded the song with frames missing, so the stem drifts from it. Separate it again in Project settings.
+notice-missing-diff = { $difficulty } is missing or unreadable. Refresh after restoring it, or disable its export.
+notice-unavailable-keys =
+    { $count ->
+        [one] { $channel }: { $count } note needs keys the kit folder no longer has. Choose the kit again from the channel menu.
+       *[other] { $channel }: { $count } notes need keys the kit folder no longer has. Choose the kit again from the channel menu.
+    }
+notice-untrusted-link = { $path } is on a network location you haven't chosen in hitsounds-rs, so it wasn't opened. Choose it again to use it.
+# $name is a linked MIDI file's name.
+notice-link-missing = { $name } is missing. Its link is kept; Unlink it in the File menu if it's gone for good.
+notice-link-failed = { $detail }. It's tried again when the file changes.
+notice-settings-reset = App settings were unreadable and have been reset: { $detail }
+notice-settings-unreadable = App settings could not be read: { $detail }
+notice-schema-not-saved = Export succeeded. The index schema still needs to be saved: { $detail }
+
+## Export review: problems that block an export and warnings that don't (D-48).
+## $file is a file name and $time a song position in milliseconds.
+
+notice-export-project-inside = the project folder must be outside the mapset
+notice-export-nothing-enabled = no difficulty is enabled for export
+notice-export-mapset-unreadable = cannot read the mapset folder { $dir }: { $detail }
+notice-export-not-a-difficulty = { $file } is not a readable difficulty in the mapset
+notice-export-not-utf8 = { $file }: not valid UTF-8
+notice-export-no-header = { $file }: missing osu! file format header
+notice-export-unsupported-mode = { $file }: only osu!standard and catch difficulties can be exported (D-04)
+notice-export-needs-v14 = { $file }: slider body overrides require the v14 beatmap format
+notice-export-file-failed = { $file }: { $detail }
+notice-export-base-no-hits = the base layer has no hits, so there is no hitsound difficulty to write
+notice-export-base-foreign = { $file } already exists in the mapset and was not written by hitsounds-rs. Rename or remove it to write the base hitsound difficulty
+notice-export-no-base-template = the mapset has no readable difficulty to base the hitsound difficulty on
+notice-export-read-back = { $file }: the written difficulty could not be read back
+notice-export-slider-interference = { $file }: slider changes interfere with the hit at { $time } ms
+notice-export-verification-failed = { $file }: verification failed at { $time } ms: the written hit does not resolve to the intended sounds
+notice-export-more-failures =
+    { $count ->
+        [one] { $file }: ...and { $count } more verification failure
+       *[other] { $file }: ...and { $count } more verification failures
+    }
+notice-export-timing-conflict = { $file }: neighboring timing changes conflict at { $time } ms
+notice-export-tick-mismatch = { $file }: custom tick at { $time } ms did not resolve to its assigned sample
+# $reason is a technical trace of what played instead; it stays in English.
+notice-export-body-mismatch = { $file }: custom slider body at { $time } ms did not resolve to its assigned sample ({ $reason })
+notice-export-foreign-sample = { $file } already exists in the mapset and was not written by hitsounds-rs
+notice-export-manifest-read = could not read { $path }: { $detail }
+notice-export-manifest-invalid = export manifest { $path } is unreadable: { $detail }
+notice-export-usage-unknown = Could not read { $file } to determine sample usage. Existing indices are preserved.
+notice-export-bodies-need-direct = { $file }: hitsound-only circles carry edge and tick hitsounds. Slider body settings apply to direct export.
+notice-export-take-over = taking over the mapset's sample files can change difficulties that are not enabled for export
+# $indices lists the custom sample index numbers already in use, such as 1, 2, 5.
+notice-export-foreign-hitsounds =
+    { $count ->
+        [one] the mapset has { $count } hitsound file hitsounds-rs did not write; its index numbers ({ $indices }) are avoided. Files no difficulty uses any more must be removed before ranking, or turn on "take over existing sample files"
+       *[other] the mapset has { $count } hitsound files hitsounds-rs did not write; their index numbers ({ $indices }) are avoided. Files no difficulty uses any more must be removed before ranking, or turn on "take over existing sample files"
+    }
+# RC is the osu! Ranking Criteria.
+notice-export-late-peaks =
+    { $count ->
+        [one] { $count } sample file reaches its impact later than 5 ms (RC): { $files }
+       *[other] { $count } sample files reach their impact later than 5 ms (RC): { $files }
+    }
+notice-export-silent-keys =
+    { $count ->
+        [one] { $channel }: { $count } note on keys its kit has no sample for makes no sound
+       *[other] { $channel }: { $count } notes on keys its kit has no sample for make no sound
+    }
+notice-export-silent-no-kit =
+    { $count ->
+        [one] { $channel }: { $count } note with no kit or SoundFont chosen makes no sound
+       *[other] { $channel }: { $count } notes with no kit or SoundFont chosen make no sound
+    }
+
+## What a rendered sample file is a mix of, in the export review's sample list
+
+# A silent part of a sample file.
+notice-source-silence = silence
+# $file is an osu! default sample name from the skin, such as soft-hitnormal.
+notice-source-skin = skin { $file }
+# A source mixed in at a reduced volume, such as "kick.wav 50%".
+notice-source-gain = { $source } { $gain }%
+notice-source-copied = { $content } (source file copied as is)
+
+## Editor workspace: docked panels (D-61) and pointer tools (D-62, D-86)
+
+panel-browser = Browser
+panel-channel = Channel settings
+panel-review = Difficulty review
+panel-mixer = Mixer
+panel-piano = Piano roll
+# Short panel names on the toolbar's panel switches.
+panel-short-browser = Browser
+panel-short-channel = Channel
+panel-short-review = Review
+panel-short-mixer = Mixer
+panel-short-piano = Piano
+panel-summary-browser = Browser: find and preview samples, then drag them onto channels
+panel-summary-channel = Channel settings: sample, osu! hitsound, volume and colour
+panel-summary-review = Difficulty review: issues, rules and changes for one difficulty
+panel-summary-mixer = Mixer: a volume fader for every channel
+panel-summary-piano = Piano roll: draw and edit an instrument channel's notes
+# The timeline's pointer tools.
+tool-select = Select
+tool-draw = Draw
+tool-paint = Paint
+tool-delete = Delete
+tool-summary-select = Select: drag a box around hits, then move, copy or delete them
+tool-summary-draw = Draw: click to place a hit, drag a hit to move it
+tool-summary-paint = Paint: drag to place a hit on every snap step
+tool-summary-delete = Delete: click or drag across hits to delete them
+# The kinds of osu! hit object edge a hit can play on.
+edge-circle = Circle
+edge-slider-head = Slider head
+edge-slider-repeat = Slider repeat
+edge-slider-end = Slider end
+edge-spinner-end = Spinner end
+
+## Key names in the hint bar. Each pairs a gesture with what it does.
+
+key-click = Click
+key-double-click = Double-click
+key-right-click = Right-click
+key-drag = Drag
+key-wheel = Wheel
+key-alt-wheel = Alt+Wheel
+key-ctrl-wheel = Ctrl+Wheel
+key-ctrl-click = Ctrl+Click
+key-shift-drag = Shift+Drag
+key-click-or-drag = Click or drag
+key-drag-across = Drag across
+key-release = Release
+key-drop-sample = Drop sample
+# The Delete pointer tool, used as a gesture.
+key-delete-tool = Delete tool
+
+## Editor toolbar, transport, timecode (D-159) and layer strip (D-50)
+
+editor-paste-needs-folder = Add a sample folder first, then paste files into it
+editor-paste-pick-folder = Click a folder in the Browser first, then paste
+editor-rescan = Rescan the sample folders
+editor-add-folder = Add a sample folder
+editor-drop-where = Drop samples on a sample channel, on Add channel, on a slider body, or on a Browser folder
+editor-speed = Speed
+editor-speed-hint = Playback speed. Slow down to place hits by ear
+editor-snap = Snap
+editor-snap-hint = Beat snap divisor: how many steps each beat is split into
+editor-undo = Undo
+editor-redo = Redo
+editor-export = Export
+editor-export-hint = Review what will be written to the mapset, then export
+editor-hide-panel = Hide this panel
+editor-play = Play
+editor-pause = Pause
+editor-stop = Stop
+editor-stop-hint = Stop and return to the start
+editor-jump = Jump to a time
+editor-timecode-hint = Song position in minutes:seconds, then bar:beat
+editor-timecode-wheel = Step by snap on the timeline
+editor-timecode-click = Jump to timestamp
+# Example inputs for the time box; keep the numbers and the b (bar) prefix.
+editor-jump-placeholder = 01:23.456 or b34:2
+editor-jump-invalid = That isn't a time. Try 01:23.456, 00:11:272, 11272 or b34:2
+# Before the layer tabs: which layer edits go to.
+editor-editing = Editing
+editor-next-issue = Jump to the next issue
+editor-previous-issue = Jump to the previous issue
+editor-to-review = { $count } to review
+editor-nothing-to-review = Nothing to review
+editor-changes-apply-to = Changes here apply to { $difficulty } only
+editor-base-plays-everywhere = Hits on the base layer play in every difficulty
+# The base layer's tab: hits shared by every difficulty.
+editor-base = Base
+editor-base-hint = Base layer: the hitsounds shared by every difficulty
+editor-diff-missing = { $difficulty }: Its .osu file is missing from the mapset folder
+editor-diff-left-out = { $difficulty }: Left out of export
+editor-diff-nothing-left = { $difficulty }: Nothing left to review
+editor-diff-still-to-review = { $difficulty }: Objects or hits still to review
+editor-diff-not-checked = { $difficulty }: Not checked yet
+editor-diff-click = Review and edit this difficulty only
+
+## SoundFont preset picker (D-100): what the chosen preset is for
+
+presets-for-channel = for { $channel }
+presets-for-this-channel = for this channel
+presets-for-new-channel = for a new instrument channel
+presets-for-midi-track = for this MIDI track
+
+## Timeline (D-61): hint bar actions. Each follows a gesture such as Click or Drag.
+
+canvas-do-add-point = Add point
+canvas-do-add-sound = Add a hit or slider sound
+canvas-do-add-to-selection = Add to selection
+canvas-do-body-sound = Slider body sound
+canvas-do-change-snap = Change snap
+canvas-do-choose-slide-or-whistle = Choose Slide or Whistle
+canvas-do-delete = Delete
+canvas-do-delete-hits = Delete hits
+canvas-do-delete-moments = Delete moments
+canvas-do-delete-point = Delete point
+canvas-do-move = Move
+canvas-do-move-point = Move point
+canvas-do-multi-select = Multi-select
+canvas-do-open-piano = Open piano roll
+canvas-do-paint = Paint hits on every snap step
+canvas-do-place-hit = Place hit
+canvas-do-ramp-or-step = Ramp or step
+canvas-do-scroll = Scroll
+canvas-do-seek = Seek
+canvas-do-select = Select
+canvas-do-select-and-seek = Select and seek
+canvas-do-select-bodies = Select slider bodies
+canvas-do-select-body = Select slider body
+canvas-do-select-hits = Select hits
+canvas-do-select-moments = Select moments
+canvas-do-slide-or-whistle = Slide or whistle
+canvas-do-step-by-snap = Step by snap
+canvas-do-type-value = Type value
+canvas-do-zoom = Zoom
+
+## Timeline readouts, notices and the slider body drop choice (D-147)
+
+canvas-song-overview = Song overview
+canvas-guide-hint = Guide: another difficulty's objects, read-only
+canvas-below-last-channel = Below the last channel
+# $hover is the readout of what is under the pointer.
+canvas-notes-in-piano-roll = { $hover }  ·  Notes are drawn in the piano roll
+# $time is a song position such as 01:23.456.
+canvas-volume-at = Volume { $volume }% at { $time }
+canvas-bookmark-at = Bookmark at { $time }  ·  Click to seek
+canvas-guide-object = { $time }  ·  Reference object from { $difficulty }  ·  Click to seek
+# $object is an edge name such as Slider head.
+canvas-object-at = { $object } at { $time }
+edge-slider-tick = Slider tick
+# What plays on a slider body, in the hover readout.
+canvas-body-skin = skin
+canvas-body-silent = silent
+canvas-body-file = file
+canvas-body-default = default
+canvas-body-file-gain = { $file } { $volume }%
+# $set is an osu! sample set name (Normal, Soft, Drum); slide and whistle are osu! terms.
+canvas-body-slide = { $set } slide: { $slide }
+canvas-body-slide-whistle = { $set } slide: { $slide }, whistle: { $whistle }
+canvas-slider-body = Slider body at { $time } ({ $duration } ms)
+canvas-slider-body-sounds = Slider body at { $time } ({ $duration } ms)  ·  { $sounds }
+canvas-hit-at = { $channel } at { $time }
+# $merge says which sample set a merged hit plays in (D-134).
+canvas-hit-at-merged = { $channel } at { $time }  ·  { $merge }
+canvas-no-bookmarks = No bookmarks in this map
+# Put on the clipboard when hits are copied.
+canvas-hits-copied =
+    { $count ->
+        [one] hitsounds-rs: { $count } hit copied
+       *[other] hitsounds-rs: { $count } hits copied
+    }
+# Screen reader name of the timeline surface.
+canvas-editing-timeline = Editing timeline
+canvas-place-hit-here = Place hit here
+# A dragged file with no name.
+canvas-sample = sample
+canvas-drop-on-body = Drop { $file } on slider body at { $time }
+canvas-drop-audio-on-body = Drop audio on slider body at { $time }
+canvas-drop-audio-kinds = Drop a WAV, OGG, MP3 or FLAC file onto a slider body
+canvas-set-file-as =
+    { $count ->
+        [one] Set { $file } on slider as:
+       *[other] Set { $file } on { $count } sliders as:
+    }
+# The slider body sounds a dropped file can become.
+canvas-slide = Slide
+canvas-whistle = Whistle
+canvas-cancel = Cancel
+
+## Empty timeline card (D-155)
+
+canvas-start-title = Start building hitsounds
+canvas-start-detail = Starter channels use your skin samples until you drop your own samples onto them.
+canvas-add-starter-kit = Add starter drum kit
+# The starter kit's channel names stay in English in every language.
+canvas-add-starter-kit-hint = Add four channels, Kick, Snare, Hat and Finish, in one step
+canvas-add-blank-channel = Add blank channel
+canvas-add-blank-channel-hint = Add one empty sample channel
+canvas-import-hitsounds = Import hitsounds…
+canvas-import-hitsounds-hint = Take the hitsounds of an existing difficulty apart into channels
+canvas-import-midi = Import MIDI…
+canvas-import-midi-hint = Turn a MIDI file into channels and hits
+
+## Difficulty review issue kinds (D-99, D-125, D-134)
+
+issue-empty = Empty
+issue-fallback = Fallback
+issue-orphaned = Orphaned
+issue-tick = Custom tick
+issue-missing-key = No sample for this key
+issue-cut-short = Cut short
+issue-sets-merged = Sets merged
+# Stands in for a channel whose name is unknown.
+issue-a-channel = A channel
+# $set is an osu! sample set in lower case (normal, soft or drum); $channel names the
+# highest channel playing.
+issue-merge-note = Plays in the { $set } set here, under { $channel }
+# One merged channel and its osu! sample file, such as "Kick (soft-hitnormal)".
+issue-merged-channel = { $channel } ({ $file })
+# $channels lists the merged channels; $winner is the highest channel playing; $kind is
+# "additions" or "hitnormals".
+issue-merge-detail =
+    { $count ->
+        [one] { $channels } is mixed into the { $set } set, because { $winner } is the highest channel playing { $kind ->
+                [additions] additions
+               *[hitnormals] hitnormals
+            } here. Players who ignore beatmap hitsounds hear the { $set } skin sound.
+       *[other] { $channels } are mixed into the { $set } set, because { $winner } is the highest channel playing { $kind ->
+                [additions] additions
+               *[hitnormals] hitnormals
+            } here. Players who ignore beatmap hitsounds hear the { $set } skin sound.
+    }
+
+## Right dock tabs (D-61)
+
+inspector-tab-channel = Channel
+inspector-tab-difficulty = Difficulty
+inspector-tab-midi = MIDI import
+inspector-tab-midi-hint = MIDI import: line the file up with the song, map its sounds, then import
+# The hitsound import tab (design.md §13.5).
+inspector-tab-import = Import
+inspector-tab-import-hint = Hitsound import: check each sound's slot and order, then import
+inspector-no-channel = No channel selected
+inspector-no-channel-detail = A channel is one sound: a sample and the osu! hitsound it becomes. Add one, then click steps on its row to place hits.
+inspector-add-channel = Add channel
+
+## Difficulty review (D-158)
+
+review-included = Included in export
+review-left-out = Left out of export
+review-osu-missing = This difficulty's .osu file is missing. Restore it, then use Tools, Refresh from mapset.
+review-how-base-lands = How the base layer lands here
+# Counts of how the base layer's hits land on this difficulty's objects.
+review-matched = Matched
+review-matched-hint = Objects with a hit from the base layer or this difficulty
+review-empty = Empty
+review-empty-hint = Objects with no hitsound. They play the default hitnormal
+review-fallback = Fallback
+review-fallback-hint = Objects with no hit that are filled by the fallback channel
+review-orphaned = Orphaned
+review-orphaned-hint = Hits with no object under them in this difficulty. They are not exported
+review-muted-ends = Muted ends
+review-muted-ends-hint = Slider ends silenced by the slider end rule below
+review-custom-ticks = Custom ticks
+review-custom-ticks-hint = Slider ticks that get their own sample
+# Screen reader name of a count row that filters the issue list.
+review-filter-to = Filter issues to { $kind }
+# $what is one of the count rows' explanations above.
+review-stat-none = { $what }. No issues of this kind
+review-stat-filter = { $what }. Click to filter issues below
+review-stat-clear = { $what }. Click to filter issues below (click again to clear)
+# Section title with the number of open issues; two spaces before the count.
+review-issues = Issues  { $count }
+review-nothing-left = Nothing left to review in this difficulty.
+review-issues-help = Objects and hits that still need a decision. Click one to jump to it.
+# Buttons that step through the issue list.
+review-previous = Previous
+review-next = Next
+review-all-kinds = All kinds
+review-no-issues-of-kind = No issues of this kind.
+review-selected-object = Selected object
+review-selected-object-help = Right-click it in the Objects lane to add a hit there.
+review-rules = Rules for this difficulty
+# Section title with the number of overrides; two spaces before the count.
+review-changes = Changes from the base layer  { $count }
+review-no-changes = None yet. Place, move or delete hits while this difficulty is open and they are listed here.
+review-jump-to-change = Jump to this change
+review-undo-change = Undo this change for the difficulty
+review-on-base = You are on the base layer
+review-on-base-detail = Hits on the base layer play in every difficulty, wherever that difficulty has an object. Open a difficulty to see how they land, fix what is missing and make changes for that difficulty only.
+review-no-difficulties = This mapset has no difficulties yet.
+# Badges beside each difficulty on the base layer's Difficulty tab.
+review-badge-missing = Missing
+review-badge-clear = Clear
+review-badge-issues =
+    { $count ->
+        [one] { $count } issue
+       *[other] { $count } issues
+    }
+review-badge-not-checked = Not checked
+
+## Channel settings (D-61, D-99, D-100, D-107, D-112)
+
+channel-hitsound-in-osu = Hitsound in osu!
+# $file is the osu! sample file the channel exports as, such as soft-hitclap.
+channel-exports-as = Exports as { $file }. Rows are sample sets, columns are sounds.
+channel-level = Level
+channel-volume = Volume
+channel-listening = Listening
+channel-mute = Mute
+channel-solo = Solo
+channel-listening-help = Mute and solo only change what you hear. A muted channel is still exported.
+channel-appearance = Appearance
+channel-name = Name
+channel-colour = Colour
+channel-delete = Delete channel
+channel-delete-hint = Remove this channel and all of its hits. Undo brings it back
+channel-sample = Sample
+# What the channel's sample is.
+channel-plays = Plays
+channel-skin-sample-hint = The sample from your skin folder
+channel-preview = Preview
+channel-preview-hint = Play this channel's sample once
+channel-choose-file = Choose file…
+channel-choose-file-hint = Pick an audio file. You can also drag one from the browser onto the channel
+channel-use-skin = Use skin sample
+channel-use-skin-hint = Drop the custom file and play the skin's sample for the slot below
+channel-sound = Sound
+channel-no-sound = No sound yet. Choose a keysound kit, drag one from the Browser onto this channel, or pick a SoundFont preset.
+channel-missing-keys =
+    { $count ->
+        [one] { $count } note is on a key this sound has no sample for. It makes no sound.
+       *[other] { $count } notes are on keys this sound has no sample for. They make no sound.
+    }
+channel-change-kit = Change kit
+# A keysound kit: a folder of samples, one per key.
+channel-kit = Kit
+channel-soundfont-preset = SoundFont preset
+channel-keys = Keys
+channel-keys-count =
+    { $count ->
+        [one] { $count } key
+       *[other] { $count } keys
+    }
+# $lengths is how many note-length variants the kit has.
+channel-keys-lengths =
+    { $count ->
+        [one] { $count } key
+       *[other] { $count } keys
+    } · { $lengths } lengths
+channel-middle-c = Middle C
+channel-play-middle-c = Play middle C (MIDI 60) with this kit
+# $note is a note name such as C4; $key its MIDI number.
+channel-play-nearest-c = This kit has no middle C here. Play { $note } (MIDI { $key }), its nearest
+channel-no-keys = This kit has no keys under this setting
+channel-middle-c-help = The name this kit's files give middle C. 88 keys from A1 to C9 is C5 (FL Studio), A0 to C8 is C4. Changing it moves the kit's files by octaves; your notes stay on their keys.
+channel-midi-numbered = Files are named by MIDI number, so there's no middle C to set.
+channel-by-note-length = By note length
+# A kit's length variant, such as "short (250 ms)".
+channel-variant = { $variant } ({ $length } ms)
+channel-length = Length
+channel-by-note-length-help = By note length plays the shortest variant at least as long as each note, or the longest.
+channel-cut-at-end = Cut at note end
+channel-cut-at-end-on = Each note stops at its length, rounded up to 125, 250, 500, 1000, 2000 or 4000 ms, with a short fade. Notes held longer, or longer than the sample, play it whole.
+channel-cut-at-end-off = Each note plays its sample to the end, however long it's held, as osu! plays any hitsound.
+channel-soundfont = SoundFont
+channel-preset = Preset
+channel-preset-hint = Choose another preset of this SoundFont
+channel-soundfont-not-listed = Add this SoundFont in App settings to choose another of its presets.
+channel-render-velocity = Render velocity
+channel-render-velocity-help = Every note is rendered at this velocity. A note's own velocity sets its hit volume instead, so it never counts twice.
+channel-pick-colour = Pick any colour
+
+## Difficulty review: rules for one difficulty
+
+rules-export = Export
+rules-include = Include this difficulty
+rules-match-within = Match within
+rules-match-within-help = How far a hit may sit from an object and still count as landing on it.
+rules-empty-objects = Empty objects
+rules-project-fallback = Project fallback
+rules-empty-objects-help = The channel that fills objects no hit lands on. The project fallback is set in File, Project settings.
+rules-slider-ticks = Slider ticks
+# Leave hits on slider ticks alone.
+rules-ticks-leave = Leave
+rules-ticks-leave-hint = Hits on slider ticks are ignored in this difficulty
+rules-ticks-custom = Custom sound
+rules-ticks-custom-hint = Hits on slider ticks become custom slidertick samples
+rules-slider-ends = Slider ends
+rules-mute-ends = Mute ends without a hit
+rules-mute-ends-help = A slider end is muted when it has no hit and sits on one of the chosen snaps.
+rules-shortest-slider = Shortest slider
+# After a number of beats. Keep the quotes: they hold the leading space.
+rules-beats-suffix = {" beats"}
+rules-spinners = Spinners
+rules-mute-spinners = Mute spinner ends too
+rules-snaps-to-test = Snaps to test
+rules-snaps-invalid = Enter snap divisors separated by commas, such as 1, 2, 4.
+rules-snaps-help = Snap divisors in the order they are tried. The first one an end sits on decides.
+rules-mute-on = Mute on
+rules-muted-set = Muted set
+rules-muted-index = Muted index
+# Turns on a custom sample index for muted ends.
+rules-set-index = Set
+rules-muted-volume = Muted volume
+rules-ends-muted-now =
+    { $count ->
+        [one] { $count } end muted right now
+       *[other] { $count } ends muted right now
+    }
+
+## Difficulty review: Selected slider body (D-144, D-147, D-148)
+
+body-mixed = Mixed
+body-project-default = Project default
+body-skin-default = Skin default
+body-silent-blank = Silent (blank)
+body-custom-file = Custom file
+# Where a slider body's sample comes from.
+body-from-override = override
+body-from-project-default = project default
+body-from-mapset = mapset
+# $from is one of the three sources above.
+body-silent-from = Silent ({ $from })
+body-file-from = { $file } ({ $from })
+body-file-gain-from = { $file } { $volume }% ({ $from })
+body-selected-one = Selected slider body · { $time }
+body-selected-many = Selected slider bodies ({ $count })
+body-play-slide = Play slide sample
+body-play-whistle = Play whistle sample
+# $set is an osu! sample set name; $sample what plays.
+body-set-sample = { $set } · { $sample }
+body-whistle-sample = Whistle · { $sample }
+# Counts in a summary of several selected slider bodies.
+body-count-custom = { $count } custom
+body-count-silent = { $count } silent
+body-count-whistle = { $count } whistle
+# The Auto sample set, and the set it resolves to here.
+body-auto-set = Auto ({ $set })
+body-sample-set = Sample set
+body-whistle = Whistle
+body-play-whistle-check = Play sliderwhistle
+body-play-whistle-mixed = Play sliderwhistle (mixed)
+body-play-whistle-in-osu = Play sliderwhistle (on in .osu)
+body-slide-sample = Slide sample
+body-whistle-sample-row = Whistle sample
+body-play-sample = Play sample
+body-choose = Choose…
+body-currently = Currently: { $sample }
+body-clear-override = Clear override
+
+## Difficulty review: the list of changes from the base layer
+
+change-removed-channel = Removed channel
+change-whole-difficulty = whole difficulty
+# A time range, such as 00:12.000–00:20.000.
+change-span = { $start }–{ $end }
+change-added = Added { $channel } at { $time }
+change-removed = Removed { $channel } at { $time }
+change-muted = Muted { $channel }, { $span }
+change-replaced = { $channel } plays as { $other }, { $span }
+change-body-whistle-file = whistle: { $file }
+# $set is an osu! sample set name; $sounds is "slide" or "slide-whistle"; $files lists
+# the custom files.
+change-slider-body = Slider body { $set } { $sounds ->
+        [slide-whistle] slide + whistle
+       *[slide] slide
+    } at { $time }
+change-slider-body-files = Slider body { $set } { $sounds ->
+        [slide-whistle] slide + whistle
+       *[slide] slide
+    } ({ $files }) at { $time }
+
+## Channel rack (D-61, D-115, D-124): drops, Add channel, and the lane headers
+
+rail-instrument-no-sample = An instrument channel plays a kit or SoundFont preset. Drop a sample on a sample channel or Add channel
+rail-drop-into = Drop to load the sample into { $channel }
+rail-drop-samples-where = Drop samples on a sample channel or Add channel
+rail-kit-on-add-channel = Drop a kit on Add channel to make an instrument channel
+rail-add-channel = Add channel
+rail-add-instrument-hint = Add an instrument channel from a kit or SoundFont
+rail-drop-channel-each = Drop to make a channel for each sample
+rail-add-channel-hint = Add a channel. Drop a sample or a keysound kit here to create one from it. Right-click for an instrument
+# A short tag on channels a pending import would create.
+rail-new = new
+rail-channels = Channels
+rail-priority-hint = Row order is priority: when channels share a hit, the higher row decides the sample set. Drag a row to reorder
+rail-fit = Fit the whole song
+rail-zoom-in = Zoom in
+rail-zoom-out = Zoom out
+rail-follow = Follow the playhead while it moves
+rail-show-waveform = Show the song waveform
+rail-listen-to = Listen to
+rail-stem-waveform = Drum stem waveform
+rail-song-waveform = Song waveform
+# What plays behind the hitsounds: the song, or the separated drum stem (D-70).
+rail-song = Song
+rail-song-hint = Play the full song behind the hitsounds
+rail-stem = Stem
+rail-stem-hint = Play only the drum stem behind the hitsounds
+rail-no-stem-hint = No drum stem yet. Click to separate drums from the song or import a stem
+rail-drum-stem = Drum stem
+rail-separating = Separating drums…
+rail-cancel = Cancel
+rail-separate = Separate drums from song
+rail-no-runtime = ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.
+rail-set-up-model = Set up drums model…
+rail-set-up-model-hint = Open App settings on Setup & Libraries to make the drums model
+rail-import-stem = Import drum stem…
+rail-hit-volume = Hit volume
+rail-own-curve = This difficulty's own curve
+rail-shared-curve = One curve for all difficulties
+rail-use-shared = Use shared
+rail-use-shared-hint = Drop this difficulty's own volume curve and follow the shared one again
+# The Base layer's read-only strip of another difficulty's objects (D-154).
+rail-guide = Guide
+rail-guide-off = Off
+rail-guide-hint = Guide: show another difficulty's object times here, read-only, while you build the base layer
+rail-objects = Objects
+rail-legend-tick = Slider tick with a custom sound
+rail-legend-empty = Empty: no hitsound lands here
+rail-legend-muted = Muted slider end
+rail-legend-fallback = Fallback: filled by the fallback channel
+rail-legend-matched = Matched: a hit lands on this object
+
+## Channel rack rows: drag handle, mute light, solo, volume knob, slot chip, name plate
+
+# Screen reader names; $channel is the channel's name.
+rail-reorder = Reorder { $channel }
+rail-reorder-hint = Drag to change priority. Higher rows win when channels share a hit
+rail-mute-channel = Mute { $channel }
+rail-muted-hint = Muted while listening. Export is not affected
+rail-audible = Audible
+rail-do-mute = Mute
+rail-do-solo = Solo
+rail-solo-channel = Solo { $channel }
+# The one-letter label of the solo button.
+rail-solo-letter = S
+rail-solo-hint = Solo: listen to this channel alone
+rail-volume-of = Volume of { $channel }
+rail-channel-volume = Channel volume { $volume }%
+rail-do-change = Change
+# Shift+Drag moves the knob in fine steps.
+rail-do-fine = Fine
+rail-do-reset = Reset
+rail-slot-of = Hitsound slot of { $channel }
+# $file is an osu! sample file such as soft-hitclap.
+rail-plays-as = Plays as { $file } in osu!
+rail-do-choose-slot = Choose sample set and sound
+rail-do-select = Select
+rail-do-rename = Rename
+rail-do-menu = Menu
+rail-merged-label =
+    { $count ->
+        [one] { $count } hit of { $channel } merged into another sample set
+       *[other] { $count } hits of { $channel } merged into another sample set
+    }
+rail-merged-hint =
+    { $count ->
+        [one] Sets merged: { $count } hit of { $channel } plays in a higher channel's sample set
+       *[other] Sets merged: { $count } hits of { $channel } play in a higher channel's sample set
+    }
+rail-do-next = Go to the next
+rail-no-instrument = No kit or SoundFont yet
+rail-kit-named = Kit { $kit }
+rail-skin-sample = Skin sample
+rail-sample = Sample
+# A slot shared with other channels; $channels lists them.
+rail-slot-shared = { $file } · Also used by: { $channels }
+rail-slot-help = Rows are sample sets, columns are sounds. The channel exports to this slot.
+
+## Add channel menu (D-115, D-155), kit and SoundFont menus, channel context menu
+
+rail-sample-channel = Sample channel
+rail-starter-kit = Starter drum kit (4 channels)
+rail-instrument-from-kit = Instrument from a kit
+rail-instrument-from-soundfont = Instrument from a SoundFont
+rail-no-kits = No kits in your library folders
+rail-choose-folder = Choose folder…
+# A keysound kit's size, such as "88 keys · A1–C9"; $low and $high are key names
+# from the kit's own files.
+kit-keys =
+    { $count ->
+        [one] { $count } key
+       *[other] { $count } keys
+    }
+kit-keys-range =
+    { $count ->
+        [one] { $count } key · { $low }–{ $high }
+       *[other] { $count } keys · { $low }–{ $high }
+    }
+# $keys is one of the two above; $count how many note-length variants the kit has.
+kit-lengths = { $keys } · { $count } lengths
+rail-no-soundfonts = No SoundFonts yet
+rail-presets =
+    { $count ->
+        [one] { $count } preset
+       *[other] { $count } presets
+    }
+rail-add-soundfont = Add SoundFont…
+rail-preview-sample = Preview sample
+rail-choose-sample = Choose sample file…
+rail-use-skin-sample = Use the skin's sample
+rail-rename = Rename
+rail-open-piano = Open piano roll
+rail-move-up = Move up (higher priority)
+rail-move-down = Move down (lower priority)
+# Stands in for a difficulty whose name is unknown.
+rail-this-difficulty = difficulty
+rail-mute-in = Mute in { $difficulty }
+rail-replace-in = Replace in { $difficulty } with…
+rail-whole-difficulty = Whole difficulty
+rail-selected-range = Selected time range  { $start } – { $end }
+rail-add-here = Add { $channel } here
+rail-add-another-here = Add another channel here
+rail-slider-body-sound = Slider body sound
+rail-slider-body-at = Slider body at { $time }
+rail-selected-slider-bodies = { $count } selected slider bodies
+# Slider body sounds; slide and whistle are osu! terms.
+rail-slide = Slide
+rail-slide-and-whistle = Slide and whistle
+rail-custom-slide = Custom slide sample…
+rail-custom-whistle = Custom whistle sample…
+rail-silent-slide = Silent slide
+rail-audio-only = Only audio files (WAV, OGG, MP3, FLAC) can be dropped here
+rail-one-sample = A channel plays one sample, so { $channel } got the first. Drop several on Add channel for a channel each
+
+## Browser dock (D-61, D-99, D-114, D-124)
+
+browser-add-folder-first = Add a sample folder first, then drop files on it to copy them there
+browser-no-folders = No sample folders yet
+browser-no-folders-help = Add the folders where you keep your hitsound samples. You can then preview them here and drag them onto channels.
+browser-add-folder = Add folder…
+browser-search = Search samples
+browser-help = Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument. Drop or paste (Ctrl+V) files from Explorer on a folder to copy them in.
+browser-preview-selected = Preview the selected sample
+browser-load-into = Load into { $channel }
+browser-load-into-hint = Replace the selected channel's sample with this file
+browser-new-channel = New channel
+browser-new-channel-hint = Create a channel that plays this sample
+browser-drop-on-folder = Drop the files on a folder to copy them into it
+browser-reading = Reading folders…
+browser-no-match = No samples match.
+browser-drop-into = Drop to copy the files into { $folder }
+# $summary is a kit's size, such as "88 keys · A1–C9".
+browser-kit-hint = Keysound kit  ·  { $summary }
+browser-do-select-open = Select and open
+browser-do-drop-kit = Drop on Add channel or an instrument channel
+browser-do-preview = Preview
+browser-do-load = Load into the selected channel
+browser-do-drop-sample = Drop on a channel
+browser-limit = Showing the first 500 results. Refine the search to see others.
+browser-truncated = Showing the first { $count } files.
+browser-preview-kit = Preview this kit: a few notes around middle C
+browser-use-on = Use on { $channel }
+browser-use-on-hint = Play the selected instrument channel's notes with this kit
+browser-new-instrument = New instrument channel
+browser-new-instrument-hint = Create an instrument channel that plays this kit
+
+## Mixer (D-61) and listening levels (D-77)
+
+mixer-empty = Add a channel to see its mixer strip.
+mixer-fader-of = Fader of { $channel }
+mixer-channel-volume = { $channel } volume { $volume }%
+# The one-letter label of a mute button.
+mixer-mute-letter = M
+# Hover hint on a mixer strip's mute button: what clicking it does.
+mixer-mute-hint = Mute while listening. Export is not affected
+mixer-listening = Listening
+mixer-all-muted = All channels muted
+mixer-not-exported = Not exported
+mixer-listening-hint = Listening levels, like osu!'s volume options. They only change what you hear here
+# The three listening levels, as osu!'s volume options name them.
+mixer-master = Master
+mixer-music = Music
+mixer-effects = Effects
+# $level is one of the three listening levels.
+mixer-level-volume = { $level } volume
+mixer-level-value = { $level } volume value
+mixer-level-at = { $level } volume { $volume }%
+mixer-master-hint = Master volume { $volume }%: everything you hear
+mixer-music-hint = Music volume { $volume }%: the song or drum stem
+mixer-effects-hint = Effects volume { $volume }%: hitsounds and sample auditions
+mixer-do-type = Type a value
+mixer-mute-music = Mute music
+mixer-mute-music-hint = Mute the music while listening
+mixer-mute-all = Mute all channels
+mixer-mute-all-hint = Mute all channels while listening. Their own mute and solo stay as they are
+# Under "Hit volume": the value where the playhead is.
+mixer-at-playhead = at playhead
+mixer-hit-volume-hint = The hit volume curve at the playhead. Draw it on the Hit volume lane of the timeline
+
+## Timeline lanes, painted (D-44, D-154)
+
+lane-waveform-hidden = Waveform hidden
+lane-no-hits = No hits yet. Click a step to place one, or press Space to listen first.
+lane-no-waveform = No waveform available
+lane-volume-empty-click = Every hit at full volume. Click here to add a volume point
+lane-volume-empty-ctrl-click = Every hit at full volume. Ctrl+click here to add a volume point
+lane-guide-off = Guide off
+
+## SoundFont preset picker (D-116)
+
+presets-title = Choose a preset
+# $soundfont is the file's name; $target says what the preset is for, such as "for Piano".
+presets-help = { $soundfont } · { $target }. A preset's notes are rendered the first time they're needed.
+presets-search = Search by name or number, such as piano or 48
+presets-not-listed = This SoundFont isn't in App settings any more.
+presets-no-match = No presets match.
+# Marks the preset a MIDI track's program asks for; $preset is "000:048  Strings".
+presets-track-program = { $preset }  (the track's program)
+
+## Piano roll (D-97, D-106, D-117)
+
+piano-no-sound = No sound yet
+piano-keysound-kit = Keysound kit
+piano-named-kit = { $kit } kit
+# $preset is a bank and program number, such as 000:048.
+piano-soundfont-preset = SoundFont { $soundfont } · { $preset }
+piano-fold = Fold
+piano-fold-hint = Fold: show only the keys this channel uses
+piano-remove-only = { $difficulty }: remove moments only
+# Beside a hollow note's glyph: it is not heard in the chosen difficulty.
+piano-not-heard = not heard there
+piano-hollow-hint = A hollow note has no object of the chosen difficulty under it, so it makes no sound there
+piano-objects-none = None
+piano-check-against = Check against
+piano-check-against-hint = Check against: the difficulty whose objects show as guide lines. Notes are written once, for every difficulty, but a note is only heard where an object lands on it
+# $note is a note name such as C4; $key its MIDI number.
+piano-key = { $note } (MIDI { $key })
+piano-key-no-sample = { $note } (MIDI { $key }): no sample for this key
+piano-do-play = Play
+piano-do-scroll-keys = Scroll keys
+piano-group = Group selected notes into moments
+piano-delete-selected = Delete selected notes
+piano-remove-moments = Remove their moments here
+piano-select-all = Select all notes
+piano-velocity = Velocity
+piano-velocity-value = Velocity { $velocity }%
+piano-note-velocity = { $note } at { $time }: { $velocity }%
+piano-note = { $note } at { $time }, { $length } ms, { $velocity }%
+piano-key-at = { $note } at { $time }
+piano-key-at-no-sample = { $note } at { $time }: no sample for this key
+piano-this-difficulty = this difficulty
+piano-edited-on-base = { $difficulty }: notes are edited on the base layer
+piano-do-remove-moment = Remove a moment
+piano-do-set-velocity = Set velocity
+piano-do-draw-line = Draw a line
+piano-do-delete-notes = Delete notes
+piano-do-paint = Paint a note on every snap step
+piano-do-resize = Resize
+piano-do-place-note = Place note
+piano-do-select-notes = Select notes
+# Put on the clipboard when notes are copied.
+piano-notes-copied =
+    { $count ->
+        [one] hitsounds-rs:{ $count } note
+       *[other] hitsounds-rs:{ $count } notes
+    }
+piano-group-needs-two = Select two or more notes to group them
+piano-nothing-to-group = Nothing to group
+# $notes notes became $count moments.
+piano-grouped =
+    { $count ->
+        [one] Grouped { $notes } notes into { $count } moment
+       *[other] Grouped { $notes } notes into { $count } moments
+    }
+piano-no-instruments = No instrument channels yet
+piano-no-instruments-help = An instrument channel plays notes from a keysound kit or a SoundFont preset. Make one, or import a MIDI file:
+piano-new-from-kit = New instrument from a kit
+piano-new-from-soundfont = New instrument from a SoundFont
+piano-drag-kit-help = You can also drag a kit from the Browser onto Add channel.
+piano-pick-instrument = The selected channel plays a sample. Pick an instrument channel to edit its notes:
+piano-no-notes = No notes yet. Click with the Draw tool to place one.
+piano-no-notes-diff = This channel has no notes. Notes are drawn on the base layer.
+piano-diff-strip = Notes are edited on the base layer. In { $difficulty } you can only remove moments.
+
+## MIDI import tab (design.md §12.9 to §12.11, D-118)
+
+midi-advanced = Snap, grouping and velocity
+midi-snap-to-grid = Snap to the beat grid
+midi-snap-to-grid-hint = Each note or chord moves to the nearest 1/1 to 1/16 tick within the tolerance
+midi-tolerance = Tolerance
+midi-grouping = Grouping
+midi-leniency = Leniency
+midi-grouping-help = Notes this close together become one moment, at the time of the note on the highest channel, as export does. A chord played a few ms apart then lands on one object in every difficulty. 0 turns it off.
+midi-scale-velocity = Scale so the loudest note is 100 %
+midi-velocity-help = A note's velocity sets its hit volume. Drum hits keep their channel's volume.
+midi-see-summary =
+    { $count ->
+        [one] { $count } warning: see Summary, at the end
+       *[other] { $count } warnings: see Summary, at the end
+    }
+midi-totals =
+    { $channels ->
+        [one] { $channels } new channel
+       *[other] { $channels } new channels
+    } · { $hits ->
+        [one] { $hits } hit
+       *[other] { $hits } hits
+    } · { $notes ->
+        [one] { $notes } note
+       *[other] { $notes } notes
+    }
+midi-file = File
+midi-editing-link = Editing this linked file's settings. Apply reloads it with them: only what changes is applied, and anything you edited in the app stays.
+# The MIDI file's time division: pulses per quarter note.
+midi-ticks-per-beat = { $count } ticks per beat
+# SMPTE timing: frames per second and ticks per frame.
+midi-smpte = SMPTE { $fps } fps × { $per-frame }
+# $format is the MIDI file format number (0, 1 or 2); $length a duration such as 02:31.000.
+midi-file-info = Format { $format } · { $tracks ->
+        [one] { $tracks } track
+       *[other] { $tracks } tracks
+    } · { $notes ->
+        [one] { $notes } note
+       *[other] { $notes } notes
+    } · { $length } long
+midi-file-timing = { $tempos ->
+        [one] { $tempos } tempo change
+       *[other] { $tempos } tempo changes
+    } · { $signatures ->
+        [one] { $signatures } time signature
+       *[other] { $signatures } time signatures
+    } · { $division }
+midi-timing = Timing
+midi-absolute = Absolute
+midi-absolute-hint = Absolute: times from the MIDI's own tempo map, for a DAW project lined up with the song
+midi-map-timing = Map timing
+midi-map-timing-hint = Map timing: the MIDI's beats laid onto the map's red lines from an anchor
+midi-map-timing-smpte = Map timing needs beats, and this file is timed in SMPTE frames
+midi-offset = Offset
+midi-offset-help = Play the song and nudge until the notes line up. The arrow keys nudge by 1 ms while the field has focus, with Shift by 10.
+midi-align-first-note = Align first note to playhead
+midi-anchor = Anchor
+# Before the anchor's bar and beat numbers.
+midi-bar = Bar
+midi-beat = beat
+midi-on-map-time = On map time
+midi-set-to-playhead = Set to playhead
+midi-anchor-help = That bar and beat of the MIDI lands on this map time, and every quarter note after it is one beat of the map's red lines.
+midi-mapping = Mapping
+midi-mapping-help = One row per drum sound and per instrument. Drop a Browser sample on a drum row, or pick or drop a kit on an instrument row, to make its new channel play it.
+midi-saved-mapping = Saved mapping
+# The Saved mapping picker's empty choice: no saved mapping (a mapping, not a difficulty).
+midi-saved-map-none = None
+midi-save-as = Save as
+midi-name-mapping = Name this mapping
+midi-skip = Skip
+midi-deleted-channel = A deleted channel
+midi-new-sample-channel = New sample channel
+midi-notes =
+    { $count ->
+        [one] { $count } note
+       *[other] { $count } notes
+    }
+# One MIDI row's source: its track and channel, key range and velocity range.
+midi-row-info-key = track { $track } · channel { $channel } · key { $low } · velocity { $vlow }–{ $vhigh }
+midi-row-info-keys = track { $track } · channel { $channel } · keys { $low }–{ $high } · velocity { $vlow }–{ $vhigh }
+midi-instrument-locked = Notes are imported on the base layer. In a difficulty only drums import, as that difficulty's hits.
+midi-no-sound = No sound yet: pick a kit or SoundFont
+midi-as-drums = Treat this track as drums
+midi-as-drums-hint = Split the track into one row per key, like channel 10
+midi-as-instruments = Treat this track as instruments
+midi-drop-sample-drum = Drop a sample on a drum row
+midi-drop-kit-instrument = Drop a kit on an instrument row
+midi-summary = Summary
+midi-skipped =
+    { $count ->
+        [one] { $count } note from skipped sounds left out
+       *[other] { $count } notes from skipped sounds left out
+    }
+# $widest is in milliseconds.
+midi-chords-grouped =
+    { $count ->
+        [one] { $count } chord grouped, widest { $widest } ms
+       *[other] { $count } chords grouped, widest { $widest } ms
+    }
+midi-off-grid =
+    { $count ->
+        [one] { $count } note off the grid, left where it is
+       *[other] { $count } notes off the grid, left where they are
+    }
+midi-outside-song =
+    { $count ->
+        [one] { $count } note outside the song, left out
+       *[other] { $count } notes outside the song, left out
+    }
+midi-duplicates-merged =
+    { $count ->
+        [one] { $count } duplicate merged
+       *[other] { $count } duplicates merged
+    }
+midi-out-of-range =
+    { $count ->
+        [one] { $count } note on a key its kit has no sample for
+       *[other] { $count } notes on keys their kit has no sample for
+    }
+midi-on-no-object =
+    { $count ->
+        [one] { $count } moment on no object in { $difficulty }, never heard there
+       *[other] { $count } moments on no object in { $difficulty }, never heard there
+    }
+midi-custom-indices = Custom indices: { $before } now, { $after } with the import
+# A red line is an uninherited timing point.
+midi-red-line-off-beat = Red line at { $time } isn't on a beat
+midi-keep-linked = Keep linked
+midi-link-one-off = An import into a difficulty is one-off: only base layer imports stay linked.
+midi-link-reload = When the file changes, you're offered a reload that applies only what changed.
+midi-apply = Apply
+midi-import = Import
+
+## Hitsound import tab (design.md §13, D-138)
+
+# Why a rebuilt hit differs; $expected and $got are osu! sample sets, $sound an osu!
+# sample such as hitclap.
+hsimport-reason-wrong-set = { $expected } { $sound } rebuilt in { $got }
+hsimport-reason-missing = a sound is missing here
+hsimport-reason-extra = an extra sound plays here
+hsimport-reason-unmuted = blank hitnormal rebuilds as skin hitnormal
+hsimport-mixes-title = Mixes ({ $count })
+hsimport-rebuild-exactly = { $matched } of { $total } hits rebuild exactly
+hsimport-new-channels =
+    { $count ->
+        [one] { $count } new channel
+       *[other] { $count } new channels
+    }
+hsimport-reused = { $count } reused
+hsimport-hits =
+    { $count ->
+        [one] { $count } hit
+       *[other] { $count } hits
+    }
+# Per-difficulty overrides.
+hsimport-overrides =
+    { $count ->
+        [one] { $count } override
+       *[other] { $count } overrides
+    }
+hsimport-slider-bodies =
+    { $count ->
+        [one] { $count } slider body
+       *[other] { $count } slider bodies
+    }
+hsimport-source = Source
+hsimport-choose-osu = Choose .osu…
+# $mode is the game mode's name, osu!mania.
+hsimport-mania-layers = { $mode } layers
+hsimport-source-help = Merged samples are taken apart: each sound that was ever mixed in becomes one channel on its own slot, and export merges them again, with any keysounds you add.
+hsimport-override-diffs = Overrides from other difficulties
+hsimport-override-diffs-count = Overrides from other difficulties ({ $count })
+hsimport-override-diffs-help = Check already-hitsounded difficulties whose differences from the base difficulty should import as per-diff overrides. Leave unhitsounded difficulties unchecked.
+hsimport-added = +{ $count } added
+hsimport-removed = −{ $count } removed
+hsimport-custom-volume = custom volume
+hsimport-matches-base = matches base
+hsimport-diff-only-channels =
+    { $count ->
+        [one] { $count } diff-only channel added with no base hits (override-only)
+       *[other] { $count } diff-only channels added with no base hits (override-only)
+    }
+# Why a sound's home slot is what it is. $slot is an osu! slot such as "Soft clap".
+hsimport-home-alone = alone { $count }× on { $slot }
+hsimport-home-moved = moved to { $set } { $count }×
+hsimport-home-guessed = guessed: never alone, { $count }× in { $set } mixes
+hsimport-home-skin = the skin's sound
+hsimport-home-chosen = set by hand
+hsimport-sounds = Sounds
+hsimport-sounds-help = One row per sound, in rack order: the top one wins where sample sets merge. Change a home slot, the order, or merge two rows that are one sound.
+hsimport-merged-into = { $from } is merged into { $into }
+hsimport-play-sound = Play this sound
+hsimport-lower = Lower priority
+hsimport-higher = Higher priority
+hsimport-keep-place = Existing channels keep their place unless Reorder existing channels is on
+hsimport-channel-volume = Channel volume
+# $home is the sound's home slot line above.
+hsimport-in-mixes =
+    { $count ->
+        [one] { $home } · in { $count } mix
+       *[other] { $home } · in { $count } mixes
+    }
+hsimport-unresolved = Unresolved: this file holds a sound never heard alone, so it stays whole
+hsimport-off-volume =
+    { $count ->
+        [one] { $count } hit at another volume in a mix comes back at { $volume } %
+       *[other] { $count } hits at another volume in a mix come back at { $volume } %
+    }
+hsimport-skin-own-set = A skin sound belongs to its own set
+hsimport-reused-own-slot = Reused channels keep their own slot
+hsimport-add-to = Add to { $channel }
+hsimport-add-to-slot = Add to { $channel } ({ $slot })
+hsimport-merge-into = Merge into…
+hsimport-mixes-help = Each mixed file and the sounds it was split into. Play it next to its rebuild to hear the split.
+hsimport-rebuilt = Rebuilt
+hsimport-rebuilt-hint = Play the parts mixed again
+hsimport-original = Original
+hsimport-original-hint = Play the file as it is
+# $parts lists each part and its gain, such as "kick.wav ×0.80 + clap.wav ×0.50".
+hsimport-mix-parts = = { $parts } · { $left } % left over
+hsimport-channel-order = Channel order
+hsimport-reorder = Reorder existing channels to match imported priority
+hsimport-reorder-help = A reused channel currently sits out of order for the imported merges. Turn this on to move reused and new channels into the planned priority order while leaving other channels in place.
+# Greenlines are inherited timing points, which carry volume.
+hsimport-replace-volume = Replace the hit volume curve with the difficulty's greenlines
+hsimport-no-curve = Every hit is at 100 %, so there's no curve to take.
+hsimport-no-curve-clears = Every hit is at 100 %: replacing clears the project's curve.
+hsimport-volume-points =
+    { $count ->
+        [one] The greenlines make { $count } volume point.
+       *[other] The greenlines make { $count } volume points.
+    }
+hsimport-volume-points-replace =
+    { $count ->
+        [one] The greenlines make { $count } volume point. The project already has a curve.
+       *[other] The greenlines make { $count } volume points. The project already has a curve.
+    }
+hsimport-slider-bodies-title = Slider bodies
+hsimport-import-bodies = Import custom slider body and tick sounds
+# $count slider bodies use $files custom files.
+hsimport-bodies-detail =
+    { $count ->
+        [one] { $count } slider body
+       *[other] { $count } slider bodies
+    } ({ $files ->
+        [one] { $files } custom file
+       *[other] { $files } custom files
+    }) import as per-difficulty slider body overrides.
+hsimport-tick-file-detail = Uniform custom slider tick file imports into Project settings › Slider sounds.
+hsimport-thresholds = Split thresholds
+hsimport-same-sound = Same sound
+hsimport-most-left-over = Most left over
+hsimport-faintest-part = Faintest part
+hsimport-thresholds-help = Two files are one sound at this correlation or more. A mix is split only if its parts leave at most this much of its energy over. Changing these analyses the files again and resets the choices above.
+hsimport-guessed =
+    { $count ->
+        [one] { $count } sound never heard alone; its set is guessed
+       *[other] { $count } sounds never heard alone; their set is guessed
+    }
+hsimport-kept-whole =
+    { $count ->
+        [one] { $count } mix kept whole: it holds a sound never heard alone
+       *[other] { $count } mixes kept whole: they hold a sound never heard alone
+    }
+hsimport-off-volume-summary =
+    { $count ->
+        [one] { $count } hit at another volume in a mix comes back at its channel's volume
+       *[other] { $count } hits at another volume in a mix come back at their channel's volume
+    }
+# $above and $below are sound names.
+hsimport-broken =
+    { $count ->
+        [one] { $above } can't rank above { $below } everywhere: { $count } moment
+       *[other] { $above } can't rank above { $below } everywhere: { $count } moments
+    }
+hsimport-and-more = and { $count } more
+hsimport-mute-slides = Slider slides are blanks on every slider index, so export mutes them
+hsimport-mute-ticks = Slider ticks are blanks on every slider index, so export mutes them
+hsimport-bodies-will-import =
+    { $count ->
+        [one] { $count } slider body
+       *[other] { $count } slider bodies
+    } ({ $files ->
+        [one] { $files } custom file
+       *[other] { $files } custom files
+    }) will import as per-difficulty overrides
+hsimport-ticks-not-imported =
+    { $count ->
+        [one] { $count } slider tick sound not imported (non-uniform per-tick samples)
+       *[other] { $count } slider tick sounds not imported (non-uniform per-tick samples)
+    }
+# $files is a list of file names; $count how many there are.
+hsimport-unreadable =
+    { $count ->
+        [one] Couldn't read { $files }; it plays nothing
+       *[other] Couldn't read { $files }; they play nothing
+    }
+hsimport-copy-failed =
+    { $count ->
+        [one] Couldn't copy { $files }; that channel plays the skin's sound
+       *[other] Couldn't copy { $files }; those channels play the skin's sound
+    }
+hsimport-silent-normals =
+    { $count ->
+        [one] { $count } hit used a blank hitnormal file and rebuilds with a skin hitnormal
+       *[other] { $count } hits used a blank hitnormal file and rebuild with a skin hitnormal
+    }
+hsimport-close =
+    { $count ->
+        [one] { $count } hit with a sound at another volume
+       *[other] { $count } hits with a sound at another volume
+    }
+hsimport-different = These hits rebuild differently. Hover for why; click one to go there:
+hsimport-mania-no-check = Mania notes aren't objects a difficulty plays, so there's nothing to check them against.
+
+## Busy status: what the project worker is doing (D-57)
+
+busy-loading-settings = Loading settings
+busy-creating-project = Creating project
+busy-reading-hitsounds = Reading hitsounds
+busy-splitting-hitsounds = Taking merged hitsounds apart
+busy-updating-hitsound-import = Updating hitsound import
+busy-auditioning = Auditioning sample
+busy-importing-hitsounds = Importing hitsounds
+busy-changing-mapset = Changing mapset
+busy-opening-project = Opening project
+busy-closing-project = Closing project
+busy-restoring-recovery = Restoring unsaved changes
+busy-discarding-recovery = Discarding unsaved changes
+busy-closing-app = Closing hitsounds-rs
+busy-saving-project = Saving project
+busy-refreshing-mapset = Refreshing mapset
+busy-updating-skin-folder = Updating skin folder
+busy-updating-songs-folder = Updating Songs folder
+busy-updating-projects-folder = Updating projects folder
+busy-updating-library-folders = Updating library folders
+busy-saving-settings = Saving settings
+busy-updating-stem = Updating drum stem
+busy-checking-model = Checking the drums model
+busy-copying-to-library = Copying into the library
+busy-adding-channels = Adding channels
+busy-adding-starter-kit = Adding starter drum kit
+busy-writing-model-script = Writing the model script
+busy-preparing-separation = Preparing drum separation
+busy-updating-fallback = Updating default fallback
+busy-undoing = Undoing change
+busy-redoing = Redoing change
+busy-switching-monitor = Switching monitor source
+busy-switching-layer = Switching layer
+busy-updating-timeline = Updating timeline
+busy-adding-channel = Adding channel
+busy-loading-sample = Loading sample
+busy-loading-kit = Loading kit
+busy-rendering-sound-font = Rendering SoundFont notes
+busy-updating-kit = Updating kit
+busy-updating-sound-fonts = Updating SoundFonts
+busy-reading-midi = Reading MIDI file
+busy-updating-midi-import = Updating MIDI import
+busy-saving-midi-map = Saving MIDI mapping
+busy-checking-midi-links = Checking linked MIDI files
+busy-reloading-midi = Reloading MIDI
+busy-unlinking-midi = Unlinking MIDI
+busy-importing-midi = Importing MIDI
+busy-scanning-library = Scanning sample folders
+busy-building-export-preview = Building export preview
+busy-comparing-osu-lines = Comparing .osu lines
+busy-writing-export = Writing export
+busy-restoring-backup = Restoring backup
+
+## Project worker: notices, errors, file dialogs and their filters. $detail is an
+## operating system error and stays as it is.
+
+# A linked MIDI file reloaded; $added and $removed count hits.
+worker-reload-done = { $name }: +{ $added } −{ $removed }
+# A linked MIDI file changed on disk and a reload is offered.
+worker-reload-offered = { $name } changed: +{ $added } −{ $removed }
+worker-reload-changed = { $count } changed
+worker-reload-kept =
+    { $count ->
+        [one] kept { $count } note you edited
+       *[other] kept { $count } notes you edited
+    }
+worker-reload-missing = { $count } on deleted channels skipped
+worker-reload-new-sources =
+    { $count ->
+        [one] { $count } new sound needs a channel
+       *[other] { $count } new sounds need a channel
+    }
+# $problems lists what a saved MIDI mapping couldn't apply.
+worker-map-problems = The mapping “{ $name }” couldn't use everything: { $problems }
+# A part of a mixed sample file with no name.
+worker-part = part { $number }
+worker-playback-busy = Playback is unavailable while the project is busy.
+# The default name of a project with no mapset name.
+worker-new-project = New project
+worker-dialog-create-project = Create the project outside the mapset folder
+worker-filter-project = hitsounds-rs project
+worker-mapset-moved = The mapset moved, so the project now uses { $folder }. Save to keep it.
+worker-project-created = Project created: { $folder }
+worker-dialog-mapset = Choose the osu! mapset folder
+worker-dialog-hitsounded-diff = Choose the hitsounded difficulty to start from
+worker-filter-osu = osu! difficulty
+worker-dialog-mapset-for-hitsounds = No standard or catch difficulties next to it. Choose the mapset these hitsounds are for
+worker-read-hitsounds = Read the hitsounds of { $difficulty }. Check the sounds in the Import tab, then Import.
+worker-dialog-change-mapset = Choose the mapset folder for this project
+worker-mapset-changed = Mapset changed
+worker-dialog-open-project = Open a hitsounds-rs project
+worker-filter-project-file = Project file
+worker-project-opened = Project opened
+worker-dialog-relocate = Choose where this project's mapset is now
+worker-opened-relocated = Project opened at the new mapset folder. Save to keep it
+worker-project-closed = Project closed
+worker-recovery-restored = Unsaved changes restored. Save to keep them
+worker-recovery-discarded = Unsaved changes discarded
+worker-project-saved = Project saved
+worker-mapset-refreshed = Mapset refreshed
+worker-skin-set = Skin folder set
+worker-skin-cleared = Skin folder cleared
+worker-songs-set = Songs folder set
+worker-songs-detected = Using the Songs folder of your osu! install
+worker-songs-cleared = Songs folder cleared
+worker-projects-set = Projects folder set
+worker-projects-cleared = New projects will ask where to go
+worker-library-added = Library folder added
+worker-library-removed = Library folder removed
+worker-recent-removed = Removed from recent projects
+worker-stem-imported = Drum stem imported
+worker-stem-cleared = Drum stem cleared
+worker-model-ready = Drums model ready
+worker-model-script = Right-click make-drums-model.ps1 and choose Run with PowerShell
+worker-model-cleared = Drums model cleared
+worker-soundfont-added = SoundFont added
+worker-soundfont-removed = SoundFont removed
+worker-dialog-skin = Choose the osu! skin sample folder
+worker-dialog-songs = Choose the osu! Songs folder
+worker-dialog-projects = Choose where new projects go
+worker-projects-in-songs = Choose a projects folder outside the Songs folder, so project files never end up in a mapset.
+worker-dialog-library = Add a sample library folder
+worker-filter-audio = Audio
+worker-dialog-stem = Choose the aligned drum stem
+worker-dialog-model = Choose the drums model (.onnx)
+worker-filter-onnx = ONNX model
+worker-no-app-data = hitsounds-rs couldn't find your local app data folder
+worker-model-script-failed = Couldn't write the model script: { $detail }
+worker-model-missing = Choose the drums model in App settings first. tools/demucs-export makes it.
+worker-stem-separated = Drum stem separated
+worker-stem-reused = Drum stem restored from the earlier separation of this song
+# $db is how far the stem was turned down, in decibels, such as 1.5.
+worker-stem-separated-quieter = Drum stem separated. Turned down { $db } dB so it doesn't clip
+worker-stem-reused-quieter = Drum stem restored from the earlier separation of this song. Turned down { $db } dB so it doesn't clip
+# The default name of a new channel.
+worker-channel-name = Channel { $id }
+worker-dialog-channel-sample = Choose a channel sample
+worker-channel-gone = This channel no longer exists.
+worker-dialog-kit = Choose a keysound kit folder
+worker-kit-loaded =
+    { $count ->
+        [one] { $count } key from { $kit }
+       *[other] { $count } keys from { $kit }
+    }
+worker-kit-loaded-variants =
+    { $count ->
+        [one] { $count } key from { $kit } in { $variants } length variants
+       *[other] { $count } keys from { $kit } in { $variants } length variants
+    }
+# $loaded is one of the two messages above.
+worker-kit-duplicates =
+    { $count ->
+        [one] { $loaded }. { $count } file named a key another file had
+       *[other] { $loaded }. { $count } files named a key another file had
+    }
+worker-dialog-midi = Import a MIDI file
+worker-map-needs-name = Give the mapping a name.
+worker-no-midi-import = There's no MIDI import open.
+worker-map-saved = Saved the mapping “{ $name }”
+worker-pick-preset-row = Pick a SoundFont preset for an instrument row.
+worker-no-link-changed = No linked MIDI file changed.
+worker-unlinked = Unlinked { $name }; its hits stay.
+worker-dialog-hitsound-import = Import hitsounds from a difficulty
+worker-dialog-soundfont = Add a SoundFont
+worker-not-in-library = That folder isn't in the sample library.
+worker-choose-audio = Choose a WAV, OGG, MP3 or FLAC file.
+worker-dialog-slider-sample = Choose a slider sample
+worker-dialog-slider-body-sample = Choose a slider body sample
+worker-diff-gone = This difficulty no longer exists.
+worker-diff-not-in-preview = This difficulty is outside the export preview.
+# Files copied into a sample library folder (D-124).
+worker-copied-one = Copied { $file } into { $folder }
+worker-copied-many = Copied { $count } samples into { $folder }
+worker-present-one = Already there: { $file }
+worker-present-many = Already there: { $count } samples
+worker-skipped-not-audio =
+    { $count ->
+        [one] Skipped { $count } file that isn't audio
+       *[other] Skipped { $count } files that aren't audio
+    }
+worker-nothing-to-copy = Nothing to copy
+worker-no-project = Open or create a project first.
+worker-folder-unreadable = Could not read the folder { $folder }. { $detail }
+
+## App shell: startup lines (D-56), toasts, recovery (D-131), drum separation card (D-72)
+
+# One of these shows while hitsounds-rs starts, in the tone of its launch parody: a
+# one-person concert getting ready. Adapt freely; keep them short and dry.
+app-startup-stage = Preparing the stage for one.
+app-startup-front-row = Checking the front row.
+app-startup-audience = Counting in the audience.
+app-settings-unavailable = Settings are unavailable. Restart hitsounds-rs to try again.
+app-separation-failed = Could not start the separation: { $detail }
+app-drop-samples-no-project = Open a project first, then drop samples on a channel or the Browser.
+app-separation-cancelled = Separation cancelled
+app-separation-preparing = Reading the song and loading the model
+app-separation-segment = Segment { $segment } of { $total }
+app-separation-segment-soon = Segment { $segment } of { $total } · under a minute left
+app-separation-segment-minutes = Segment { $segment } of { $total } · about { $minutes } min left
+app-separation-starting = Starting
+app-separation-writing = Writing and checking stems/drums.ogg
+app-worker-lost = The project worker stopped. Restart hitsounds-rs to open or save projects.
+app-update-ready = hitsounds-rs { $version } is ready. It installs when you close the app.
+app-recovery-offer = hitsounds-rs closed with unsaved changes to { $project }. Restore them?
+app-export-written = Export written
+app-folder-gone = That folder no longer exists.
+app-separation-running = A drum separation is already running.
+app-separation-wait = Wait for drum separation to finish or cancel it first.
+app-wait-busy = Wait for the current action to finish.
+app-drop-midi-no-project = Open a project first, then drop the MIDI file on it.
+app-restore-matches = Mapset already matches this backup
+# What a backup restore put back: $diffs difficulties and $samples samples, and
+# $removed files the export had generated that were removed.
+app-restored = { $diffs ->
+        [0] { $samples ->
+            [0] Backup restored
+           *[other] Restored { $samples ->
+                [one] { $samples } sample
+               *[other] { $samples } samples
+            } from backup
+        }
+       *[other] Restored { $diffs ->
+            [one] { $diffs } difficulty
+           *[other] { $diffs } difficulties
+        }{ $samples ->
+            [0] {""}
+           *[other] {" "}and { $samples ->
+                [one] { $samples } sample
+               *[other] { $samples } samples
+            }
+        } from backup
+    }{ $removed ->
+        [0] {""}
+        [one] {" "}({ $removed } generated file removed)
+       *[other] {" "}({ $removed } generated files removed)
+    }

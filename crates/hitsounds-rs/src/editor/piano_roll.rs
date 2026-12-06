@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     app::Intent,
+    i18n,
     keys::{self, Action},
     theme as t,
     views::Emit,
@@ -232,16 +233,28 @@ pub fn key_name(channel: &Channel, key: u8) -> String {
 /// *Keysound kit*, *Rhodes kit* or *SoundFont Sine · 000:048*.
 fn source_label(channel: &Channel) -> String {
     match &channel.instrument {
-        None => "No sound yet".to_owned(),
-        Some(InstrumentSource::Kit(kit)) if kit.name == channel.name => "Keysound kit".to_owned(),
-        Some(InstrumentSource::Kit(kit)) => format!("{} kit", kit.name),
-        Some(InstrumentSource::SoundFont(sf)) => format!(
-            "SoundFont {} · {:03}:{:03}",
-            sf.path
-                .file_stem()
-                .map_or_else(|| "SoundFont".into(), |stem| stem.to_string_lossy()),
-            sf.bank,
-            sf.preset
+        None => i18n::t("piano-no-sound"),
+        Some(InstrumentSource::Kit(kit)) if kit.name == channel.name => {
+            i18n::t("piano-keysound-kit")
+        }
+        Some(InstrumentSource::Kit(kit)) => {
+            i18n::tf("piano-named-kit", &[("kit", kit.name.as_str().into())])
+        }
+        Some(InstrumentSource::SoundFont(sf)) => i18n::tf(
+            "piano-soundfont-preset",
+            &[
+                (
+                    "soundfont",
+                    sf.path
+                        .file_stem()
+                        .map_or_else(
+                            || i18n::t("channel-soundfont"),
+                            |stem| stem.to_string_lossy().into_owned(),
+                        )
+                        .into(),
+                ),
+                ("preset", format!("{:03}:{:03}", sf.bank, sf.preset).into()),
+            ],
         ),
     }
 }
@@ -473,14 +486,14 @@ impl PianoRoll {
         );
         let ui = &mut header;
         ui.spacing_mut().item_spacing.x = t::GAP;
-        ui.label(t::display("Piano roll", t::TITLE_SIZE));
+        ui.label(t::display(i18n::t("panel-piano"), t::TITLE_SIZE));
         if let Some(channel) = channel {
             ui.label(t::icon(icons::PIANO_KEYS).color(t::channel_color(&channel.color)));
             ui.add(egui::Label::new(egui::RichText::new(&channel.name).color(t::TEXT)).truncate());
             ui.label(t::muted(source_label(channel)));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            close = t::icon_button(ui, icons::X, "Hide this panel").clicked();
+            close = t::icon_button(ui, icons::X, &i18n::t("editor-hide-panel")).clicked();
             let Some(channel) = channel else {
                 return;
             };
@@ -489,8 +502,14 @@ impl PianoRoll {
                 .get(&channel.id)
                 .copied()
                 .unwrap_or(!channel.notes.is_empty());
-            let fold = ui.add(egui::Button::selectable(folded, (t::icon(icons::ARROWS_IN_LINE_VERTICAL), "Fold")));
-            if widgets::describe(fold, "Fold: show only the keys this channel uses", "").clicked() {
+            let fold = ui.add(egui::Button::selectable(
+                folded,
+                (
+                    t::icon(icons::ARROWS_IN_LINE_VERTICAL),
+                    i18n::t("piano-fold"),
+                ),
+            ));
+            if widgets::describe(fold, &i18n::t("piano-fold-hint"), "").clicked() {
                 self.fold.insert(channel.id, !folded);
                 self.scroll = f32::NAN;
             }
@@ -498,29 +517,32 @@ impl PianoRoll {
                 // D-117: a short tag here; the notes area says the rest in a strip.
                 let label = view.project.diff(file).map_or(file, |d| d.label.as_str());
                 ui.add(
-                    egui::Label::new(t::meta(format!("{label}: remove moments only"), t::DIFFICULTY))
+                    egui::Label::new(t::meta(
+                        i18n::tf("piano-remove-only", &[("difficulty", label.into())]),
+                        t::DIFFICULTY,
+                    ))
                         .truncate(),
                 );
             } else if !view.project.diffs.is_empty() {
                 // D-117: what a hollow note means, beside the choice it depends on.
-                let legend = ui.label(t::muted("not heard there"));
+                let legend = ui.label(t::muted(i18n::t("piano-not-heard")));
                 let (glyph, _) = ui.allocate_exact_size(vec2(14.0, 8.0), Sense::hover());
-                ui.painter().rect_stroke(glyph, 2, t::stroke(t::MUTED), StrokeKind::Inside);
-                widgets::describe(
-                    legend,
-                    "A hollow note has no object of the chosen difficulty under it, so it makes no sound there",
-                    "",
-                );
+                ui.painter()
+                    .rect_stroke(glyph, 2, t::stroke(t::MUTED), StrokeKind::Inside);
+                widgets::describe(legend, &i18n::t("piano-hollow-hint"), "");
                 let current = self.guide_file(view);
                 let shown = current
                     .as_deref()
                     .and_then(|file| view.project.diff(file))
-                    .map_or("None", |d| d.label.as_str());
+                    .map_or_else(|| i18n::t("piano-objects-none"), |d| d.label.clone());
                 egui::ComboBox::from_id_salt("piano-objects-from")
                     .selected_text(shown)
                     .width(110.0)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(current.is_none(), "None").clicked() {
+                        if ui
+                            .selectable_label(current.is_none(), i18n::t("piano-objects-none"))
+                            .clicked()
+                        {
                             self.objects_from = Some(String::new());
                         }
                         for diff in &view.project.diffs {
@@ -530,12 +552,8 @@ impl PianoRoll {
                             }
                         }
                     });
-                let label = ui.label(t::muted("Check against"));
-                widgets::describe(
-                    label,
-                    "Check against: the difficulty whose objects show as guide lines. Notes are written once, for every difficulty, but a note is only heard where an object lands on it",
-                    "",
-                );
+                let label = ui.label(t::muted(i18n::t("piano-check-against")));
+                widgets::describe(label, &i18n::t("piano-check-against-hint"), "");
             }
         });
         close
@@ -659,7 +677,7 @@ impl PianoRoll {
         let area = layout.notes.union(layout.velocity);
         let response = ui.interact(area, surface_id(), Sense::click_and_drag());
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Other, ready, "Piano roll")
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, ready, i18n::t("panel-piano"))
         });
         let keys = ui.interact(layout.keys, Id::new("piano-roll-keys"), Sense::click());
         let bar = ui.interact(
@@ -745,15 +763,18 @@ impl PianoRoll {
                 .as_ref()
                 .is_some_and(|s| s.has_key(key))
             {
-                format!("{name} (MIDI {key})")
+                i18n::tf("piano-key", &[("note", name.into()), ("key", key.into())])
             } else {
-                format!("{name} (MIDI {key}): no sample for this key")
+                i18n::tf(
+                    "piano-key-no-sample",
+                    &[("note", name.into()), ("key", key.into())],
+                )
             };
             widgets::hint(
                 ui.ctx(),
                 Hint::new(self.hover.clone())
-                    .key("Click", "Play")
-                    .key("Wheel", "Scroll keys"),
+                    .key(i18n::t("key-click"), i18n::t("piano-do-play"))
+                    .key(i18n::t("key-wheel"), i18n::t("piano-do-scroll-keys")),
             );
         }
         self.scrollbar(&bar, frame);
@@ -815,7 +836,7 @@ impl PianoRoll {
                 let base = view.layer.file.is_none();
                 let group = ui.add_enabled(
                     base && self.selection.len() >= 2,
-                    egui::Button::new("Group selected notes into moments")
+                    egui::Button::new(i18n::t("piano-group"))
                         .shortcut_text(keys::label(Action::GroupNotes)),
                 );
                 if group.clicked() {
@@ -824,18 +845,18 @@ impl PianoRoll {
                 }
                 let delete = ui.add_enabled(
                     !self.selection.is_empty(),
-                    egui::Button::new(if base {
-                        "Delete selected notes"
+                    egui::Button::new(i18n::t(if base {
+                        "piano-delete-selected"
                     } else {
-                        "Remove their moments here"
-                    })
+                        "piano-remove-moments"
+                    }))
                     .shortcut_text(keys::label(Action::DeleteSelection)),
                 );
                 if delete.clicked() {
                     self.delete_selected(view, channel, emit);
                     ui.close();
                 }
-                if ui.button("Select all notes").clicked() {
+                if ui.button(i18n::t("piano-select-all")).clicked() {
                     self.selection = channel
                         .notes
                         .iter()
@@ -1383,7 +1404,10 @@ impl PianoRoll {
         let channel = frame.channel;
         if let Some(Gesture::Velocity { last, moved: true, .. }) = &self.gesture {
             let volume = frame.layout.velocity_at(last.y);
-            return format!("Velocity {:.0}%", volume * 100.0);
+            return i18n::tf(
+                "piano-velocity-value",
+                &[("velocity", (volume * 100.0).round().into())],
+            );
         }
         if frame.layout.velocity.contains(point) {
             return match self
@@ -1391,35 +1415,43 @@ impl PianoRoll {
                 .first()
                 .and_then(|&id| channel.note(id))
             {
-                Some(note) => format!(
-                    "{} at {}: {:.0}%",
-                    key_name(channel, note.key),
-                    grid::timecode(f64::from(note.time)),
-                    note.volume * 100.0
+                Some(note) => i18n::tf(
+                    "piano-note-velocity",
+                    &[
+                        ("note", key_name(channel, note.key).into()),
+                        ("time", grid::timecode(f64::from(note.time)).into()),
+                        ("velocity", (note.volume * 100.0).round().into()),
+                    ],
                 ),
-                None => "Velocity".to_owned(),
+                None => i18n::t("piano-velocity"),
             };
         }
         if let Some(note) = on {
-            return format!(
-                "{} at {}, {} ms, {:.0}%",
-                key_name(channel, note.key),
-                grid::timecode(f64::from(note.time)),
-                note.length,
-                note.volume * 100.0
+            return i18n::tf(
+                "piano-note",
+                &[
+                    ("note", key_name(channel, note.key).into()),
+                    ("time", grid::timecode(f64::from(note.time)).into()),
+                    ("length", note.length.into()),
+                    ("velocity", (note.volume * 100.0).round().into()),
+                ],
             );
         }
         let time = timeline.viewport.time(frame.layout.notes, point.x);
         match frame.key_at(point.y, self.scroll) {
-            Some(key) => format!(
-                "{} at {}{}",
-                key_name(channel, key),
-                grid::timecode(f64::from(timeline.snap(frame.view, time))),
+            Some(key) => i18n::tf(
                 if channel.instrument.as_ref().is_some_and(|s| s.has_key(key)) {
-                    ""
+                    "piano-key-at"
                 } else {
-                    ": no sample for this key"
-                }
+                    "piano-key-at-no-sample"
+                },
+                &[
+                    ("note", key_name(channel, key).into()),
+                    (
+                        "time",
+                        grid::timecode(f64::from(timeline.snap(frame.view, time))).into(),
+                    ),
+                ],
             ),
             None => grid::timecode(time),
         }
@@ -1441,32 +1473,51 @@ impl PianoRoll {
                 .file
                 .as_deref()
                 .and_then(|f| frame.view.project.diff(f))
-                .map_or("this difficulty", |d| d.label.as_str());
-            return Hint::new(format!("{label}: notes are edited on the base layer"))
-            .key("Delete tool", "Remove a moment")
-            .key("Right-click", "Remove a moment");
+                .map_or_else(|| i18n::t("piano-this-difficulty"), |d| d.label.clone());
+            return Hint::new(i18n::tf(
+                "piano-edited-on-base",
+                &[("difficulty", label.into())],
+            ))
+            .key(
+                i18n::t("key-delete-tool"),
+                i18n::t("piano-do-remove-moment"),
+            )
+            .key(
+                i18n::t("key-right-click"),
+                i18n::t("piano-do-remove-moment"),
+            );
         }
         if frame.layout.velocity.contains(point) {
             return line
-                .key("Drag", "Set velocity")
-                .key("Drag across", "Draw a line")
-                .key("Double-click", "Type value");
+                .key(i18n::t("key-drag"), i18n::t("piano-do-set-velocity"))
+                .key(i18n::t("key-drag-across"), i18n::t("piano-do-draw-line"))
+                .key(i18n::t("key-double-click"), i18n::t("canvas-do-type-value"));
         }
         match (timeline.tool, on) {
-            (Tool::Delete, _) => line.key("Click or drag", "Delete notes"),
+            (Tool::Delete, _) => line.key(
+                i18n::t("key-click-or-drag"),
+                i18n::t("piano-do-delete-notes"),
+            ),
             (Tool::Paint, _) => line
-                .key("Drag", "Paint a note on every snap step")
-                .key("Right-click", "Delete"),
-            (_, Some(_)) if edge => line.key("Drag", "Resize").key("Right-click", "Delete"),
+                .key(i18n::t("key-drag"), i18n::t("piano-do-paint"))
+                .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),
+            (_, Some(_)) if edge => line
+                .key(i18n::t("key-drag"), i18n::t("piano-do-resize"))
+                .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),
             (_, Some(_)) => line
-                .key("Drag", "Move")
-                .key("Ctrl+Click", "Add to selection")
-                .key("Right-click", "Delete"),
+                .key(i18n::t("key-drag"), i18n::t("canvas-do-move"))
+                .key(
+                    i18n::t("key-ctrl-click"),
+                    i18n::t("canvas-do-add-to-selection"),
+                )
+                .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),
             (Tool::Draw, None) => line
-                .key("Click", "Place note")
-                .key("Drag", "Select")
-                .key("Wheel", "Seek"),
-            (Tool::Select, None) => line.key("Drag", "Select notes").key("Wheel", "Seek"),
+                .key(i18n::t("key-click"), i18n::t("piano-do-place-note"))
+                .key(i18n::t("key-drag"), i18n::t("canvas-do-select"))
+                .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek")),
+            (Tool::Select, None) => line
+                .key(i18n::t("key-drag"), i18n::t("piano-do-select-notes"))
+                .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek")),
         }
     }
 
@@ -1754,7 +1805,10 @@ impl PianoRoll {
             && !self.clipboard.is_empty()
         {
             // Put marker text on the OS clipboard so Windows Ctrl+V triggers Event::Paste.
-            ctx.copy_text(format!("hitsounds-rs:{} notes", self.clipboard.len()));
+            ctx.copy_text(i18n::tf(
+                "piano-notes-copied",
+                &[("count", self.clipboard.len().into())],
+            ));
         }
     }
 
@@ -1875,9 +1929,7 @@ impl PianoRoll {
     /// import and export group hits. One undo step; the selection follows the notes.
     pub fn group(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
         if view.layer.file.is_some() || self.selection.len() < 2 {
-            emit(Intent::Notice(
-                "Select two or more notes to group them".into(),
-            ));
+            emit(Intent::Notice(i18n::t("piano-group-needs-two")));
             return;
         }
         let notes: Vec<Note> = self
@@ -1890,13 +1942,12 @@ impl PianoRoll {
         let mut before = notes.clone();
         before.sort_by_key(Note::id);
         if grouped == before {
-            emit(Intent::Notice("Nothing to group".into()));
+            emit(Intent::Notice(i18n::t("piano-nothing-to-group")));
             return;
         }
-        emit(Intent::Notice(format!(
-            "Grouped {} notes into {moments} moment{}",
-            notes.len(),
-            if moments == 1 { "" } else { "s" }
+        emit(Intent::Notice(i18n::tf(
+            "piano-grouped",
+            &[("notes", notes.len().into()), ("count", moments.into())],
         )));
         let ids: Vec<NoteKey> = notes.iter().map(Note::id).collect();
         self.selection = grouped.iter().map(Note::id).collect();
@@ -1973,44 +2024,39 @@ fn choose_channel(
     let ui = &mut inner;
     if instruments.is_empty() {
         // D-115: an empty state you can act on, not only read.
-        ui.label(t::display("No instrument channels yet", t::TITLE_SIZE));
-        widgets::help(
-            ui,
-            "An instrument channel plays notes from a keysound kit or a SoundFont preset. Make one, or import a MIDI file:",
-        );
+        ui.label(t::display(i18n::t("piano-no-instruments"), t::TITLE_SIZE));
+        widgets::help(ui, &i18n::t("piano-no-instruments-help"));
         ui.add_space(t::SMALL);
         ui.horizontal_wrapped(|ui| {
             rail::kit_menu(
                 ui,
                 timeline.rail.library.as_deref(),
                 None,
-                "New instrument from a kit",
+                &i18n::t("piano-new-from-kit"),
                 emit,
             );
             rail::soundfont_menu(
                 ui,
                 &timeline.rail.soundfonts,
                 super::presets::PresetFor::Channel(None),
-                "New instrument from a SoundFont",
+                &i18n::t("piano-new-from-soundfont"),
                 emit,
             );
             if ui
-                .button((t::icon(icons::FILE_ARROW_DOWN), "Import MIDI…"))
+                .button((
+                    t::icon(icons::FILE_ARROW_DOWN),
+                    i18n::t("canvas-import-midi"),
+                ))
                 .clicked()
             {
                 emit(Intent::Job(Job::ImportMidi(None)));
             }
         });
         ui.add_space(t::SMALL);
-        widgets::help(
-            ui,
-            "You can also drag a kit from the Browser onto Add channel.",
-        );
+        widgets::help(ui, &i18n::t("piano-drag-kit-help"));
         return;
     }
-    ui.label(t::muted(
-        "The selected channel plays a sample. Pick an instrument channel to edit its notes:",
-    ));
+    ui.label(t::muted(i18n::t("piano-pick-instrument")));
     ui.add_space(t::SMALL);
     ui.horizontal_wrapped(|ui| {
         for channel in instruments {
@@ -2343,11 +2389,11 @@ fn paint(
         }
     }
     if channel.notes.is_empty() {
-        let text = if frame.editable {
-            "No notes yet. Click with the Draw tool to place one."
+        let text = i18n::t(if frame.editable {
+            "piano-no-notes"
         } else {
-            "This channel has no notes. Notes are drawn on the base layer."
-        };
+            "piano-no-notes-diff"
+        });
         notes_p.text(
             pos2(
                 layout.notes.left() + t::SPACE,
@@ -2369,7 +2415,7 @@ fn paint(
         );
         notes_p.rect_filled(strip, 0, t::DIFFICULTY.gamma_multiply(0.14));
         let mut job = egui::text::LayoutJob::simple_singleline(
-            format!("Notes are edited on the base layer. In {label} you can only remove moments."),
+            i18n::tf("piano-diff-strip", &[("difficulty", label.into())]),
             FontId::proportional(t::META_SIZE),
             t::DIFFICULTY,
         );
@@ -2456,7 +2502,7 @@ fn velocity(
     label.text(
         pos2(layout.label.left() + t::SPACE, layout.label.center().y),
         Align2::LEFT_CENTER,
-        "Velocity",
+        i18n::t("piano-velocity"),
         FontId::proportional(t::META_SIZE),
         t::MUTED,
     );

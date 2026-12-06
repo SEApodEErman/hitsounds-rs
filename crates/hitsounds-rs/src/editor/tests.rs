@@ -1327,6 +1327,7 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
             keys: 12,
             variants: 1,
             summary: "12 keys · C5–B5".into(),
+            range: Some(("C5".into(), "B5".into())),
             inner: None,
         }],
     };
@@ -2406,7 +2407,7 @@ fn the_issue_list_says_where_sample_sets_merge() {
     assert_eq!((issue.time, issue.channel), (500, Some(ids[1])));
     assert_eq!(fixture.view.layer.issue_groups[6].len(), 1);
     assert_eq!(
-        fixture.view.layer.merges[&(500, Some(ids[1]))],
+        fixture.view.layer.merges[&(500, Some(ids[1]))].describe(),
         "Track 2 (normal-hitnormal) is mixed into the soft set, because Track 1 is the highest channel playing hitnormals here. Players who ignore beatmap hitsounds hear the soft skin sound."
     );
     // The base layer has no review, so it lists nothing.
@@ -2450,7 +2451,7 @@ fn the_rack_marks_a_channel_whose_sample_set_merges() {
         [(ids[1], 500), (ids[1], 1125)]
     );
     assert_eq!(
-        layer.merged[&(ids[1], 500)].note,
+        layer.merged[&(ids[1], 500)].note(),
         "Plays in the normal set here, under Track 1"
     );
     assert_eq!(layer.merge_counts.get(&ids[1]), Some(&2));

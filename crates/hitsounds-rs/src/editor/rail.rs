@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     app::Intent,
+    i18n,
     keys::{self, Action},
     theme as t,
     views::{Emit, SettingsTab},
@@ -138,9 +139,12 @@ impl Rail {
                     widgets::hint(
                         ui.ctx(),
                         Hint::new(if channel.is_instrument() {
-                            "An instrument channel plays a kit or SoundFont preset. Drop a sample on a sample channel or Add channel".to_owned()
+                            i18n::t("rail-instrument-no-sample")
                         } else {
-                            format!("Drop to load the sample into {}", channel.name)
+                            i18n::tf(
+                                "rail-drop-into",
+                                &[("channel", channel.name.as_str().into())],
+                            )
                         }),
                     );
                 }
@@ -149,9 +153,7 @@ impl Rail {
                     if row_ready && !channel.is_instrument() {
                         load_dropped(emit, Some(channel), drop.files);
                     } else if channel.is_instrument() {
-                        emit(Intent::Notice(
-                            "Drop samples on a sample channel or Add channel".into(),
-                        ));
+                        emit(Intent::Notice(i18n::t("rail-drop-samples-where")));
                     }
                 }
                 let fill = if !pending
@@ -202,11 +204,11 @@ impl Rail {
                     {
                         widgets::hint(
                             ui.ctx(),
-                            Hint::new(if channel.is_instrument() {
-                                "An instrument channel plays a kit or SoundFont preset. Drop a sample on a sample channel or Add channel"
+                            Hint::new(i18n::t(if channel.is_instrument() {
+                                "rail-instrument-no-sample"
                             } else {
-                                "Drop a kit on Add channel to make an instrument channel"
-                            }),
+                                "rail-kit-on-add-channel"
+                            })),
                         );
                     }
                 }
@@ -235,7 +237,7 @@ impl Rail {
                                 canvas.ready,
                                 Button::new((
                                     t::icon(icons::PLUS).color(t::MUTED),
-                                    t::muted("Add channel"),
+                                    t::muted(i18n::t("rail-add-channel")),
                                 ))
                                 // An empty grow on the right keeps the label left.
                                 .right_text("")
@@ -252,7 +254,7 @@ impl Rail {
                                 );
                                 widgets::describe(
                                     arrow.response,
-                                    "Add an instrument channel from a kit or SoundFont",
+                                    &i18n::t("rail-add-instrument-hint"),
                                     "",
                                 );
                             });
@@ -270,10 +272,7 @@ impl Rail {
                                 t::SMALL,
                                 t::ACCENT.gamma_multiply(0.18),
                             );
-                            widgets::hint(
-                                ui.ctx(),
-                                Hint::new("Drop to make a channel for each sample"),
-                            );
+                            widgets::hint(ui.ctx(), Hint::new(i18n::t("rail-drop-channel-each")));
                         }
                         if self.drop.as_ref().is_some_and(|d| area.contains(d.pos)) {
                             let drop = self.drop.take().expect("checked above");
@@ -299,11 +298,7 @@ impl Rail {
                                 DragItem::Channel(_) => {}
                             }
                         }
-                        widgets::describe(
-                            response,
-                            "Add a channel. Drop a sample or a keysound kit here to create one from it. Right-click for an instrument",
-                            "",
-                        );
+                        widgets::describe(response, &i18n::t("rail-add-channel-hint"), "");
                     },
                 );
             }
@@ -321,8 +316,11 @@ impl Rail {
                     pos2(g.rail.right() - t::HAIRLINE, rect.bottom() - t::HAIRLINE),
                 );
                 p.rect_filled(rect, 0, t::CHROME.gamma_multiply(0.55));
-                let tag =
-                    p.layout_no_wrap("new".into(), FontId::monospace(t::META_SIZE), t::ACCENT);
+                let tag = p.layout_no_wrap(
+                    i18n::t("rail-new"),
+                    FontId::monospace(t::META_SIZE),
+                    t::ACCENT,
+                );
                 // Over the drag handle and mute light, which a pending row can't use.
                 let at = pos2(rect.left() + 6.0, rect.center().y - tag.size().y / 2.0);
                 p.rect_filled(
@@ -387,7 +385,7 @@ impl Rail {
         p.text(
             pos2(left, g.ruler.center().y),
             Align2::LEFT_CENTER,
-            "Channels",
+            i18n::t("rail-channels"),
             FontId::proportional(12.0),
             t::TEXT,
         );
@@ -406,45 +404,41 @@ impl Rail {
             Id::new("rail-priority-note"),
             Sense::hover(),
         );
-        widgets::describe(
-            info,
-            "Row order is priority: when channels share a hit, the higher row decides the sample set. Drag a row to reorder",
-            "",
-        );
+        widgets::describe(info, &i18n::t("rail-priority-hint"), "");
         let mut x = right;
         for (glyph, label, shortcut, on, act) in [
             (
                 icons::ARROWS_OUT_LINE_HORIZONTAL,
-                "Fit the whole song",
-                "",
+                i18n::t("rail-fit"),
+                String::new(),
                 false,
                 Act::Fit,
             ),
             (
                 icons::MAGNIFYING_GLASS_PLUS,
-                "Zoom in",
-                "Alt+Wheel",
+                i18n::t("rail-zoom-in"),
+                i18n::t("key-alt-wheel"),
                 false,
                 Act::ZoomIn,
             ),
             (
                 icons::MAGNIFYING_GLASS_MINUS,
-                "Zoom out",
-                "Alt+Wheel",
+                i18n::t("rail-zoom-out"),
+                i18n::t("key-alt-wheel"),
                 false,
                 Act::ZoomOut,
             ),
             (
                 icons::CROSSHAIR_SIMPLE,
-                "Follow the playhead while it moves",
-                "",
+                i18n::t("rail-follow"),
+                String::new(),
                 state.follow,
                 Act::Follow,
             ),
             (
                 icons::WAVEFORM,
-                "Show the song waveform",
-                keys::label(Action::ToggleWaveform),
+                i18n::t("rail-show-waveform"),
+                keys::label(Action::ToggleWaveform).to_owned(),
                 state.wave,
                 Act::Waveform,
             ),
@@ -454,11 +448,12 @@ impl Rail {
             if mini(
                 ui,
                 rect,
-                Id::new(("rail-view", label)),
+                // By icon, not the localized label, so a language switch keeps the id.
+                Id::new(("rail-view", glyph)),
                 glyph,
                 on,
-                label,
-                shortcut,
+                &label,
+                &shortcut,
             )
             .clicked()
             {
@@ -468,15 +463,15 @@ impl Rail {
 
         // Waveform row: which audio you hear behind the hitsounds.
         let stems = view.project.audio.monitor == Monitor::Stems && view.stem_ready;
-        title(g.wave, "Listen to", t::TEXT);
+        title(g.wave, &i18n::t("rail-listen-to"), t::TEXT);
         if state.wave {
             note(
                 g.wave,
-                if stems {
-                    "Drum stem waveform"
+                &i18n::t(if stems {
+                    "rail-stem-waveform"
                 } else {
-                    "Song waveform"
-                },
+                    "rail-song-waveform"
+                }),
                 t::DIM,
             );
         }
@@ -494,6 +489,16 @@ impl Rail {
                     } else {
                         Monitor::Original
                     };
+                    let words = [
+                        i18n::t("rail-song"),
+                        i18n::t("rail-song-hint"),
+                        i18n::t("rail-stem"),
+                        i18n::t(if view.stem_ready {
+                            "rail-stem-hint"
+                        } else {
+                            "rail-no-stem-hint"
+                        }),
+                    ];
                     let picked = widgets::segmented(
                         ui,
                         current,
@@ -501,20 +506,16 @@ impl Rail {
                             Segment {
                                 value: Monitor::Original,
                                 icon: "",
-                                label: "Song",
-                                hint: "Play the full song behind the hitsounds",
+                                label: &words[0],
+                                hint: &words[1],
                                 shortcut: keys::label(Action::ToggleMonitor),
                                 enabled: true,
                             },
                             Segment {
                                 value: Monitor::Stems,
                                 icon: "",
-                                label: "Stem",
-                                hint: if view.stem_ready {
-                                    "Play only the drum stem behind the hitsounds"
-                                } else {
-                                    "No drum stem yet. Click to separate drums from the song or import a stem"
-                                },
+                                label: &words[2],
+                                hint: &words[3],
                                 shortcut: if view.stem_ready {
                                     keys::label(Action::ToggleMonitor)
                                 } else {
@@ -547,27 +548,27 @@ impl Rail {
             .open_memory(stem_setup.then_some(SetOpenCommand::Toggle))
             .show(|ui| {
                 ui.set_width(t::MENU_WIDTH - 20.0);
-                ui.label(t::display("Drum stem", t::TITLE_SIZE));
+                ui.label(t::display(i18n::t("rail-drum-stem"), t::TITLE_SIZE));
                 if state.separating {
-                    ui.label(t::meta("Separating drums…", t::ACCENT));
-                    if ui.button((t::icon(icons::STOP), "Cancel")).clicked() {
+                    ui.label(t::meta(i18n::t("rail-separating"), t::ACCENT));
+                    if ui
+                        .button((t::icon(icons::STOP), i18n::t("rail-cancel")))
+                        .clicked()
+                    {
                         emit(Intent::CancelSeparation);
                         ui.close();
                     }
                 } else if !state.runtime_ready {
-                    ui.add_enabled(false, Button::new("Separate drums from song"));
-                    ui.label(t::meta(
-                        "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.",
-                        t::WARNING,
-                    ));
+                    ui.add_enabled(false, Button::new(i18n::t("rail-separate")));
+                    ui.label(t::meta(i18n::t("rail-no-runtime"), t::WARNING));
                 } else if state.model_ready {
-                    if ui.button("Separate drums from song").clicked() {
+                    if ui.button(i18n::t("rail-separate")).clicked() {
                         emit(Intent::Job(Job::Separate));
                         ui.close();
                     }
                 } else if widgets::describe(
-                    ui.button("Set up drums model…"),
-                    "Open App settings on Setup & Libraries to make the drums model",
+                    ui.button(i18n::t("rail-set-up-model")),
+                    &i18n::t("rail-set-up-model-hint"),
                     "",
                 )
                 .clicked()
@@ -576,7 +577,7 @@ impl Rail {
                     ui.close();
                 }
                 if ui
-                    .add_enabled(!state.separating, Button::new("Import drum stem…"))
+                    .add_enabled(!state.separating, Button::new(i18n::t("rail-import-stem")))
                     .clicked()
                 {
                     emit(Intent::Job(Job::ImportStem));
@@ -592,14 +593,14 @@ impl Rail {
             .as_deref()
             .and_then(|file| view.project.diff(file))
             .filter(|diff| diff.volume.is_some());
-        title(g.volume, "Hit volume", t::TEXT);
+        title(g.volume, &i18n::t("rail-hit-volume"), t::TEXT);
         note(
             g.volume,
-            if own.is_some() {
-                "This difficulty's own curve"
+            &i18n::t(if own.is_some() {
+                "rail-own-curve"
             } else {
-                "One curve for all difficulties"
-            },
+                "rail-shared-curve"
+            }),
             if own.is_some() { t::DIFFICULTY } else { t::DIM },
         );
         if own.is_some() {
@@ -609,14 +610,8 @@ impl Rail {
                     .max_rect(cell(g.volume, 96.0))
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
-                    let response = ui.add_enabled(ready, Button::new("Use shared"));
-                    if widgets::describe(
-                        response,
-                        "Drop this difficulty's own volume curve and follow the shared one again",
-                        "",
-                    )
-                    .clicked()
-                    {
+                    let response = ui.add_enabled(ready, Button::new(i18n::t("rail-use-shared")));
+                    if widgets::describe(response, &i18n::t("rail-use-shared-hint"), "").clicked() {
                         edit(
                             emit,
                             Edit::SetVolume {
@@ -636,7 +631,7 @@ impl Rail {
             p.text(
                 pos2(left, g.objects.center().y),
                 Align2::LEFT_CENTER,
-                "Guide",
+                i18n::t("rail-guide"),
                 FontId::proportional(12.0),
                 t::MUTED,
             );
@@ -652,12 +647,15 @@ impl Rail {
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
                     ui.add_enabled_ui(ready, |ui| {
-                        let shown = resolved.map_or_else(|| "Off".to_owned(), diff_label);
+                        let shown = resolved.map_or_else(|| i18n::t("rail-guide-off"), diff_label);
                         let picker = egui::ComboBox::from_id_salt("guide-diff")
                             .selected_text(t::meta(shown, t::MUTED))
                             .width(88.0)
                             .show_ui(ui, |ui| {
-                                if ui.selectable_label(resolved.is_none(), "Off").clicked() {
+                                if ui
+                                    .selectable_label(resolved.is_none(), i18n::t("rail-guide-off"))
+                                    .clicked()
+                                {
                                     guide_pick = Some(Some(String::new()));
                                 }
                                 for diff in &view.project.diffs {
@@ -675,11 +673,7 @@ impl Rail {
                                 }
                             })
                             .response;
-                        widgets::describe(
-                            picker,
-                            "Guide: show another difficulty's object times here, read-only, while you build the base layer",
-                            "",
-                        );
+                        widgets::describe(picker, &i18n::t("rail-guide-hint"), "");
                     });
                 },
             );
@@ -688,30 +682,22 @@ impl Rail {
             p.text(
                 pos2(left, g.objects.center().y),
                 Align2::LEFT_CENTER,
-                "Objects",
+                i18n::t("rail-objects"),
                 FontId::proportional(12.0),
                 t::DIFFICULTY,
             );
             let mut x = right;
             for (mark, label, colour) in [
-                (icons::DOT, "Slider tick with a custom sound", t::TICK_HIT),
-                (icons::X, "Empty: no hitsound lands here", t::EMPTY_HIT),
-                (icons::MINUS, "Muted slider end", t::MUTED_HIT),
-                (
-                    icons::CARET_RIGHT,
-                    "Fallback: filled by the fallback channel",
-                    t::FALLBACK,
-                ),
-                (
-                    icons::CHECK,
-                    "Matched: a hit lands on this object",
-                    t::MATCHED,
-                ),
+                (icons::DOT, "rail-legend-tick", t::TICK_HIT),
+                (icons::X, "rail-legend-empty", t::EMPTY_HIT),
+                (icons::MINUS, "rail-legend-muted", t::MUTED_HIT),
+                (icons::CARET_RIGHT, "rail-legend-fallback", t::FALLBACK),
+                (icons::CHECK, "rail-legend-matched", t::MATCHED),
             ] {
                 let rect =
                     Rect::from_center_size(pos2(x - 9.0, g.objects.center().y), vec2(18.0, 18.0));
                 x -= 19.0;
-                let response = ui.interact(rect, Id::new(("legend", label)), Sense::hover());
+                let response = ui.interact(rect, Id::new(("legend", mark)), Sense::hover());
                 p.text(
                     rect.center(),
                     Align2::CENTER_CENTER,
@@ -719,7 +705,7 @@ impl Rail {
                     FontId::new(12.0, t::icon_family()),
                     colour,
                 );
-                widgets::describe(response, label, "");
+                widgets::describe(response, &i18n::t(label), "");
             }
         }
         for y in [
@@ -763,7 +749,7 @@ impl Rail {
             WidgetInfo::labeled(
                 WidgetType::Other,
                 ui.is_enabled(),
-                format!("Reorder {}", channel.name),
+                i18n::tf("rail-reorder", &[("channel", channel.name.as_str().into())]),
             )
         });
         ui.painter().text(
@@ -780,7 +766,7 @@ impl Rail {
         grip.dnd_set_drag_payload(DragItem::Channel(channel.id));
         widgets::describe(
             grip.on_hover_cursor(CursorIcon::Grab),
-            "Drag to change priority. Higher rows win when channels share a hit",
+            &i18n::t("rail-reorder-hint"),
             "",
         );
 
@@ -809,7 +795,10 @@ impl Rail {
                 WidgetType::Button,
                 ui.is_enabled(),
                 channel.muted,
-                format!("Mute {}", channel.name),
+                i18n::tf(
+                    "rail-mute-channel",
+                    &[("channel", channel.name.as_str().into())],
+                ),
             )
         });
         if led.clicked() || led.secondary_clicked() {
@@ -826,13 +815,13 @@ impl Rail {
         if led.contains_pointer() {
             widgets::hint(
                 ui.ctx(),
-                Hint::new(if channel.muted {
-                    "Muted while listening. Export is not affected"
+                Hint::new(i18n::t(if channel.muted {
+                    "rail-muted-hint"
                 } else {
-                    "Audible"
-                })
-                .key("Click", "Mute")
-                .key("Right-click", "Solo"),
+                    "rail-audible"
+                }))
+                .key(i18n::t("key-click"), i18n::t("rail-do-mute"))
+                .key(i18n::t("key-right-click"), i18n::t("rail-do-solo")),
             );
         }
 
@@ -842,7 +831,10 @@ impl Rail {
                 WidgetType::Button,
                 ui.is_enabled(),
                 channel.solo,
-                format!("Solo {}", channel.name),
+                i18n::tf(
+                    "rail-solo-channel",
+                    &[("channel", channel.name.as_str().into())],
+                ),
             )
         });
         let (fill, text) = if channel.solo {
@@ -856,11 +848,11 @@ impl Rail {
         ui.painter().text(
             solo.rect.center(),
             Align2::CENTER_CENTER,
-            "S",
+            i18n::t("rail-solo-letter"),
             FontId::monospace(t::META_SIZE),
             text,
         );
-        if widgets::describe(solo, "Solo: listen to this channel alone", "").clicked() {
+        if widgets::describe(solo, &i18n::t("rail-solo-hint"), "").clicked() {
             edit(
                 emit,
                 Edit::SetMonitor {
@@ -885,16 +877,22 @@ impl Rail {
             WidgetInfo::labeled(
                 WidgetType::Slider,
                 ui.is_enabled(),
-                format!("Volume of {}", channel.name),
+                i18n::tf(
+                    "rail-volume-of",
+                    &[("channel", channel.name.as_str().into())],
+                ),
             )
         });
         if knob.contains_pointer() || knob.dragged() {
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!("Channel volume {:.0}%", shown * 100.0))
-                    .key("Drag", "Change")
-                    .key("Shift+Drag", "Fine")
-                    .key("Double-click", "Reset"),
+                Hint::new(i18n::tf(
+                    "rail-channel-volume",
+                    &[("volume", (shown * 100.0).round().into())],
+                ))
+                .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                .key(i18n::t("key-shift-drag"), i18n::t("rail-do-fine"))
+                .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
             );
         }
         if let Some(volume) = commit {
@@ -929,7 +927,7 @@ impl Rail {
             WidgetInfo::labeled(
                 WidgetType::Button,
                 ui.is_enabled(),
-                format!("Hitsound slot of {}", channel.name),
+                i18n::tf("rail-slot-of", &[("channel", channel.name.as_str().into())]),
             )
         });
         ui.painter().rect(
@@ -975,11 +973,14 @@ impl Rail {
         if response.contains_pointer() {
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!(
-                    "Plays as {} in osu!",
-                    slot_file(channel.sample_set, channel.hitsound)
+                Hint::new(i18n::tf(
+                    "rail-plays-as",
+                    &[(
+                        "file",
+                        slot_file(channel.sample_set, channel.hitsound).into(),
+                    )],
                 ))
-                .key("Click", "Choose sample set and sound"),
+                .key(i18n::t("key-click"), i18n::t("rail-do-choose-slot")),
             );
         }
         slot_popup(&response, &view.project.channels, channel, emit);
@@ -1129,9 +1130,9 @@ impl Rail {
                     slot_label(channel),
                     sound_label(channel)
                 ))
-                .key("Click", "Select")
-                .key("Double-click", "Rename")
-                .key("Right-click", "Menu"),
+                .key(i18n::t("key-click"), i18n::t("rail-do-select"))
+                .key(i18n::t("key-double-click"), i18n::t("rail-do-rename"))
+                .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
             );
         }
     }
@@ -1157,15 +1158,15 @@ fn merge_badge(ui: &Ui, rect: Rect, channel: &Channel, count: usize, emit: Emit<
     // The badge's width shows whether the count fitted.
     let counted = rect.width() > 20.0;
     let response = ui.interact(rect, ui.id().with("merges"), Sense::click());
-    let hits = if count == 1 { "hit" } else { "hits" };
+    let args = [
+        ("count", count.into()),
+        ("channel", channel.name.as_str().into()),
+    ];
     response.widget_info(|| {
         WidgetInfo::labeled(
             WidgetType::Button,
             ui.is_enabled(),
-            format!(
-                "{count} {hits} of {} merged into another sample set",
-                channel.name
-            ),
+            i18n::tf("rail-merged-label", &args),
         )
     });
     let p = ui.painter();
@@ -1202,11 +1203,8 @@ fn merge_badge(ui: &Ui, rect: Rect, channel: &Channel, count: usize, emit: Emit<
     if response.contains_pointer() {
         widgets::hint(
             ui.ctx(),
-            Hint::new(format!(
-                "Sets merged: {count} {hits} of {} play in a higher channel's sample set",
-                channel.name
-            ))
-            .key("Click", "Go to the next"),
+            Hint::new(i18n::tf("rail-merged-hint", &args))
+                .key(i18n::t("key-click"), i18n::t("rail-do-next")),
         );
     }
     if response.clicked() {
@@ -1253,30 +1251,35 @@ fn mini(
 /// What a channel sounds with: its sample file, or an instrument's kit or SoundFont.
 pub fn sound_label(channel: &Channel) -> String {
     match &channel.instrument {
-        _ if !channel.is_instrument() => sample_name(&channel.sample).to_owned(),
-        None => "No kit or SoundFont yet".to_owned(),
-        Some(InstrumentSource::Kit(kit)) => format!("Kit {}", kit.name),
+        _ if !channel.is_instrument() => sample_name(&channel.sample),
+        None => i18n::t("rail-no-instrument"),
+        Some(InstrumentSource::Kit(kit)) => {
+            i18n::tf("rail-kit-named", &[("kit", kit.name.as_str().into())])
+        }
         Some(InstrumentSource::SoundFont(sf)) => format!(
             "{} {}:{}",
-            sf.path
-                .file_stem()
-                .map_or_else(|| "SoundFont".into(), |stem| stem.to_string_lossy()),
+            sf.path.file_stem().map_or_else(
+                || i18n::t("channel-soundfont"),
+                |stem| stem.to_string_lossy().into_owned()
+            ),
             sf.bank,
             sf.preset
         ),
     }
 }
 
-pub fn sample_name(sample: &SampleSource) -> &str {
+pub fn sample_name(sample: &SampleSource) -> String {
     match sample {
-        SampleSource::SkinDefault => "Skin sample",
+        SampleSource::SkinDefault => i18n::t("rail-skin-sample"),
         SampleSource::File { path } => path
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("Sample"),
+            .map_or_else(|| i18n::t("rail-sample"), str::to_owned),
     }
 }
 
+/// An osu! sample set's name. These are osu! terms, kept as the game and the `.osu`
+/// file spell them in every language (D-153).
 pub fn set_name(set: SampleSet) -> &'static str {
     match set {
         SampleSet::Auto => "Auto",
@@ -1286,6 +1289,7 @@ pub fn set_name(set: SampleSet) -> &'static str {
     }
 }
 
+/// An osu! hitsound's name, an osu! term kept in every language (D-153).
 pub fn sound_name(sound: Hitsound) -> &'static str {
     match sound {
         Hitsound::Normal => "Normal",
@@ -1359,8 +1363,14 @@ pub fn slot_matrix(ui: &mut Ui, channels: &[Channel], channel: &Channel, emit: E
                     }
                     let mut description = slot_file(set, sound);
                     if !others.is_empty() {
-                        let names: Vec<&str> = others.iter().map(|o| o.name.as_str()).collect();
-                        description.push_str(&format!(" · Also used by: {}", names.join(", ")));
+                        let names: Vec<String> = others.iter().map(|o| o.name.clone()).collect();
+                        description = i18n::tf(
+                            "rail-slot-shared",
+                            &[
+                                ("file", description.into()),
+                                ("channels", crate::notices::list(&names).into()),
+                            ],
+                        );
                     }
                     response.widget_info(|| {
                         WidgetInfo::selected(
@@ -1424,14 +1434,14 @@ pub(super) fn slot_code(set: SampleSet, sound: Hitsound) -> String {
 
 pub fn slot_popup(response: &Response, channels: &[Channel], channel: &Channel, emit: Emit<'_>) {
     Popup::menu(response).show(|ui| {
-        ui.label(t::display("Hitsound in osu!", t::TITLE_SIZE));
+        ui.label(t::display(
+            i18n::t("channel-hitsound-in-osu"),
+            t::TITLE_SIZE,
+        ));
         if slot_matrix(ui, channels, channel, emit) {
             ui.close();
         }
-        widgets::help(
-            ui,
-            "Rows are sample sets, columns are sounds. The channel exports to this slot.",
-        );
+        widgets::help(ui, &i18n::t("rail-slot-help"));
     });
 }
 
@@ -1439,12 +1449,12 @@ pub fn slot_popup(response: &Response, channels: &[Channel], channel: &Channel, 
 /// a kit folder or a SoundFont preset (D-115).
 fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
     ui.set_min_width(t::MENU_WIDTH - 40.0);
-    if ui.button("Sample channel").clicked() {
+    if ui.button(i18n::t("rail-sample-channel")).clicked() {
         emit(Intent::Job(Job::AddChannel));
         ui.close();
     }
     // D-155: four skin-sample channels in one undo step.
-    if ui.button("Starter drum kit (4 channels)").clicked() {
+    if ui.button(i18n::t("rail-starter-kit")).clicked() {
         emit(Intent::Job(Job::AddStarterKit));
         ui.close();
     }
@@ -1452,14 +1462,14 @@ fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
         ui,
         rail.library.as_deref(),
         None,
-        "Instrument from a kit",
+        &i18n::t("rail-instrument-from-kit"),
         emit,
     );
     soundfont_menu(
         ui,
         &rail.soundfonts,
         PresetFor::Channel(None),
-        "Instrument from a SoundFont",
+        &i18n::t("rail-instrument-from-soundfont"),
         emit,
     );
 }
@@ -1492,7 +1502,7 @@ pub(super) fn kit_menu_with(
         ui.set_min_width(t::MENU_WIDTH - 40.0);
         let kits = library_kits(library);
         if kits.is_empty() {
-            ui.label(t::muted("No kits in your library folders"));
+            ui.label(t::muted(i18n::t("rail-no-kits")));
         }
         egui::ScrollArea::vertical()
             .max_height(360.0)
@@ -1510,7 +1520,7 @@ pub(super) fn kit_menu_with(
             });
         if let Some(intent) = pick(None) {
             ui.separator();
-            if ui.button("Choose folder…").clicked() {
+            if ui.button(i18n::t("rail-choose-folder")).clicked() {
                 emit(intent);
                 ui.close();
             }
@@ -1537,10 +1547,33 @@ pub(super) fn library_kits(
                     Some(inner) => format!("{name} › {inner}"),
                     None => name,
                 };
-                (path, name, kit.summary.clone())
+                (path, name, kit_summary(kit))
             })
         })
         .collect()
+}
+
+/// A kit's keys in the user's language, such as *88 keys · A1–C9 · 2 lengths* (D-153).
+pub(super) fn kit_summary(kit: &hs_session::keysounds::KitFolder) -> String {
+    let keys = match &kit.range {
+        Some((low, high)) => i18n::tf(
+            "kit-keys-range",
+            &[
+                ("count", kit.keys.into()),
+                ("low", low.as_str().into()),
+                ("high", high.as_str().into()),
+            ],
+        ),
+        None => i18n::tf("kit-keys", &[("count", kit.keys.into())]),
+    };
+    if kit.variants > 1 {
+        i18n::tf(
+            "kit-lengths",
+            &[("keys", keys.into()), ("count", kit.variants.into())],
+        )
+    } else {
+        keys
+    }
 }
 
 /// A menu of the SoundFonts in App settings (D-100), then *Add SoundFont…*. Picking
@@ -1556,7 +1589,7 @@ pub(super) fn soundfont_menu(
     ui.menu_button(label, |ui| {
         ui.set_min_width(t::MENU_WIDTH - 40.0);
         if soundfonts.is_empty() {
-            ui.label(t::muted("No SoundFonts yet"));
+            ui.label(t::muted(i18n::t("rail-no-soundfonts")));
         }
         for (index, (path, presets)) in soundfonts.iter().enumerate() {
             let name = path.file_stem().map_or_else(
@@ -1566,10 +1599,7 @@ pub(super) fn soundfont_menu(
             match presets {
                 Ok(presets) => {
                     let button = Button::new(name).right_text(t::meta(
-                        match presets.len() {
-                            1 => "1 preset".to_owned(),
-                            n => format!("{n} presets"),
-                        },
+                        i18n::tf("rail-presets", &[("count", presets.len().into())]),
                         t::MUTED,
                     ));
                     if ui.add(button).clicked() {
@@ -1584,7 +1614,7 @@ pub(super) fn soundfont_menu(
             }
         }
         ui.separator();
-        if ui.button("Add SoundFont…").clicked() {
+        if ui.button(i18n::t("rail-add-soundfont")).clicked() {
             emit(Intent::Job(Job::AddSoundFont(Some(target))));
             ui.close();
         }
@@ -1593,18 +1623,20 @@ pub(super) fn soundfont_menu(
 
 /// The channel menu's items for a sample channel's file.
 fn sample_items(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
-    if ui.button("Preview sample").clicked() {
+    if ui.button(i18n::t("rail-preview-sample")).clicked() {
         emit(Intent::Job(Job::AuditionChannel(channel.id)));
         ui.close();
     }
-    if ui.button("Choose sample file…").clicked() {
+    if ui.button(i18n::t("rail-choose-sample")).clicked() {
         emit(Intent::Job(Job::UseSample {
             channel: Some(channel.id),
             path: None,
         }));
         ui.close();
     }
-    if channel.sample != SampleSource::SkinDefault && ui.button("Use the skin's sample").clicked() {
+    if channel.sample != SampleSource::SkinDefault
+        && ui.button(i18n::t("rail-use-skin-sample")).clicked()
+    {
         let mut props = ChannelProps::from(channel);
         props.sample = SampleSource::SkinDefault;
         edit(
@@ -1630,41 +1662,41 @@ fn channel_menu(
     ui.set_min_width(t::MENU_WIDTH - 40.0);
     ui.spacing_mut().item_spacing.y = 0.0;
     if ui
-        .add(Button::new("Channel settings").shortcut_text(Panel::Channel.shortcut()))
+        .add(Button::new(Panel::Channel.label()).shortcut_text(Panel::Channel.shortcut()))
         .clicked()
     {
         emit(Intent::Editor(Act::Show(Panel::Channel)));
         emit(Intent::SelectChannel(channel.id));
         ui.close();
     }
-    if ui.button("Rename").clicked() {
+    if ui.button(i18n::t("rail-rename")).clicked() {
         emit(Intent::Editor(Act::Rename(channel.id)));
         ui.close();
     }
     ui.separator();
     if channel.is_instrument() {
         if ui
-            .add(Button::new("Open piano roll").shortcut_text(Panel::Piano.shortcut()))
+            .add(Button::new(i18n::t("rail-open-piano")).shortcut_text(Panel::Piano.shortcut()))
             .clicked()
         {
             let at = range.map_or(0, |range| range.start);
             emit(Intent::Editor(Act::OpenPiano(channel.id, at)));
             ui.close();
         }
-        kit_menu(ui, library, Some(channel.id), "Kit", emit);
+        kit_menu(ui, library, Some(channel.id), &i18n::t("channel-kit"), emit);
     } else {
         sample_items(ui, channel, emit);
     }
     ui.separator();
     for (target, label) in [
-        (row.checked_sub(1), "Move up (higher priority)"),
+        (row.checked_sub(1), "rail-move-up"),
         (
             (row + 1 < view.project.channels.len()).then_some(row + 1),
-            "Move down (lower priority)",
+            "rail-move-down",
         ),
     ] {
         if ui
-            .add_enabled(target.is_some(), Button::new(label))
+            .add_enabled(target.is_some(), Button::new(i18n::t(label)))
             .clicked()
             && let Some(to) = target
         {
@@ -1673,12 +1705,13 @@ fn channel_menu(
         }
     }
     if let Some(file) = view.layer.file.as_deref() {
-        let label = view
-            .project
-            .diff(file)
-            .map_or("difficulty", |diff| diff.label.as_str());
+        let label = view.project.diff(file).map_or_else(
+            || i18n::t("rail-this-difficulty"),
+            |diff| diff.label.clone(),
+        );
+        let args = [("difficulty", label.into())];
         ui.separator();
-        ui.menu_button(format!("Mute in {label}"), |ui| {
+        ui.menu_button(i18n::tf("rail-mute-in", &args), |ui| {
             ranges(ui, range, |range| {
                 add_override(
                     emit,
@@ -1690,7 +1723,7 @@ fn channel_menu(
                 )
             });
         });
-        ui.menu_button(format!("Replace in {label} with…"), |ui| {
+        ui.menu_button(i18n::tf("rail-replace-in", &args), |ui| {
             for target in view
                 .project
                 .channels
@@ -1715,7 +1748,7 @@ fn channel_menu(
     }
     ui.separator();
     if ui
-        .button(egui::RichText::new("Delete channel").color(t::ERROR))
+        .button(egui::RichText::new(i18n::t("channel-delete")).color(t::ERROR))
         .clicked()
     {
         edit(emit, Edit::RemoveChannel { id: channel.id });
@@ -1724,15 +1757,17 @@ fn channel_menu(
 }
 
 fn ranges(ui: &mut Ui, selected: Option<TimeRange>, mut apply: impl FnMut(Option<TimeRange>)) {
-    if ui.button("Whole difficulty").clicked() {
+    if ui.button(i18n::t("rail-whole-difficulty")).clicked() {
         apply(None);
         ui.close();
     }
     if let Some(range) = selected {
-        let label = format!(
-            "Selected time range  {} – {}",
-            timecode(f64::from(range.start)),
-            timecode(f64::from(range.end))
+        let label = i18n::tf(
+            "rail-selected-range",
+            &[
+                ("start", timecode(f64::from(range.start)).into()),
+                ("end", timecode(f64::from(range.end)).into()),
+            ],
         );
         if ui.button(label).clicked() {
             apply(Some(range));
@@ -1761,7 +1796,12 @@ pub fn object_menu(
     if let Some(channel) = channel
         .and_then(|id| view.project.channel(id))
         .filter(|c| !c.is_instrument())
-        && ui.button(format!("Add {} here", channel.name)).clicked()
+        && ui
+            .button(i18n::tf(
+                "rail-add-here",
+                &[("channel", channel.name.as_str().into())],
+            ))
+            .clicked()
     {
         add_hit(emit, file, channel.id, time);
         ui.close();
@@ -1773,7 +1813,7 @@ pub fn object_menu(
         .filter(|c| !c.is_instrument())
         .collect();
     if !sample_channels.is_empty() {
-        ui.menu_button("Add another channel here", |ui| {
+        ui.menu_button(i18n::t("rail-add-another-here"), |ui| {
             for channel in sample_channels {
                 if ui.button(&channel.name).clicked() {
                     add_hit(emit, file, channel.id, time);
@@ -1785,7 +1825,7 @@ pub fn object_menu(
     if let Target::Edge(index) = target
         && let Some(span) = objects.slider_at_edge(index)
     {
-        ui.menu_button("Slider body sound", |ui| {
+        ui.menu_button(i18n::t("rail-slider-body-sound"), |ui| {
             slider_body_menu_items(ui, view, file, &[span.start], emit);
         });
     }
@@ -1805,9 +1845,15 @@ pub fn slider_body_menu(
         return;
     }
     let header = if slider_times.len() == 1 {
-        format!("Slider body at {}", timecode(f64::from(slider_times[0])))
+        i18n::tf(
+            "rail-slider-body-at",
+            &[("time", timecode(f64::from(slider_times[0])).into())],
+        )
     } else {
-        format!("{} selected slider bodies", slider_times.len())
+        i18n::tf(
+            "rail-selected-slider-bodies",
+            &[("count", slider_times.len().into())],
+        )
     };
     ui.label(t::meta(header, t::DIFFICULTY));
     slider_body_menu_items(ui, view, file, slider_times, emit);
@@ -1886,8 +1932,8 @@ fn slider_body_menu_items(
         SampleSet::Drum,
     ] {
         ui.menu_button(set_name(set), |ui| {
-            for (label, whistle) in [("Slide", false), ("Slide and whistle", true)] {
-                if ui.button(label).clicked() {
+            for (label, whistle) in [("rail-slide", false), ("rail-slide-and-whistle", true)] {
+                if ui.button(i18n::t(label)).clicked() {
                     apply_body(emit, &|slider_time, prev| {
                         let (_, _, slide, whistle_sample) =
                             prev.unwrap_or((SampleSet::Auto, false, None, None));
@@ -1905,7 +1951,7 @@ fn slider_body_menu_items(
         });
     }
     ui.separator();
-    if ui.button("Custom slide sample…").clicked() {
+    if ui.button(i18n::t("rail-custom-slide")).clicked() {
         emit(Intent::Job(Job::UseSliderBodySample {
             file: file.into(),
             slider_times: slider_times.to_vec(),
@@ -1914,7 +1960,7 @@ fn slider_body_menu_items(
         }));
         ui.close();
     }
-    if ui.button("Custom whistle sample…").clicked() {
+    if ui.button(i18n::t("rail-custom-whistle")).clicked() {
         emit(Intent::Job(Job::UseSliderBodySample {
             file: file.into(),
             slider_times: slider_times.to_vec(),
@@ -1923,7 +1969,7 @@ fn slider_body_menu_items(
         }));
         ui.close();
     }
-    if ui.button("Silent slide").clicked() {
+    if ui.button(i18n::t("rail-silent-slide")).clicked() {
         apply_body(emit, &|slider_time, prev| {
             let (sample_set, whistle, _, whistle_sample) =
                 prev.unwrap_or((SampleSet::Auto, false, None, None));
@@ -1946,7 +1992,7 @@ fn slider_body_menu_items(
     });
     if has_any {
         ui.separator();
-        if ui.button("Clear override").clicked() {
+        if ui.button(i18n::t("body-clear-override")).clicked() {
             apply_body(emit, &|_, _| None);
             ui.close();
         }
@@ -1982,17 +2028,15 @@ fn load_dropped(emit: Emit<'_>, channel: Option<&Channel>, files: Vec<PathBuf>) 
         .filter(|file| hs_session::library::is_audio(file))
         .collect();
     if samples.is_empty() {
-        emit(Intent::Notice(
-            "Only audio files (WAV, OGG, MP3, FLAC) can be dropped here".into(),
-        ));
+        emit(Intent::Notice(i18n::t("rail-audio-only")));
         return;
     }
     match channel {
         Some(channel) => {
             if samples.len() > 1 {
-                emit(Intent::Notice(format!(
-                    "A channel plays one sample, so {} got the first. Drop several on Add channel for a channel each",
-                    channel.name
+                emit(Intent::Notice(i18n::tf(
+                    "rail-one-sample",
+                    &[("channel", channel.name.as_str().into())],
                 )));
             }
             emit(Intent::Job(Job::UseSample {

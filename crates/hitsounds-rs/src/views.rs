@@ -502,7 +502,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
     menu(ui, &i18n::t("menu-view"), |ui| {
         for panel in Panel::ALL {
             let on = editor.is_some_and(|status| status.open(panel));
-            if check(ui, on, panel.label(), panel.shortcut(), editing) {
+            if check(ui, on, &panel.label(), panel.shortcut(), editing) {
                 emit(Intent::Editor(Act::Toggle(panel)));
             }
         }
@@ -639,7 +639,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
     menu(ui, &i18n::t("menu-tools"), |ui| {
         for tool in Tool::ALL {
             let on = editor.is_some_and(|status| status.tool == tool);
-            if check(ui, on, tool.label(), tool.shortcut(), editing) {
+            if check(ui, on, &tool.label(), tool.shortcut(), editing) {
                 emit(Intent::Editor(Act::Tool(tool)));
             }
         }
@@ -1443,7 +1443,9 @@ pub fn dialog(
                                 .iter()
                                 .chain(state.active.iter().flat_map(|p| &p.warnings))
                             {
-                                ui.label(t::muted(warning).color(t::WARNING));
+                                ui.label(
+                                    t::muted(crate::notices::session(warning)).color(t::WARNING),
+                                );
                                 ui.separator();
                             }
                         }

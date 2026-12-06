@@ -245,7 +245,7 @@ pub struct Settings {
     path: Option<PathBuf>,
     pub value: AppSettings,
     /// Set when the settings file could not be read or written.
-    pub warning: Option<String>,
+    pub warning: Option<crate::Notice>,
 }
 
 impl Settings {
@@ -259,11 +259,15 @@ impl Settings {
                     let backup = p.with_extension("json.bak");
                     let _ = std::fs::copy(p, backup);
                 }
-                warning = Some(format!("App settings were unreadable and have been reset: {e}"));
+                warning = Some(crate::Notice::SettingsReset {
+                    detail: e.to_string(),
+                });
                 AppSettings::default()
             }),
             Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-                warning = Some(format!("App settings could not be read: {e}"));
+                warning = Some(crate::Notice::SettingsUnreadable {
+                    detail: e.to_string(),
+                });
                 AppSettings::default()
             }
             _ => AppSettings::default(),
@@ -478,7 +482,7 @@ impl Settings {
     /// Recent-list updates are a convenience, so a failed write is only a warning.
     fn save_or_warn(&mut self) {
         if let Err(e) = self.save_value(&self.value) {
-            self.warning = Some(e);
+            self.warning = Some(crate::Notice::Other(e));
         }
     }
 

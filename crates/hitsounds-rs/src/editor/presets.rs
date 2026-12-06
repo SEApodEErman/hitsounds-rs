@@ -4,7 +4,7 @@
 
 use crate::{
     app::Intent,
-    theme as t,
+    i18n, theme as t,
     views::Emit,
     widgets,
     worker::{Job, SoundFonts},
@@ -112,18 +112,27 @@ impl PresetPicker {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
-                    ui.label(t::display("Choose a preset", t::HEADING_SIZE));
+                    ui.label(t::display(i18n::t("presets-title"), t::HEADING_SIZE));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if t::icon_button(ui, icons::X, "Close (Esc)").clicked() {
+                        if t::icon_button(ui, icons::X, &i18n::t("dialog-close-esc")).clicked() {
                             close = true;
                         }
                     });
                 });
-                widgets::help(ui, &format!("{name} · {title}. A preset's notes are rendered the first time they're needed."));
+                widgets::help(
+                    ui,
+                    &i18n::tf(
+                        "presets-help",
+                        &[
+                            ("soundfont", name.as_str().into()),
+                            ("target", title.into()),
+                        ],
+                    ),
+                );
                 ui.add_space(t::GAP);
                 let field = ui.add(
                     TextEdit::singleline(&mut self.query)
-                        .hint_text("Search by name or number, such as piano or 48")
+                        .hint_text(i18n::t("presets-search"))
                         .desired_width(f32::INFINITY),
                 );
                 if field.changed() {
@@ -173,13 +182,13 @@ impl PresetPicker {
                         ui.set_width(ui.available_width());
                         match entry {
                             None => {
-                                ui.label(t::muted("This SoundFont isn't in App settings any more."));
+                                ui.label(t::muted(i18n::t("presets-not-listed")));
                             }
                             Some((_, Err(error))) => {
                                 ui.label(t::meta(error, t::WARNING));
                             }
                             Some(_) if rows.is_empty() => {
-                                ui.label(t::muted("No presets match."));
+                                ui.label(t::muted(i18n::t("presets-no-match")));
                             }
                             Some(_) => {
                                 egui::ScrollArea::vertical()
@@ -189,10 +198,14 @@ impl PresetPicker {
                                     .min_scrolled_height(list_height)
                                     .auto_shrink([false, true])
                                     .show(ui, |ui| {
-                                        for (index, (bank, preset, name)) in rows.iter().enumerate() {
+                                        for (index, (bank, preset, name)) in rows.iter().enumerate()
+                                        {
                                             let mut text = format!("{bank:03}:{preset:03}  {name}");
                                             if suggested == Some((*bank, *preset)) {
-                                                text.push_str("  (the track's program)");
+                                                text = i18n::tf(
+                                                    "presets-track-program",
+                                                    &[("preset", text.into())],
+                                                );
                                             }
                                             let on = current == Some((*bank, *preset));
                                             let row = ui.add(

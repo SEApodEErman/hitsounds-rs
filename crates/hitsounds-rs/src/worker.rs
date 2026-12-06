@@ -4,7 +4,7 @@ use crate::{
     chrome::Owner,
     editor::model::{Layer, Wave},
     export_view::{ExportRequest, ExportReview, LineDiff},
-    theme,
+    i18n, theme,
 };
 use eframe::egui::Context;
 use hs_core::{
@@ -95,60 +95,60 @@ pub enum Busy {
 }
 
 impl Busy {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::LoadingSettings => "Loading settings",
-            Self::CreatingProject => "Creating project",
-            Self::ReadingHitsounds => "Reading hitsounds",
-            Self::SplittingHitsounds => "Taking merged hitsounds apart",
-            Self::UpdatingHitsoundImport => "Updating hitsound import",
-            Self::Auditioning => "Auditioning sample",
-            Self::ImportingHitsounds => "Importing hitsounds",
-            Self::ChangingMapset => "Changing mapset",
-            Self::OpeningProject => "Opening project",
-            Self::ClosingProject => "Closing project",
-            Self::RestoringRecovery => "Restoring unsaved changes",
-            Self::DiscardingRecovery => "Discarding unsaved changes",
-            Self::ClosingApp => "Closing hitsounds-rs",
-            Self::SavingProject => "Saving project",
-            Self::RefreshingMapset => "Refreshing mapset",
-            Self::UpdatingSkinFolder => "Updating skin folder",
-            Self::UpdatingSongsFolder => "Updating Songs folder",
-            Self::UpdatingProjectsFolder => "Updating projects folder",
-            Self::UpdatingLibraryFolders => "Updating library folders",
-            Self::SavingSettings => "Saving settings",
-            Self::UpdatingStem => "Updating drum stem",
-            Self::CheckingModel => "Checking the drums model",
-            Self::CopyingToLibrary => "Copying into the library",
-            Self::AddingChannels => "Adding channels",
-            Self::AddingStarterKit => "Adding starter drum kit",
-            Self::WritingModelScript => "Writing the model script",
-            Self::PreparingSeparation => "Preparing drum separation",
-            Self::UpdatingFallback => "Updating default fallback",
-            Self::Undoing => "Undoing change",
-            Self::Redoing => "Redoing change",
-            Self::SwitchingMonitor => "Switching monitor source",
-            Self::SwitchingLayer => "Switching layer",
-            Self::UpdatingTimeline => "Updating timeline",
-            Self::AddingChannel => "Adding channel",
-            Self::LoadingSample => "Loading sample",
-            Self::LoadingKit => "Loading kit",
-            Self::RenderingSoundFont => "Rendering SoundFont notes",
-            Self::UpdatingKit => "Updating kit",
-            Self::UpdatingSoundFonts => "Updating SoundFonts",
-            Self::ReadingMidi => "Reading MIDI file",
-            Self::UpdatingMidiImport => "Updating MIDI import",
-            Self::SavingMidiMap => "Saving MIDI mapping",
-            Self::CheckingMidiLinks => "Checking linked MIDI files",
-            Self::ReloadingMidi => "Reloading MIDI",
-            Self::UnlinkingMidi => "Unlinking MIDI",
-            Self::ImportingMidi => "Importing MIDI",
-            Self::ScanningLibrary => "Scanning sample folders",
-            Self::BuildingExportPreview => "Building export preview",
-            Self::ComparingOsuLines => "Comparing .osu lines",
-            Self::WritingExport => "Writing export",
-            Self::RestoringBackup => "Restoring backup",
-        }
+    pub fn label(self) -> String {
+        i18n::t(match self {
+            Self::LoadingSettings => "busy-loading-settings",
+            Self::CreatingProject => "busy-creating-project",
+            Self::ReadingHitsounds => "busy-reading-hitsounds",
+            Self::SplittingHitsounds => "busy-splitting-hitsounds",
+            Self::UpdatingHitsoundImport => "busy-updating-hitsound-import",
+            Self::Auditioning => "busy-auditioning",
+            Self::ImportingHitsounds => "busy-importing-hitsounds",
+            Self::ChangingMapset => "busy-changing-mapset",
+            Self::OpeningProject => "busy-opening-project",
+            Self::ClosingProject => "busy-closing-project",
+            Self::RestoringRecovery => "busy-restoring-recovery",
+            Self::DiscardingRecovery => "busy-discarding-recovery",
+            Self::ClosingApp => "busy-closing-app",
+            Self::SavingProject => "busy-saving-project",
+            Self::RefreshingMapset => "busy-refreshing-mapset",
+            Self::UpdatingSkinFolder => "busy-updating-skin-folder",
+            Self::UpdatingSongsFolder => "busy-updating-songs-folder",
+            Self::UpdatingProjectsFolder => "busy-updating-projects-folder",
+            Self::UpdatingLibraryFolders => "busy-updating-library-folders",
+            Self::SavingSettings => "busy-saving-settings",
+            Self::UpdatingStem => "busy-updating-stem",
+            Self::CheckingModel => "busy-checking-model",
+            Self::CopyingToLibrary => "busy-copying-to-library",
+            Self::AddingChannels => "busy-adding-channels",
+            Self::AddingStarterKit => "busy-adding-starter-kit",
+            Self::WritingModelScript => "busy-writing-model-script",
+            Self::PreparingSeparation => "busy-preparing-separation",
+            Self::UpdatingFallback => "busy-updating-fallback",
+            Self::Undoing => "busy-undoing",
+            Self::Redoing => "busy-redoing",
+            Self::SwitchingMonitor => "busy-switching-monitor",
+            Self::SwitchingLayer => "busy-switching-layer",
+            Self::UpdatingTimeline => "busy-updating-timeline",
+            Self::AddingChannel => "busy-adding-channel",
+            Self::LoadingSample => "busy-loading-sample",
+            Self::LoadingKit => "busy-loading-kit",
+            Self::RenderingSoundFont => "busy-rendering-sound-font",
+            Self::UpdatingKit => "busy-updating-kit",
+            Self::UpdatingSoundFonts => "busy-updating-sound-fonts",
+            Self::ReadingMidi => "busy-reading-midi",
+            Self::UpdatingMidiImport => "busy-updating-midi-import",
+            Self::SavingMidiMap => "busy-saving-midi-map",
+            Self::CheckingMidiLinks => "busy-checking-midi-links",
+            Self::ReloadingMidi => "busy-reloading-midi",
+            Self::UnlinkingMidi => "busy-unlinking-midi",
+            Self::ImportingMidi => "busy-importing-midi",
+            Self::ScanningLibrary => "busy-scanning-library",
+            Self::BuildingExportPreview => "busy-building-export-preview",
+            Self::ComparingOsuLines => "busy-comparing-osu-lines",
+            Self::WritingExport => "busy-writing-export",
+            Self::RestoringBackup => "busy-restoring-backup",
+        })
     }
 
     /// The export page stays put while these run.
@@ -574,39 +574,47 @@ impl Job {
     }
 }
 
-/// A reload in words: what changed, and what was left alone (§12.12).
-pub fn reload_summary(r: &hs_session::LinkReport) -> String {
-    let mut text = format!("{}: +{} −{}", r.name, r.added, r.removed);
+/// A reload in words: what changed, and what was left alone (§12.12). `offered` says
+/// the file changed and a reload is being offered, rather than done (D-151: one
+/// Fluent message each, so no sentence is pieced together from fragments).
+pub fn reload_summary(r: &hs_session::LinkReport, offered: bool) -> String {
+    let count = |key: &str, count: usize| i18n::tf(key, &[("count", count.into())]);
+    let mut parts = vec![i18n::tf(
+        if offered {
+            "worker-reload-offered"
+        } else {
+            "worker-reload-done"
+        },
+        &[
+            ("name", r.name.as_str().into()),
+            ("added", r.added.into()),
+            ("removed", r.removed.into()),
+        ],
+    )];
     if r.changed > 0 {
-        text.push_str(&format!(" · {} changed", r.changed));
+        parts.push(count("worker-reload-changed", r.changed));
     }
     if r.kept > 0 {
-        text.push_str(&format!(
-            " · kept {} note{} you edited",
-            r.kept,
-            if r.kept == 1 { "" } else { "s" }
-        ));
+        parts.push(count("worker-reload-kept", r.kept));
     }
     if r.missing > 0 {
-        text.push_str(&format!(" · {} on deleted channels skipped", r.missing));
+        parts.push(count("worker-reload-missing", r.missing));
     }
     if r.new_sources > 0 {
-        text.push_str(&format!(
-            " · {} new sound{} need{} a channel",
-            r.new_sources,
-            if r.new_sources == 1 { "" } else { "s" },
-            if r.new_sources == 1 { "s" } else { "" }
-        ));
+        parts.push(count("worker-reload-new-sources", r.new_sources));
     }
-    text
+    parts.join(" · ")
 }
 
 /// What a saved mapping couldn't use, if anything, as a notice.
 fn map_notice(name: &str, problems: &[String]) -> Option<Outcome> {
     (!problems.is_empty()).then(|| {
-        Outcome::Notice(format!(
-            "The mapping “{name}” couldn't use everything: {}",
-            problems.join("; ")
+        Outcome::Notice(i18n::tf(
+            "worker-map-problems",
+            &[
+                ("name", name.into()),
+                ("problems", problems.join("; ").into()),
+            ],
         ))
     })
 }
@@ -632,7 +640,7 @@ pub struct Snapshot {
     pub songs_detected: bool,
     /// The projects folder setting is a folder.
     pub projects_ready: bool,
-    pub warning: Option<String>,
+    pub warning: Option<hs_session::Notice>,
     pub active: Option<Arc<ProjectView>>,
     pub library: Option<Arc<Vec<LibraryFolder>>>,
     /// The presets of each SoundFont in the settings list (D-100), or why it can't be read.
@@ -650,7 +658,7 @@ pub struct ProjectView {
     pub can_undo: bool,
     pub can_redo: bool,
     pub dirty: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<hs_session::Notice>,
     pub waveform: Arc<Wave>,
     pub layer: Layer,
     pub mapset_changed: Arc<AtomicBool>,
@@ -766,7 +774,31 @@ pub struct HsRowView {
 }
 
 /// A mixed file: its name, its parts' names and gains, and what they left over.
-pub type MixView = (String, Vec<(String, f32)>, f32);
+pub type MixView = (String, Vec<(PartName, f32)>, f32);
+
+/// A mixed file's part: its row or file name, or only its index, which is put into
+/// words when drawn so a language switch reaches it (D-153).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartName {
+    Named(String),
+    /// The part's zero-based index.
+    Numbered(usize),
+}
+
+impl PartName {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Named(name) => name.clone(),
+            Self::Numbered(p) => i18n::tf("worker-part", &[("number", (p + 1).into())]),
+        }
+    }
+}
+
+impl From<&str> for PartName {
+    fn from(name: &str) -> Self {
+        Self::Named(name.to_owned())
+    }
+}
 
 /// What the hitsound import tab shows (design.md §13.5).
 pub struct HsImportView {
@@ -833,7 +865,7 @@ impl HsImportView {
                 .find(|r| r.key.part.sound == PartSound::Audio(p))
                 .map(|r| r.name.clone())
                 .or_else(|| pending.part_file(p).map(str::to_owned))
-                .unwrap_or_else(|| format!("part {}", p + 1))
+                .map_or(PartName::Numbered(p), PartName::Named)
         };
         let base_file = pending.file_name();
         let override_candidates: Vec<(String, String)> = project
@@ -1176,7 +1208,7 @@ impl Worker {
         {
             return session.transport(action);
         }
-        Err("Playback is unavailable while the project is busy.".into())
+        Err(i18n::t("worker-playback-busy"))
     }
 
     /// Applies levels at once while a fader is dragged; `Job::Levels` saves them
@@ -1700,9 +1732,10 @@ impl State {
     /// Creates a project for `mapset`: in the projects folder when one is set (D-82),
     /// else where the user says. `None` = cancelled.
     fn new_session(&self, mapset: &Path) -> Result<Option<NewSession>, String> {
-        let name = mapset
-            .file_name()
-            .map_or_else(|| "New project".into(), |p| p.to_string_lossy());
+        let name = mapset.file_name().map_or_else(
+            || i18n::t("worker-new-project").into(),
+            |p| p.to_string_lossy(),
+        );
         let projects = self
             .settings
             .value
@@ -1713,8 +1746,8 @@ impl State {
             free_project_path(dir, &name)
         } else {
             let mut dialog = self
-                .dialog("Create the project outside the mapset folder")
-                .add_filter("hitsounds-rs project", &["hsproj"])
+                .dialog(&i18n::t("worker-dialog-create-project"))
+                .add_filter(i18n::t("worker-filter-project"), &["hsproj"])
                 .set_file_name(format!("{name}.hsproj"));
             // Start where the last project went, so new ones collect in one place.
             let last = self
@@ -1767,9 +1800,9 @@ impl State {
                     }));
                 };
                 self.open_relocated(slot, path, &found)?;
-                Ok(Some(Outcome::Notice(format!(
-                    "The mapset moved, so the project now uses {}. Save to keep it.",
-                    found.display()
+                Ok(Some(Outcome::Notice(i18n::tf(
+                    "worker-mapset-moved",
+                    &[("folder", found.display().to_string().into())],
                 ))))
             }
             hs_session::OpenOutcome::Opened(session) => {
@@ -1815,7 +1848,10 @@ impl State {
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        Ok(Some(Outcome::Created(format!("Project created: {folder}"))))
+        Ok(Some(Outcome::Created(i18n::tf(
+            "worker-project-created",
+            &[("folder", folder.into())],
+        ))))
     }
 
     fn change_settings(
@@ -1846,7 +1882,7 @@ impl State {
     fn run(&mut self, job: Job, slot: &mut Option<Session>) -> Result<Option<Outcome>, String> {
         let message = match job {
             Job::Create => {
-                let mut dialog = self.dialog("Choose the osu! mapset folder");
+                let mut dialog = self.dialog(&i18n::t("worker-dialog-mapset"));
                 if let Some(songs) = self.songs_dir().0 {
                     dialog = dialog.set_directory(songs);
                 }
@@ -1861,8 +1897,8 @@ impl State {
                     Some(path) => path,
                     None => {
                         let mut dialog = self
-                            .dialog("Choose the hitsounded difficulty to start from")
-                            .add_filter("osu! difficulty", &["osu"]);
+                            .dialog(&i18n::t("worker-dialog-hitsounded-diff"))
+                            .add_filter(i18n::t("worker-filter-osu"), &["osu"]);
                         if let Some(songs) = self.songs_dir().0 {
                             dialog = dialog.set_directory(songs);
                         }
@@ -1879,9 +1915,8 @@ impl State {
                 let mapset = match import::find_mapset(&dir) {
                     Some(dir) => dir,
                     None => {
-                        let mut dialog = self.dialog(
-                            "No standard or catch difficulties next to it. Choose the mapset these hitsounds are for",
-                        );
+                        let mut dialog =
+                            self.dialog(&i18n::t("worker-dialog-mapset-for-hitsounds"));
                         if let Some(songs) = dir.parent() {
                             dialog = dialog.set_directory(songs);
                         }
@@ -1898,14 +1933,14 @@ impl State {
                 let picked = self.picked.take();
                 self.trust(picked, slot);
                 active(slot)?.begin_hitsound_import(&osu, theme::channel_default)?;
-                return Ok(Some(Outcome::Created(format!(
-                    "Read the hitsounds of {}. Check the sounds in the Import tab, then Import.",
-                    source.label
+                return Ok(Some(Outcome::Created(i18n::tf(
+                    "worker-read-hitsounds",
+                    &[("difficulty", source.label.as_str().into())],
                 ))));
             }
             Job::ChangeMapset => {
                 let session = active(slot)?;
-                let mut dialog = self.dialog("Choose the mapset folder for this project");
+                let mut dialog = self.dialog(&i18n::t("worker-dialog-change-mapset"));
                 if let Some(parent) = session.project.mapset_dir.parent() {
                     dialog = dialog.set_directory(parent);
                 }
@@ -1918,7 +1953,7 @@ impl State {
                     &session.project.name,
                     &session.project.mapset_dir,
                 );
-                "Mapset changed"
+                "worker-mapset-changed"
             }
             Job::SetMapset(dir) => {
                 let session = active(slot)?;
@@ -1928,30 +1963,30 @@ impl State {
                     &session.project.name,
                     &session.project.mapset_dir,
                 );
-                "Mapset changed"
+                "worker-mapset-changed"
             }
             Job::Open => {
                 let Some(file) = self
-                    .dialog("Open a hitsounds-rs project")
-                    .add_filter("Project file", &["json"])
+                    .dialog(&i18n::t("worker-dialog-open-project"))
+                    .add_filter(i18n::t("worker-filter-project-file"), &["json"])
                     .pick_file()
                 else {
                     return Ok(None);
                 };
                 return Ok(self
                     .open(slot, &file)?
-                    .or(Some(Outcome::Notice("Project opened".into()))));
+                    .or_else(|| Some(Outcome::Notice(i18n::t("worker-project-opened")))));
             }
             Job::OpenRecent(file) => {
                 return Ok(self
                     .open(slot, &file)?
-                    .or(Some(Outcome::Notice("Project opened".into()))));
+                    .or_else(|| Some(Outcome::Notice(i18n::t("worker-project-opened")))));
             }
             Job::OpenRelocated { file, mapset } => {
                 let mapset = match mapset {
                     Some(dir) => dir,
                     None => {
-                        let mut dialog = self.dialog("Choose where this project's mapset is now");
+                        let mut dialog = self.dialog(&i18n::t("worker-dialog-relocate"));
                         if let Some(songs) = self.songs_dir().0 {
                             dialog = dialog.set_directory(songs);
                         }
@@ -1962,7 +1997,7 @@ impl State {
                     }
                 };
                 self.open_relocated(slot, &file, &mapset)?;
-                "Project opened at the new mapset folder. Save to keep it"
+                "worker-opened-relocated"
             }
             Job::Close => {
                 *slot = None;
@@ -1972,7 +2007,7 @@ impl State {
                 self.backups = None;
                 self.diff_badges = None;
                 self.midi_changed = Arc::default();
-                "Project closed"
+                "worker-project-closed"
             }
             Job::Recover(copy) => {
                 let (file, project) = recovery::load(&copy)?;
@@ -1993,29 +2028,29 @@ impl State {
                     ours: true,
                     ..Autosave::default()
                 };
-                "Unsaved changes restored. Save to keep them"
+                "worker-recovery-restored"
             }
             Job::DiscardRecovery(copy) => {
                 if copy.parent() == recovery_folder().as_deref() {
                     let _ = std::fs::remove_file(&copy);
                 }
-                "Unsaved changes discarded"
+                "worker-recovery-discarded"
             }
             Job::Shutdown => return Ok(None),
             Job::Save => {
                 active(slot)?.save()?;
-                "Project saved"
+                "worker-project-saved"
             }
             Job::Refresh { automatic } => {
                 active(slot)?.refresh()?;
                 if automatic {
                     return Ok(None);
                 }
-                "Mapset refreshed"
+                "worker-mapset-refreshed"
             }
             Job::ChooseSkin => {
                 // D-161: start in <osu!>/Skins when an install is detected.
-                let mut dialog = self.dialog("Choose the osu! skin sample folder");
+                let mut dialog = self.dialog(&i18n::t("worker-dialog-skin"));
                 if let Some(dir) = hs_session::songs::detect_skins_dir() {
                     dialog = dialog.set_directory(dir);
                 }
@@ -2023,14 +2058,14 @@ impl State {
                     return Ok(None);
                 };
                 self.skin(slot, Some(readable_dir(path)?))?;
-                "Skin folder set"
+                "worker-skin-set"
             }
             Job::ClearSkin => {
                 self.skin(slot, None)?;
-                "Skin folder cleared"
+                "worker-skin-cleared"
             }
             Job::ChooseSongs => {
-                let mut dialog = self.dialog("Choose the osu! Songs folder");
+                let mut dialog = self.dialog(&i18n::t("worker-dialog-songs"));
                 if let Some(dir) = self.songs_dir().0 {
                     dialog = dialog.set_directory(dir);
                 }
@@ -2039,19 +2074,19 @@ impl State {
                 };
                 let path = readable_dir(path)?;
                 self.change_settings(|settings| settings.set_songs_dir(Some(path)))?;
-                "Songs folder set"
+                "worker-songs-set"
             }
             Job::ClearSongs => {
                 self.detected_songs = detect_songs_dir();
                 self.change_settings(|settings| settings.set_songs_dir(None))?;
                 if self.detected_songs.is_some() {
-                    "Using the Songs folder of your osu! install"
+                    "worker-songs-detected"
                 } else {
-                    "Songs folder cleared"
+                    "worker-songs-cleared"
                 }
             }
             Job::ChooseProjectsDir => {
-                let mut dialog = self.dialog("Choose where new projects go");
+                let mut dialog = self.dialog(&i18n::t("worker-dialog-projects"));
                 if let Some(dir) = self
                     .settings
                     .value
@@ -2070,32 +2105,33 @@ impl State {
                     .0
                     .is_some_and(|songs| is_under(&path, &songs))
                 {
-                    return Err("Choose a projects folder outside the Songs folder, so project files never end up in a mapset.".into());
+                    return Err(i18n::t("worker-projects-in-songs"));
                 }
                 self.change_settings(|settings| settings.set_projects_dir(Some(path)))?;
-                "Projects folder set"
+                "worker-projects-set"
             }
             Job::ClearProjectsDir => {
                 self.change_settings(|settings| settings.set_projects_dir(None))?;
-                "New projects will ask where to go"
+                "worker-projects-cleared"
             }
             Job::AddLibrary => {
-                let Some(path) = self.dialog("Add a sample library folder").pick_folder() else {
+                let Some(path) = self.dialog(&i18n::t("worker-dialog-library")).pick_folder()
+                else {
                     return Ok(None);
                 };
                 let path = readable_dir(path)?;
                 self.change_settings(|settings| settings.add_library(&path))?;
                 self.library = None;
-                "Library folder added"
+                "worker-library-added"
             }
             Job::RemoveLibrary(path) => {
                 self.change_settings(|settings| settings.remove_library(&path))?;
                 self.library = None;
-                "Library folder removed"
+                "worker-library-removed"
             }
             Job::ForgetRecent(path) => {
                 self.change_settings(|settings| settings.forget_recent(&path))?;
-                "Removed from recent projects"
+                "worker-recent-removed"
             }
             Job::ReduceMotion(value) => {
                 self.change_settings(|settings| settings.set_reduce_motion(value))?;
@@ -2144,29 +2180,32 @@ impl State {
             }
             Job::ImportStem => {
                 let Some(path) = self
-                    .dialog("Choose the aligned drum stem")
-                    .add_filter("Audio", &["wav", "ogg", "mp3", "flac"])
+                    .dialog(&i18n::t("worker-dialog-stem"))
+                    .add_filter(
+                        i18n::t("worker-filter-audio"),
+                        &["wav", "ogg", "mp3", "flac"],
+                    )
                     .pick_file()
                 else {
                     return Ok(None);
                 };
                 active(slot)?.import_audio(&path, true)?;
-                "Drum stem imported"
+                "worker-stem-imported"
             }
             Job::RemoveStem => {
                 active(slot)?.edit(&Edit::SetStem {
                     path: None,
                     origin: None,
                 })?;
-                "Drum stem cleared"
+                "worker-stem-cleared"
             }
             Job::ChooseModel(path) => {
                 let path = match path {
                     Some(path) => path,
                     None => {
                         let mut dialog = self
-                            .dialog("Choose the drums model (.onnx)")
-                            .add_filter("ONNX model", &["onnx"]);
+                            .dialog(&i18n::t("worker-dialog-model"))
+                            .add_filter(i18n::t("worker-filter-onnx"), &["onnx"]);
                         if let Some(dir) = self
                             .settings
                             .value
@@ -2184,37 +2223,44 @@ impl State {
                 };
                 separation::check_model(&path, &runtime_path())?;
                 self.change_settings(|settings| settings.set_separation_model(Some(path)))?;
-                "Drums model ready"
+                "worker-model-ready"
             }
             Job::MakeModelScript => {
-                let folder = model_script_folder()
-                    .ok_or("hitsounds-rs couldn't find your local app data folder")?;
-                let script = write_model_scripts(&folder)
-                    .map_err(|e| format!("Couldn't write the model script: {e}"))?;
+                let folder = model_script_folder().ok_or_else(|| i18n::t("worker-no-app-data"))?;
+                let script = write_model_scripts(&folder).map_err(|e| {
+                    i18n::tf(
+                        "worker-model-script-failed",
+                        &[("detail", e.to_string().into())],
+                    )
+                })?;
                 crate::crash::reveal_in_explorer(&script);
-                "Right-click make-drums-model.ps1 and choose Run with PowerShell"
+                "worker-model-script"
             }
             Job::ClearModel => {
                 self.change_settings(|settings| settings.set_separation_model(None))?;
-                "Drums model cleared"
+                "worker-model-cleared"
             }
             Job::Separate => {
-                let model = self.settings.value.separation_model.clone().ok_or(
-                    "Choose the drums model in App settings first. tools/demucs-export makes it.",
-                )?;
+                let model = self
+                    .settings
+                    .value
+                    .separation_model
+                    .clone()
+                    .ok_or_else(|| i18n::t("worker-model-missing"))?;
                 let request = active(slot)?.separation_request(&model, &runtime_path())?;
                 return Ok(Some(Outcome::Separate(Box::new(request))));
             }
             Job::ApplySeparation(stem) => {
                 active(slot)?.apply_separation(&stem)?;
-                let mut text = if stem.reused {
-                    "Drum stem restored from the earlier separation of this song".to_owned()
-                } else {
-                    "Drum stem separated".to_owned()
+                let key = match (stem.reused, stem.scaled_db.is_some()) {
+                    (true, false) => "worker-stem-reused",
+                    (true, true) => "worker-stem-reused-quieter",
+                    (false, false) => "worker-stem-separated",
+                    (false, true) => "worker-stem-separated-quieter",
                 };
-                if let Some(db) = stem.scaled_db {
-                    text.push_str(&format!(". Turned down {:.1} dB so it doesn't clip", -db));
-                }
+                // One decimal, as a string: Fluent would drop a trailing ".0".
+                let db = format!("{:.1}", -stem.scaled_db.unwrap_or_default());
+                let text = i18n::tf(key, &[("db", db.into())]);
                 return Ok(Some(Outcome::Notice(text)));
             }
             Job::Fallback(channel) => {
@@ -2240,7 +2286,11 @@ impl State {
             Job::AddChannel => {
                 let session = active(slot)?;
                 let id = session.project.next_channel_id;
-                add_channel(session, format!("Channel {id}"), SampleSource::SkinDefault)?;
+                add_channel(
+                    session,
+                    i18n::tf("worker-channel-name", &[("id", id.into())]),
+                    SampleSource::SkinDefault,
+                )?;
                 return Ok(Some(Outcome::SelectChannel(id)));
             }
             Job::AddStarterKit => {
@@ -2283,8 +2333,11 @@ impl State {
                     Some(path) => path,
                     None => {
                         let Some(path) = self
-                            .dialog("Choose a channel sample")
-                            .add_filter("Audio", &["wav", "ogg", "mp3", "flac"])
+                            .dialog(&i18n::t("worker-dialog-channel-sample"))
+                            .add_filter(
+                                i18n::t("worker-filter-audio"),
+                                &["wav", "ogg", "mp3", "flac"],
+                            )
                             .pick_file()
                         else {
                             return Ok(None);
@@ -2299,7 +2352,7 @@ impl State {
                             .project
                             .channel(id)
                             .map(|c| (id, ChannelProps::from(c)))
-                            .ok_or("This channel no longer exists.")
+                            .ok_or_else(|| i18n::t("worker-channel-gone"))
                     })
                     .transpose()?;
                 // D-45: only copy a library file when it is assigned to a channel.
@@ -2312,7 +2365,7 @@ impl State {
                 } else {
                     let id = session.project.next_channel_id;
                     let name = file.file_stem().map_or_else(
-                        || format!("Channel {id}"),
+                        || i18n::tf("worker-channel-name", &[("id", id.into())]),
                         |name| name.to_string_lossy().into_owned(),
                     );
                     // D-156: a new channel starts in the slot its file name suggests.
@@ -2345,7 +2398,7 @@ impl State {
             }
             Job::UseKit { channel, path } => {
                 let Some(path) =
-                    path.or_else(|| self.dialog("Choose a keysound kit folder").pick_folder())
+                    path.or_else(|| self.dialog(&i18n::t("worker-dialog-kit")).pick_folder())
                 else {
                     return Ok(None);
                 };
@@ -2361,15 +2414,26 @@ impl State {
                     .flat_map(|v| v.keys.keys())
                     .collect::<std::collections::BTreeSet<_>>()
                     .len();
-                let mut text = format!("{keys} keys from {}", scan.kit.name);
-                if scan.kit.variants.len() > 1 {
-                    text.push_str(&format!(" in {} length variants", scan.kit.variants.len()));
-                }
+                let mut text = i18n::tf(
+                    if scan.kit.variants.len() > 1 {
+                        "worker-kit-loaded-variants"
+                    } else {
+                        "worker-kit-loaded"
+                    },
+                    &[
+                        ("count", keys.into()),
+                        ("kit", scan.kit.name.as_str().into()),
+                        ("variants", scan.kit.variants.len().into()),
+                    ],
+                );
                 if !scan.duplicates.is_empty() {
-                    text.push_str(&format!(
-                        ". {} files named a key another file had",
-                        scan.duplicates.len()
-                    ));
+                    text = i18n::tf(
+                        "worker-kit-duplicates",
+                        &[
+                            ("loaded", text.into()),
+                            ("count", scan.duplicates.len().into()),
+                        ],
+                    );
                 }
                 return Ok(Some(Outcome::Selected {
                     id,
@@ -2378,7 +2442,7 @@ impl State {
             }
             Job::ImportMidi(path) => {
                 let Some(path) = path.or_else(|| {
-                    self.dialog("Import a MIDI file")
+                    self.dialog(&i18n::t("worker-dialog-midi"))
                         .add_filter("MIDI", &["mid", "midi"])
                         .pick_file()
                 }) else {
@@ -2400,17 +2464,20 @@ impl State {
             Job::SaveMidiMap(name) => {
                 let name = name.trim().to_owned();
                 if name.is_empty() {
-                    return Err("Give the mapping a name.".into());
+                    return Err(i18n::t("worker-map-needs-name"));
                 }
                 let session = active(slot)?;
                 let pending = session
                     .import
                     .as_mut()
-                    .ok_or("There's no MIDI import open.")?;
+                    .ok_or_else(|| i18n::t("worker-no-midi-import"))?;
                 let map = pending.to_map(&name, &session.project);
                 pending.map = Some(name.clone());
                 self.settings.save_midi_map(map)?;
-                return Ok(Some(Outcome::Notice(format!("Saved the mapping “{name}”"))));
+                return Ok(Some(Outcome::Notice(i18n::tf(
+                    "worker-map-saved",
+                    &[("name", name.as_str().into())],
+                ))));
             }
             Job::UseMidiMap(name) => {
                 let session = active(slot)?;
@@ -2446,7 +2513,7 @@ impl State {
                     .import
                     .as_ref()
                     .and_then(|p| p.with_instrument(source, InstrumentSource::Kit(scan.kit)))
-                    .ok_or("Drop a kit on an instrument row.")?;
+                    .ok_or_else(|| i18n::t("midi-drop-kit-instrument"))?;
                 session.change_import(ImportChange::Row { source, choice })?;
                 return Ok(None);
             }
@@ -2462,7 +2529,7 @@ impl State {
                     .import
                     .as_ref()
                     .and_then(|p| p.with_instrument(source, InstrumentSource::SoundFont(preset)))
-                    .ok_or("Pick a SoundFont preset for an instrument row.")?;
+                    .ok_or_else(|| i18n::t("worker-pick-preset-row"))?;
                 session.change_import(ImportChange::Row { source, choice })?;
                 return Ok(None);
             }
@@ -2478,9 +2545,7 @@ impl State {
                         let changed: Vec<usize> =
                             session.check_links().iter().map(|r| r.index).collect();
                         if changed.is_empty() {
-                            return Ok(Some(Outcome::Notice(
-                                "No linked MIDI file changed.".into(),
-                            )));
+                            return Ok(Some(Outcome::Notice(i18n::t("worker-no-link-changed"))));
                         }
                         let mut done = Vec::new();
                         for index in changed {
@@ -2489,7 +2554,7 @@ impl State {
                         done
                     }
                 };
-                let text: Vec<String> = reports.iter().map(reload_summary).collect();
+                let text: Vec<String> = reports.iter().map(|r| reload_summary(r, false)).collect();
                 return Ok(Some(Outcome::Notice(text.join("\n"))));
             }
             Job::EditMidiLink(index) => {
@@ -2506,8 +2571,9 @@ impl State {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 session.unlink(index)?;
-                return Ok(Some(Outcome::Notice(format!(
-                    "Unlinked {name}; its hits stay."
+                return Ok(Some(Outcome::Notice(i18n::tf(
+                    "worker-unlinked",
+                    &[("name", name.into())],
                 ))));
             }
             Job::CommitMidi => {
@@ -2521,8 +2587,8 @@ impl State {
             Job::HitsoundImport(path) => {
                 let start_dir = active(slot)?.project.mapset_dir.clone();
                 let Some(path) = path.or_else(|| {
-                    self.dialog("Import hitsounds from a difficulty")
-                        .add_filter("osu! difficulty", &["osu"])
+                    self.dialog(&i18n::t("worker-dialog-hitsound-import"))
+                        .add_filter(i18n::t("worker-filter-osu"), &["osu"])
                         .set_directory(&start_dir)
                         .pick_file()
                 }) else {
@@ -2572,7 +2638,7 @@ impl State {
             }
             Job::AddSoundFont(target) => {
                 let Some(path) = self
-                    .dialog("Add a SoundFont")
+                    .dialog(&i18n::t("worker-dialog-soundfont"))
                     .add_filter("SoundFont", &["sf2"])
                     .pick_file()
                 else {
@@ -2582,11 +2648,11 @@ impl State {
                 if let Some(target) = target {
                     return Ok(Some(Outcome::PickPreset { path, target }));
                 }
-                "SoundFont added"
+                "worker-soundfont-added"
             }
             Job::RemoveSoundFont(path) => {
                 self.settings.remove_soundfont(&path)?;
-                "SoundFont removed"
+                "worker-soundfont-removed"
             }
             Job::AddToLibrary { folder, files } => {
                 // D-124: only into a library folder, never anywhere else on disk.
@@ -2600,7 +2666,7 @@ impl State {
                     .iter()
                     .any(|root| is_under(&folder, root))
                 {
-                    return Err("That folder isn't in the sample library.".into());
+                    return Err(i18n::t("worker-not-in-library"));
                 }
                 let added = library::add_files(&folder, &files)?;
                 self.library = Some(Arc::new(
@@ -2622,7 +2688,7 @@ impl State {
                     .filter(|f| f.is_file() && library::is_audio(f))
                     .collect();
                 if audio_files.is_empty() {
-                    return Err("Choose a WAV, OGG, MP3 or FLAC file.".into());
+                    return Err(i18n::t("worker-choose-audio"));
                 }
                 let session = active(slot)?;
                 let first = session.project.next_channel_id;
@@ -2632,7 +2698,7 @@ impl State {
                     let path = session.import_audio(file, false)?;
                     let id = first + offset as u32;
                     let name = file.file_stem().map_or_else(
-                        || format!("Channel {id}"),
+                        || i18n::tf("worker-channel-name", &[("id", id.into())]),
                         |name| name.to_string_lossy().into_owned(),
                     );
                     let slot = hs_core::channel::infer_slot(file);
@@ -2646,8 +2712,11 @@ impl State {
                     Some(path) => path,
                     None => {
                         let Some(path) = self
-                            .dialog("Choose a slider sample")
-                            .add_filter("Audio", &["wav", "ogg", "mp3", "flac"])
+                            .dialog(&i18n::t("worker-dialog-slider-sample"))
+                            .add_filter(
+                                i18n::t("worker-filter-audio"),
+                                &["wav", "ogg", "mp3", "flac"],
+                            )
                             .pick_file()
                         else {
                             return Ok(None);
@@ -2694,8 +2763,11 @@ impl State {
                     Some(path) => path,
                     None => {
                         let Some(path) = self
-                            .dialog("Choose a slider body sample")
-                            .add_filter("Audio", &["wav", "ogg", "mp3", "flac"])
+                            .dialog(&i18n::t("worker-dialog-slider-body-sample"))
+                            .add_filter(
+                                i18n::t("worker-filter-audio"),
+                                &["wav", "ogg", "mp3", "flac"],
+                            )
                             .pick_file()
                         else {
                             return Ok(None);
@@ -2709,7 +2781,7 @@ impl State {
                 let diff = session
                     .project
                     .diff(&diff_file)
-                    .ok_or("This difficulty no longer exists.")?;
+                    .ok_or_else(|| i18n::t("worker-diff-gone"))?;
                 let times: std::collections::BTreeSet<hs_core::Ms> =
                     slider_times.into_iter().collect();
                 let mut removals: Vec<usize> = Vec::new();
@@ -2832,7 +2904,7 @@ impl State {
                     .diffs
                     .iter()
                     .find(|diff| diff.file == file)
-                    .ok_or("This difficulty is outside the export preview.")?;
+                    .ok_or_else(|| i18n::t("worker-diff-not-in-preview"))?;
                 return Ok(Some(Outcome::ExportDiff(LineDiff::new(diff))));
             }
             Job::WriteExport => {
@@ -2844,7 +2916,8 @@ impl State {
                 return Ok(Some(Outcome::BackupRestored(report)));
             }
         };
-        Ok(Some(Outcome::Notice(message.into())))
+        // The arms above name a Fluent message (D-151).
+        Ok(Some(Outcome::Notice(i18n::t(message))))
     }
 }
 
@@ -2877,21 +2950,40 @@ fn added_notice(added: &library::Added, folder: &Path) -> String {
     let mut parts = Vec::new();
     match added.copied.as_slice() {
         [] => {}
-        [one] => parts.push(format!("Copied {} into {folder}", name(one))),
-        many => parts.push(format!("Copied {} samples into {folder}", many.len())),
+        [one] => parts.push(i18n::tf(
+            "worker-copied-one",
+            &[
+                ("file", name(one).into()),
+                ("folder", folder.as_str().into()),
+            ],
+        )),
+        many => parts.push(i18n::tf(
+            "worker-copied-many",
+            &[
+                ("count", many.len().into()),
+                ("folder", folder.as_str().into()),
+            ],
+        )),
     }
     match added.present.as_slice() {
         [] => {}
-        [one] => parts.push(format!("Already there: {}", name(one))),
-        many => parts.push(format!("Already there: {} samples", many.len())),
+        [one] => parts.push(i18n::tf(
+            "worker-present-one",
+            &[("file", name(one).into())],
+        )),
+        many => parts.push(i18n::tf(
+            "worker-present-many",
+            &[("count", many.len().into())],
+        )),
     }
-    match added.skipped {
-        0 => {}
-        1 => parts.push("Skipped 1 file that isn't audio".into()),
-        n => parts.push(format!("Skipped {n} files that aren't audio")),
+    if added.skipped > 0 {
+        parts.push(i18n::tf(
+            "worker-skipped-not-audio",
+            &[("count", added.skipped.into())],
+        ));
     }
     if parts.is_empty() {
-        return "Nothing to copy".into();
+        return i18n::t("worker-nothing-to-copy");
     }
     parts.join(" · ")
 }
@@ -2916,8 +3008,7 @@ fn new_channel(id: u32, name: String, sample: SampleSource, slot: (SampleSet, Hi
 }
 
 fn active(slot: &mut Option<Session>) -> Result<&mut Session, String> {
-    slot.as_mut()
-        .ok_or_else(|| "Open or create a project first.".into())
+    slot.as_mut().ok_or_else(|| i18n::t("worker-no-project"))
 }
 
 /// `<dir>/<name>.hsproj`, or `<name> (2).hsproj` and so on when that is taken. Characters
@@ -2952,7 +3043,15 @@ fn readable_dir(path: PathBuf) -> Result<PathBuf, String> {
     let result = path
         .canonicalize()
         .and_then(|dir| std::fs::read_dir(&dir).map(|_| dir));
-    result.map_err(|e| format!("Could not read the folder {}. {e}", path.display()))
+    result.map_err(|e| {
+        i18n::tf(
+            "worker-folder-unreadable",
+            &[
+                ("folder", path.display().to_string().into()),
+                ("detail", e.to_string().into()),
+            ],
+        )
+    })
 }
 
 /// Whether `child` is `parent` or inside it, resolving symlinks/`..` and normalizing

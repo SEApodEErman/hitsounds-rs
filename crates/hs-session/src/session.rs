@@ -1,5 +1,6 @@
 //! One open project, its undo history, and the editor's cached mapset and playback.
 
+use crate::Notice;
 use crate::keysounds::{InstrumentStatus, Keysounds};
 use crate::mapset::{Mapset, is_filename, is_osu};
 use crate::midi_import::{Choice, ColourFor, ImportChange, PendingImport};
@@ -37,7 +38,7 @@ pub struct Session {
     pub playback: Playback,
     pending_export: Option<ExportPlan>,
     watcher: Option<RecommendedWatcher>,
-    watch_warning: Option<String>,
+    watch_warning: Option<Notice>,
     on_change: OnMapsetChange,
     /// The app-wide skin folder (D-40), absolute.
     skin_dir: Option<PathBuf>,
@@ -64,7 +65,7 @@ pub struct Session {
     watched_links: Vec<PathBuf>,
     /// Linked files that are missing or don't parse, by link index; the link is kept
     /// and tried again when the file changes (§12.12).
-    pub link_warnings: std::collections::BTreeMap<usize, String>,
+    pub link_warnings: std::collections::BTreeMap<usize, Notice>,
     /// The servers the project's own paths may reach (D-127): the project and mapset
     /// folders' and those the app trusts. Other network paths count as missing.
     trust: NetworkTrust,
@@ -148,13 +149,13 @@ pub struct Workspace<'a> {
     pub can_undo: bool,
     pub can_redo: bool,
     pub dirty: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Notice>,
 }
 
 #[derive(Serialize)]
 pub struct CompletedExport {
     pub report: ExportReport,
-    pub warning: Option<String>,
+    pub warning: Option<Notice>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -482,9 +483,9 @@ impl Session {
         match watch {
             Ok(watcher) => self.watcher = Some(watcher),
             Err(e) => {
-                self.watch_warning = Some(format!(
-                    "Live sync unavailable: {e}. Use Refresh mapset to rescan."
-                ))
+                self.watch_warning = Some(Notice::LiveSyncUnavailable {
+                    detail: e.to_string(),
+                })
             }
         }
     }
@@ -569,14 +570,16 @@ impl Session {
         let song_changed = self.stem_song_changed();
         let length_differs = self.stem_length_differs();
         if song_changed {
-            warnings.push("The song changed since the drum stem was separated from it. Separate it again in Project settings.".into());
+            warnings.push(Notice::StemSongChanged);
         } else if length_differs {
-            warnings.push("The drum stem is not the song's length: an older build decoded the song with frames missing, so the stem drifts from it. Separate it again in Project settings.".into());
+            warnings.push(Notice::StemDrifted);
         }
         let stem_outdated = song_changed || length_differs;
         for d in &shown.diffs {
             if !self.mapset.diffs.contains_key(&d.file) {
-                warnings.push(format!("{} is missing or unreadable. Refresh after restoring it, or disable its export.", d.label));
+                warnings.push(Notice::MissingDiff {
+                    diff: d.label.clone(),
+                });
             }
         }
         Workspace {
@@ -1677,14 +1680,20 @@ impl Session {
             let link = &self.project.midi_links[index];
             let path = self.link_path(link);
             if !self.trust.allows(&path) {
-                self.link_warnings.insert(index, untrusted_message(&path));
+                self.link_warnings.insert(
+                    index,
+                    Notice::UntrustedLink {
+                        path: path.display().to_string(),
+                    },
+                );
                 continue;
             }
             let sha = match std::fs::read(&path) {
                 Ok(bytes) => separation::sha256_bytes(&bytes),
                 Err(_) => {
                     let name = self.link_name(index);
-                    self.link_warnings.insert(index, format!("{name} is missing. Its link is kept; Unlink it in the File menu if it's gone for good."));
+                    self.link_warnings
+                        .insert(index, Notice::LinkMissing { name });
                     continue;
                 }
             };
@@ -1700,7 +1709,9 @@ impl Session {
                 Err(e) => {
                     self.link_warnings.insert(
                         index,
-                        format!("{e}. It's tried again when the file changes."),
+                        Notice::LinkFailed {
+                            detail: e.to_string(),
+                        },
                     );
                 }
             }
@@ -2054,7 +2065,7 @@ impl Session {
             self.project.schema = plan.schema;
             self.save()
                 .err()
-                .map(|e| format!("Export succeeded. The index schema still needs to be saved: {e}"))
+                .map(|detail| Notice::SchemaNotSaved { detail })
         } else {
             None
         };
@@ -2126,7 +2137,12 @@ fn read_targets(dir: &Path) -> Result<Mapset, String> {
         return Err(format!(
             "No readable standard or catch difficulties were found in {}. {}",
             dir.display(),
-            mapset.warnings.join(" ")
+            mapset
+                .warnings
+                .iter()
+                .map(Notice::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
         ));
     }
     Ok(mapset)

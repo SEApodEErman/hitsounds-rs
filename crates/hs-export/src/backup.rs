@@ -195,7 +195,8 @@ pub fn restore_backup(
         )));
     }
 
-    let manifest = Manifest::load_checked(project_dir).map_err(ExportError::Blocked)?;
+    let manifest =
+        Manifest::load_checked(project_dir).map_err(|e| ExportError::Blocked(e.to_string()))?;
     let mapset_files = snapshot(mapset_dir, |file| {
         osu_file(file) || parse_sample_name(file).is_some()
     })?;

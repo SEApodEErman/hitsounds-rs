@@ -27,7 +27,11 @@ pub struct KitFolder {
     /// Length variants (subfolders); 1 for a kit without them.
     pub variants: usize,
     /// *88 keys · A1–C9*, in the files' own naming, plus *· 2 lengths* with variants.
+    /// English, for logs and tests; the interface words it from the fields (D-153).
     pub summary: String,
+    /// The lowest and highest key as the files name them, such as `A1` and `C9`, when
+    /// the kit has more than one key.
+    pub range: Option<(String, String)>,
     /// The one subfolder a kit keeps its files in (`Piano/Half`). The Browser lists it
     /// as one row, *Piano › Half*, instead of two identical kits (D-114).
     pub inner: Option<String>,
@@ -52,6 +56,15 @@ fn written_name(name: KeyName) -> String {
             ];
             format!("{}{}", NAMES[p.rem_euclid(12) as usize], p.div_euclid(12))
         }
+    }
+}
+
+fn key_range(keys: &BTreeSet<KeyName>) -> Option<(String, String)> {
+    match (keys.first(), keys.last()) {
+        (Some(&low), Some(&high)) if keys.len() > 1 => {
+            Some((written_name(low), written_name(high)))
+        }
+        _ => None,
     }
 }
 
@@ -127,6 +140,7 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
                 keys: all.len(),
                 variants: children.len(),
                 summary: text,
+                range: key_range(&all),
                 inner: only,
             });
         }
@@ -137,6 +151,7 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
             keys: keys.len(),
             variants: 1,
             summary: summary(keys),
+            range: key_range(keys),
             inner: None,
         });
     }
@@ -413,7 +428,7 @@ pub struct InstrumentStatus {
 }
 
 impl InstrumentStatus {
-    pub fn warnings(&self, project: &Project) -> Vec<String> {
+    pub fn warnings(&self, project: &Project) -> Vec<crate::Notice> {
         let name = |id: &ChannelId| {
             project
                 .channel(*id)
@@ -421,14 +436,12 @@ impl InstrumentStatus {
         };
         let mut out = Vec::new();
         for (id, notes) in &self.unavailable {
-            out.push(format!(
-                "{}: {} note{} need keys the kit folder no longer has. Choose the kit again from the channel menu.",
-                name(id),
-                notes.len(),
-                if notes.len() == 1 { "" } else { "s" }
-            ));
+            out.push(crate::Notice::UnavailableKeys {
+                channel: name(id),
+                count: notes.len(),
+            });
         }
-        out.extend(self.errors.iter().cloned());
+        out.extend(self.errors.iter().cloned().map(crate::Notice::Other));
         out
     }
 }
@@ -787,6 +800,7 @@ mod tests {
             keys,
             variants,
             summary: format!("{keys} keys · C5–B5"),
+            range: Some(("C5".into(), "B5".into())),
             inner: None,
         };
         assert_eq!(
@@ -801,6 +815,7 @@ mod tests {
                     keys: 11,
                     variants: 1,
                     summary: "11 keys · C5–A#5".into(),
+                    range: Some(("C5".into(), "A#5".into())),
                     inner: None,
                 },
                 kit("Keys/Grand/short", 12, 1),
