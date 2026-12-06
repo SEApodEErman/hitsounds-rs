@@ -108,7 +108,7 @@ impl SampleLibrary {
         if path.is_absolute() {
             path.to_path_buf()
         } else {
-            self.project_dir.join(path)
+            hs_core::paths::join_stored(&self.project_dir, path)
         }
     }
 
@@ -247,6 +247,25 @@ pub fn describe(mixes: &BTreeSet<SourceMix>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_saved_on_windows_loads_its_backslash_sample_paths() {
+        // D-165: `samples\kits\Piano\C4.wav` is a path on every OS, not one file name.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("samples").join("kits").join("Piano");
+        std::fs::create_dir_all(&folder).unwrap();
+        let tone = AudioBuffer::silent(44_100, 1, 4410);
+        std::fs::write(folder.join("C4.wav"), crate::wav::encode_pcm16(&tone)).unwrap();
+
+        let mut library = SampleLibrary::new(dir.path(), None);
+        let stored = PathBuf::from(r"samples\kits\Piano\C4.wav");
+        assert_eq!(library.resolve_path(&stored), folder.join("C4.wav"));
+        let source = Source::File { path: stored };
+        assert_eq!(library.load(&source).unwrap().frames(), 4410);
+        // Forward slashes, as a project made elsewhere may have them, resolve the same.
+        let slashes = PathBuf::from("samples/kits/Piano/C4.wav");
+        assert_eq!(library.resolve_path(&slashes), folder.join("C4.wav"));
+    }
 
     #[test]
     fn a_sample_on_an_untrusted_server_is_not_opened() {

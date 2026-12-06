@@ -3074,22 +3074,11 @@ fn readable_dir(path: PathBuf) -> Result<PathBuf, String> {
     })
 }
 
-/// Whether `child` is `parent` or inside it, resolving symlinks/`..` and normalizing
-/// Windows case and verbatim prefixes.
+/// Whether `child` is `parent` or inside it, resolving symlinks and `..` first. The
+/// comparison itself is `hs_core::paths::is_under` (D-165).
 fn is_under(child: &Path, parent: &Path) -> bool {
-    let normalize = |p: &Path| {
-        let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let text = resolved.to_string_lossy();
-        let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{rest}")
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            rest.to_owned()
-        } else {
-            text.into_owned()
-        };
-        PathBuf::from(plain.replace('/', "\\").to_lowercase())
-    };
-    normalize(child).starts_with(normalize(parent))
+    let resolve = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    hs_core::paths::is_under(&resolve(child), &resolve(parent))
 }
 
 #[cfg(test)]

@@ -1286,11 +1286,13 @@ struct Single {
     keysound: bool,
 }
 
-/// Whether a project-relative sample path is a kit copy or a render (D-106).
+/// Whether a project-relative sample path is a kit copy or a render (D-106). The path
+/// is read with both separators, as a project saved on Windows stores `samples\kits\…`
+/// (D-165).
 fn is_keysound(path: &Path) -> bool {
-    let mut parts = path.components().map(|c| c.as_os_str());
-    parts.next().is_some_and(|p| p == "samples")
-        && parts.next().is_some_and(|p| p == "kits" || p == "rendered")
+    let parts = hs_core::paths::stored_parts(path);
+    parts.first().is_some_and(|p| p == "samples")
+        && parts.get(1).is_some_and(|p| p == "kits" || p == "rendered")
 }
 
 fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option<Single> {
@@ -2770,5 +2772,21 @@ SliderTickRate: 1
         let red2 = pts2.iter().find(|p| (p.time - 1500.0).abs() < 0.1).unwrap();
         assert_eq!(red2.sample_index, 0);
         assert_eq!(red2.sample_set, SampleSet::Normal);
+    }
+
+    #[test]
+    fn keysound_paths_are_read_with_either_separator() {
+        // D-165: a project saved on Windows stores `samples\kits\…`.
+        for path in [
+            r"samples\kits\Piano\C4.wav",
+            "samples/kits/Piano/C4.wav",
+            r"samples\rendered\0123456789abcdef\b0.wav",
+            r".\samples/kits\Piano\C4.wav",
+        ] {
+            assert!(is_keysound(Path::new(path)), "{path}");
+        }
+        for path in [r"samples\kick.wav", "kick.wav", r"stems\kits\x.wav", ""] {
+            assert!(!is_keysound(Path::new(path)), "{path}");
+        }
     }
 }

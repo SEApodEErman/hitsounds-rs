@@ -363,16 +363,10 @@ fn osu_files(dir: &Path) -> Vec<(String, u64, u64)> {
     files
 }
 
+/// Equal keys are one folder, with case ignored on Windows only (D-165). The keys of
+/// `osu!.db` are not made here: osu! writes them lowercase with `\` on every OS.
 fn path_key(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        text.into_owned()
-    };
-    plain.replace('/', "\\").to_lowercase()
+    hs_core::paths::host_key(path)
 }
 
 /// FNV-1a over the file list, so the cache stays valid across builds of the app.

@@ -541,11 +541,10 @@ fn plain(path: &Path) -> PathBuf {
     }
 }
 
+/// Equal keys are one file, with case ignored on Windows only (D-165). The verbatim
+/// prefix goes on every OS, since settings may hold a path from a Windows profile.
 fn path_key(path: &Path) -> String {
-    plain(path)
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_lowercase()
+    hs_core::paths::host_key(&plain(path))
 }
 
 fn touch(recent: &mut Vec<RecentProject>, file: &Path, name: &str, mapset_dir: &Path, at: u64) {

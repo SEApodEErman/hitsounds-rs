@@ -200,13 +200,23 @@ pub fn moved_mapset(path: &Path, trust: &NetworkTrust) -> Option<MovedMapset> {
 }
 
 fn moved_mapset_for(file: &Path, project: &Project, trust: &NetworkTrust) -> Option<MovedMapset> {
-    let mapset_dir = file.parent()?.join(&project.mapset_dir);
+    let mapset_dir = hs_core::paths::join_stored(file.parent()?, &project.mapset_dir);
     let mut trust = trust.clone();
     trust.trust(file);
     (!trust.allows(&mapset_dir) || !mapset_dir.is_dir()).then(|| MovedMapset {
         name: project.name.clone(),
         mapset_dir: project.mapset_dir.clone(),
         diff_files: project.diffs.iter().map(|d| d.file.clone()).collect(),
+    })
+}
+
+/// `path` with symlinks resolved, as a file watcher may report it (macOS FSEvents says
+/// `/private/var/…` for `/var/…`). A file that isn't there yet resolves through its
+/// folder; with neither, there is nothing to report.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok().or_else(|| {
+        let folder = path.parent()?.canonicalize().ok()?;
+        Some(folder.join(path.file_name()?))
     })
 }
 
@@ -331,7 +341,7 @@ impl Session {
         let legacy = project
             .legacy_skin_dir
             .take()
-            .map(|p| root.join(p))
+            .map(|p| hs_core::paths::join_stored(root, &p))
             .filter(|p| trust.allows(p));
         let skin_dir = skin_dir.or(legacy);
         let stored_mapset = project.mapset_dir.clone();
@@ -342,7 +352,7 @@ impl Session {
                 dir
             }
             None => {
-                let dir = root.join(&project.mapset_dir);
+                let dir = hs_core::paths::join_stored(root, &project.mapset_dir);
                 if !trust.allows(&dir) {
                     return Err(untrusted_message(&dir));
                 }
@@ -816,7 +826,7 @@ impl Session {
             .audio
             .stem
             .as_ref()
-            .map(|p| self.root().join(p))
+            .map(|p| hs_core::paths::join_stored(self.root(), p))
             .filter(|p| self.trust.allows(p));
         self.playback.sync_project_tracks(
             original,
@@ -894,7 +904,10 @@ impl Session {
             .chain(std::iter::once(&self.saved))
             .chain(self.history.states())
             .filter_map(|p| Some((p.audio.stem.clone()?, p.audio.stem_origin.clone()?)))
-            .filter(|(p, _)| self.trust.allows(&self.root().join(p)))
+            .filter(|(p, _)| {
+                self.trust
+                    .allows(&hs_core::paths::join_stored(self.root(), p))
+            })
             .collect();
         Ok(separation::Request {
             root: self.root().to_path_buf(),
@@ -1492,7 +1505,7 @@ impl Session {
         if link.path.is_absolute() {
             link.path.clone()
         } else {
-            self.root().join(&link.path)
+            hs_core::paths::join_stored(self.root(), &link.path)
         }
     }
 
@@ -1531,19 +1544,16 @@ impl Session {
             return;
         }
         let on_change = Arc::clone(&self.on_change);
-        // Windows paths compare without case, slash style, or verbatim prefix.
-        let key = |p: &Path| {
-            let text = p.to_string_lossy();
-            let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-                format!(r"\\{rest}")
-            } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-                rest.to_owned()
-            } else {
-                text.into_owned()
-            };
-            plain.replace('/', "\\").to_lowercase()
-        };
-        let wanted: Vec<String> = paths.iter().map(|p| key(p)).collect();
+        // Windows paths compare without case, slash style, or verbatim prefix (D-165).
+        let key = |p: &Path| hs_core::paths::host_key(p);
+        // macOS FSEvents reports the resolved path (`/private/var/…` for `/var/…`), so a
+        // link is matched by its resolved path as well as by the one it is stored with
+        // (the folder is watched under the stored path, which a Windows junction keeps).
+        let wanted: Vec<String> = paths
+            .iter()
+            .flat_map(|p| [Some(key(p)), resolved(p).map(|c| key(&c))])
+            .flatten()
+            .collect();
         let fallback_path = paths[0].clone();
         let mut all_watched = true;
         let watch = notify::recommended_watcher(move |event: notify::Result<Event>| {
@@ -2736,6 +2746,66 @@ Bookmarks: {bookmarks}
         assert!(moved_mapset(&file, &NetworkTrust::default()).is_some());
         let opened = Session::open(Arc::new(|_| {}), &file, None, &NetworkTrust::default());
         assert!(opened.is_err_and(|e| untrusted(&e)));
+    }
+
+    #[test]
+    fn a_project_saved_on_windows_opens_with_its_backslash_paths() {
+        // D-165: `..\1 A - B` is two names on every OS, not one name with a backslash.
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        session.save().unwrap();
+        let file = session.file().to_path_buf();
+        drop(session);
+
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        json["mapset_dir"] = r"..\1 A - B".into();
+        std::fs::write(&file, json.to_string()).unwrap();
+        assert_eq!(moved_mapset(&file, &NetworkTrust::default()), None);
+        let opened =
+            Session::open(Arc::new(|_| {}), &file, None, &NetworkTrust::default()).unwrap();
+        assert_eq!(opened.project.mapset_dir, dir);
+    }
+
+    #[test]
+    fn a_missing_link_resolves_through_its_folder() {
+        // The watcher compares resolved paths, so a link that isn't there yet still
+        // gets one (macOS reports `/private/var/…` for `/var/…`).
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().canonicalize().unwrap();
+        let there = root.path().join("song.mid");
+        std::fs::write(&there, b"").unwrap();
+        assert_eq!(resolved(&there), Some(folder.join("song.mid")));
+        assert_eq!(
+            resolved(&root.path().join("later.mid")),
+            Some(folder.join("later.mid"))
+        );
+        assert_eq!(resolved(&root.path().join("gone").join("a.mid")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_behind_a_symlinked_folder_resolves_to_the_real_one() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("song.mid"), b"").unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(
+            resolved(&link.join("song.mid")),
+            Some(real.canonicalize().unwrap().join("song.mid"))
+        );
+        // The key a watcher event for the real path produces is one of the wanted ones.
+        let wanted = [
+            hs_core::paths::host_key(&link.join("song.mid")),
+            hs_core::paths::host_key(&resolved(&link.join("song.mid")).unwrap()),
+        ];
+        assert!(wanted.contains(&hs_core::paths::host_key(
+            &real.canonicalize().unwrap().join("song.mid")
+        )));
     }
 
     #[test]

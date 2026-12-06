@@ -41,17 +41,10 @@ struct Stored {
 }
 
 /// Where the copy for `project_file` goes: one file per project, named by a hash of
-/// its path, compared without case or verbatim prefix as Windows does.
+/// its path, compared without case or verbatim prefix on Windows and exactly elsewhere
+/// (D-165).
 pub fn path_for(dir: &Path, project_file: &Path) -> PathBuf {
-    let text = project_file.to_string_lossy();
-    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        text.into_owned()
-    };
-    let key = plain.replace('/', "\\").to_lowercase();
+    let key = hs_core::paths::host_key(project_file);
     let hash: String = Sha256::digest(key.as_bytes())
         .iter()
         .take(8)
@@ -167,9 +160,14 @@ mod tests {
         let (back_file, back) = load(&found[0].path).unwrap();
         assert_eq!((back_file, back), (file.clone(), project.clone()));
 
-        // One copy per project, whatever the case of its path.
+        // One copy per project, whatever the case of its path, on Windows, which ignores
+        // it. Elsewhere `A` and `a` are two files, so two copies (D-165).
         let upper = PathBuf::from(file.to_string_lossy().to_uppercase());
-        assert_eq!(path_for(&dir, &upper), path_for(&dir, &file));
+        if cfg!(windows) {
+            assert_eq!(path_for(&dir, &upper), path_for(&dir, &file));
+        } else {
+            assert_ne!(path_for(&dir, &upper), path_for(&dir, &file));
+        }
         write(&dir, &file, &project).unwrap();
         assert_eq!(list(&dir).len(), 1);
 
@@ -209,14 +207,15 @@ mod tests {
         assert!(list(&dir).is_empty(), "unsafe copy must not be offered");
         assert!(load(&path_for(&dir, &file)).is_err());
 
-        // Verbatim and plain Windows paths map to the same recovery file.
+        // Verbatim and plain Windows paths map to the same recovery file, on Windows.
+        let same = |a: &str, b: &str| path_for(&dir, Path::new(a)) == path_for(&dir, Path::new(b));
         assert_eq!(
-            path_for(&dir, Path::new(r"\\?\C:\a\project.json")),
-            path_for(&dir, Path::new(r"C:\a\project.json"))
+            same(r"\\?\C:\a\project.json", r"C:\a\project.json"),
+            cfg!(windows)
         );
         assert_eq!(
-            path_for(&dir, Path::new(r"\\?\UNC\srv\share\p.json")),
-            path_for(&dir, Path::new(r"\\srv\share\p.json"))
+            same(r"\\?\UNC\srv\share\p.json", r"\\srv\share\p.json"),
+            cfg!(windows)
         );
     }
 }

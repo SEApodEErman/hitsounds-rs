@@ -858,17 +858,10 @@ pub fn runs_this_app(pid: u32) -> bool {
             .is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)))
 }
 
-/// Paths compared as Windows does: without case, slash style, or verbatim prefix.
+/// Paths compared as the OS does: on Windows without case, slash style, or verbatim
+/// prefix (D-165).
 fn same_file_key(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        text.into_owned()
-    };
-    plain.replace('/', "\\").to_lowercase()
+    hs_core::paths::host_key(path)
 }
 
 /// Opens a release page in the default browser.
