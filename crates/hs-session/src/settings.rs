@@ -532,12 +532,11 @@ fn now_ms() -> u64 {
 /// project never appears twice under two spellings of its path.
 fn plain(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{rest}"))
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        PathBuf::from(rest)
-    } else {
+    let plain = hs_core::paths::strip_verbatim(&text);
+    if plain == text {
         path.to_path_buf()
+    } else {
+        PathBuf::from(plain)
     }
 }
 
@@ -584,6 +583,11 @@ mod tests {
     fn verbatim_paths_dedupe_with_plain_ones() {
         assert_eq!(plain(Path::new(r"\\?\C:\a\project.json")), Path::new(r"C:\a\project.json"));
         assert_eq!(plain(Path::new(r"\\?\UNC\srv\share\p.json")), Path::new(r"\\srv\share\p.json"));
+        // `UNC` in any case, which a Windows API may hand back.
+        assert_eq!(plain(Path::new(r"\\?\unc\srv\share\p.json")), Path::new(r"\\srv\share\p.json"));
+        assert_eq!(plain(Path::new(r"\\?\Unc\srv\share\p.json")), Path::new(r"\\srv\share\p.json"));
+        assert_eq!(plain(Path::new("a/b.json")), Path::new("a/b.json"));
+        assert_eq!(path_key(Path::new(r"\\?\unc\srv\share\p.json")), path_key(Path::new(r"\\srv\share\p.json")));
         let dir = tempfile::tempdir().unwrap();
         let mut settings = Settings::load(Some(dir.path().join("settings.json")));
         settings.touch_recent(Path::new(r"C:\a\project.json"), "A", Path::new("m"));

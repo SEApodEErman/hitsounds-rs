@@ -137,10 +137,7 @@ fn same_mapset_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
         let text = resolved.to_string_lossy();
-        let stripped = text
-            .strip_prefix(r"\\?\UNC\")
-            .map(|rest| format!(r"\\{rest}"))
-            .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned());
+        let stripped = hs_core::paths::strip_verbatim(&text);
         let normalized = stripped
             .replace('/', "\\")
             .trim_end_matches('\\')
@@ -2134,6 +2131,17 @@ mod tests {
         assert_eq!(target(HITNORMAL, &ours, true), "DRUM-HITNORMAL.WAV");
         assert_eq!(target("new.wav", &none, true), "new.wav");
         assert_eq!(target("other.wav", &none, true), "other.wav");
+    }
+
+    #[test]
+    fn a_mapset_is_the_same_under_any_spelling_of_its_verbatim_prefix() {
+        // The folder does not exist, so `canonicalize` leaves the text as it is.
+        let same = |a: &str, b: &str| same_mapset_path(Path::new(a), Path::new(b));
+        assert!(same(r"\\?\UNC\NAS\Songs\Map", r"\\NAS\Songs\Map"));
+        assert!(same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Map"));
+        assert!(same(r"\\?\Unc\NAS\Songs\Map\", r"\\NAS\Songs\Map"));
+        assert!(same(r"\\?\C:\Songs\Map", r"C:\Songs\Map"));
+        assert!(!same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Other"));
     }
 
     #[test]

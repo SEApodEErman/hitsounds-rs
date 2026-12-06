@@ -238,19 +238,25 @@ fn host_key_on(path: &Path, windows: bool) -> String {
     if !windows {
         return text.into_owned();
     }
-    // Windows reads `UNC` in any case.
+    strip_verbatim(&text).replace('/', "\\").to_lowercase()
+}
+
+/// `text` without the verbatim prefix that `canonicalize` adds on Windows: `\\?\C:\x` is
+/// `C:\x` and `\\?\UNC\srv\share` is `\\srv\share`. Windows reads `UNC` in any case. Any
+/// other text is returned as it is. This is the one place that does it, so a path is the
+/// same key wherever it is compared.
+pub fn strip_verbatim(text: &str) -> String {
     let unc = text
         .get(..8)
         .filter(|head| head.eq_ignore_ascii_case(r"\\?\UNC\"))
         .map(|_| &text[8..]);
-    let plain = if let Some(rest) = unc {
+    if let Some(rest) = unc {
         format!(r"\\{rest}")
     } else if let Some(rest) = text.strip_prefix(r"\\?\") {
         rest.to_owned()
     } else {
-        text.into_owned()
-    };
-    plain.replace('/', "\\").to_lowercase()
+        text.to_owned()
+    }
 }
 
 /// Whether `child` is `parent` or inside it, comparing whole names so `C:\Songs2` is
@@ -289,17 +295,19 @@ impl Anchored {
         let mut chars = key.chars();
         let (first, second) = (chars.next(), chars.next());
         if first == Some(sep) && second == Some(sep) {
-            // `\server\share`: the server and the share are the root.
-            let mut names = names_of(&key[2..]).into_iter();
+            // `\\server\share`, or a device such as `\\.\pipe` or `\\?\C:`: the first two
+            // names are the root. A `.` or `?` among them is the device marker and not a
+            // no-op, so `\\.\pipe\x` is not inside `\\pipe\x`.
+            let mut parts = key[2..].split(sep).filter(|name| !name.is_empty());
             let mut root = String::from(r"\\");
-            root.push_str(&names.next().unwrap_or_default());
-            if let Some(share) = names.next() {
+            root.push_str(parts.next().unwrap_or_default());
+            if let Some(share) = parts.next() {
                 root.push('\\');
-                root.push_str(&share);
+                root.push_str(share);
             }
             return Self {
                 root,
-                names: names.collect(),
+                names: names_of(&parts.collect::<Vec<_>>().join(r"\")),
             };
         }
         if let (Some(letter), Some(':')) = (first, second)
@@ -783,6 +791,23 @@ mod tests {
     }
 
     #[test]
+    fn the_verbatim_prefix_goes_with_any_case_of_unc() {
+        for (text, plain) in [
+            (r"\\?\C:\x", r"C:\x"),
+            (r"\\?\UNC\srv\share", r"\\srv\share"),
+            (r"\\?\unc\srv\share", r"\\srv\share"),
+            (r"\\?\Unc\srv\share", r"\\srv\share"),
+            (r"\\srv\share", r"\\srv\share"),
+            (r"C:\x", r"C:\x"),
+            ("/home/me", "/home/me"),
+            ("", ""),
+            ("é", "é"),
+        ] {
+            assert_eq!(strip_verbatim(text), plain, "{text}");
+        }
+    }
+
+    #[test]
     fn host_keys_fold_case_only_on_windows() {
         let key = |text: &str, windows| host_key_on(Path::new(text), windows);
         assert_eq!(key(r"\\?\C:\Songs/My Map", true), r"c:\songs\my map");
@@ -864,6 +889,13 @@ mod tests {
             (r"\\nas\other\x", r"\\nas\kits", false),
             (r"\\nas\kits", r"\\nas\kits\x", false),
             (r"\\nas\kits", r"\nas\kits", false),
+            (r"\\.\pipe\foo", r"\\pipe\foo", false),
+            (r"\\pipe\foo", r"\\.\pipe\foo", false),
+            (r"\\.\pipe\foo", r"\\.\pipe", true),
+            (r"\\.\pipe\foo", r"\\.\pipe\foo", true),
+            (r"\\.\pipe\foo", r"\\.\other", false),
+            (r"\\.\pipe\foo\.\bar", r"\\.\pipe\foo", true),
+            (r"//./pipe/foo", r"\\pipe\foo", false),
             (r"\\?\C:\Songs\Map", r"C:\songs", true),
             (r"Songs\Map", "songs", true),
             (r"Songs\Map", ".", false),
