@@ -119,3 +119,11 @@ setup, or is safe as it is.
 - **QA hook clicks under WSLg:** the `HITSOUNDS_RS_QA_INPUT` clicks don't register
   there (keys do), maybe because the real pointer leaves the window between frames.
   The Phase 2 run used keys only.
+- **A Windows CI stall in `hs-session`:** once, on run 47658259455,
+  `mapset::tests::audio_is_found_ignoring_case_and_in_subfolders_written_with_either_separator`
+  hung for over 8 minutes on `windows-latest`. Every other suite had passed, and the
+  code was the same as two green runs where it took under 2 s. A rerun passed, and
+  300 runs in a loop on a local Windows machine never hung. Nothing on its path
+  loops or locks, so it looks like the runner (file scanning or the disk). Watch
+  for it again; if it repeats, run it with `--test-threads=1` and a timeout to find
+  the call.
