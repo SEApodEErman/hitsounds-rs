@@ -4,22 +4,35 @@
 //! but a case-sensitive Linux disk needs the work done here.
 
 use hs_core::paths::{is_inside, is_plain_name, name_key, pick_name, stored_parts};
-use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// One folder to look names up in. It lists the folder once, and only when a name is not
 /// there exactly as asked, so a lookup that hits costs one `stat`.
-pub struct Lookup<'a> {
-    dir: &'a Path,
-    listing: OnceCell<Vec<String>>,
+pub struct Lookup {
+    dir: PathBuf,
+    listing: OnceLock<Vec<String>>,
 }
 
-impl<'a> Lookup<'a> {
-    pub fn new(dir: &'a Path) -> Self {
+impl Lookup {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
-            dir,
-            listing: OnceCell::new(),
+            dir: dir.into(),
+            listing: OnceLock::new(),
         }
+    }
+
+    /// Whether the folder has been listed, which only a name that is not there exactly
+    /// as asked makes necessary.
+    #[cfg(test)]
+    pub(crate) fn is_listed(&self) -> bool {
+        self.listing.get().is_some()
+    }
+
+    /// Reads the folder again the next time a name is not there exactly as asked, for
+    /// when files may have been added since.
+    pub fn forget_listing(&mut self) {
+        self.listing.take();
     }
 
     /// The entry (a file, a folder or anything else) osu! would open for `name`: the
@@ -50,7 +63,7 @@ impl<'a> Lookup<'a> {
             return Some(exact);
         }
         let listing = self.listing.get_or_init(|| {
-            std::fs::read_dir(self.dir)
+            std::fs::read_dir(&self.dir)
                 .into_iter()
                 .flatten()
                 .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
