@@ -28,10 +28,12 @@ pub fn is_plain_name(name: &str) -> bool {
 fn is_windows_device_name(stem: &str) -> bool {
     let bytes = stem.as_bytes();
     match bytes.len() {
-        3 => stem.eq_ignore_ascii_case("con")
-            || stem.eq_ignore_ascii_case("prn")
-            || stem.eq_ignore_ascii_case("aux")
-            || stem.eq_ignore_ascii_case("nul"),
+        3 => {
+            stem.eq_ignore_ascii_case("con")
+                || stem.eq_ignore_ascii_case("prn")
+                || stem.eq_ignore_ascii_case("aux")
+                || stem.eq_ignore_ascii_case("nul")
+        }
         4 => {
             let prefix = &stem[..3];
             let digit = bytes[3];
@@ -376,40 +378,41 @@ pub fn pick_name<'a>(names: impl IntoIterator<Item = &'a str>, wanted: &str) -> 
 
 /// Whether the file `on_disk` is the one hitsounds-rs recorded as `recorded` (D-166).
 ///
-/// Finding a file osu! will read ignores case ([`pick_name`]), but **owning** a file does
-/// not, off Windows: ownership leads to deleting and overwriting, and on a case-sensitive
-/// disk `SOFT-HITCLAP.WAV` is a different file from `soft-hitclap.wav` and may be the
-/// user's. The safe failure there is a foreign file that is reported or asked about, never
-/// one of ours that is deleted. So off Windows the names must be equal; on Windows, where
-/// the two spellings are one file, they are equal ignoring case and Unicode form, and a
-/// manifest written with lower-cased names keeps working.
-pub fn owns(recorded: &str, on_disk: &str) -> bool {
-    owns_on(recorded, on_disk, cfg!(windows))
+/// Finding a file osu! will read ignores case ([`pick_name`]), but **owning** a file
+/// leads to deleting and overwriting it, so it depends on the disk, not on the OS. The
+/// names must be identical, or equal by [`name_key`] and one file on disk, which
+/// `same_file(recorded, on_disk)` answers (the caller looks; this module does no I/O).
+/// On a case-sensitive disk `SOFT-HITCLAP.WAV` is a different file from
+/// `soft-hitclap.wav` and may be the user's: it is reported or asked about, never
+/// deleted. On a disk that ignores case (Windows, default macOS APFS, NTFS or exFAT
+/// mounted on Linux) the spellings are one file, so it is ours, and a manifest written
+/// with lower-cased names keeps working.
+pub fn owns(recorded: &str, on_disk: &str, same_file: impl Fn(&str, &str) -> bool) -> bool {
+    recorded == on_disk || (name_key(recorded) == name_key(on_disk) && same_file(recorded, on_disk))
 }
 
-fn owns_on(recorded: &str, on_disk: &str, windows: bool) -> bool {
-    if windows {
-        name_key(recorded) == name_key(on_disk)
-    } else {
-        recorded == on_disk
-    }
+/// The entry of `names` that is the file `wanted` names on disk (D-166): the exact name,
+/// else one that [`owns`] by `same_file`, picked as [`pick_name`] picks.
+pub fn same_file_name<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    wanted: &str,
+    same_file: impl Fn(&str, &str) -> bool,
+) -> Option<&'a str> {
+    let key = name_key(wanted);
+    let candidates = names
+        .into_iter()
+        .filter(|name| *name == wanted || (name_key(name) == key && same_file(wanted, name)));
+    pick_name(candidates, wanted)
 }
 
 /// The files of `on_disk` that `recorded` names own, by [`owns`]: each recorded name
-/// claims at most one file, the file of exactly that name first. Off Windows that is the
-/// only way to claim one. On Windows a recorded name with no exact file claims the first
-/// unclaimed one that differs only in case.
+/// claims at most one file, the file of exactly that name first, then an unclaimed one
+/// that is the same file on disk ([`same_file_name`]). On a case-sensitive disk that is
+/// never a variant in case; on a disk that ignores case it is the one file of that name.
 pub fn claim_owned<'a, 'b>(
     recorded: impl IntoIterator<Item = &'b str>,
     on_disk: impl IntoIterator<Item = &'a str>,
-) -> BTreeSet<&'a str> {
-    claim_owned_on(recorded, on_disk, cfg!(windows))
-}
-
-fn claim_owned_on<'a, 'b>(
-    recorded: impl IntoIterator<Item = &'b str>,
-    on_disk: impl IntoIterator<Item = &'a str>,
-    windows: bool,
+    same_file: impl Fn(&str, &str) -> bool,
 ) -> BTreeSet<&'a str> {
     let on_disk: Vec<&str> = on_disk.into_iter().collect();
     let recorded: BTreeSet<&str> = recorded.into_iter().collect();
@@ -423,15 +426,13 @@ fn claim_owned_on<'a, 'b>(
             None => unplaced.push(name),
         }
     }
-    if windows {
-        for name in unplaced {
-            let free = on_disk
-                .iter()
-                .copied()
-                .filter(|file| !claimed.contains(file));
-            if let Some(file) = pick_name(free, name) {
-                claimed.insert(file);
-            }
+    for name in unplaced {
+        let free = on_disk
+            .iter()
+            .copied()
+            .filter(|file| !claimed.contains(file));
+        if let Some(file) = same_file_name(free, name, &same_file) {
+            claimed.insert(file);
         }
     }
     claimed
@@ -940,10 +941,16 @@ mod tests {
         assert_eq!(pick_name(files, "missing.wav"), None);
     }
 
+    /// What `same_file` answers for two names of one key: a disk that keeps them apart,
+    /// and one that ignores case and Unicode form.
+    const SEPARATE: fn(&str, &str) -> bool = |_, _| false;
+    const ONE_FILE: fn(&str, &str) -> bool = |_, _| true;
+
     #[test]
-    fn ownership_is_exact_off_windows_and_ignores_case_on_windows() {
-        // D-166: a file that differs only in case is the user's on a case-sensitive disk.
-        for (recorded, on_disk, windows, owns) in [
+    fn ownership_needs_the_exact_name_or_the_same_file_on_disk() {
+        // D-166: a file that differs only in case is the user's unless the disk says it
+        // is the same file.
+        for (recorded, on_disk, ignores_case, owned) in [
             ("soft-hitclap.wav", "soft-hitclap.wav", false, true),
             ("soft-hitclap.wav", "SOFT-HITCLAP.WAV", false, false),
             ("soft-hitclap.wav", "soft-hitclap.wav", true, true),
@@ -953,42 +960,73 @@ mod tests {
             ("a.wav", "b.wav", true, false),
             ("a.wav", "b.wav", false, false),
         ] {
+            let same = if ignores_case { ONE_FILE } else { SEPARATE };
             assert_eq!(
-                owns_on(recorded, on_disk, windows),
-                owns,
-                "{recorded} vs {on_disk}, windows={windows}"
+                owns(recorded, on_disk, same),
+                owned,
+                "{recorded} vs {on_disk}, ignores case: {ignores_case}"
             );
         }
-        assert!(owns("a.wav", "a.wav"));
+        // The disk is asked only about names of one key, never about other files.
+        let asked = std::cell::Cell::new(0);
+        let counting = |_: &str, _: &str| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        assert!(!owns("a.wav", "b.wav", counting));
+        assert!(owns("a.wav", "a.wav", counting));
+        assert_eq!(asked.get(), 0);
     }
 
     #[test]
-    fn a_recorded_name_claims_one_file_and_only_windows_falls_back_to_a_case_variant() {
-        let claim = |recorded: &[&str], on_disk: &[&str], windows| -> Vec<String> {
-            claim_owned_on(recorded.iter().copied(), on_disk.iter().copied(), windows)
+    fn a_recorded_name_claims_one_file_and_a_variant_only_when_it_is_the_same_file() {
+        let claim = |recorded: &[&str], on_disk: &[&str], same: fn(&str, &str) -> bool| {
+            claim_owned(recorded.iter().copied(), on_disk.iter().copied(), same)
                 .into_iter()
                 .map(str::to_owned)
-                .collect()
+                .collect::<Vec<_>>()
         };
         let (lower, upper) = ("soft-hitclap.wav", "SOFT-HITCLAP.WAV");
-        for windows in [false, true] {
-            // The exact file is claimed, and the variant beside it is not, on either rule.
-            assert_eq!(claim(&[lower], &[upper, lower], windows), [lower]);
-            assert_eq!(claim(&[upper], &[upper, lower], windows), [upper]);
+        for same in [SEPARATE, ONE_FILE] {
+            // The exact file is claimed, and the variant beside it is not, on either disk.
+            assert_eq!(claim(&[lower], &[upper, lower], same), [lower]);
+            assert_eq!(claim(&[upper], &[upper, lower], same), [upper]);
             assert_eq!(
-                claim(&[lower, upper], &[upper, lower], windows),
+                claim(&[lower, upper], &[upper, lower], same),
                 [upper, lower]
             );
-            assert!(claim(&[lower], &["other.wav"], windows).is_empty());
-            assert!(claim(&[], &[lower], windows).is_empty());
+            assert!(claim(&[lower], &["other.wav"], same).is_empty());
+            assert!(claim(&[], &[lower], same).is_empty());
         }
-        // Ours is gone and the user has added a variant. Off Windows it is the user's, so
-        // it is not claimed (and so is never deleted or overwritten). On Windows there is
-        // only one file of that name, so it is ours, and a lower-cased manifest works.
-        assert!(claim(&[lower], &[upper], false).is_empty());
-        assert_eq!(claim(&[lower], &[upper], true), [upper]);
-        // On Windows each recorded name still claims one file, the first when none is exact.
-        assert_eq!(claim(&[lower], &["Soft-HitClap.wav", upper], true), [upper]);
+        // Ours is gone and a variant is there. On a case-sensitive disk it is another
+        // file, the user's, so it is not claimed (and is never deleted or overwritten).
+        // Where the disk ignores case it is the one file of that name, so it is ours, and
+        // a lower-cased manifest works.
+        assert!(claim(&[lower], &[upper], SEPARATE).is_empty());
+        assert_eq!(claim(&[lower], &[upper], ONE_FILE), [upper]);
+        // Each recorded name still claims one file, the first when none is exact.
+        assert_eq!(
+            claim(&[lower], &["Soft-HitClap.wav", upper], ONE_FILE),
+            [upper]
+        );
+        // Only the variant the disk names as the same file is claimed.
+        let only_upper = |_: &str, file: &str| file == upper;
+        assert_eq!(
+            claim_owned([lower], ["Soft-HitClap.wav", upper], only_upper)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [upper]
+        );
+    }
+
+    #[test]
+    fn same_file_name_prefers_the_exact_name_then_asks_the_disk() {
+        let (lower, upper) = ("soft-hitclap.wav", "SOFT-HITCLAP.WAV");
+        assert_eq!(same_file_name([upper, lower], lower, SEPARATE), Some(lower));
+        assert_eq!(same_file_name([upper, lower], lower, ONE_FILE), Some(lower));
+        assert_eq!(same_file_name([upper], lower, SEPARATE), None);
+        assert_eq!(same_file_name([upper], lower, ONE_FILE), Some(upper));
+        assert_eq!(same_file_name(["other.wav"], lower, ONE_FILE), None);
     }
 
     #[test]

@@ -100,21 +100,38 @@ even when the window works.
   - the hitsound importer's `Folder` (it already ignored case, and now shares the rule)
   - the sample takeover and cleanup in `export.rs` and the restore in `backup.rs`,
     which kept only one of two names that differ only in case. A sample or backup file
-    now takes the mapset file of its name (exact first), and each mapset file takes at
-    most one, so the other file is kept or removed on its own account
-  - **Ownership is not matching.** Finding a file osu! will read ignores case, but
-    deciding what hitsounds-rs owns does not, because ownership leads to deleting and
-    overwriting. `hs_core::paths::owns` and `claim_owned` are the one rule. *Off
-    Windows a file is ours only under exactly the name recorded*, so a file that only
-    differs in case is the user's: reported (`ForeignSample`, or a foreign hitsound that
-    keeps its index free) or taken over with *take over samples*, and never deleted or
-    overwritten as ours. On Windows, where the spellings are one file, ownership ignores
-    case, and a manifest written with lower-cased names still finds its files.
-  - It applies to: `Manifest::owned` (`manifest.json` records the names as written);
-    the file a sample is written to (`target_name`, its own name off Windows); the
-    stale list; the base difficulty (`hitsound_diff`); where a restore writes each
-    backed-up file (`restore_targets`); what a restore removes; and which manifest
-    entries a restore keeps (only while the file it recorded is back).
+    now goes onto the mapset file that is the same file on disk (exact name first), and
+    each mapset file takes at most one, so a file that is another file is kept or
+    removed on its own account, and one file never gets both a write and a delete
+  - **Ownership is not matching, and it depends on the disk, not the OS.** Finding a
+    file osu! will read ignores case, but deciding what hitsounds-rs owns does not,
+    because ownership leads to deleting and overwriting. `hs_core::paths::owns` and
+    `claim_owned` are the one rule: *a recorded name owns a file if the names are
+    identical, or equal by `name_key` (case and NFC) and the same file on disk.* The
+    disk check lives in `hs-export::disk::same_file`, so `hs-core` stays free of I/O.
+    It compares the identity of the two names without following links or opening the
+    file for reading or writing: `(dev, ino)` from `symlink_metadata` on Unix, and the
+    volume serial number and file index from a handle with no access rights on Windows.
+    A name that is not there, or can't be read, is another file. So on a
+    case-sensitive disk (ext4) a file that only differs in case is the user's: reported
+    (`ForeignSample`, or a foreign hitsound that keeps its index free) or taken over
+    with *take over samples*, and never deleted or overwritten as ours. On a disk that
+    ignores case (Windows, default macOS APFS, NTFS, exFAT or SMB mounted on Linux) the
+    spellings are one file, so it is ours under the spelling the disk has, and a
+    manifest written with lower-cased names still finds its files, as on Windows
+    before. (Round 3 of the review found that a rule keyed on `cfg!(windows)` deleted
+    or failed to restore a file on a Linux mount of NTFS.)
+  - It applies to: `Manifest::owned` (`manifest.json` records the names as written,
+    which is the spelling on disk); the file a sample is written to (`target_name`); the
+    stale and taken-over lists; the base difficulty (`hitsound_diff`, matched by
+    `name_key` as samples are); where a restore writes each backed-up file
+    (`restore_targets`); what a restore removes; and which manifest entries a restore
+    keeps (only while the file it recorded is one a backed-up file is written to,
+    recorded as the mapset spells it).
+  - The tests for a case variant run on every disk and assert the branch that applies
+    (`hs-export::disk::ignores_case` probes the temp folder), so Linux CI covers the
+    case-sensitive side and Windows and macOS CI the other. To run the other side on
+    Linux, point `TMPDIR` at an NTFS mount (under WSL, `/mnt/c/...`).
 - **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) used
   `DirEntry::file_type()`, which skips symlinked folders and `.osu` files. Symlinks
   are common with Wine setups. *Built:* reading follows them (the scan is only two

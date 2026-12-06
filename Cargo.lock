@@ -1605,6 +1605,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "vorbis_rs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

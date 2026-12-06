@@ -13,6 +13,7 @@
 pub mod apply;
 pub mod backup;
 pub mod checks;
+mod disk;
 pub mod encode;
 pub mod export;
 pub mod library;
