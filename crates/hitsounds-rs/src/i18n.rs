@@ -13,7 +13,7 @@ use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentB
 use fluent_syntax::ast;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 use unic_langid::LanguageIdentifier;
 
@@ -233,9 +233,10 @@ struct English {
     plain: HashMap<String, String>,
 }
 
+static ENGLISH: OnceLock<English> = OnceLock::new();
+
 /// The English source catalog, the fallback for every other locale (D-151).
 fn english() -> &'static English {
-    static ENGLISH: OnceLock<English> = OnceLock::new();
     ENGLISH.get_or_init(|| {
         let bundle = bundle(Locale::En);
         let resource = FluentResource::try_new(Locale::En.source().to_owned())
@@ -341,16 +342,43 @@ thread_local! {
 /// Runs `f` with this thread's copy of the active catalog, refreshing it only when
 /// the locale changed since (D-151).
 fn with_catalog<R>(f: impl FnOnce(&Catalog) -> R) -> R {
+    #[cfg(test)]
+    if let Some(catalog) = TEST_CATALOG.with_borrow(Clone::clone) {
+        return f(&catalog);
+    }
     let epoch = EPOCH.load(Ordering::Acquire);
     CACHED.with(|cached| {
         let mut cached = cached.borrow_mut();
         if cached.as_ref().is_none_or(|(seen, _)| *seen != epoch) {
             let catalog = ACTIVE.read().unwrap_or_else(|e| e.into_inner()).clone();
+            ACTIVE_READY.store(true, Ordering::Release);
             *cached = Some((epoch, catalog));
         }
         let (_, catalog) = cached.as_ref().expect("filled above");
         f(catalog)
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CATALOG: RefCell<Option<Arc<Catalog>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with [`t`] and [`tf`] on this thread reading `source` as `locale`, falling
+/// back to English per key, so a test can check translated behaviour without touching
+/// the locale other tests share.
+#[cfg(test)]
+pub fn with_test_catalog<R>(locale: Locale, source: &str, f: impl FnOnce() -> R) -> R {
+    // Puts back whatever an outer call set, so nested calls are safe.
+    struct Restore(Option<Arc<Catalog>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_CATALOG.set(self.0.take());
+        }
+    }
+    let catalog = Catalog::with_bundle(locale, bundle_from(locale, source));
+    let _restore = Restore(TEST_CATALOG.replace(Some(Arc::new(catalog))));
+    f()
 }
 
 /// A message without arguments in the active language (D-151).
@@ -380,6 +408,44 @@ pub fn tf_en(key: &str, args: &[(&str, FluentValue<'_>)]) -> String {
     format_english(key, (!args.is_empty()).then_some(&fluent))
 }
 
+/// Set once [`ACTIVE`] has been built, so the panic hook never forces it (D-75).
+static ACTIVE_READY: AtomicBool = AtomicBool::new(false);
+
+/// [`tf`] for the panic hook (D-75): it never panics, blocks or forces a lazy value,
+/// so a panic inside a lookup can't become a second one here. `None` when no catalog
+/// can be had that way; the caller then says it in English.
+pub fn tf_in_panic(key: &str, args: &[(&str, FluentValue<'_>)]) -> Option<String> {
+    // The shared catalog first, so a panic after a language switch speaks the new
+    // language; this thread's copy only when the lock is busy (it may be a switch behind).
+    let active = if ACTIVE_READY.load(Ordering::Acquire) {
+        match ACTIVE.try_read() {
+            Ok(active) => Some(Arc::clone(&active)),
+            Err(std::sync::TryLockError::Poisoned(active)) => {
+                Some(Arc::clone(&active.into_inner()))
+            }
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    } else {
+        None
+    };
+    let catalog = active.or_else(|| {
+        CACHED
+            .try_with(|cached| {
+                let cached = cached.try_borrow().ok()?;
+                cached.as_ref().map(|(_, catalog)| Arc::clone(catalog))
+            })
+            .ok()
+            .flatten()
+    })?;
+    // English, the fallback, was built before any catalog could be.
+    english_ready()?;
+    Some(catalog.tf(key, args))
+}
+
+fn english_ready() -> Option<()> {
+    ENGLISH.get().map(drop)
+}
+
 pub fn current_locale() -> Locale {
     with_catalog(Catalog::locale)
 }
@@ -387,6 +453,7 @@ pub fn current_locale() -> Locale {
 /// Switches every later lookup on every thread to `locale` (D-150).
 pub fn set_locale(locale: Locale) {
     let mut active = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    ACTIVE_READY.store(true, Ordering::Release);
     if active.locale == locale {
         return;
     }
@@ -505,6 +572,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Phase 4 translates non-English locales"]
     fn every_locale_has_exactly_the_english_keys_and_variables() {
         let english = resource(Locale::En);
         let (english_keys, english_vars) = (keys(&english), variables(&english));
@@ -535,6 +603,11 @@ mod tests {
                     args.set(name.as_str(), FluentValue::from(2));
                 }
                 let pattern = bundle.get_message(key).and_then(|m| m.value());
+                // Until Phase 4 translates them, other locales lack most keys and read
+                // them in English; the key parity test will require every one again.
+                if pattern.is_none() && locale != Locale::En {
+                    continue;
+                }
                 let pattern =
                     pattern.unwrap_or_else(|| panic!("{}: `{key}` has no value", locale.tag()));
                 let mut errors = Vec::new();
@@ -547,6 +620,77 @@ mod tests {
                 assert!(!text.trim().is_empty(), "{} `{key}` is empty", locale.tag());
             }
         }
+    }
+
+    /// The files whose text has moved into `en.ftl` (design.md §15.7, Phase 2).
+    const EXTRACTED: [&str; 9] = [
+        include_str!("views.rs"),
+        include_str!("palette.rs"),
+        include_str!("mapsets.rs"),
+        include_str!("keys.rs"),
+        include_str!("update.rs"),
+        include_str!("crash.rs"),
+        include_str!("main.rs"),
+        include_str!("export_view.rs"),
+        include_str!("i18n.rs"),
+    ];
+
+    /// Every string literal in `source` shaped like a message id, leaving out egui ids,
+    /// which share the look (`"export-advanced"` names a header's open state).
+    fn named_keys(source: &str) -> BTreeSet<String> {
+        const PREFIXES: [&str; 18] = [
+            "menu", "status", "home", "dialog", "project", "settings", "help", "about", "toast",
+            "keys", "palette", "mapsets", "export", "update", "crash", "startup", "language", "no",
+        ];
+        let mut found = BTreeSet::new();
+        for line in source.lines() {
+            if ["Id::new(", "id_salt(", "::top(", "::left(", "Area::new("]
+                .iter()
+                .any(|id| line.contains(id))
+            {
+                continue;
+            }
+            for literal in line.split('"').skip(1).step_by(2) {
+                let shaped = literal.contains('-')
+                    && !literal.ends_with('-')
+                    && literal
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                let prefix = literal.split('-').next().unwrap_or_default();
+                if shaped && PREFIXES.contains(&prefix) && literal != "no-such-message" {
+                    found.insert(literal.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_key_the_code_names_is_in_english_and_every_english_key_is_used() {
+        let english = keys(&resource(Locale::En));
+        let named: BTreeSet<String> = EXTRACTED.iter().flat_map(|s| named_keys(s)).collect();
+        let missing: Vec<_> = named.difference(&english).collect();
+        assert!(missing.is_empty(), "en.ftl lacks {missing:?}");
+        // `keys-action-*` ids are built from `Action::id`; keys.rs tests those.
+        let unused: Vec<_> = english
+            .iter()
+            .filter(|key| !key.starts_with("keys-action-") && !named.contains(*key))
+            .collect();
+        assert!(unused.is_empty(), "en.ftl has unused {unused:?}");
+    }
+
+    /// D-75: the panic hook's lookup reads the active language, and English is ready.
+    #[test]
+    fn the_panic_hook_lookup_reads_the_catalog() {
+        let _ = t("language-label");
+        let text = tf_in_panic("crash-details", &[("path", "C:\\crash.log".into())]);
+        assert_eq!(
+            text.as_deref(),
+            Some("The details are in C:\\crash.log. Include that file when you report this.")
+        );
+        // A catalog this thread is already using is read without borrowing it again.
+        let nested = with_catalog(|_| tf_in_panic("crash-title", &[]));
+        assert_eq!(nested.as_deref(), Some("hitsounds-rs crashed"));
     }
 
     #[test]

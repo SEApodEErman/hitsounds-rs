@@ -88,7 +88,7 @@ fn main() {
         Err(error) => {
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
-                .set_title("hitsounds-rs could not start")
+                .set_title(i18n::t("startup-error-title"))
                 .set_description(error.to_string())
                 .show();
         }

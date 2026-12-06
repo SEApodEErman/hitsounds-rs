@@ -2,7 +2,7 @@
 
 use crate::{
     app::{Dialog, Intent},
-    theme as t, views, widgets,
+    i18n, theme as t, views, widgets,
     worker::{Busy, Job},
 };
 use eframe::egui::{self, Align, Button, Context, Frame, Layout, ScrollArea, Ui, vec2};
@@ -293,13 +293,13 @@ impl ExportPage {
                     if ui
                         .add_enabled(
                             !locked,
-                            Button::new((t::icon(icons::ARROW_LEFT), "Back to editor")),
+                            Button::new((t::icon(icons::ARROW_LEFT), i18n::t("export-back"))),
                         )
                         .clicked()
                     {
                         emit(Intent::CloseExport);
                     }
-                    ui.label(t::display("Export hitsounds", t::HEADING_SIZE));
+                    ui.label(t::display(i18n::t("export-title"), t::HEADING_SIZE));
                     if let Some(busy) = busy {
                         views::activity(ui, reduced);
                         ui.label(t::muted(busy.label()));
@@ -343,10 +343,13 @@ impl ExportPage {
                         emit,
                     );
                 } else if let Some(error) = &self.error {
-                    ui.label(t::display("Export needs attention", t::HEADING_SIZE));
+                    ui.label(t::display(i18n::t("export-error-title"), t::HEADING_SIZE));
                     ui.colored_label(t::ERROR, error);
                     if ui
-                        .add_enabled(busy.is_none(), Button::new("Refresh preview"))
+                        .add_enabled(
+                            busy.is_none(),
+                            Button::new(i18n::t("export-refresh-preview")),
+                        )
                         .clicked()
                     {
                         self.invalidate();
@@ -356,11 +359,9 @@ impl ExportPage {
                 } else {
                     ui.horizontal(|ui| {
                         views::activity(ui, reduced);
-                        ui.label(t::display("Preparing preview", t::HEADING_SIZE));
+                        ui.label(t::display(i18n::t("export-preparing"), t::HEADING_SIZE));
                     });
-                    ui.label(t::muted(
-                        "Checking the difficulties, samples, and output paths.",
-                    ));
+                    ui.label(t::muted(i18n::t("export-preparing-detail")));
                 }
             });
     }
@@ -369,16 +370,12 @@ impl ExportPage {
         let count = plan.diffs.iter().filter(|d| !d.base).count();
         let base = plan.diffs.iter().any(|d| d.base);
         ui.horizontal_wrapped(|ui| {
-            ui.label(t::display("Review", t::HEADING_SIZE));
-            widgets::tag(ui, plural(count, "difficulty", "difficulties"), t::ACCENT);
+            ui.label(t::display(i18n::t("export-review"), t::HEADING_SIZE));
+            widgets::tag(ui, counted("export-difficulties", count), t::ACCENT);
             if base {
-                widgets::tag(ui, "Base hitsound difficulty", t::DIFFICULTY);
+                widgets::tag(ui, i18n::t("export-base-tag"), t::DIFFICULTY);
             }
-            widgets::tag(
-                ui,
-                plural(plan.samples.len(), "sample", "samples"),
-                t::MUTED,
-            );
+            widgets::tag(ui, counted("export-samples", plan.samples.len()), t::MUTED);
         });
         ui.add_enabled_ui(busy.is_none() && self.can_write(), |ui| {
             if t::primary(
@@ -391,83 +388,147 @@ impl ExportPage {
             }
         });
         ui.add_space(t::GAP);
-        ScrollArea::vertical().id_salt("export-review").show(ui, |ui| {
-            if !plan.problems.is_empty() {
-                ui.label(t::display("Export blocked", t::TITLE_SIZE).color(t::ERROR));
-                for problem in &plan.problems { ui.colored_label(t::ERROR, problem); }
-            }
-            if !plan.warnings.is_empty() {
-                ui.collapsing(format!("Warnings ({})", plan.warnings.len()), |ui| {
-                    for warning in &plan.warnings { ui.colored_label(t::WARNING, warning); }
+        ScrollArea::vertical()
+            .id_salt("export-review")
+            .show(ui, |ui| {
+                if !plan.problems.is_empty() {
+                    ui.label(t::display(i18n::t("export-blocked"), t::TITLE_SIZE).color(t::ERROR));
+                    for problem in &plan.problems {
+                        ui.colored_label(t::ERROR, problem);
+                    }
+                }
+                if !plan.warnings.is_empty() {
+                    // Stable ids (not the localized title), so open state survives a
+                    // language switch (D-151).
+                    egui::CollapsingHeader::new(counted("export-warnings", plan.warnings.len()))
+                        .id_salt("export-warnings-list")
+                        .show(ui, |ui| {
+                            for warning in &plan.warnings {
+                                ui.colored_label(t::WARNING, warning);
+                            }
+                        });
+                }
+                if plan.mode == WriteMode::Direct && plan.diffs.iter().any(|d| d.stats.empty > 0) {
+                    ui.label(t::muted(i18n::t("export-empty-edges")));
+                }
+                if plan.diffs.is_empty() && plan.problems.is_empty() {
+                    ui.label(t::muted(i18n::t("export-choose-difficulty")));
+                }
+                for diff in &plan.diffs {
+                    ui.push_id(&diff.file, |ui| {
+                        ui.separator();
+                        ui.label(t::display(&diff.label, t::TITLE_SIZE));
+                        let s = &diff.stats;
+                        if diff.base {
+                            // Every circle carries a hit, so the projection counts say nothing.
+                            ui.label(t::meta(&diff.file, t::DIM));
+                            ui.label(t::muted(i18n::tf(
+                                "export-stats-base",
+                                &[
+                                    ("edges", s.edges.into()),
+                                    ("greenlines", s.greenlines_after.into()),
+                                ],
+                            )));
+                        } else {
+                            let changed = [
+                                ("objects", s.objects_changed.into()),
+                                ("before", s.greenlines_before.into()),
+                                ("after", s.greenlines_after.into()),
+                                ("removed", s.greenlines_removed.into()),
+                            ];
+                            let key = if s.greenlines_removed > 0 {
+                                "export-stats-changed-removed"
+                            } else {
+                                "export-stats-changed"
+                            };
+                            ui.label(t::muted(i18n::tf(key, &changed)));
+                            let matched = [
+                                ("matched", s.matched.into()),
+                                ("fallback", s.fallback.into()),
+                                ("muted", s.muted.into()),
+                                ("empty", s.empty.into()),
+                                ("orphaned", s.orphaned.into()),
+                            ];
+                            ui.label(t::meta(i18n::tf("export-stats-matching", &matched), t::DIM));
+                        }
+                        if s.ticks > 0 || s.slider_bodies > 0 {
+                            ui.label(t::muted(i18n::tf(
+                                "export-stats-sliders",
+                                &[
+                                    ("ticks", s.ticks.into()),
+                                    ("bodies", s.slider_bodies.into()),
+                                ],
+                            )));
+                        }
+                        if let Some(comparison) = self
+                            .comparison
+                            .as_ref()
+                            .filter(|item| item.file == diff.file)
+                        {
+                            if ui.button(i18n::t("export-hide-comparison")).clicked() {
+                                emit(Intent::HideExportDiff);
+                            }
+                            show_diff(ui, comparison);
+                        } else if ui
+                            .add_enabled(busy.is_none(), Button::new(i18n::t("export-compare")))
+                            .clicked()
+                        {
+                            emit(Intent::Job(Job::ReadDiff(diff.file.clone())));
+                        }
+                    });
+                }
+                ui.separator();
+                egui::CollapsingHeader::new(counted(
+                    "export-generated-samples",
+                    plan.samples.len(),
+                ))
+                .id_salt("export-samples-list")
+                .show(ui, |ui| {
+                    if plan.samples.is_empty() {
+                        ui.label(t::muted(i18n::t("export-skin-samples")));
+                    }
+                    for sample in &plan.samples {
+                        ui.label(t::display(&sample.name, t::TITLE_SIZE));
+                        ui.label(t::muted(i18n::tf(
+                            "export-sample-size",
+                            &[
+                                ("content", sample.content.as_str().into()),
+                                ("bytes", sample.size.into()),
+                            ],
+                        )));
+                        for issue in &sample.issues {
+                            ui.colored_label(t::WARNING, sample_issue(issue));
+                        }
+                        for fix in &sample.fixes {
+                            let message = match fix {
+                                SampleFix::TrimmedLeadingSilence { ms } => i18n::tf(
+                                    "export-fix-trimmed",
+                                    &[("ms", format!("{ms:.1}").into())],
+                                ),
+                                SampleFix::PaddedTo { ms } => i18n::tf(
+                                    "export-fix-padded",
+                                    &[("ms", format!("{ms:.1}").into())],
+                                ),
+                            };
+                            ui.colored_label(t::ACCENT, message);
+                        }
+                    }
                 });
-            }
-            if plan.mode == WriteMode::Direct && plan.diffs.iter().any(|d| d.stats.empty > 0) {
-                ui.label(t::muted("Empty edges will return to default hitsounds. Changed difficulties are backed up."));
-            }
-            if plan.diffs.is_empty() && plan.problems.is_empty() {
-                ui.label(t::muted("Choose a difficulty under What to export."));
-            }
-            for diff in &plan.diffs {
-                ui.push_id(&diff.file, |ui| {
-                    ui.separator();
-                    ui.label(t::display(&diff.label, t::TITLE_SIZE));
-                    let s = &diff.stats;
-                    let removed = if s.greenlines_removed > 0 {
-                        format!(" ({} redundant removed)", s.greenlines_removed)
-                    } else {
-                        String::new()
-                    };
-                    if diff.base {
-                        // Every circle carries a hit, so the projection counts say nothing.
-                        ui.label(t::meta(&diff.file, t::DIM));
-                        ui.label(t::muted(format!("{} circles, one per base-layer moment  ·  {} greenlines", s.edges, s.greenlines_after)));
-                    } else {
-                        ui.label(t::muted(format!("{} objects changed  ·  {} → {} greenlines{removed}", s.objects_changed, s.greenlines_before, s.greenlines_after)));
-                        ui.label(t::meta(format!("{} matched  ·  {} fallback  ·  {} muted  ·  {} empty  ·  {} orphaned", s.matched, s.fallback, s.muted, s.empty, s.orphaned), t::DIM));
-                    }
-                    if s.ticks > 0 || s.slider_bodies > 0 {
-                        ui.label(t::muted(format!("{} custom ticks  ·  {} slider body overrides", s.ticks, s.slider_bodies)));
-                    }
-                    if let Some(comparison) = self.comparison.as_ref().filter(|item| item.file == diff.file) {
-                        if ui.button("Hide comparison").clicked() { emit(Intent::HideExportDiff); }
-                        show_diff(ui, comparison);
-                    } else if ui.add_enabled(busy.is_none(), Button::new("Compare .osu")).clicked() {
-                        emit(Intent::Job(Job::ReadDiff(diff.file.clone())));
-                    }
-                });
-            }
-            ui.separator();
-            ui.collapsing(format!("Generated samples ({})", plan.samples.len()), |ui| {
-                if plan.samples.is_empty() { ui.label(t::muted("This export uses skin samples.")); }
-                for sample in &plan.samples {
-                    ui.label(t::display(&sample.name, t::TITLE_SIZE));
-                    ui.label(t::muted(format!("{}  ·  {} bytes", sample.content, sample.size)));
-                    for issue in &sample.issues {
-                        let message = match issue {
-                            SampleIssue::TooShort { ms } => format!("Too short ({ms:.1} ms)"),
-                            SampleIssue::LatePeak { ms } => format!("Late impact ({ms:.1} ms)"),
-                            SampleIssue::SilentNotBlank => "Silent sample is longer than 44 bytes".into(),
-                            SampleIssue::TooSmall { bytes } => format!("Under 1 KB ({bytes} bytes): osu! plays it as silence"),
-                        };
-                        ui.colored_label(t::WARNING, message);
-                    }
-                    for fix in &sample.fixes {
-                        let message = match fix {
-                            SampleFix::TrimmedLeadingSilence { ms } => format!("Trimmed {ms:.1} ms of leading silence"),
-                            SampleFix::PaddedTo { ms } => format!("Padded to {ms:.1} ms"),
-                        };
-                        ui.colored_label(t::ACCENT, message);
+                for (key, files) in [
+                    ("export-stale-files", &plan.stale),
+                    ("export-taken-over", &plan.taken_over),
+                ] {
+                    if !files.is_empty() {
+                        egui::CollapsingHeader::new(counted(key, files.len()))
+                            .id_salt(key)
+                            .show(ui, |ui| {
+                                for file in files {
+                                    ui.label(t::muted(file));
+                                }
+                            });
                     }
                 }
             });
-            for (label, files) in [("Remove previous generated files", &plan.stale), ("Back up existing mapset samples", &plan.taken_over)] {
-                if !files.is_empty() {
-                    ui.collapsing(format!("{label} ({})", files.len()), |ui| {
-                        for file in files { ui.label(t::muted(file)); }
-                    });
-                }
-            }
-        });
     }
 }
 
@@ -477,25 +538,19 @@ fn options(
     included: &mut [Included],
     emit: views::Emit<'_>,
 ) {
-    widgets::section(ui, "Where to write", |ui| {
+    widgets::section(ui, &i18n::t("export-where"), |ui| {
         ui.radio_value(
             &mut options.write_mode,
             WriteMode::Direct,
-            "Into the mapset",
+            i18n::t("export-mode-direct"),
         );
-        widgets::help(
-            ui,
-            "Updates every included difficulty in place. Each changed file is backed up first.",
-        );
+        widgets::help(ui, &i18n::t("export-mode-direct-help"));
         ui.radio_value(
             &mut options.write_mode,
             WriteMode::HitsoundOnly,
-            "Hitsound-only copies",
+            i18n::t("export-mode-copies"),
         );
-        widgets::help(
-            ui,
-            "Writes separate .osu files and samples into the project folder. The mapset is not touched.",
-        );
+        widgets::help(ui, &i18n::t("export-mode-copies-help"));
         // D-95, D-160: the base layer as one hitsound difficulty, the way hitsounds were
         // made before tools wrote into every difficulty. It goes wherever the mode above
         // writes, so it sits with the modes, set apart so it does not read as a third
@@ -503,152 +558,123 @@ fn options(
         ui.add_space(t::SMALL);
         ui.separator();
         ui.add_space(t::SMALL);
-        ui.checkbox(&mut options.base_hitsound_diff, "Base hitsounds only");
+        ui.checkbox(&mut options.base_hitsound_diff, i18n::t("export-base-only"));
         widgets::help(
             ui,
-            match options.write_mode {
-                WriteMode::Direct => {
-                    "Writes a standalone circle-based base hitsound difficulty into the mapset for Mapping Tools' Hitsound Copier. Untick every difficulty below to write it alone."
-                }
-                WriteMode::HitsoundOnly => {
-                    "Writes a standalone circle-based base hitsound difficulty into the export folder for Mapping Tools' Hitsound Copier. Untick every difficulty below to write it alone."
-                }
-            },
+            &i18n::t(match options.write_mode {
+                WriteMode::Direct => "export-base-only-help-direct",
+                WriteMode::HitsoundOnly => "export-base-only-help-copies",
+            }),
         );
     });
     // D-94: which difficulties to write, the same switch as each difficulty's Rules.
-    widgets::section(ui, "What to export", |ui| {
+    widgets::section(ui, &i18n::t("export-what"), |ui| {
         if included.is_empty() {
-            widgets::help(ui, "This project has no difficulties yet.");
+            widgets::help(ui, &i18n::t("export-no-difficulties"));
         }
         for diff in included.iter_mut() {
             let label = if diff.exists {
                 diff.label.clone()
             } else {
-                format!("{} (file missing)", diff.label)
+                i18n::tf(
+                    "export-file-missing",
+                    &[("difficulty", diff.label.as_str().into())],
+                )
             };
             let response =
                 ui.add_enabled(diff.exists, egui::Checkbox::new(&mut diff.enabled, label));
             widgets::describe(response, &diff.file, "");
         }
-        widgets::help(
-            ui,
-            "Difficulties left out are not touched and keep their hitsounds. The same switch is in each difficulty's Rules.",
-        );
+        widgets::help(ui, &i18n::t("export-what-help"));
     });
     // D-160: the rarely changed options sit behind one collapsed header, with a one-line
     // summary of anything that differs from the defaults while it is closed.
-    let advanced = egui::CollapsingHeader::new(t::display("Advanced options", t::TITLE_SIZE))
-        // A stable id, so the open state survives a language switch (D-151).
-        .id_salt("export-advanced")
-        .default_open(false)
-        .show(ui, |ui| {
-            // D-69: the file type of generated samples, as in Mapping Tools' Hitsound Studio.
-            widgets::section(ui, "Sample files", |ui| {
-                format_field(
-                    ui,
-                    "Single",
-                    "single-format",
-                    &mut options.single_format,
-                    true,
-                );
-                format_field(
-                    ui,
-                    "Mixed",
-                    "mixed-format",
-                    &mut options.mixed_format,
-                    false,
-                );
-                widgets::help(
-                    ui,
-                    "Single: a sample made from one source. Same as source copies it as it is when it is a WAV or OGG at full volume. Mixed: a sample that combines several sources. Silent samples are always the 44-byte WAV.",
-                );
-                if options.single_format == SampleFormat::Ogg
-                    || options.mixed_format == SampleFormat::Ogg
-                {
-                    widgets::help(
+    let advanced =
+        egui::CollapsingHeader::new(t::display(i18n::t("export-advanced"), t::TITLE_SIZE))
+            // A stable id, so the open state survives a language switch (D-151).
+            .id_salt("export-advanced")
+            .default_open(false)
+            .show(ui, |ui| {
+                // D-69: the file type of generated samples, as in Mapping Tools' Hitsound Studio.
+                widgets::section(ui, &i18n::t("export-sample-files"), |ui| {
+                    format_field(
                         ui,
-                        "OGG files are checked after encoding: the decoded audio must keep its length and timing.",
+                        &i18n::t("export-format-single"),
+                        "single-format",
+                        &mut options.single_format,
+                        true,
                     );
-                }
-            });
-            widgets::section(ui, "Sample indices", |ui| {
-                widgets::field(ui, "Start at", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut options.first_custom_index)
-                            .range(1..=i32::MAX as u32)
-                            .update_while_editing(false),
+                    format_field(
+                        ui,
+                        &i18n::t("export-format-mixed"),
+                        "mixed-format",
+                        &mut options.mixed_format,
+                        false,
                     );
+                    widgets::help(ui, &i18n::t("export-format-help"));
+                    if options.single_format == SampleFormat::Ogg
+                        || options.mixed_format == SampleFormat::Ogg
+                    {
+                        widgets::help(ui, &i18n::t("export-ogg-help"));
+                    }
                 });
-                widgets::field(ui, "Ticks start at", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut options.body_sample_first_index)
-                            .range(1..=i32::MAX as u32)
-                            .update_while_editing(false),
-                    );
+                widgets::section(ui, &i18n::t("export-indices"), |ui| {
+                    widgets::field(ui, &i18n::t("export-start-at"), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut options.first_custom_index)
+                                .range(1..=i32::MAX as u32)
+                                .update_while_editing(false),
+                        );
+                    });
+                    widgets::field(ui, &i18n::t("export-ticks-start-at"), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut options.body_sample_first_index)
+                                .range(1..=i32::MAX as u32)
+                                .update_while_editing(false),
+                        );
+                    });
+                    widgets::help(ui, &i18n::t("export-indices-help"));
+                    ui.checkbox(&mut options.allow_growth, i18n::t("export-allow-growth"));
                 });
-                widgets::help(
-                    ui,
-                    "The first custom sample index used for hits, and the first one used for custom slider ticks.",
-                );
-                ui.checkbox(&mut options.allow_growth, "Allow new indices when needed");
-            });
-            widgets::section(ui, "Mixing", |ui| {
-                widgets::field(ui, "Group within", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut options.grouping_leniency_ms)
-                            .range(0.0..=250.0)
-                            .max_decimals(2)
-                            .suffix(" ms")
-                            .update_while_editing(false),
+                widgets::section(ui, &i18n::t("export-mixing"), |ui| {
+                    widgets::field(ui, &i18n::t("export-group-within"), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut options.grouping_leniency_ms)
+                                .range(0.0..=250.0)
+                                .max_decimals(2)
+                                .suffix(" ms")
+                                .update_while_editing(false),
+                        );
+                    });
+                    widgets::help(ui, &i18n::t("export-group-help"));
+                    // D-158: the value is a project setting, so one click opens its dialog.
+                    configure_row(
+                        ui,
+                        &i18n::t("export-lone-additions"),
+                        &addition_only_label(options.addition_only_normal),
+                        emit,
                     );
+                    widgets::help(ui, &i18n::t("export-lone-additions-help"));
                 });
-                widgets::help(
-                    ui,
-                    "Hits closer together than this are mixed into one sample.",
-                );
-                // D-158: the value is a project setting, so one click opens its dialog.
-                configure_row(
-                    ui,
-                    "Lone additions",
-                    addition_only_label(options.addition_only_normal),
-                    emit,
-                );
-                widgets::help(
-                    ui,
-                    "The hitnormal osu! plays under a whistle, finish or clap with no hitnormal channel.",
-                );
-            });
-            widgets::section(ui, "Checks and cleanup", |ui| {
-                ui.checkbox(
-                    &mut options.auto_fix,
-                    "Fix short samples and leading silence",
-                );
-                configure_row(
-                    ui,
-                    "Slider sounds",
-                    &slider_defaults_summary(&options.slider_samples),
-                    emit,
-                );
-                widgets::help(
-                    ui,
-                    "Default slide, whistle and tick sounds at custom indices.",
-                );
-                ui.checkbox(
-                    &mut options.remove_redundant_greenlines,
-                    "Remove greenlines that change nothing",
-                )
-                .on_hover_text(
-                    "Includes the mapper's own. SV, kiai and every sound stay the same.",
-                );
-                if options.write_mode == WriteMode::Direct {
+                widgets::section(ui, &i18n::t("export-checks"), |ui| {
+                    ui.checkbox(&mut options.auto_fix, i18n::t("export-auto-fix"));
+                    configure_row(
+                        ui,
+                        &i18n::t("export-slider-sounds"),
+                        &slider_defaults_summary(&options.slider_samples),
+                        emit,
+                    );
+                    widgets::help(ui, &i18n::t("export-slider-sounds-help"));
                     ui.checkbox(
-                        &mut options.take_over_samples,
-                        "Replace existing mapset samples (backed up)",
-                    );
-                }
+                        &mut options.remove_redundant_greenlines,
+                        i18n::t("export-remove-greenlines"),
+                    )
+                    .on_hover_text(i18n::t("export-remove-greenlines-hint"));
+                    if options.write_mode == WriteMode::Direct {
+                        ui.checkbox(&mut options.take_over_samples, i18n::t("export-take-over"));
+                    }
+                });
             });
-        });
     if advanced.fully_closed() {
         widgets::help(ui, &advanced_summary(options));
     }
@@ -663,7 +689,7 @@ fn advanced_summary(options: &ExportSettings) -> String {
         || options.mixed_format != defaults.mixed_format
     {
         parts.push(if options.single_format == options.mixed_format {
-            format_label(options.single_format).to_owned()
+            format_label(options.single_format)
         } else {
             format!(
                 "{} / {}",
@@ -673,61 +699,84 @@ fn advanced_summary(options: &ExportSettings) -> String {
         });
     }
     if options.first_custom_index != defaults.first_custom_index {
-        parts.push(format!("start index {}", options.first_custom_index));
+        let index = options.first_custom_index;
+        parts.push(i18n::tf(
+            "export-summary-start-index",
+            &[("index", index.into())],
+        ));
     }
     if options.body_sample_first_index != defaults.body_sample_first_index {
-        parts.push(format!("ticks from {}", options.body_sample_first_index));
+        let index = options.body_sample_first_index;
+        parts.push(i18n::tf(
+            "export-summary-ticks-from",
+            &[("index", index.into())],
+        ));
     }
     if options.allow_growth != defaults.allow_growth {
-        parts.push("no new indices".into());
+        parts.push(i18n::t("export-summary-no-new-indices"));
     }
     if (options.grouping_leniency_ms - defaults.grouping_leniency_ms).abs() > 1e-9 {
-        parts.push(format!("group within {} ms", options.grouping_leniency_ms));
+        let ms = options.grouping_leniency_ms.to_string();
+        parts.push(i18n::tf(
+            "export-summary-group-within",
+            &[("ms", ms.into())],
+        ));
     }
     if options.addition_only_normal != defaults.addition_only_normal {
-        parts.push("lone additions changed".into());
+        parts.push(i18n::t("export-summary-lone-additions"));
     }
     if options.slider_samples != defaults.slider_samples {
-        parts.push("custom slider sounds".into());
+        parts.push(i18n::t("export-summary-slider-sounds"));
     }
     if options.auto_fix != defaults.auto_fix {
-        parts.push("auto-fix off".into());
+        parts.push(i18n::t("export-summary-auto-fix-off"));
     }
     if options.remove_redundant_greenlines != defaults.remove_redundant_greenlines {
-        parts.push("keeps redundant greenlines".into());
+        parts.push(i18n::t("export-summary-keeps-greenlines"));
     }
     // The checkbox only exists when writing into the mapset.
     if options.write_mode == WriteMode::Direct && options.take_over_samples {
-        parts.push("replaces mapset samples".into());
+        parts.push(i18n::t("export-summary-replaces-samples"));
     }
     if parts.is_empty() {
-        "Using defaults".into()
+        i18n::t("export-summary-defaults")
     } else {
         parts.join(" · ")
     }
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+/// A message whose `$count` picks a Fluent plural form (D-151), such as "3 samples".
+fn counted(key: &str, count: usize) -> String {
+    i18n::tf(key, &[("count", count.into())])
+}
+
+fn sample_issue(issue: &SampleIssue) -> String {
+    let ms = |ms: &f64| format!("{ms:.1}");
+    match issue {
+        SampleIssue::TooShort { ms: value } => {
+            i18n::tf("export-issue-too-short", &[("ms", ms(value).into())])
+        }
+        SampleIssue::LatePeak { ms: value } => {
+            i18n::tf("export-issue-late-peak", &[("ms", ms(value).into())])
+        }
+        SampleIssue::SilentNotBlank => i18n::t("export-issue-silent-not-blank"),
+        SampleIssue::TooSmall { bytes } => {
+            i18n::tf("export-issue-too-small", &[("bytes", (*bytes).into())])
+        }
+    }
 }
 
 /// The write button names what it will do (§5.7).
+/// Each case is one whole message, so a language can order both objects around the verb.
 fn write_label(mode: WriteMode, count: usize, base: bool) -> String {
-    let diffs = match mode {
-        WriteMode::Direct => format!(
-            "Back up and write {}",
-            plural(count, "difficulty", "difficulties")
-        ),
-        WriteMode::HitsoundOnly => format!(
-            "Write {}",
-            plural(count, "hitsound-only copy", "hitsound-only copies")
-        ),
+    let key = match (mode, count, base) {
+        (_, 0, true) => return i18n::t("export-write-base-only"),
+        (WriteMode::Direct, _, true) => "export-write-direct-with-base",
+        (WriteMode::HitsoundOnly, _, true) => "export-write-copies-with-base",
+        (WriteMode::Direct, _, false) => "export-write-direct",
+        (WriteMode::HitsoundOnly, _, false) => "export-write-copies",
     };
-    match (count, base) {
-        (0, true) => "Write the base hitsound difficulty".into(),
-        (_, true) => format!("{diffs} and the base hitsound difficulty"),
-        _ => diffs,
-    }
+    counted(key, count)
 }
 
 /// A setting that lives in Project settings (D-158): a button that opens that dialog, with
@@ -735,8 +784,8 @@ fn write_label(mode: WriteMode, count: usize, base: bool) -> String {
 /// the narrow options column.
 fn configure_row(ui: &mut Ui, label: &str, value: &str, emit: views::Emit<'_>) {
     widgets::field(ui, label, |ui| {
-        let button = ui.small_button("Configure…");
-        if widgets::describe(button, "Open Project settings", "").clicked() {
+        let button = ui.small_button(i18n::t("export-configure"));
+        if widgets::describe(button, &i18n::t("export-configure-hint"), "").clicked() {
             emit(Intent::Show(Dialog::Project));
         }
     });
@@ -747,33 +796,39 @@ fn configure_row(ui: &mut Ui, label: &str, value: &str, emit: views::Emit<'_>) {
 pub fn slider_defaults_summary(defaults: &hs_core::SliderDefaults) -> String {
     use hs_core::packing::SliderSound;
     if defaults.is_all_default() {
-        return "Skin defaults".into();
+        return i18n::t("export-slider-skin-defaults");
     }
     let describe = |sample: &hs_core::SliderSample| match sample {
-        hs_core::SliderSample::SkinDefault => "skin".to_owned(),
-        hs_core::SliderSample::Silent => "silent".to_owned(),
-        hs_core::SliderSample::File { path, .. } => path
-            .file_name()
-            .map_or_else(|| "custom".into(), |n| n.to_string_lossy().into_owned()),
+        hs_core::SliderSample::SkinDefault => i18n::t("export-slider-skin"),
+        hs_core::SliderSample::Silent => i18n::t("export-slider-silent"),
+        hs_core::SliderSample::File { path, .. } => path.file_name().map_or_else(
+            || i18n::t("export-slider-custom"),
+            |n| n.to_string_lossy().into_owned(),
+        ),
     };
     let mut parts = Vec::new();
     for (sound, name) in [
-        (SliderSound::Slide, "Slide"),
-        (SliderSound::Whistle, "Whistle"),
-        (SliderSound::Tick, "Tick"),
+        (SliderSound::Slide, "export-slider-slide"),
+        (SliderSound::Whistle, "export-slider-whistle"),
+        (SliderSound::Tick, "export-slider-tick"),
     ] {
         let group = defaults.for_sound(sound);
         if group.all.is_skin_default() && !group.has_overrides() {
             continue;
         }
-        let mut text = format!("{name}: {}", describe(&group.all));
-        if group.has_overrides() {
-            text.push_str(" (+per-set)");
-        }
-        parts.push(text);
+        let key = if group.has_overrides() {
+            "export-slider-part-per-set"
+        } else {
+            "export-slider-part"
+        };
+        let args = [
+            ("sound", i18n::t(name).into()),
+            ("sample", describe(&group.all).into()),
+        ];
+        parts.push(i18n::tf(key, &args));
     }
     if parts.is_empty() {
-        "Skin defaults".into()
+        i18n::t("export-slider-skin-defaults")
     } else {
         parts.join(" · ")
     }
@@ -781,24 +836,24 @@ pub fn slider_defaults_summary(defaults: &hs_core::SliderDefaults) -> String {
 
 /// How the hitnormal under a lone addition is described in Project settings and Export
 /// (D-78, D-91).
-pub fn addition_only_label(choice: AdditionOnlyNormal) -> &'static str {
-    match choice {
-        AdditionOnlyNormal::Difficulty => "Skin hitnormal of the difficulty's set",
-        AdditionOnlyNormal::AdditionsSet => "Skin hitnormal of the additions' set",
-        AdditionOnlyNormal::SkinSoft => "Skin soft-hitnormal",
-        AdditionOnlyNormal::SkinNormal => "Skin normal-hitnormal",
-        AdditionOnlyNormal::SkinDrum => "Skin drum-hitnormal",
-        AdditionOnlyNormal::Silent => "Silent",
-    }
+pub fn addition_only_label(choice: AdditionOnlyNormal) -> String {
+    i18n::t(match choice {
+        AdditionOnlyNormal::Difficulty => "export-lone-difficulty-set",
+        AdditionOnlyNormal::AdditionsSet => "export-lone-additions-set",
+        AdditionOnlyNormal::SkinSoft => "export-lone-skin-soft",
+        AdditionOnlyNormal::SkinNormal => "export-lone-skin-normal",
+        AdditionOnlyNormal::SkinDrum => "export-lone-skin-drum",
+        AdditionOnlyNormal::Silent => "export-lone-silent",
+    })
 }
 
-fn format_label(format: SampleFormat) -> &'static str {
-    match format {
-        SampleFormat::Source => "Same as source",
-        SampleFormat::Wav16 => "WAV 16-bit",
-        SampleFormat::WavFloat => "WAV 32-bit float",
-        SampleFormat::Ogg => "OGG Vorbis",
-    }
+fn format_label(format: SampleFormat) -> String {
+    i18n::t(match format {
+        SampleFormat::Source => "export-format-source",
+        SampleFormat::Wav16 => "export-format-wav16",
+        SampleFormat::WavFloat => "export-format-wav-float",
+        SampleFormat::Ogg => "export-format-ogg",
+    })
 }
 
 fn format_field(ui: &mut Ui, label: &str, id: &str, value: &mut SampleFormat, single: bool) {
@@ -831,11 +886,14 @@ fn format_field(ui: &mut Ui, label: &str, id: &str, value: &mut SampleFormat, si
 fn show_diff(ui: &mut Ui, diff: &LineDiff) {
     ui.separator();
     ui.label(t::display(
-        format!("Changed lines · {}", diff.label),
+        i18n::tf(
+            "export-changed-lines",
+            &[("difficulty", diff.label.as_str().into())],
+        ),
         t::TITLE_SIZE,
     ));
     if diff.rows.is_empty() {
-        ui.label(t::muted("The difficulty has no changed lines."));
+        ui.label(t::muted(i18n::t("export-no-changed-lines")));
         return;
     }
     ScrollArea::both()
@@ -871,22 +929,26 @@ fn done(
     emit: views::Emit<'_>,
 ) {
     let report = &completed.report;
-    ui.label(t::display("Export complete", t::HEADING_SIZE));
-    ui.label(t::muted(format!(
-        "{} difficulties written  ·  {} samples written  ·  {} files removed",
-        report.diffs_written, report.samples_written, report.files_removed
+    ui.label(t::display(i18n::t("export-complete"), t::HEADING_SIZE));
+    ui.label(t::muted(i18n::tf(
+        "export-complete-counts",
+        &[
+            ("diffs", report.diffs_written.into()),
+            ("samples", report.samples_written.into()),
+            ("removed", report.files_removed.into()),
+        ],
     )));
-    ui.label(t::meta("Output folder", t::DIM));
+    ui.label(t::meta(i18n::t("export-output-folder"), t::DIM));
     views::path_label(ui, &report.out_dir);
     // D-160: one click to the written files.
     if ui
-        .button((t::icon(icons::FOLDER_OPEN), "Open output folder"))
+        .button((t::icon(icons::FOLDER_OPEN), i18n::t("export-open-output")))
         .clicked()
     {
         emit(Intent::OpenFolder(report.out_dir.clone()));
     }
     if let Some(backup) = &report.backup_dir {
-        ui.label(t::meta("Backup folder", t::DIM));
+        ui.label(t::meta(i18n::t("export-backup-folder"), t::DIM));
         views::path_label(ui, backup);
         if let Some(entry) = backup
             .file_name()
@@ -901,7 +963,7 @@ fn done(
                     ready,
                     Button::new((
                         t::icon(icons::ARROW_COUNTER_CLOCKWISE),
-                        "Restore this backup…",
+                        i18n::t("export-restore-this"),
                     )),
                 )
                 .clicked()
@@ -913,10 +975,7 @@ fn done(
     // Only a direct write changes the mapset osu!stable has loaded (D-160).
     if mode == WriteMode::Direct {
         ui.add_space(t::SMALL);
-        widgets::help(
-            ui,
-            "If osu!stable is open, press F5 at song select to reload the mapset.",
-        );
+        widgets::help(ui, &i18n::t("export-reload-hint"));
     }
     if let Some(warning) = &completed.warning {
         ui.colored_label(t::WARNING, warning);
@@ -933,16 +992,13 @@ fn backups_section(
 ) {
     const VISIBLE: usize = 5;
     let heading = if backups.is_empty() {
-        "Backups".to_owned()
+        i18n::t("export-backups")
     } else {
-        format!("Backups ({})", backups.len())
+        counted("export-backups-count", backups.len())
     };
     widgets::section(ui, &heading, |ui| {
         if backups.is_empty() {
-            widgets::help(
-                ui,
-                "Direct exports back up every changed file before writing, so you can restore them here.",
-            );
+            widgets::help(ui, &i18n::t("export-backups-empty"));
             return;
         }
         let now_ms = now_unix_ms();
@@ -952,11 +1008,13 @@ fn backups_section(
             backup_row(ui, entry, now_ms, tz_offset, ready, confirm_restore, emit);
         }
         if !older.is_empty() {
-            ui.collapsing(format!("Older backups ({})", older.len()), |ui| {
-                for entry in older {
-                    backup_row(ui, entry, now_ms, tz_offset, ready, confirm_restore, emit);
-                }
-            });
+            egui::CollapsingHeader::new(counted("export-older-backups", older.len()))
+                .id_salt("export-older-backups-list")
+                .show(ui, |ui| {
+                    for entry in older {
+                        backup_row(ui, entry, now_ms, tz_offset, ready, confirm_restore, emit);
+                    }
+                });
         }
     });
 }
@@ -985,8 +1043,8 @@ fn backup_row(
                 let confirming = confirm_restore.as_deref() == Some(entry.id.as_str());
                 if !confirming
                     && ui
-                        .add_enabled(ready, Button::new("Restore…"))
-                        .on_hover_text("Restore these backed-up files into the mapset")
+                        .add_enabled(ready, Button::new(i18n::t("export-restore")))
+                        .on_hover_text(i18n::t("export-restore-hint"))
                         .clicked()
                 {
                     *confirm_restore = Some(entry.id.clone());
@@ -1013,14 +1071,14 @@ fn restore_confirm_inline(
         .inner_margin(t::SPACE)
         .corner_radius(t::CARD_RADIUS)
         .show(ui, |ui| {
-            ui.label(t::muted(format!(
-                "Restore {} into the mapset and remove files from later exports? Current files are backed up first.",
-                backup_summary(entry)
+            ui.label(t::muted(i18n::tf(
+                "export-restore-confirm",
+                &[("files", backup_summary(entry).into())],
             )));
             ui.add_space(t::SMALL);
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled_ui(ready, |ui| t::primary(ui, "Restore backup"))
+                    .add_enabled_ui(ready, |ui| t::primary(ui, i18n::t("export-restore-backup")))
                     .inner
                     .clicked()
                 {
@@ -1028,7 +1086,7 @@ fn restore_confirm_inline(
                     *confirm_restore = None;
                     emit(Intent::Job(Job::RestoreBackup(id)));
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(i18n::t("dialog-cancel")).clicked() {
                     *confirm_restore = None;
                 }
             });
@@ -1038,10 +1096,10 @@ fn restore_confirm_inline(
 fn backup_summary(entry: &BackupEntry) -> String {
     let mut parts = Vec::new();
     if !entry.diffs.is_empty() {
-        parts.push(plural(entry.diffs.len(), "difficulty", "difficulties"));
+        parts.push(counted("export-difficulties", entry.diffs.len()));
     }
     if !entry.samples.is_empty() {
-        parts.push(plural(entry.samples.len(), "sample", "samples"));
+        parts.push(counted("export-samples", entry.samples.len()));
     }
     parts.join(" · ")
 }
@@ -1059,7 +1117,8 @@ fn backup_tooltip(entry: &BackupEntry) -> String {
     let extra = total.saturating_sub(lines.len());
     let mut out = lines.join("\n");
     if extra > 0 {
-        out.push_str(&format!("\n… and {extra} more"));
+        out.push('\n');
+        out.push_str(&counted("export-backup-more", extra));
     }
     out
 }
@@ -1072,7 +1131,7 @@ fn now_unix_ms() -> u64 {
 
 fn format_backup_time(created_ms: u64, now_ms: u64, tz_offset_secs: i64) -> String {
     if created_ms == 0 {
-        return "Unknown time".into();
+        return i18n::t("export-time-unknown");
     }
     let local_secs = (created_ms / 1000) as i64 + tz_offset_secs;
     let days = local_secs.div_euclid(86_400);
@@ -1084,13 +1143,13 @@ fn format_backup_time(created_ms: u64, now_ms: u64, tz_offset_secs: i64) -> Stri
     if now_ms >= created_ms {
         let age_secs = (now_ms - created_ms) / 1000;
         let rel = if age_secs < 60 {
-            Some("just now".to_owned())
+            Some(i18n::t("export-time-just-now"))
         } else if age_secs < 3600 {
-            Some(format!("{}m ago", age_secs / 60))
+            Some(counted("export-time-minutes", (age_secs / 60) as usize))
         } else if age_secs < 86_400 {
-            Some(format!("{}h ago", age_secs / 3600))
+            Some(counted("export-time-hours", (age_secs / 3600) as usize))
         } else if age_secs < 7 * 86_400 {
-            Some(format!("{}d ago", age_secs / 86_400))
+            Some(counted("export-time-days", (age_secs / 86_400) as usize))
         } else {
             None
         };

@@ -83,21 +83,30 @@ pub fn title_bar(ctx: &Context, logo: &TextureHandle, shell: &Shell<'_>, emit: E
                     |ui| {
                         let max = if shell.custom_frame {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            if caption(ui, icons::X, "Close", false, Some(t::CLOSE_HOVER)).clicked()
+                            if caption(
+                                ui,
+                                icons::X,
+                                &i18n::t("menu-close"),
+                                false,
+                                Some(t::CLOSE_HOVER),
+                            )
+                            .clicked()
                             {
                                 emit(Intent::Exit);
                             }
                             let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                             let (glyph, title) = if maximized {
-                                (icons::COPY, "Restore")
+                                (icons::COPY, i18n::t("menu-restore"))
                             } else {
-                                (icons::SQUARE, "Maximize")
+                                (icons::SQUARE, i18n::t("menu-maximize"))
                             };
-                            let max = caption(ui, glyph, title, chrome::maximize_hovered(), None);
+                            let max = caption(ui, glyph, &title, chrome::maximize_hovered(), None);
                             if max.clicked() {
                                 ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
                             }
-                            if caption(ui, icons::MINUS, "Minimize", false, None).clicked() {
+                            if caption(ui, icons::MINUS, &i18n::t("menu-minimize"), false, None)
+                                .clicked()
+                            {
                                 ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                             }
                             max.rect
@@ -254,19 +263,24 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
     let editor = shell.editor.filter(|_| open);
     let editing = editor.is_some();
 
-    menu(ui, "File", |ui| {
+    menu(ui, &i18n::t("menu-file"), |ui| {
         if item(
             ui,
-            "New project from mapset…",
+            &i18n::t("menu-new-project-from-mapset"),
             keys::label(Action::NewProject),
             ok,
         ) {
             emit(Intent::Job(Job::Create));
         }
-        if item(ui, "New project from a hitsounded difficulty…", "", ok) {
+        if item(ui, &i18n::t("menu-new-project-from-a-hitsounded"), "", ok) {
             emit(Intent::Job(Job::ImportHitsounds(None)));
         }
-        if item(ui, "Open project…", keys::label(Action::OpenProject), ok) {
+        if item(
+            ui,
+            &i18n::t("menu-open-project"),
+            keys::label(Action::OpenProject),
+            ok,
+        ) {
             emit(Intent::Job(Job::Open));
         }
         let recent = shell
@@ -275,7 +289,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ui.add_enabled_ui(
             ok && recent.is_some_and(|(list, _)| !list.is_empty()),
             |ui| {
-                submenu(ui, "Open recent", |ui| {
+                submenu(ui, &i18n::t("menu-open-recent"), |ui| {
                     ui.set_min_width(t::MENU_WIDTH);
                     let Some((list, exists)) = recent else {
                         return;
@@ -283,7 +297,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                     for (recent, exists) in list.iter().zip(exists) {
                         let row = ui
                             .add_enabled(*exists, Button::new(recent.name.as_str()).truncate())
-                            .on_disabled_hover_text("The project file could not be found");
+                            .on_disabled_hover_text(i18n::t("menu-the-project-file-could-not"));
                         if row.clicked() {
                             emit(Intent::Job(Job::OpenRecent(recent.file.clone())));
                             ui.close();
@@ -293,45 +307,70 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             },
         );
         ui.separator();
-        if item(ui, "Save project", keys::label(Action::Save), open) {
+        if item(
+            ui,
+            &i18n::t("menu-save-project"),
+            keys::label(Action::Save),
+            open,
+        ) {
             emit(Intent::Job(Job::Save));
         }
-        if item(ui, "Close project", keys::label(Action::CloseProject), open) {
+        if item(
+            ui,
+            &i18n::t("menu-close-project"),
+            keys::label(Action::CloseProject),
+            open,
+        ) {
             emit(Intent::Job(Job::Close));
         }
         ui.separator();
         if shell.exporting {
-            if item(ui, "Back to the editor", "Esc", true) {
+            if item(ui, &i18n::t("menu-back-to-the-editor"), "Esc", true) {
                 emit(Intent::CloseExport);
             }
-        } else if item(ui, "Export…", keys::label(Action::Export), editing) {
+        } else if item(
+            ui,
+            &i18n::t("menu-export"),
+            keys::label(Action::Export),
+            editing,
+        ) {
             emit(Intent::OpenExport);
         }
         // §12.9: a MIDI file imports into the open project, on the open layer.
-        if item(ui, "Import MIDI…", "", editing) {
+        if item(ui, &i18n::t("menu-import-midi"), "", editing) {
             emit(Intent::Job(Job::ImportMidi(None)));
         }
         // §13.4: a hitsounded difficulty imports into the open project's base layer.
-        if item(ui, "Import hitsounds from a difficulty…", "", editing) {
+        if item(
+            ui,
+            &i18n::t("menu-import-hitsounds-from-a-difficulty"),
+            "",
+            editing,
+        ) {
             emit(Intent::Job(Job::HitsoundImport(None)));
         }
         // §12.12: reload, edit and unlink linked MIDI files.
         let links = project.map(|p| p.links.as_slice()).unwrap_or_default();
-        if item(ui, "Reload MIDI", "", editing && !links.is_empty()) {
+        if item(
+            ui,
+            &i18n::t("menu-reload-midi"),
+            "",
+            editing && !links.is_empty(),
+        ) {
             emit(Intent::Job(Job::ReloadMidi(None)));
         }
         if !links.is_empty() {
             ui.add_enabled_ui(editing, |ui| {
-                submenu(ui, "Linked MIDI", |ui| {
+                submenu(ui, &i18n::t("menu-linked-midi"), |ui| {
                     for (index, name) in links.iter().enumerate() {
                         submenu(ui, name, |ui| {
-                            if item(ui, "Reload", "", true) {
+                            if item(ui, &i18n::t("menu-reload"), "", true) {
                                 emit(Intent::Job(Job::ReloadMidi(Some(index))));
                             }
-                            if item(ui, "Edit link settings…", "", true) {
+                            if item(ui, &i18n::t("menu-edit-link-settings"), "", true) {
                                 emit(Intent::Job(Job::EditMidiLink(index)));
                             }
-                            if item(ui, "Unlink", "", true) {
+                            if item(ui, &i18n::t("menu-unlink"), "", true) {
                                 emit(Intent::Job(Job::UnlinkMidi(index)));
                             }
                         });
@@ -340,25 +379,35 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             });
         }
         ui.separator();
-        if item(ui, "Project settings…", "", project.is_some()) {
+        if item(ui, &i18n::t("menu-project-settings"), "", project.is_some()) {
             emit(Intent::Show(Dialog::Project));
         }
-        if item(ui, "Change mapset…", "", open && !shell.exporting) {
+        if item(
+            ui,
+            &i18n::t("menu-change-mapset"),
+            "",
+            open && !shell.exporting,
+        ) {
             emit(Intent::Job(Job::ChangeMapset));
         }
-        if item(ui, "App settings…", keys::label(Action::Settings), true) {
+        if item(
+            ui,
+            &i18n::t("menu-app-settings"),
+            keys::label(Action::Settings),
+            true,
+        ) {
             emit(Intent::Show(Dialog::Settings));
         }
         ui.separator();
-        if item(ui, "Exit", "Alt+F4", true) {
+        if item(ui, &i18n::t("menu-exit"), "Alt+F4", true) {
             emit(Intent::Exit);
         }
     });
 
-    menu(ui, "Edit", |ui| {
+    menu(ui, &i18n::t("menu-edit"), |ui| {
         if item(
             ui,
-            "Undo",
+            &i18n::t("menu-undo"),
             keys::label(Action::Undo),
             open && project.is_some_and(|p| p.can_undo),
         ) {
@@ -366,7 +415,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         if item(
             ui,
-            "Redo",
+            &i18n::t("menu-redo"),
             keys::label(Action::Redo),
             open && project.is_some_and(|p| p.can_redo),
         ) {
@@ -376,39 +425,44 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         let selected = editor.is_some_and(|status| status.selected > 0);
         if item(
             ui,
-            "Select all hits",
+            &i18n::t("menu-select-all-hits"),
             keys::label(Action::SelectAll),
             editing,
         ) {
             emit(Intent::Editor(Act::SelectAll));
         }
-        if item(ui, "Deselect", "Esc", selected) {
+        if item(ui, &i18n::t("menu-deselect"), "Esc", selected) {
             emit(Intent::Editor(Act::Deselect));
         }
         if item(
             ui,
-            "Delete selected hits",
+            &i18n::t("menu-delete-selected-hits"),
             keys::label(Action::DeleteSelection),
             selected,
         ) {
             emit(Intent::Editor(Act::DeleteSelection));
         }
         ui.separator();
-        if item(ui, "Cut selected hits", "Ctrl+X", selected) {
+        if item(ui, &i18n::t("menu-cut-selected-hits"), "Ctrl+X", selected) {
             emit(Intent::Editor(Act::Cut));
         }
-        if item(ui, "Copy selected hits", "Ctrl+C", selected) {
+        if item(ui, &i18n::t("menu-copy-selected-hits"), "Ctrl+C", selected) {
             emit(Intent::Editor(Act::Copy));
         }
         let copied = editor.is_some_and(|status| status.copied > 0);
-        if item(ui, "Paste at the playhead", "Ctrl+V", editing && copied) {
+        if item(
+            ui,
+            &i18n::t("menu-paste-at-the-playhead"),
+            "Ctrl+V",
+            editing && copied,
+        ) {
             emit(Intent::Editor(Act::Paste));
         }
         ui.separator();
         let channel = editor.and_then(|status| status.channel);
         if item(
             ui,
-            "Place hit at the playhead",
+            &i18n::t("menu-place-hit-at-the-playhead"),
             keys::label(Action::PlaceHit),
             channel.is_some(),
         ) {
@@ -419,7 +473,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             let notes = editor.map_or(0, |status| status.notes);
             if item(
                 ui,
-                "Group selected notes into moments",
+                &i18n::t("menu-group-selected-notes-into-moments"),
                 keys::label(Action::GroupNotes),
                 notes >= 2,
             ) {
@@ -427,21 +481,25 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             }
         }
         ui.separator();
-        if item(ui, "Add channel", "", editing) {
+        if item(ui, &i18n::t("menu-add-channel"), "", editing) {
             emit(Intent::Job(Job::AddChannel));
         }
         // D-155: four skin-default channels in one undo step.
-        if item(ui, "Add starter drum kit", "", editing) {
+        if item(ui, &i18n::t("menu-add-starter-drum-kit"), "", editing) {
             emit(Intent::Job(Job::AddStarterKit));
         }
-        if item(ui, "Rename selected channel", "", channel.is_some())
-            && let Some(id) = channel
+        if item(
+            ui,
+            &i18n::t("menu-rename-selected-channel"),
+            "",
+            channel.is_some(),
+        ) && let Some(id) = channel
         {
             emit(Intent::Editor(Act::Rename(id)));
         }
     });
 
-    menu(ui, "View", |ui| {
+    menu(ui, &i18n::t("menu-view"), |ui| {
         for panel in Panel::ALL {
             let on = editor.is_some_and(|status| status.open(panel));
             if check(ui, on, panel.label(), panel.shortcut(), editing) {
@@ -449,19 +507,29 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             }
         }
         ui.separator();
-        if item(ui, "Zoom in", "Alt+Wheel up", editing) {
+        if item(
+            ui,
+            &i18n::t("menu-zoom-in"),
+            &i18n::t("menu-zoom-in-gesture"),
+            editing,
+        ) {
             emit(Intent::Editor(Act::ZoomIn));
         }
-        if item(ui, "Zoom out", "Alt+Wheel down", editing) {
+        if item(
+            ui,
+            &i18n::t("menu-zoom-out"),
+            &i18n::t("menu-zoom-out-gesture"),
+            editing,
+        ) {
             emit(Intent::Editor(Act::ZoomOut));
         }
-        if item(ui, "Fit the whole song", "", editing) {
+        if item(ui, &i18n::t("menu-fit-the-whole-song"), "", editing) {
             emit(Intent::Editor(Act::Fit));
         }
         if check(
             ui,
             editor.is_some_and(|status| status.follow),
-            "Follow the playhead",
+            &i18n::t("menu-follow-the-playhead"),
             "",
             editing,
         ) {
@@ -471,7 +539,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if check(
             ui,
             editor.is_some_and(|status| status.keep_playhead),
-            "Keep the playhead in place",
+            &i18n::t("menu-keep-the-playhead-in-place"),
             "",
             editing && editor.is_some_and(|status| status.follow),
         ) {
@@ -480,7 +548,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if check(
             ui,
             editor.is_some_and(|status| status.waveform),
-            "Show the waveform",
+            &i18n::t("menu-show-the-waveform"),
             keys::label(Action::ToggleWaveform),
             editing,
         ) {
@@ -488,13 +556,19 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         ui.separator();
         ui.add_enabled_ui(editing, |ui| {
-            submenu(ui, "Layer", |ui| {
+            submenu(ui, &i18n::t("menu-layer"), |ui| {
                 ui.set_min_width(t::MENU_WIDTH - 40.0);
                 let Some(project) = project else {
                     return;
                 };
                 let layer = project.layer.file.as_deref();
-                if check(ui, layer.is_none(), "Base (all difficulties)", "", true) {
+                if check(
+                    ui,
+                    layer.is_none(),
+                    &i18n::t("menu-base-all-difficulties"),
+                    "",
+                    true,
+                ) {
                     emit(Intent::Job(Job::SelectLayer(None)));
                 }
                 for diff in &project.project.diffs {
@@ -517,16 +591,21 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             .and_then(|state| state.settings.ui_scale)
             .unwrap_or(1.0);
         ui.add_enabled_ui(ok, |ui| {
-            submenu(ui, "Interface scale", |ui| {
+            submenu(ui, &i18n::t("menu-interface-scale"), |ui| {
                 ui.set_min_width(t::MENU_WIDTH - 40.0);
                 let next = t::step_scale(ui.ctx(), scale, true);
-                if item(ui, "Larger", keys::label(Action::ScaleUp), next.is_some()) {
+                if item(
+                    ui,
+                    &i18n::t("menu-larger"),
+                    keys::label(Action::ScaleUp),
+                    next.is_some(),
+                ) {
                     emit(Intent::Job(Job::UiScale(next)));
                 }
                 let next = t::step_scale(ui.ctx(), scale, false);
                 if item(
                     ui,
-                    "Smaller",
+                    &i18n::t("menu-smaller"),
                     keys::label(Action::ScaleDown),
                     next.is_some(),
                 ) {
@@ -547,12 +626,17 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             });
         });
         ui.separator();
-        if item(ui, "Command palette…", keys::label(Action::Palette), true) {
+        if item(
+            ui,
+            &i18n::t("menu-command-palette"),
+            keys::label(Action::Palette),
+            true,
+        ) {
             emit(Intent::Show(Dialog::Palette));
         }
     });
 
-    menu(ui, "Tools", |ui| {
+    menu(ui, &i18n::t("menu-tools"), |ui| {
         for tool in Tool::ALL {
             let on = editor.is_some_and(|status| status.tool == tool);
             if check(ui, on, tool.label(), tool.shortcut(), editing) {
@@ -561,7 +645,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         ui.separator();
         ui.add_enabled_ui(editing, |ui| {
-            submenu(ui, "Snap", |ui| {
+            submenu(ui, &i18n::t("menu-snap"), |ui| {
                 for divisor in DIVISORS {
                     let on = editor.is_some_and(|status| status.divisor == divisor);
                     if check(ui, on, &format!("1/{divisor}"), "", true) {
@@ -569,35 +653,51 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                     }
                 }
             });
-            submenu(ui, "Listen to", |ui| {
+            submenu(ui, &i18n::t("menu-listen-to"), |ui| {
                 let Some(project) = project else {
                     return;
                 };
                 let stems = project.stem_ready && project.project.audio.monitor == Monitor::Stems;
                 let toggle = keys::label(Action::ToggleMonitor);
-                if check(ui, !stems, "Song", toggle, true) && stems {
+                if check(ui, !stems, &i18n::t("menu-song"), toggle, true) && stems {
                     emit(Intent::Job(Job::Monitor(Monitor::Original)));
                 }
-                if check(ui, stems, "Drum stem", toggle, project.stem_ready) && !stems {
+                if check(
+                    ui,
+                    stems,
+                    &i18n::t("menu-drum-stem"),
+                    toggle,
+                    project.stem_ready,
+                ) && !stems
+                {
                     emit(Intent::Job(Job::Monitor(Monitor::Stems)));
                 }
                 if !project.stem_ready {
-                    ui.label(t::meta(
-                        "No stem yet: separate or import one in Tools",
-                        t::DIM,
-                    ));
+                    ui.label(t::meta(i18n::t("menu-no-stem-yet-separate-or"), t::DIM));
                 }
                 // Listening mutes (D-77); the levels themselves are in the mixer (F9).
                 if let Some(state) = shell.state {
                     ui.separator();
                     let levels = state.settings.levels;
-                    if check(ui, levels.music_muted, "Mute music", "", true) {
+                    if check(
+                        ui,
+                        levels.music_muted,
+                        &i18n::t("menu-mute-music"),
+                        "",
+                        true,
+                    ) {
                         emit(Intent::Job(Job::Levels(hs_session::Levels {
                             music_muted: !levels.music_muted,
                             ..levels
                         })));
                     }
-                    if check(ui, levels.hits_muted, "Mute all channels", "", true) {
+                    if check(
+                        ui,
+                        levels.hits_muted,
+                        &i18n::t("menu-mute-all-channels"),
+                        "",
+                        true,
+                    ) {
                         emit(Intent::Job(Job::Levels(hs_session::Levels {
                             hits_muted: !levels.hits_muted,
                             ..levels
@@ -608,12 +708,17 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         });
         ui.separator();
         let reviewing = editing && project.is_some_and(|p| p.layer.file.is_some());
-        if item(ui, "Next issue", keys::label(Action::NextIssue), reviewing) {
+        if item(
+            ui,
+            &i18n::t("menu-next-issue"),
+            keys::label(Action::NextIssue),
+            reviewing,
+        ) {
             emit(Intent::StepIssue { backwards: false });
         }
         if item(
             ui,
-            "Previous issue",
+            &i18n::t("menu-previous-issue"),
             keys::label(Action::PreviousIssue),
             reviewing,
         ) {
@@ -624,7 +729,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         let bookmarked = editing && project.is_some_and(|p| !p.bookmarks.is_empty());
         if item(
             ui,
-            "Previous bookmark",
+            &i18n::t("menu-previous-bookmark"),
             keys::label(Action::PreviousBookmark),
             bookmarked,
         ) {
@@ -632,7 +737,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         if item(
             ui,
-            "Next bookmark",
+            &i18n::t("menu-next-bookmark"),
             keys::label(Action::NextBookmark),
             bookmarked,
         ) {
@@ -641,49 +746,55 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ui.separator();
         if item(
             ui,
-            "Go to the start",
+            &i18n::t("menu-go-to-the-start"),
             keys::label(Action::GoToStart),
             editing,
         ) {
             emit(Intent::Transport(Transport::Seek { ms: 0.0 }));
         }
-        if item(ui, "Refresh from the mapset", "", open) {
+        if item(ui, &i18n::t("menu-refresh-from-the-mapset"), "", open) {
             emit(Intent::Job(Job::Refresh { automatic: false }));
         }
         ui.separator();
         if shell.separating {
-            if item(ui, "Cancel drum separation", "", true) {
+            if item(ui, &i18n::t("menu-cancel-drum-separation"), "", true) {
                 emit(Intent::CancelSeparation);
             }
-        } else if item(ui, "Separate drum stem from the song", "", open) {
+        } else if item(ui, &i18n::t("menu-separate-drum-stem-from-the"), "", open) {
             emit(Intent::Job(Job::Separate));
         }
-        if item(ui, "Import drum stem…", "", open) {
+        if item(ui, &i18n::t("menu-import-drum-stem"), "", open) {
             emit(Intent::Job(Job::ImportStem));
         }
     });
 
-    menu(ui, "Help", |ui| {
+    menu(ui, &i18n::t("menu-help"), |ui| {
         if item(
             ui,
-            "Gestures and shortcuts",
+            &i18n::t("menu-gestures-and-shortcuts"),
             keys::label(Action::Help),
             true,
         ) {
             emit(Intent::Show(Dialog::Help));
         }
-        if item(ui, "Command palette…", keys::label(Action::Palette), true) {
+        if item(
+            ui,
+            &i18n::t("menu-command-palette"),
+            keys::label(Action::Palette),
+            true,
+        ) {
             emit(Intent::Show(Dialog::Palette));
         }
         let warnings = shell.state.map_or(0, |state| {
             usize::from(state.warning.is_some())
                 + state.active.as_ref().map_or(0, |p| p.warnings.len())
         });
-        if item(ui, &format!("Warnings  {warnings}"), "", warnings > 0) {
+        let label = i18n::tf("menu-warnings", &[("count", warnings.into())]);
+        if item(ui, &label, "", warnings > 0) {
             emit(Intent::Show(Dialog::Warnings));
         }
         ui.separator();
-        if item(ui, "About hitsounds-rs", "", true) {
+        if item(ui, &i18n::t("menu-about-hitsounds-rs"), "", true) {
             emit(Intent::Show(Dialog::About));
         }
     });
@@ -732,40 +843,47 @@ pub fn status(
                         ui.label(t::meta(busy.label(), t::MUTED));
                     } else if let Some(project) = state.and_then(|state| state.active.as_ref()) {
                         let (label, colour) = if project.dirty {
-                            ("Unsaved changes", t::WARNING)
+                            (i18n::t("status-unsaved-changes"), t::WARNING)
                         } else {
-                            ("Saved", t::DIM)
+                            (i18n::t("status-saved"), t::DIM)
                         };
                         ui.label(t::meta(label, colour));
                     } else {
-                        ui.label(t::meta("No project open", t::DIM));
+                        ui.label(t::meta(i18n::t("status-no-project-open"), t::DIM));
                     }
                     if let Some(state) = state {
                         let warnings = usize::from(state.warning.is_some())
                             + state.active.as_ref().map_or(0, |p| p.warnings.len());
                         if warnings > 0 {
-                            let name = if warnings == 1 { "warning" } else { "warnings" };
+                            let text = i18n::tf("status-warnings", &[("count", warnings.into())]);
                             let response = ui.add(
                                 Button::new((
                                     t::icon(icons::WARNING).size(t::META_SIZE).color(t::WARNING),
-                                    t::meta(format!("{warnings} {name}"), t::WARNING),
+                                    t::meta(text, t::WARNING),
                                 ))
                                 .frame(false),
                             );
-                            if widgets::describe(response, "Show the warnings", "").clicked() {
+                            if widgets::describe(response, &i18n::t("status-show-the-warnings"), "")
+                                .clicked()
+                            {
                                 emit(Intent::Show(Dialog::Warnings));
                             }
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some((hover, status)) = timeline {
-                            ui.label(t::meta(format!("Snap 1/{}", status.divisor), t::DIM));
+                            let snap =
+                                i18n::tf("status-snap", &[("divisor", status.divisor.into())]);
+                            ui.label(t::meta(snap, t::DIM));
                             ui.label(t::meta("·", t::EDGE_STRONG));
                             ui.label(t::meta(status.tool.label(), t::DIM));
                             if status.selected > 0 {
                                 ui.label(t::meta("·", t::EDGE_STRONG));
                                 ui.label(t::meta(
-                                    format!("{} selected", status.selected),
+                                    i18n::tf(
+                                        "status-selected",
+                                        &[("count", status.selected.into())],
+                                    ),
                                     t::ACCENT,
                                 ));
                             }
@@ -827,31 +945,43 @@ fn hero(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
     ui.set_min_height(t::HERO_HEIGHT);
     ui.add_space(t::GAP);
     ui.label(t::display("hitsounds-rs", t::HERO_SIZE));
-    ui.label(t::muted("A hitsound workspace for osu!stable"));
+    ui.label(t::muted(i18n::t("home-a-hitsound-workspace-for-osu")));
     ui.add_space(t::SPACE);
     ui.add_enabled_ui(available, |ui| {
         ui.horizontal_wrapped(|ui| {
             let (glyph, label, action) = if state.skin_ready {
-                (icons::FILE_PLUS, "New project from mapset", Job::Create)
+                (
+                    icons::FILE_PLUS,
+                    i18n::t("home-new-project-from-mapset"),
+                    Job::Create,
+                )
             } else {
-                (icons::FOLDER_PLUS, "Set skin folder", Job::ChooseSkin)
+                (
+                    icons::FOLDER_PLUS,
+                    i18n::t("home-set-skin-folder"),
+                    Job::ChooseSkin,
+                )
             };
             if t::primary(ui, (t::icon(glyph), label)).clicked() {
                 emit(Intent::Job(action));
             }
             if ui
-                .button((t::icon(icons::FOLDER_OPEN), "Open project…"))
-                .on_hover_text(shortcut_hint("Open project.json", Action::OpenProject))
+                .button((t::icon(icons::FOLDER_OPEN), i18n::t("home-open-project")))
+                .on_hover_text(shortcut_hint(
+                    &i18n::t("home-open-project-json"),
+                    Action::OpenProject,
+                ))
                 .clicked()
             {
                 emit(Intent::Job(Job::Open));
             }
             if state.skin_ready
                 && ui
-                    .button((t::icon(icons::FILE_ARROW_DOWN), "Start from hitsounds…"))
-                    .on_hover_text(
-                        "Start a project from a hitsounded difficulty (standard, catch or a mania layer diff): merged samples are taken apart into one channel per sound",
-                    )
+                    .button((
+                        t::icon(icons::FILE_ARROW_DOWN),
+                        i18n::t("home-start-from-hitsounds"),
+                    ))
+                    .on_hover_text(i18n::t("home-start-a-project-from-a"))
                     .clicked()
             {
                 emit(Intent::Job(Job::ImportHitsounds(None)));
@@ -911,14 +1041,14 @@ fn signal_art(ui: &mut Ui) {
     p.text(
         pos2(plot.left(), rect.top() + t::SPACE),
         Align2::LEFT_TOP,
-        "Base layer",
+        i18n::t("home-base-layer"),
         egui::FontId::monospace(t::META_SIZE),
         t::DIM,
     );
     p.text(
         pos2(plot.right(), rect.bottom() - t::SPACE),
         Align2::RIGHT_BOTTOM,
-        "Difficulty layer",
+        i18n::t("home-difficulty-layer"),
         egui::FontId::monospace(t::META_SIZE),
         t::DIFFICULTY,
     );
@@ -926,10 +1056,10 @@ fn signal_art(ui: &mut Ui) {
 
 /// One row of the Home setup card (D-161).
 struct SetupRow {
-    name: &'static str,
-    detail: &'static str,
+    name: String,
+    detail: String,
     done: bool,
-    button: &'static str,
+    button: String,
     job: Job,
 }
 
@@ -957,13 +1087,13 @@ fn setup_row(ui: &mut Ui, available: bool, required: bool, row: SetupRow, emit: 
             |ui| {
                 ui.set_width(text_width);
                 ui.add_space(t::SMALL);
-                ui.label(t::display(row.name, t::TITLE_SIZE));
-                ui.add(egui::Label::new(t::muted(row.detail).size(t::META_SIZE)).truncate());
+                ui.label(t::display(&row.name, t::TITLE_SIZE));
+                ui.add(egui::Label::new(t::muted(&row.detail).size(t::META_SIZE)).truncate());
             },
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if row.done {
-                ui.label(t::meta("Ready", t::MUTED));
+                ui.label(t::meta(i18n::t("home-ready"), t::MUTED));
             } else if ui.add_enabled(available, Button::new(row.button)).clicked() {
                 emit(Intent::Job(row.job));
             }
@@ -997,46 +1127,48 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             ui.horizontal(|ui| {
                 ui.label(t::icon(icons::CHECK).color(t::ACCENT));
                 ui.vertical(|ui| {
-                    ui.label(t::display("Setup · Ready", t::TITLE_SIZE));
+                    ui.label(t::display(i18n::t("home-setup-ready"), t::TITLE_SIZE));
                     ui.label(
-                        t::muted(format!(
-                            "{extras_done} of {} optional extras set up",
-                            extras.len()
+                        t::muted(i18n::tf(
+                            "home-extras-set-up",
+                            &[("done", extras_done.into()), ("total", extras.len().into())],
                         ))
                         .size(t::META_SIZE),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let label = if open { "Collapse" } else { "Configure" };
+                    let label = if open {
+                        i18n::t("home-collapse")
+                    } else {
+                        i18n::t("home-configure")
+                    };
                     if ui.button(label).clicked() {
                         ui.data_mut(|d| d.insert_temp(expanded_id, !expanded));
                     }
                 });
             });
         } else {
-            ui.label(t::display("Get set up", t::HEADING_SIZE));
-            ui.label(t::muted(
-                "Choose your samples, then open or create a project",
-            ));
+            ui.label(t::display(i18n::t("home-get-set-up"), t::HEADING_SIZE));
+            ui.label(t::muted(i18n::t("home-choose-your-samples-then-open")));
         }
         if !open {
             return;
         }
         ui.add_space(t::SMALL);
-        ui.label(t::meta("Required", t::DIM));
+        ui.label(t::meta(i18n::t("home-required"), t::DIM));
         setup_row(
             ui,
             available,
             true,
             SetupRow {
-                name: "Skin samples",
+                name: i18n::t("home-skin-samples"),
                 detail: if state.skin_ready {
-                    "Default samples configured"
+                    i18n::t("home-default-samples-configured")
                 } else {
-                    "For default hitsounds in preview and export"
+                    i18n::t("home-for-default-hitsounds-in-preview")
                 },
                 done: state.skin_ready,
-                button: "Choose folder…",
+                button: i18n::t("home-choose-folder"),
                 job: Job::ChooseSkin,
             },
             emit,
@@ -1046,33 +1178,33 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             available,
             true,
             SetupRow {
-                name: "osu! Songs folder",
+                name: i18n::t("home-osu-songs-folder"),
                 detail: if state.songs_dir.is_some() {
-                    "Mapsets can be picked by name"
+                    i18n::t("home-mapsets-can-be-picked-by")
                 } else {
-                    "Pick mapsets by name instead of browsing for folders"
+                    i18n::t("home-pick-mapsets-by-name-instead")
                 },
                 done: state.songs_dir.is_some(),
-                button: "Choose folder…",
+                button: i18n::t("home-choose-folder"),
                 job: Job::ChooseSongs,
             },
             emit,
         );
         ui.add_space(t::SPACE);
-        ui.label(t::meta("Optional extras", t::DIM));
+        ui.label(t::meta(i18n::t("home-optional-extras"), t::DIM));
         setup_row(
             ui,
             available,
             false,
             SetupRow {
-                name: "Sample library",
+                name: i18n::t("home-sample-library"),
                 detail: if has_library {
-                    "Library folders configured"
+                    i18n::t("home-library-folders-configured")
                 } else {
-                    "Optional folders for your own samples"
+                    i18n::t("home-optional-folders-for-your-own")
                 },
                 done: has_library,
-                button: "Add folder…",
+                button: i18n::t("home-add-folder"),
                 job: Job::AddLibrary,
             },
             emit,
@@ -1082,20 +1214,20 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             available,
             false,
             SetupRow {
-                name: "Drum separation",
+                name: i18n::t("home-drum-separation"),
                 detail: if state.model_ready {
-                    "Drums model configured"
+                    i18n::t("home-drums-model-configured")
                 } else if state.made_model.is_some() {
-                    "The model script made a model"
+                    i18n::t("home-the-model-script-made-a")
                 } else {
-                    "Separate drum stems in the app"
+                    i18n::t("home-separate-drum-stems-in-the")
                 },
                 done: state.model_ready,
                 // D-121: new users have no model file, so the row starts the script.
                 button: if state.made_model.is_some() {
-                    "Use model"
+                    i18n::t("home-use-model")
                 } else {
-                    "Make model…"
+                    i18n::t("home-make-model")
                 },
                 job: state
                     .made_model
@@ -1109,15 +1241,15 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             available,
             false,
             SetupRow {
-                name: "Keysounds",
+                name: i18n::t("home-keysounds"),
                 detail: match (has_kits, has_soundfonts) {
-                    (true, true) => "Kits in your library and SoundFonts added",
-                    (true, false) => "Keysound kits found in your library",
-                    (false, true) => "SoundFonts added for instrument channels",
-                    (false, false) => "Kits or a SoundFont for instruments and MIDI",
+                    (true, true) => i18n::t("home-kits-in-your-library-and"),
+                    (true, false) => i18n::t("home-keysound-kits-found-in-your"),
+                    (false, true) => i18n::t("home-soundfonts-added-for-instrument-channels"),
+                    (false, false) => i18n::t("home-kits-or-a-soundfont-for"),
                 },
                 done: has_keysounds,
-                button: "Add SoundFont…",
+                button: i18n::t("home-add-soundfont"),
                 job: Job::AddSoundFont(None),
             },
             emit,
@@ -1128,9 +1260,9 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
 fn recent(ui: &mut Ui, logo: &TextureHandle, state: &Snapshot, available: bool, emit: Emit<'_>) {
     t::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(t::display("Recent projects", t::HEADING_SIZE));
+        ui.label(t::display(i18n::t("home-recent-projects"), t::HEADING_SIZE));
         if state.settings.recent.is_empty() {
-            ui.label(t::muted("Projects you open will appear here."));
+            ui.label(t::muted(i18n::t("home-projects-you-open-will-appear")));
             ui.add_space(t::SPACE);
             Frame::new()
                 .fill(t::STAGE)
@@ -1141,13 +1273,16 @@ fn recent(ui: &mut Ui, logo: &TextureHandle, state: &Snapshot, available: bool, 
                     ui.horizontal(|ui| {
                         ui.image((logo.id(), vec2(t::CONTROL_HEIGHT, t::CONTROL_HEIGHT)));
                         ui.vertical(|ui| {
-                            ui.label(t::display("Pick up where you left off", t::TITLE_SIZE));
-                            ui.label(t::muted("Open a project.json to get started."));
+                            ui.label(t::display(
+                                i18n::t("home-pick-up-where-you-left"),
+                                t::TITLE_SIZE,
+                            ));
+                            ui.label(t::muted(i18n::t("home-open-a-project-json-to")));
                         });
                     });
                 });
         } else {
-            ui.label(t::muted("Open a saved session"));
+            ui.label(t::muted(i18n::t("home-open-a-saved-session")));
             ui.add_space(t::SMALL);
             for (project, exists) in state.settings.recent.iter().zip(&state.recent_exists) {
                 ui.push_id(&project.file, |ui| {
@@ -1169,14 +1304,18 @@ fn recent(ui: &mut Ui, logo: &TextureHandle, state: &Snapshot, available: bool, 
                         let response = if *exists {
                             response.on_hover_text(project.file.display().to_string())
                         } else {
-                            response.on_disabled_hover_text("Project file is missing")
+                            response.on_disabled_hover_text(i18n::t("home-project-file-is-missing"))
                         };
                         if response.clicked() {
                             emit(Intent::Job(Job::OpenRecent(project.file.clone())));
                         }
                         if ui
                             .add_enabled_ui(available, |ui| {
-                                t::icon_button(ui, icons::X, "Remove from recent projects")
+                                t::icon_button(
+                                    ui,
+                                    icons::X,
+                                    &i18n::t("home-remove-from-recent-projects"),
+                                )
                             })
                             .inner
                             .clicked()
@@ -1185,7 +1324,7 @@ fn recent(ui: &mut Ui, logo: &TextureHandle, state: &Snapshot, available: bool, 
                         }
                     });
                     if !exists {
-                        ui.label(t::meta("Project file missing", t::WARNING));
+                        ui.label(t::meta(i18n::t("home-project-file-missing"), t::WARNING));
                     }
                 });
             }
@@ -1209,14 +1348,14 @@ pub fn dialog(
     emit: Emit<'_>,
 ) {
     let title = match dialog {
-        Dialog::Settings => "App settings",
-        Dialog::Project => "Project settings",
-        Dialog::Help => "Gestures and shortcuts",
-        Dialog::About | Dialog::Encore => "About hitsounds-rs",
-        Dialog::Warnings => "Warnings",
-        Dialog::Confirm => "Save your changes?",
-        Dialog::Palette => "Command palette",
-        Dialog::Mapsets => "Choose a mapset",
+        Dialog::Settings => i18n::t("dialog-app-settings"),
+        Dialog::Project => i18n::t("dialog-project-settings"),
+        Dialog::Help => i18n::t("dialog-gestures-and-shortcuts"),
+        Dialog::About | Dialog::Encore => i18n::t("dialog-about-hitsounds-rs"),
+        Dialog::Warnings => i18n::t("dialog-warnings"),
+        Dialog::Confirm => i18n::t("dialog-save-your-changes"),
+        Dialog::Palette => i18n::t("dialog-command-palette"),
+        Dialog::Mapsets => i18n::t("dialog-choose-a-mapset"),
     };
     // A stable id, whatever the title says in the active language (D-151). About
     // and its encore share one, so the encore swaps in place.
@@ -1246,7 +1385,7 @@ pub fn dialog(
             ui.horizontal(|ui| {
                 ui.label(t::display(title, t::HEADING_SIZE));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if t::icon_button(ui, icons::X, "Close dialog (Esc)").clicked() {
+                    if t::icon_button(ui, icons::X, &i18n::t("dialog-close-dialog-esc")).clicked() {
                         emit(Intent::DismissDialog);
                     }
                 });
@@ -1283,7 +1422,7 @@ pub fn dialog(
                                 settings(ui, state, reduced, updates, tab, emit)
                             });
                         } else {
-                            ui.label(t::muted("Settings are loading."));
+                            ui.label(t::muted(i18n::t("dialog-settings-are-loading")));
                         }
                     }
                     Dialog::Project => {
@@ -1292,7 +1431,7 @@ pub fn dialog(
                         {
                             project_settings(ui, state, project, available, separating, emit);
                         } else {
-                            ui.label(t::muted("Open a project to change its settings."));
+                            ui.label(t::muted(i18n::t("dialog-open-a-project-to-change")));
                         }
                     }
                     Dialog::Help => help(ui, help_tab.unwrap_or(HelpTab::Shortcuts), emit),
@@ -1312,21 +1451,23 @@ pub fn dialog(
                     // Drawn by `Palette::show` and `Picker::show`, which have their own layout.
                     Dialog::Palette | Dialog::Mapsets => {}
                     Dialog::Confirm => {
-                        let name = state
-                            .and_then(|s| s.active.as_ref())
-                            .map_or("this project", |p| p.project.name.as_str());
-                        ui.label(t::muted(format!(
-                            "Save the changes to {name} before leaving?"
+                        let name = state.and_then(|s| s.active.as_ref()).map_or_else(
+                            || i18n::t("dialog-this-project"),
+                            |p| p.project.name.clone(),
+                        );
+                        ui.label(t::muted(i18n::tf(
+                            "dialog-save-before-leaving",
+                            &[("project", name.into())],
                         )));
                         ui.add_space(t::SPACE);
                         ui.horizontal_wrapped(|ui| {
-                            if t::primary(ui, "Save and continue").clicked() {
+                            if t::primary(ui, i18n::t("dialog-save-and-continue")).clicked() {
                                 emit(Intent::Confirm(Decision::Save));
                             }
-                            if ui.button("Discard changes").clicked() {
+                            if ui.button(i18n::t("dialog-discard-changes")).clicked() {
                                 emit(Intent::Confirm(Decision::Discard));
                             }
-                            if ui.button("Cancel").clicked() {
+                            if ui.button(i18n::t("dialog-cancel")).clicked() {
                                 emit(Intent::DismissDialog);
                             }
                         });
@@ -1347,46 +1488,49 @@ fn project_settings(
     separating: bool,
     emit: Emit<'_>,
 ) {
-    widgets::help(ui, "These settings are saved in this project only.");
-    widgets::section(ui, "Project file", |ui| {
+    widgets::help(ui, &i18n::t("project-these-settings-are-saved-in"));
+    widgets::section(ui, &i18n::t("project-project-file"), |ui| {
         path_label(ui, &project.file);
     });
     ui.add_enabled_ui(available, |ui| {
-        widgets::section(ui, "Mapset", |ui| {
+        widgets::section(ui, &i18n::t("project-mapset"), |ui| {
             path_label(ui, &project.project.mapset_dir);
-            widgets::help(
-                ui,
-                "The osu! beatmap folder. hitsounds-rs reloads it when a difficulty changes on disk.",
-            );
+            widgets::help(ui, &i18n::t("project-the-osu-beatmap-folder-hitsounds"));
             ui.horizontal(|ui| {
                 if ui
-                    .button((t::icon(icons::FOLDER_OPEN), "Change mapset…"))
-                    .on_hover_text("Point this project at another folder, such as the real mapset after working from a copy. Channels and hits stay; undo switches back.")
+                    .button((
+                        t::icon(icons::FOLDER_OPEN),
+                        i18n::t("project-change-mapset"),
+                    ))
+                    .on_hover_text(i18n::t("project-point-this-project-at-another"))
                     .clicked()
                 {
                     emit(Intent::Job(Job::ChangeMapset));
                 }
                 if ui
-                    .button((t::icon(icons::ARROWS_CLOCKWISE), "Refresh now"))
+                    .button((
+                        t::icon(icons::ARROWS_CLOCKWISE),
+                        i18n::t("project-refresh-now"),
+                    ))
                     .clicked()
                 {
                     emit(Intent::Job(Job::Refresh { automatic: false }));
                 }
             });
         });
-        widgets::section(ui, "Drum stem", |ui| {
+        widgets::section(ui, &i18n::t("project-drum-stem"), |ui| {
             drum_stem(ui, state, project, separating, emit);
         });
-        widgets::section(ui, "Fallback channel", |ui| {
+        widgets::section(ui, &i18n::t("project-fallback-channel"), |ui| {
             let mut fallback = project.project.fallback;
             let current = fallback
                 .and_then(|id| project.project.channel(id))
-                .map_or("None", |channel| channel.name.as_str());
+                .map_or_else(|| i18n::t("project-none"), |channel| channel.name.clone());
             egui::ComboBox::from_id_salt("default-fallback")
                 .selected_text(current)
                 .width(220.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut fallback, None, "None");
+                    ui.selectable_value(&mut fallback, None, i18n::t("project-none"));
                     for channel in &project.project.channels {
                         ui.selectable_value(&mut fallback, Some(channel.id), &channel.name);
                     }
@@ -1394,36 +1538,34 @@ fn project_settings(
             if fallback != project.project.fallback {
                 emit(Intent::Job(Job::Fallback(fallback)));
             }
-            widgets::help(
-                ui,
-                "Plays on every object that no hit lands on. Each difficulty can choose its own in the Difficulty panel.",
-            );
+            widgets::help(ui, &i18n::t("project-plays-on-every-object-that"));
         });
-        widgets::section(ui, "Hitnormal under lone additions", |ui| {
-            let export = &project.project.export;
-            let mut choice = export.addition_only_normal;
-            egui::ComboBox::from_id_salt("addition-only-normal")
-                .selected_text(addition_only_label(choice))
-                .width(220.0)
-                .show_ui(ui, |ui| {
-                    for option in AdditionOnlyNormal::ALL {
-                        ui.selectable_value(&mut choice, option, addition_only_label(option));
-                    }
-                });
-            if choice != export.addition_only_normal {
-                emit(Intent::Job(Job::Edit(Edit::SetExport {
-                    export: ExportSettings {
-                        addition_only_normal: choice,
-                        ..export.clone()
-                    },
-                })));
-            }
-            widgets::help(
-                ui,
-                "osu! always plays a hitnormal. When a whistle, finish or clap has no hitnormal channel under it, this one plays, in preview and export. The difficulty's set is the one its greenlines give the object, so a lone drum clap on a soft map plays over soft-hitnormal. The base layer borrows the first difficulty's greenlines.",
-            );
-        });
-        widgets::section(ui, "Slider sounds", |ui| {
+        widgets::section(
+            ui,
+            &i18n::t("project-hitnormal-under-lone-additions"),
+            |ui| {
+                let export = &project.project.export;
+                let mut choice = export.addition_only_normal;
+                egui::ComboBox::from_id_salt("addition-only-normal")
+                    .selected_text(addition_only_label(choice))
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for option in AdditionOnlyNormal::ALL {
+                            ui.selectable_value(&mut choice, option, addition_only_label(option));
+                        }
+                    });
+                if choice != export.addition_only_normal {
+                    emit(Intent::Job(Job::Edit(Edit::SetExport {
+                        export: ExportSettings {
+                            addition_only_normal: choice,
+                            ..export.clone()
+                        },
+                    })));
+                }
+                widgets::help(ui, &i18n::t("project-osu-always-plays-a-hitnormal"));
+            },
+        );
+        widgets::section(ui, &i18n::t("project-slider-sounds"), |ui| {
             slider_defaults_section(ui, &project.project.export, emit);
         });
     });
@@ -1434,41 +1576,41 @@ fn slider_defaults_section(ui: &mut Ui, export: &ExportSettings, emit: Emit<'_>)
     use hs_core::packing::SliderSound;
     use osu_format::SampleSet;
 
-    widgets::help(
-        ui,
-        "Applies wherever a slider plays on a custom index (sliders on index 0 keep the skin's sound). Custom ticks from Difficulty review, Slider ticks override this.",
-    );
+    widgets::help(ui, &i18n::t("project-applies-wherever-a-slider-plays"));
     for (sound, label) in [
-        (SliderSound::Slide, "Slider slide"),
-        (SliderSound::Whistle, "Slider whistle"),
-        (SliderSound::Tick, "Slider tick"),
+        (SliderSound::Slide, i18n::t("project-slider-slide")),
+        (SliderSound::Whistle, i18n::t("project-slider-whistle")),
+        (SliderSound::Tick, i18n::t("project-slider-tick")),
     ] {
         ui.push_id(("slider-default", sound), |ui| {
             let group = export.slider_samples.for_sound(sound);
-            slider_sample_row(ui, label, sound, None, &group.all, false, export, emit);
+            slider_sample_row(ui, &label, sound, None, &group.all, false, export, emit);
             let override_count = [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum]
                 .into_iter()
                 .filter(|&set| group.get(set).is_some())
                 .count();
             let header = if override_count == 0 {
-                "Per sample set (Normal / Soft / Drum)".to_owned()
+                i18n::t("project-per-sample-set-normal-soft")
             } else {
-                format!("Per sample set ({override_count} overridden)")
+                i18n::tf(
+                    "project-per-sample-set-overridden",
+                    &[("count", override_count.into())],
+                )
             };
             egui::CollapsingHeader::new(t::meta(header, t::MUTED))
                 .id_salt(("per-set", sound))
                 .default_open(false)
                 .show(ui, |ui| {
                     for (set, set_label) in [
-                        (SampleSet::Normal, "Normal"),
-                        (SampleSet::Soft, "Soft"),
-                        (SampleSet::Drum, "Drum"),
+                        (SampleSet::Normal, i18n::t("project-normal")),
+                        (SampleSet::Soft, i18n::t("project-soft")),
+                        (SampleSet::Drum, i18n::t("project-drum")),
                     ] {
                         ui.push_id(set, |ui| {
                             let current = group.get(set);
                             slider_sample_row(
                                 ui,
-                                set_label,
+                                &set_label,
                                 sound,
                                 Some(set),
                                 current.unwrap_or(&group.all),
@@ -1492,13 +1634,13 @@ enum DefaultMode {
 }
 
 impl DefaultMode {
-    fn label(self) -> &'static str {
-        match self {
-            Self::SameAsAll => "Same as all",
-            Self::SkinDefault => "Skin default",
-            Self::Silent => "Silent (blank)",
-            Self::File => "Custom file",
-        }
+    fn label(self) -> String {
+        i18n::t(match self {
+            Self::SameAsAll => "project-same-as-all",
+            Self::SkinDefault => "project-skin-default",
+            Self::Silent => "project-silent-blank",
+            Self::File => "project-custom-file",
+        })
     }
 }
 
@@ -1601,7 +1743,7 @@ fn slider_sample_row(
             ui.add_space(t::FIELD_LABEL_WIDTH + t::GAP);
             if ui
                 .button(t::icon(icons::PLAY).size(12.0))
-                .on_hover_text("Play sample")
+                .on_hover_text(i18n::t("project-play-sample"))
                 .clicked()
             {
                 emit(Intent::Job(Job::AuditionSliderSample {
@@ -1612,7 +1754,7 @@ fn slider_sample_row(
             }
             ui.add(egui::Label::new(t::meta(&name, t::TEXT)).truncate())
                 .on_hover_text(path.display().to_string());
-            if ui.button("Choose…").clicked() {
+            if ui.button(i18n::t("project-choose")).clicked() {
                 emit(Intent::Job(Job::UseSliderDefaultSample {
                     sound,
                     set,
@@ -1642,9 +1784,9 @@ fn slider_sample_row(
             if ui
                 .button(t::icon(icons::X).size(12.0))
                 .on_hover_text(if set.is_some() {
-                    "Reset to Same as all"
+                    i18n::t("project-reset-to-same-as-all")
                 } else {
-                    "Clear to Skin default"
+                    i18n::t("project-clear-to-skin-default")
                 })
                 .clicked()
             {
@@ -1677,39 +1819,42 @@ fn drum_stem(
         Some(stem) => {
             path_label(ui, stem);
             let origin = if audio.stem_origin.is_some() {
-                "Separated in hitsounds-rs"
+                i18n::t("project-separated-in-hitsounds-rs")
             } else {
-                "Imported file"
+                i18n::t("project-imported-file")
             };
             ui.label(t::meta(origin, t::DIM));
             if project.stem_outdated {
                 ui.label(t::meta(
-                    "This stem no longer matches the song. Separate it again.",
+                    i18n::t("project-this-stem-no-longer-matches"),
                     t::WARNING,
                 ));
             } else if !project.stem_ready {
-                ui.label(t::meta("This stem could not be read", t::WARNING));
+                ui.label(t::meta(
+                    i18n::t("project-this-stem-could-not-be"),
+                    t::WARNING,
+                ));
             }
         }
         None => {
-            ui.label(t::muted("No drum stem yet"));
+            ui.label(t::muted(i18n::t("project-no-drum-stem-yet")));
         }
     }
-    widgets::help(
-        ui,
-        "A drum-only track with the same length and offset as the song. Press T in the editor to listen to it instead of the song. Separate runs the HT-Demucs drums model on this computer, in about half the song's length; you can keep editing meanwhile. Import uses a stem made elsewhere, such as a website.",
-    );
+    widgets::help(ui, &i18n::t("project-a-drum-only-track-with"));
     ui.horizontal_wrapped(|ui| {
         if separating {
-            ui.label(t::meta("Separating…", t::ACCENT));
-            if ui.button((t::icon(icons::STOP), "Cancel")).clicked() {
+            ui.label(t::meta(i18n::t("project-separating"), t::ACCENT));
+            if ui
+                .button((t::icon(icons::STOP), i18n::t("dialog-cancel")))
+                .clicked()
+            {
                 emit(Intent::CancelSeparation);
             }
         } else {
             let label = if audio.stem_origin.is_some() {
-                "Separate again"
+                i18n::t("project-separate-again")
             } else {
-                "Separate from song"
+                i18n::t("project-separate-from-song")
             };
             let can = state.model_ready && state.runtime_ready;
             let response = if audio.stem.is_none() || project.stem_outdated {
@@ -1719,33 +1864,43 @@ fn drum_stem(
                 ui.add_enabled(can, Button::new((t::icon(icons::WAVEFORM), label)))
             };
             let why = if !state.runtime_ready {
-                "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs. Reinstall it to separate."
+                i18n::t("project-onnx-runtime-onnxruntime-dll-is")
             } else {
-                "Choose the drums model in App settings first"
+                i18n::t("project-choose-the-drums-model-in")
             };
             if response.on_disabled_hover_text(why).clicked() {
                 emit(Intent::Job(Job::Separate));
             }
         }
         let label = if audio.stem.is_some() {
-            "Replace with file…"
+            i18n::t("project-replace-with-file")
         } else {
-            "Import file…"
+            i18n::t("project-import-file")
         };
         if ui
-            .add_enabled(!separating, Button::new((t::icon(icons::FILE_ARROW_DOWN), label)))
+            .add_enabled(
+                !separating,
+                Button::new((t::icon(icons::FILE_ARROW_DOWN), label)),
+            )
             .clicked()
         {
             emit(Intent::Job(Job::ImportStem));
         }
-        if audio.stem.is_some() && ui.add_enabled(!separating, Button::new("Remove")).clicked() {
+        if audio.stem.is_some()
+            && ui
+                .add_enabled(!separating, Button::new(i18n::t("project-remove")))
+                .clicked()
+        {
             emit(Intent::Job(Job::RemoveStem));
         }
     });
     if state.runtime_ready && !state.model_ready && !separating {
         ui.horizontal_wrapped(|ui| {
-            ui.label(t::meta("Separation needs the drums model.", t::DIM));
-            if ui.link("Set it up in App settings").clicked() {
+            ui.label(t::meta(
+                i18n::t("project-separation-needs-the-drums-model"),
+                t::DIM,
+            ));
+            if ui.link(i18n::t("project-set-it-up-in-app")).clicked() {
                 emit(Intent::ShowSettings(SettingsTab::Setup));
             }
         });
@@ -1784,6 +1939,7 @@ fn language_picker(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                     // Also clears a tag this build doesn't know, such as a hand edit.
                     && state.settings.language.is_some()
                 {
+                    ui.data_mut(|d| d.remove::<String>(note_id()));
                     emit(Intent::Job(Job::Language(None)));
                 }
                 for locale in Locale::ALL {
@@ -1792,6 +1948,8 @@ fn language_picker(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                         .clicked()
                         && chosen != Some(locale)
                     {
+                        // A keybind note is in the old language; drop it.
+                        ui.data_mut(|d| d.remove::<String>(note_id()));
                         emit(Intent::Job(Job::Language(Some(locale.tag().to_owned()))));
                     }
                 }
@@ -1805,10 +1963,7 @@ fn language_picker(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
 /// The App settings tab bar, kept above the page's scroll area (D-161). Returns the
 /// tab to show.
 fn settings_tab_bar(ui: &mut Ui) -> SettingsTab {
-    widgets::help(
-        ui,
-        "These settings apply to every project on this computer.",
-    );
+    widgets::help(ui, &i18n::t("settings-these-settings-apply-to-every"));
     ui.add_space(t::SMALL);
     // D-161: four tabs instead of one long scroll.
     let (tab, switched) = tab_bar(
@@ -1818,23 +1973,23 @@ fn settings_tab_bar(ui: &mut Ui) -> SettingsTab {
         &[
             (
                 SettingsTab::Setup,
-                "Setup & Libraries",
-                "Skin, Songs and Projects folders, sample folders, SoundFonts and the drums model",
+                i18n::t("settings-setup-libraries"),
+                i18n::t("settings-skin-songs-and-projects-folders"),
             ),
             (
                 SettingsTab::Editor,
-                "Editor & Audio",
-                "Playback, hit volume lane, interface scale and motion",
+                i18n::t("settings-editor-audio"),
+                i18n::t("settings-playback-hit-volume-lane-interface"),
             ),
             (
                 SettingsTab::Shortcuts,
-                "Shortcuts",
-                "Search and change every keyboard shortcut",
+                i18n::t("settings-shortcuts"),
+                i18n::t("settings-search-and-change-every-keyboard"),
             ),
             (
                 SettingsTab::Updates,
-                "Updates",
-                "Check for and install updates",
+                i18n::t("settings-updates"),
+                i18n::t("settings-check-for-and-install-updates"),
             ),
         ],
     );
@@ -1896,15 +2051,15 @@ pub fn show_settings_tab(ctx: &Context, tab: SettingsTab) {
 
 /// A modal's row of tabs. The choice lives in egui temp data under `id`, so it is kept
 /// while the modal stays open. Returns the shown tab and whether the click changed it.
-fn tab_bar<T>(ui: &mut Ui, id: Id, default: T, tabs: &[(T, &str, &str)]) -> (T, bool)
+fn tab_bar<T>(ui: &mut Ui, id: Id, default: T, tabs: &[(T, String, String)]) -> (T, bool)
 where
     T: Copy + PartialEq + Send + Sync + 'static,
 {
     let current = ui.data(|d| d.get_temp::<T>(id)).unwrap_or(default);
     let segments: Vec<widgets::Segment<'_, T>> = tabs
         .iter()
-        .map(|&(value, label, hint)| widgets::Segment {
-            value,
+        .map(|(value, label, hint)| widgets::Segment {
+            value: *value,
             icon: "",
             label,
             hint,
@@ -1921,49 +2076,52 @@ where
 
 /// *Setup & Libraries* tab: every folder and file the app reads (D-161).
 fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
-    widgets::section(ui, "Skin sample folder", |ui| {
-        widgets::help(
-            ui,
-            "The folder with osu!'s default hitsounds (normal-hitnormal.wav and so on). Channels without their own sample play from here, in the editor and in exports.",
-        );
+    widgets::section(ui, &i18n::t("settings-skin-sample-folder"), |ui| {
+        widgets::help(ui, &i18n::t("settings-the-folder-with-osu-s"));
         if let Some(path) = &state.settings.skin_dir {
             path_label(ui, path);
             if !state.skin_ready {
-                ui.label(t::meta("This folder is not available", t::WARNING));
+                ui.label(t::meta(
+                    i18n::t("settings-this-folder-is-not-available"),
+                    t::WARNING,
+                ));
             }
         }
         ui.horizontal(|ui| {
             let label = if state.settings.skin_dir.is_some() {
-                "Change folder…"
+                i18n::t("settings-change-folder")
             } else {
-                "Choose folder…"
+                i18n::t("settings-choose-folder")
             };
             if ui.button((t::icon(icons::FOLDER_OPEN), label)).clicked() {
                 emit(Intent::Job(Job::ChooseSkin));
             }
-            if state.settings.skin_dir.is_some() && ui.button("Clear").clicked() {
+            if state.settings.skin_dir.is_some() && ui.button(i18n::t("settings-clear")).clicked() {
                 emit(Intent::Job(Job::ClearSkin));
             }
         });
     });
-    widgets::section(ui, "osu! Songs folder", |ui| {
-        widgets::help(
-            ui,
-            "New project and Change mapset list the mapsets in this folder by name, as osu!'s song select does. The list is kept between runs and checked for changes each time it opens.",
-        );
+    widgets::section(ui, &i18n::t("settings-osu-songs-folder"), |ui| {
+        widgets::help(ui, &i18n::t("settings-new-project-and-change-mapset"));
         match (&state.songs_dir, state.songs_detected) {
             (Some(path), true) => {
                 path_label(ui, path);
-                ui.label(t::meta("Found in your osu! install", t::MUTED));
+                ui.label(t::meta(
+                    i18n::t("settings-found-in-your-osu-install"),
+                    t::MUTED,
+                ));
             }
             (Some(path), false) => path_label(ui, path),
             (None, _) => {
                 if let Some(path) = &state.settings.songs_dir {
                     path_label(ui, path);
-                    ui.label(t::meta("This folder is not available", t::WARNING));
+                    ui.label(t::meta(
+                        i18n::t("settings-this-folder-is-not-available"),
+                        t::WARNING,
+                    ));
                 } else {
                     ui.label(t::meta(
-                        "No osu! install was found in the usual place",
+                        i18n::t("settings-no-osu-install-was-found"),
                         t::MUTED,
                     ));
                 }
@@ -1971,60 +2129,61 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
         }
         ui.horizontal(|ui| {
             let label = if state.songs_dir.is_some() {
-                "Change folder…"
+                i18n::t("settings-change-folder")
             } else {
-                "Choose folder…"
+                i18n::t("settings-choose-folder")
             };
             if ui.button((t::icon(icons::FOLDER_OPEN), label)).clicked() {
                 emit(Intent::Job(Job::ChooseSongs));
             }
             if state.settings.songs_dir.is_some()
                 && ui
-                    .button("Use the osu! install")
-                    .on_hover_text("Forget this folder and use the Songs folder of your osu! install, if there is one")
+                    .button(i18n::t("settings-use-the-osu-install"))
+                    .on_hover_text(i18n::t("settings-forget-this-folder-and-use"))
                     .clicked()
             {
                 emit(Intent::Job(Job::ClearSongs));
             }
         });
     });
-    widgets::section(ui, "Projects folder", |ui| {
-        widgets::help(
-            ui,
-            "New projects are created here, named after their mapset, without asking. Without a folder, hitsounds-rs asks where each one goes. Projects stay outside the mapset, since unused files must be removed before ranking.",
-        );
+    widgets::section(ui, &i18n::t("settings-projects-folder"), |ui| {
+        widgets::help(ui, &i18n::t("settings-new-projects-are-created-here"));
         if let Some(path) = &state.settings.projects_dir {
             path_label(ui, path);
             if !state.projects_ready {
                 ui.label(t::meta(
-                    "This folder is not available, so new projects ask where to go",
+                    i18n::t("settings-this-folder-is-not-available-2"),
                     t::WARNING,
                 ));
             }
         }
         ui.horizontal(|ui| {
             let label = if state.settings.projects_dir.is_some() {
-                "Change folder…"
+                i18n::t("settings-change-folder")
             } else {
-                "Choose folder…"
+                i18n::t("settings-choose-folder")
             };
             if ui.button((t::icon(icons::FOLDER_OPEN), label)).clicked() {
                 emit(Intent::Job(Job::ChooseProjectsDir));
             }
-            if state.settings.projects_dir.is_some() && ui.button("Ask each time").clicked() {
+            if state.settings.projects_dir.is_some()
+                && ui.button(i18n::t("settings-ask-each-time")).clicked()
+            {
                 emit(Intent::Job(Job::ClearProjectsDir));
             }
         });
     });
-    widgets::section(ui, "Sample folders", |ui| {
-        widgets::help(
-            ui,
-            "Folders with your own hitsound samples. They appear in the Browser.",
-        );
+    widgets::section(ui, &i18n::t("settings-sample-folders"), |ui| {
+        widgets::help(ui, &i18n::t("settings-folders-with-your-own-hitsound"));
         for path in &state.settings.library {
             ui.push_id(path, |ui| {
                 ui.horizontal(|ui| {
-                    if t::icon_button(ui, icons::X, "Remove this folder from the Browser").clicked()
+                    if t::icon_button(
+                        ui,
+                        icons::X,
+                        &i18n::t("settings-remove-this-folder-from-the"),
+                    )
+                    .clicked()
                     {
                         emit(Intent::Job(Job::RemoveLibrary(path.clone())));
                     }
@@ -2033,22 +2192,24 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             });
         }
         if ui
-            .button((t::icon(icons::FOLDER_PLUS), "Add folder…"))
+            .button((t::icon(icons::FOLDER_PLUS), i18n::t("settings-add-folder")))
             .clicked()
         {
             emit(Intent::Job(Job::AddLibrary));
         }
     });
     // D-100: SoundFonts are a list in app settings, never bundled.
-    widgets::section(ui, "SoundFonts", |ui| {
-        widgets::help(
-            ui,
-            "SoundFont (.sf2) files whose presets instrument channels can play. Notes are rendered into the project once per key and length.",
-        );
+    widgets::section(ui, &i18n::t("settings-soundfonts"), |ui| {
+        widgets::help(ui, &i18n::t("settings-soundfont-sf2-files-whose-presets"));
         for (path, presets) in state.soundfonts.iter() {
             ui.push_id(path, |ui| {
                 ui.horizontal(|ui| {
-                    if t::icon_button(ui, icons::X, "Remove this SoundFont from the list").clicked()
+                    if t::icon_button(
+                        ui,
+                        icons::X,
+                        &i18n::t("settings-remove-this-soundfont-from-the"),
+                    )
+                    .clicked()
                     {
                         emit(Intent::Job(Job::RemoveSoundFont(path.clone())));
                     }
@@ -2056,7 +2217,11 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                 });
                 match presets {
                     Ok(presets) => {
-                        ui.label(t::meta(format!("{} presets", presets.len()), t::MUTED));
+                        let count = presets.len();
+                        ui.label(t::meta(
+                            i18n::tf("settings-presets", &[("count", count.into())]),
+                            t::MUTED,
+                        ));
                     }
                     Err(error) => {
                         ui.label(t::meta(error, t::WARNING));
@@ -2065,26 +2230,26 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             });
         }
         if ui
-            .button((t::icon(icons::FILE_PLUS), "Add SoundFont…"))
+            .button((t::icon(icons::FILE_PLUS), i18n::t("settings-add-soundfont")))
             .clicked()
         {
             emit(Intent::Job(Job::AddSoundFont(None)));
         }
     });
-    widgets::section(ui, "Drum separation model", |ui| {
-        widgets::help(
-            ui,
-            "The HT-Demucs FT drums model as an ONNX file, used by Separate from song in Project settings. hitsounds-rs can't include it, because the licence of the Demucs weights is unclear, so you make it once on this computer.",
-        );
+    widgets::section(ui, &i18n::t("settings-drum-separation-model"), |ui| {
+        widgets::help(ui, &i18n::t("settings-the-ht-demucs-ft-drums"));
         if let Some(path) = &state.settings.separation_model {
             path_label(ui, path);
             if !state.model_ready {
-                ui.label(t::meta("This file is not available", t::WARNING));
+                ui.label(t::meta(
+                    i18n::t("settings-this-file-is-not-available"),
+                    t::WARNING,
+                ));
             }
         }
         if !state.runtime_ready {
             ui.label(t::meta(
-                "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs, so separation is unavailable.",
+                i18n::t("settings-onnx-runtime-onnxruntime-dll-is"),
                 t::WARNING,
             ));
         }
@@ -2095,13 +2260,16 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             .filter(|made| state.settings.separation_model.as_ref() != Some(*made));
         if let Some(made) = made {
             ui.add_space(t::SMALL);
-            ui.label("make-drums-model.ps1 made a model:");
+            ui.label(i18n::t("settings-make-drums-model-ps1-made"));
             path_label(ui, made);
             if ui
                 .add_enabled(state.runtime_ready, |ui: &mut Ui| {
-                    t::primary(ui, (t::icon(icons::CHECK), "Use this model"))
+                    t::primary(
+                        ui,
+                        (t::icon(icons::CHECK), i18n::t("settings-use-this-model")),
+                    )
                 })
-                .on_hover_text("hitsounds-rs loads the file once to check it is the drums model")
+                .on_hover_text(i18n::t("settings-hitsounds-rs-loads-the-file"))
                 .clicked()
             {
                 emit(Intent::Job(Job::ChooseModel(Some(made.clone()))));
@@ -2109,39 +2277,41 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             ui.add_space(t::SMALL);
         } else if state.settings.separation_model.is_none() {
             ui.add_space(t::SMALL);
-            ui.label("1. Write the script. Explorer opens on it.");
+            ui.label(i18n::t("settings-1-write-the-script-explorer"));
             if ui
-                .button((t::icon(icons::TERMINAL_WINDOW), "Make the model script…"))
+                .button((
+                    t::icon(icons::TERMINAL_WINDOW),
+                    i18n::t("settings-make-the-model-script"),
+                ))
                 .clicked()
             {
                 emit(Intent::Job(Job::MakeModelScript));
             }
-            ui.label("2. Right-click make-drums-model.ps1 and choose Run with PowerShell.");
-            widgets::help(
-                ui,
-                "It downloads the official weights (80 MB) and the Python tools to convert them (about 1 GB), then removes the tools. Expect a few minutes.",
-            );
-            ui.label("3. When it says Done, Use this model appears here.");
+            ui.label(i18n::t("settings-2-right-click-make-drums"));
+            widgets::help(ui, &i18n::t("settings-it-downloads-the-official-weights"));
+            ui.label(i18n::t("settings-3-when-it-says-done"));
             ui.add_space(t::SMALL);
-            widgets::help(ui, "Already have the .onnx file? Choose it instead.");
+            widgets::help(ui, &i18n::t("settings-already-have-the-onnx-file"));
         }
         ui.horizontal(|ui| {
             let label = if state.settings.separation_model.is_some() {
-                "Change model…"
+                i18n::t("settings-change-model")
             } else {
-                "Choose model…"
+                i18n::t("settings-choose-model")
             };
             if ui
                 .add_enabled(
                     state.runtime_ready,
                     Button::new((t::icon(icons::FOLDER_OPEN), label)),
                 )
-                .on_hover_text("hitsounds-rs loads the file once to check it is the drums model")
+                .on_hover_text(i18n::t("settings-hitsounds-rs-loads-the-file"))
                 .clicked()
             {
                 emit(Intent::Job(Job::ChooseModel(None)));
             }
-            if state.settings.separation_model.is_some() && ui.button("Clear").clicked() {
+            if state.settings.separation_model.is_some()
+                && ui.button(i18n::t("settings-clear")).clicked()
+            {
                 emit(Intent::Job(Job::ClearModel));
             }
         });
@@ -2151,14 +2321,11 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
 /// *Editor & Audio* tab (D-161).
 fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>) {
     // D-90: on, as in the osu! editor. Off is tape-style varispeed.
-    widgets::section(ui, "Slowed playback", |ui| {
-        widgets::help(
-            ui,
-            "Below 1.00× the song plays slower at its own pitch, so quiet and low parts stay audible. Turn this off to slow it like a tape instead: lower in pitch, but every attack stays as sharp as at full speed, which can make timing easier to judge.",
-        );
+    widgets::section(ui, &i18n::t("settings-slowed-playback"), |ui| {
+        widgets::help(ui, &i18n::t("settings-below-1-00-the-song"));
         let mut on = state.settings.keeps_pitch();
         if ui
-            .checkbox(&mut on, "Keep the song's pitch when slowed down")
+            .checkbox(&mut on, i18n::t("settings-keep-the-songs-pitch-when"))
             .changed()
         {
             emit(Intent::Job(Job::KeepPitch(on)));
@@ -2166,38 +2333,29 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
     });
     // D-125: off by default, since a merge is how the hierarchy works, not a fault.
     // D-134: on, the rack, the lanes and the review all show them.
-    widgets::section(ui, "Sample set merges", |ui| {
-        widgets::help(
-            ui,
-            "When channels of different sample sets play the same kind of sound at once, the higher channel's set wins and the others are mixed into it, as in Mapping Tools. The map sounds as you built it, but a player who ignores beatmap hitsounds hears only the winning set's skin sound there. Turn this on to see it in a difficulty: an amber mark on each merged channel's rack row and under each merged hit, and a Sets merged issue in the Difficulty review.",
-        );
+    widgets::section(ui, &i18n::t("settings-sample-set-merges"), |ui| {
+        widgets::help(ui, &i18n::t("settings-when-channels-of-different-sample"));
         let mut on = state.settings.warns_set_clashes();
         if ui
-            .checkbox(&mut on, "Show where sample sets merge")
+            .checkbox(&mut on, i18n::t("settings-show-where-sample-sets-merge"))
             .changed()
         {
             emit(Intent::Job(Job::SetClashWarnings(on)));
         }
     });
     // D-123: off by default, since stray clicks changed the curve (D-89).
-    widgets::section(ui, "Hit volume lane", |ui| {
-        widgets::help(
-            ui,
-            "Adding a volume point takes Ctrl+click, so a stray click can't change the curve. Turn this on to add points with a plain click; Ctrl+Z undoes one added by mistake.",
-        );
+    widgets::section(ui, &i18n::t("settings-hit-volume-lane"), |ui| {
+        widgets::help(ui, &i18n::t("settings-adding-a-volume-point-takes"));
         let mut on = state.settings.plain_click_adds_volume();
         if ui
-            .checkbox(&mut on, "Add volume points with a plain click")
+            .checkbox(&mut on, i18n::t("settings-add-volume-points-with-a"))
             .changed()
         {
             emit(Intent::Job(Job::PlainClickVolume(on)));
         }
     });
-    widgets::section(ui, "Interface scale", |ui| {
-        widgets::help(
-            ui,
-            "Makes text and controls larger or smaller, on top of the Windows display scale. The Larger and Smaller interface keys (Ctrl+= and Ctrl+- unless you changed them) step through the sizes.",
-        );
+    widgets::section(ui, &i18n::t("settings-interface-scale"), |ui| {
+        widgets::help(ui, &i18n::t("settings-makes-text-and-controls-larger"));
         let current = state.settings.ui_scale.unwrap_or(1.0);
         ui.horizontal_wrapped(|ui| {
             for option in t::UI_SCALES {
@@ -2207,26 +2365,33 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
                         fits,
                         Button::selectable(current == option, t::scale_label(option)),
                     )
-                    .on_disabled_hover_text(
-                        "The window would not fit on this display at this size",
-                    );
+                    .on_disabled_hover_text(i18n::t("settings-the-window-would-not-fit"));
                 if response.clicked() && current != option {
                     emit(Intent::Job(Job::UiScale(Some(option))));
                 }
             }
         });
     });
-    widgets::section(ui, "Motion", |ui| {
+    widgets::section(ui, &i18n::t("settings-motion"), |ui| {
         let mut value = reduced;
-        if ui.checkbox(&mut value, "Reduce motion").changed() {
+        if ui
+            .checkbox(&mut value, i18n::t("settings-reduce-motion"))
+            .changed()
+        {
             emit(Intent::Job(Job::ReduceMotion(Some(value))));
         }
         if state.settings.reduce_motion.is_some() {
-            if ui.button("Follow the Windows setting").clicked() {
+            if ui
+                .button(i18n::t("settings-follow-the-windows-setting"))
+                .clicked()
+            {
                 emit(Intent::Job(Job::ReduceMotion(None)));
             }
         } else {
-            widgets::help(ui, "Following the Windows animation setting.");
+            widgets::help(
+                ui,
+                &i18n::t("settings-following-the-windows-animation-setting"),
+            );
         }
     });
 }
@@ -2298,17 +2463,22 @@ fn capture_key(ui: &mut Ui, emit: Emit<'_>) {
         Some(Pressed::Clipboard) => keys::Binding::ctrl(egui::Key::C),
     };
     let note = if let Some(reason) = binding.reserved() {
-        format!("{} can't be used. {reason}", binding.display())
+        i18n::tf(
+            "settings-key-reserved",
+            &[("key", binding.display().into()), ("reason", reason.into())],
+        )
     } else {
         let mut map = keys::current();
         let taken = map.assign(action, binding);
         stop_capture(ui);
         emit(Intent::Job(Job::Keybinds(map.overrides())));
         match taken {
-            Some(other) => format!(
-                "{} moved here from {}, which has no key now.",
-                binding.display(),
-                other.label(),
+            Some(other) => i18n::tf(
+                "settings-key-moved",
+                &[
+                    ("key", binding.display().into()),
+                    ("action", other.label().into()),
+                ],
             ),
             None => String::new(),
         }
@@ -2323,7 +2493,7 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
     // D-161: a live filter over the action, its group and its key text.
     let search_id = Id::new("shortcut-search");
     let mut query: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
-    widgets::section(ui, "Keyboard shortcuts", |ui| {
+    widgets::section(ui, &i18n::t("settings-keyboard-shortcuts"), |ui| {
         ui.horizontal(|ui| {
             let clear_width = t::CONTROL_HEIGHT + ui.spacing().item_spacing.x;
             // `desired_width` is the text's width; the box's margin comes on top, and
@@ -2333,7 +2503,7 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut query)
                     .id(Id::new("shortcut-search-box"))
-                    .hint_text("Search shortcuts")
+                    .hint_text(i18n::t("settings-search-shortcuts"))
                     .margin(margin)
                     .desired_width(
                         (ui.available_width() - clear_width - margin.sum().x)
@@ -2344,38 +2514,44 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
                 // Typing here must not be taken as the new key of a waiting row.
                 stop_capture(ui);
             }
-            if !query.is_empty() && t::icon_button(ui, icons::X, "Clear the search").clicked() {
+            if !query.is_empty()
+                && t::icon_button(ui, icons::X, &i18n::t("settings-clear-the-search")).clicked()
+            {
                 query.clear();
             }
         });
         ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
         let needle = query.trim().to_lowercase();
+        // D-153: the active language's names and the English ones both match.
         let matches = |action: Action| {
             needle.is_empty()
-                || action.label().to_lowercase().contains(&needle)
-                || action.group().to_lowercase().contains(&needle)
+                || [
+                    action.label(),
+                    action.label_en(),
+                    action.group(),
+                    action.group_en(),
+                ]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&needle))
                 || map
                     .get(action)
                     .iter()
                     .any(|binding| binding.display().to_lowercase().contains(&needle))
         };
         ui.add_space(t::SMALL);
-        widgets::help(
-            ui,
-            "Click Change and press the new key, with Ctrl, Shift or Alt if you like. A key that another action uses moves to the new one. Esc, Ctrl+C, Ctrl+X and Ctrl+V can't be changed.",
-        );
+        widgets::help(ui, &i18n::t("settings-click-change-and-press-the"));
         let note: String = ui.data(|d| d.get_temp(note_id())).unwrap_or_default();
         if !note.is_empty() {
             ui.label(t::meta(note, t::FALLBACK));
         }
-        let mut group = "";
+        let mut group = String::new();
         let mut shown = 0;
         for action in Action::ALL.into_iter().filter(|&action| matches(action)) {
             shown += 1;
             if action.group() != group {
                 group = action.group();
                 ui.add_space(t::SMALL);
-                ui.label(t::meta(group, t::DIM));
+                ui.label(t::meta(&group, t::DIM));
             }
             ui.push_id(action.id(), |ui| {
                 ui.horizontal(|ui| keybind_row(ui, &map, action, waiting, emit));
@@ -2383,11 +2559,16 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
         }
         if shown == 0 {
             ui.add_space(t::SMALL);
-            ui.label(t::muted("No shortcut matches that search."));
+            ui.label(t::muted(i18n::t(
+                "settings-no-shortcut-matches-that-search",
+            )));
         }
         if !map.overrides().is_empty() {
             ui.add_space(t::SMALL);
-            if ui.button("Reset every shortcut").clicked() {
+            if ui
+                .button(i18n::t("settings-reset-every-shortcut"))
+                .clicked()
+            {
                 ui.data_mut(|d| d.remove::<String>(note_id()));
                 emit(Intent::Job(Job::Keybinds(Default::default())));
             }
@@ -2422,20 +2603,24 @@ fn keybind_row(
         },
     );
     if listening {
-        widgets::tag(ui, "Press a key (Esc cancels)", t::ACCENT);
+        widgets::tag(ui, i18n::t("settings-press-a-key-esc-cancels"), t::ACCENT);
     } else if bindings.is_empty() {
-        ui.label(t::meta("No key", t::DIM));
+        ui.label(t::meta(i18n::t("settings-no-key"), t::DIM));
     } else {
         for (i, binding) in bindings.iter().enumerate() {
             if i > 0 {
-                ui.label(t::meta("or", t::DIM));
+                ui.label(t::meta(i18n::t("settings-or"), t::DIM));
             }
             t::keycaps(ui, &binding.display());
         }
     }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let mut changed = None;
-        let response = ui.button(if listening { "Cancel" } else { "Change" });
+        let response = ui.button(if listening {
+            i18n::t("dialog-cancel")
+        } else {
+            i18n::t("settings-change")
+        });
         if response.clicked() {
             // Space or Enter on the focused button would press it again.
             response.surrender_focus();
@@ -2449,7 +2634,9 @@ fn keybind_row(
                 }
             });
         }
-        if !bindings.is_empty() && t::icon_button(ui, icons::X, "Remove the key").clicked() {
+        if !bindings.is_empty()
+            && t::icon_button(ui, icons::X, &i18n::t("settings-remove-the-key")).clicked()
+        {
             let mut next = map.clone();
             next.clear(action);
             changed = Some(next);
@@ -2457,9 +2644,13 @@ fn keybind_row(
         if !map.is_default(action) {
             let defaults: Vec<_> = action.defaults().iter().map(|b| b.display()).collect();
             let hint = if defaults.is_empty() {
-                "Back to no key, as it starts".to_owned()
+                i18n::t("settings-back-to-no-key-as")
             } else {
-                format!("Back to the default: {}", defaults.join(" or "))
+                let or = format!(" {} ", i18n::t("settings-or"));
+                i18n::tf(
+                    "settings-back-to-default",
+                    &[("keys", defaults.join(&or).into())],
+                )
             };
             if t::icon_button(ui, icons::ARROW_COUNTER_CLOCKWISE, &hint).clicked() {
                 let mut next = map.clone();
@@ -2477,14 +2668,14 @@ fn keybind_row(
 /// D-84: the startup check, its status, and the downloaded update.
 fn updates_section(ui: &mut Ui, state: &Snapshot, updates: &crate::update::Status, emit: Emit<'_>) {
     use crate::update::{self, Status};
-    widgets::section(ui, "Updates", |ui| {
-        widgets::help(
-            ui,
-            "hitsounds-rs asks GitHub Releases for a newer version when it starts, downloads it in the background and installs it when you close the app. Nothing else is sent.",
-        );
+    widgets::section(ui, &i18n::t("settings-updates"), |ui| {
+        widgets::help(ui, &i18n::t("settings-hitsounds-rs-asks-github-releases"));
         let mut on = state.settings.checks_for_updates();
         if ui
-            .checkbox(&mut on, "Check for updates when hitsounds-rs starts")
+            .checkbox(
+                &mut on,
+                i18n::t("settings-check-for-updates-when-hitsounds"),
+            )
             .changed()
         {
             emit(Intent::Job(Job::UpdateChecks(on)));
@@ -2497,29 +2688,39 @@ fn updates_section(ui: &mut Ui, state: &Snapshot, updates: &crate::update::Statu
         ui.label(t::meta(update::describe(updates), colour));
         ui.horizontal_wrapped(|ui| {
             if updates.ready().is_some() {
-                if t::primary(ui, (t::icon(icons::ARROW_CLOCKWISE), "Restart to update"))
-                    .on_hover_text(RESTART_HINT)
-                    .clicked()
+                if t::primary(
+                    ui,
+                    (
+                        t::icon(icons::ARROW_CLOCKWISE),
+                        i18n::t("settings-restart-to-update"),
+                    ),
+                )
+                .on_hover_text(restart_hint())
+                .clicked()
                 {
                     emit(Intent::RestartToUpdate);
                 }
-                if ui.button("What's new").clicked() {
+                if ui.button(i18n::t("settings-whats-new")).clicked() {
                     emit(Intent::UpdateNotes);
                 }
             } else if !matches!(updates, Status::Unavailable(_))
                 && ui
-                    .add_enabled(!updates.busy(), Button::new("Check now"))
+                    .add_enabled(!updates.busy(), Button::new(i18n::t("settings-check-now")))
                     .clicked()
             {
                 emit(Intent::CheckUpdates);
             }
         });
-        ui.label(t::meta(format!("Version {}", update::VERSION), t::DIM));
+        ui.label(t::meta(
+            i18n::tf("settings-version", &[("version", update::VERSION.into())]),
+            t::DIM,
+        ));
     });
 }
 
-const RESTART_HINT: &str =
-    "Close hitsounds-rs (asking to save first), install the update and open it again";
+fn restart_hint() -> String {
+    i18n::t("settings-close-hitsounds-rs-asking-to")
+}
 
 /// The tabs of the `F1` Help modal (D-161).
 #[derive(Clone, Copy, PartialEq)]
@@ -2537,13 +2738,13 @@ fn help_tab_bar(ui: &mut Ui) -> HelpTab {
         &[
             (
                 HelpTab::Shortcuts,
-                "Shortcuts & gestures",
-                "Every key and mouse gesture, with your own bindings",
+                i18n::t("help-shortcuts-gestures"),
+                i18n::t("help-every-key-and-mouse-gesture"),
             ),
             (
                 HelpTab::HowItWorks,
-                "How it works",
-                "The four ideas behind a hitsound project",
+                i18n::t("help-how-it-works"),
+                i18n::t("help-the-four-ideas-behind-a"),
             ),
         ],
     );
@@ -2560,45 +2761,37 @@ fn help(ui: &mut Ui, tab: HelpTab, emit: Emit<'_>) {
 
 /// D-161: four short concept cards for someone new to hitsounding in osu!stable.
 fn how_it_works(ui: &mut Ui, emit: Emit<'_>) {
-    widgets::section(ui, "Base vs. Difficulty layers", |ui| {
+    widgets::section(ui, &i18n::t("help-base-vs-difficulty-layers"), |ui| {
         // D-92: the keys come from the keymap.
         let (next, previous) = (
             keys::label(Action::NextIssue),
             keys::label(Action::PreviousIssue),
         );
-        let steps = if next.is_empty() || previous.is_empty() {
-            String::new()
+        let text = if next.is_empty() || previous.is_empty() {
+            i18n::t("help-layers-body")
         } else {
-            format!(" ({next} / {previous} step through them)")
+            i18n::tf(
+                "help-layers-body-keys",
+                &[("next", next.into()), ("previous", previous.into())],
+            )
         };
-        widgets::help(
-            ui,
-            &format!(
-                "Build your arrangement once on Base, and every difficulty starts from it. Switch to a difficulty tab to review its issues{steps} and to make changes that only that chart gets."
-            ),
-        );
+        widgets::help(ui, &text);
     });
-    widgets::section(ui, "3×4 osu! slots & priority", |ui| {
-        widgets::help(
-            ui,
-            "osu! has twelve sounds: three sample sets in rows (Normal, Soft, Drum) and four sounds in columns (Normal, Whistle, Finish, Clap). Give sounds that play together different columns. When channels share a slot, the channel higher in the rack wins, so drag rack rows to set the priority.",
-        );
+    widgets::section(ui, &i18n::t("help-3-4-osu-slots-priority"), |ui| {
+        widgets::help(ui, &i18n::t("help-osu-has-twelve-sounds-three"));
     });
-    widgets::section(ui, "Three volume controls", |ui| {
-        widgets::help(
-            ui,
-            "Channel volume sets the balance between channels and is exported. The Hit volume lane shapes the volume over time and is exported as greenline volume. The Mixer's Listening levels only change what you hear while editing and are never exported.",
-        );
+    widgets::section(ui, &i18n::t("help-three-volume-controls"), |ui| {
+        widgets::help(ui, &i18n::t("help-channel-volume-sets-the-balance"));
     });
-    widgets::section(ui, "Safe export & backups", |ui| {
-        widgets::help(
-            ui,
-            "Direct export backs up every .osu and sample file it touches first, and you can restore them from Export › Backups. Hitsound-only copies never touch the mapset at all.",
-        );
+    widgets::section(ui, &i18n::t("help-safe-export-backups"), |ui| {
+        widgets::help(ui, &i18n::t("help-direct-export-backs-up-every"));
     });
     if crate::update::wiki_url().is_some() {
         ui.add_space(t::SMALL);
-        if ui.link("Open the hitsounds-rs Wiki").clicked() {
+        if ui
+            .link(i18n::t("help-open-the-hitsounds-rs-wiki"))
+            .clicked()
+        {
             emit(Intent::OpenWiki);
         }
     }
@@ -2606,133 +2799,241 @@ fn how_it_works(ui: &mut Ui, emit: Emit<'_>) {
 
 fn shortcut_sheet(ui: &mut Ui) {
     // D-92: keys come from the keymap, so the sheet shows the user's own bindings.
-    let k = |action| keys::label(action).to_owned();
+    // (what to show, whether it is key notation).
+    let k = |action| (keys::label(action).to_owned(), true);
     let both = |a: Action, b: Action| {
         let (a, b) = (keys::label(a), keys::label(b));
-        match (a.is_empty(), b.is_empty()) {
+        let keys = match (a.is_empty(), b.is_empty()) {
             (false, false) => format!("{a} / {b}"),
             _ => format!("{a}{b}"),
-        }
+        };
+        (keys, true)
     };
-    let text = |s: &str| s.to_owned();
+    let text = |s: String| (s, false);
+    let keycap = |s: &str| (s.to_owned(), true);
+    // A mouse gesture with a key, such as Ctrl+click: shown as a keycap, but its words
+    // translate.
+    let gesture = |key: &str| (i18n::t(key), true);
     for (group, shortcuts) in [
         (
-            "Placing hits",
+            i18n::t("help-sheet-placing-hits"),
             vec![
-                ("Place a hit", text("Click a step")),
-                ("Delete a hit", text("Right-click it")),
-                ("Move hits", text("Drag, across time or channels")),
-                ("Select hits", text("Drag a box")),
-                ("Add to the selection", text("Ctrl+click")),
-                ("Place at the playhead", k(Action::PlaceHit)),
-                ("Delete the selection", k(Action::DeleteSelection)),
-                ("Select all", k(Action::SelectAll)),
-                ("Clear the selection", text("Esc")),
-                ("Copy / cut the selection", text("Ctrl+C / Ctrl+X")),
-                ("Paste at the playhead", text("Ctrl+V")),
+                (
+                    i18n::t("help-sheet-place-a-hit"),
+                    text(i18n::t("help-sheet-click-a-step")),
+                ),
+                (
+                    i18n::t("help-sheet-delete-a-hit"),
+                    text(i18n::t("help-sheet-right-click-it")),
+                ),
+                (
+                    i18n::t("help-sheet-move-hits"),
+                    text(i18n::t("help-sheet-drag-across-time-or-channels")),
+                ),
+                (
+                    i18n::t("help-sheet-select-hits"),
+                    text(i18n::t("help-sheet-drag-a-box")),
+                ),
+                (
+                    i18n::t("help-sheet-add-to-the-selection"),
+                    gesture("help-sheet-ctrl-click"),
+                ),
+                (
+                    i18n::t("help-sheet-place-at-the-playhead"),
+                    k(Action::PlaceHit),
+                ),
+                (
+                    i18n::t("help-sheet-delete-the-selection"),
+                    k(Action::DeleteSelection),
+                ),
+                (i18n::t("help-sheet-select-all"), k(Action::SelectAll)),
+                (i18n::t("help-sheet-clear-the-selection"), keycap("Esc")),
+                (
+                    i18n::t("help-sheet-copy-cut-the-selection"),
+                    keycap("Ctrl+C / Ctrl+X"),
+                ),
+                (
+                    i18n::t("help-sheet-paste-at-the-playhead"),
+                    keycap("Ctrl+V"),
+                ),
             ],
         ),
         (
-            "Tools",
+            i18n::t("help-sheet-tools"),
             vec![
-                ("Select: box select only", k(Action::ToolSelect)),
-                ("Draw: place and move", k(Action::ToolDraw)),
-                ("Paint: drag to fill every snap step", k(Action::ToolPaint)),
-                ("Delete: click or drag over hits", k(Action::ToolDelete)),
+                (
+                    i18n::t("help-sheet-select-box-select-only"),
+                    k(Action::ToolSelect),
+                ),
+                (
+                    i18n::t("help-sheet-draw-place-and-move"),
+                    k(Action::ToolDraw),
+                ),
+                (
+                    i18n::t("help-sheet-paint-drag-to-fill-every"),
+                    k(Action::ToolPaint),
+                ),
+                (
+                    i18n::t("help-sheet-delete-click-or-drag-over"),
+                    k(Action::ToolDelete),
+                ),
             ],
         ),
         (
-            "Listening",
+            i18n::t("help-sheet-listening"),
             vec![
-                ("Play / pause", k(Action::PlayPause)),
-                ("Go to the start", k(Action::GoToStart)),
+                (i18n::t("help-sheet-play-pause"), k(Action::PlayPause)),
+                (i18n::t("help-sheet-go-to-the-start"), k(Action::GoToStart)),
                 // D-159
                 (
-                    "Previous / next bookmark",
+                    i18n::t("help-sheet-previous-next-bookmark"),
                     both(Action::PreviousBookmark, Action::NextBookmark),
                 ),
                 (
-                    "Bookmark keys on another keyboard layout",
-                    text("Rebind in App settings › Shortcuts"),
+                    i18n::t("help-sheet-bookmark-keys-on-another-keyboard"),
+                    text(i18n::t("help-sheet-rebind-in-app-settings-shortcuts")),
                 ),
-                ("Song or drum stem", k(Action::ToggleMonitor)),
-                ("Seek", text("Click the ruler or waveform")),
-                ("Step by snap / four steps", text("Wheel / Shift+wheel")),
-                ("Zoom at the pointer", text("Alt+wheel")),
-                ("Change the snap divisor", text("Ctrl+wheel")),
+                (
+                    i18n::t("help-sheet-song-or-drum-stem"),
+                    k(Action::ToggleMonitor),
+                ),
+                (
+                    i18n::t("help-sheet-seek"),
+                    text(i18n::t("help-sheet-click-the-ruler-or-waveform")),
+                ),
+                (
+                    i18n::t("help-sheet-step-by-snap-four-steps"),
+                    text(i18n::t("help-sheet-wheel-shift-wheel")),
+                ),
+                (
+                    i18n::t("help-sheet-zoom-at-the-pointer"),
+                    gesture("help-sheet-alt-wheel"),
+                ),
+                (
+                    i18n::t("help-sheet-change-the-snap-divisor"),
+                    gesture("help-sheet-ctrl-wheel"),
+                ),
             ],
         ),
         (
-            "Channels",
-            vec![
-                ("Mute / solo", text("Click / right-click the light")),
-                ("Volume", text("Drag the knob")),
-                ("Rename", text("Double-click the name")),
-                ("Change priority", text("Drag the row handle")),
-                ("Channel menu", text("Right-click the name")),
-                ("Scroll channels", text("Wheel over the rack")),
-            ],
-        ),
-        (
-            "Hit volume",
-            vec![
-                ("Add a point", text("Ctrl+click")),
-                ("Move a point", text("Drag it")),
-                ("Switch ramp and step", text("Click a point")),
-                ("Delete a point", text("Right-click it")),
-            ],
-        ),
-        (
-            "Difficulties",
+            i18n::t("help-sheet-channels"),
             vec![
                 (
-                    "Next / previous issue",
+                    i18n::t("help-sheet-mute-solo"),
+                    text(i18n::t("help-sheet-click-right-click-the-light")),
+                ),
+                (
+                    i18n::t("help-sheet-volume"),
+                    text(i18n::t("help-sheet-drag-the-knob")),
+                ),
+                (
+                    i18n::t("help-sheet-rename"),
+                    text(i18n::t("help-sheet-double-click-the-name")),
+                ),
+                (
+                    i18n::t("help-sheet-change-priority"),
+                    text(i18n::t("help-sheet-drag-the-row-handle")),
+                ),
+                (
+                    i18n::t("help-sheet-channel-menu"),
+                    text(i18n::t("help-sheet-right-click-the-name")),
+                ),
+                (
+                    i18n::t("help-sheet-scroll-channels"),
+                    text(i18n::t("help-sheet-wheel-over-the-rack")),
+                ),
+            ],
+        ),
+        (
+            i18n::t("help-sheet-hit-volume"),
+            vec![
+                (
+                    i18n::t("help-sheet-add-a-point"),
+                    gesture("help-sheet-ctrl-click"),
+                ),
+                (
+                    i18n::t("help-sheet-move-a-point"),
+                    text(i18n::t("help-sheet-drag-it")),
+                ),
+                (
+                    i18n::t("help-sheet-switch-ramp-and-step"),
+                    text(i18n::t("help-sheet-click-a-point")),
+                ),
+                (
+                    i18n::t("help-sheet-delete-a-point"),
+                    text(i18n::t("help-sheet-right-click-it")),
+                ),
+            ],
+        ),
+        (
+            i18n::t("help-sheet-difficulties"),
+            vec![
+                (
+                    i18n::t("help-sheet-next-previous-issue"),
                     both(Action::NextIssue, Action::PreviousIssue),
                 ),
                 (
-                    "Add a hit on an object",
-                    text("Right-click the Objects lane"),
+                    i18n::t("help-sheet-add-a-hit-on-an"),
+                    text(i18n::t("help-sheet-right-click-the-objects-lane")),
                 ),
-                ("Mute or replace a channel", text("Right-click its name")),
+                (
+                    i18n::t("help-sheet-mute-or-replace-a-channel"),
+                    text(i18n::t("help-sheet-right-click-its-name")),
+                ),
             ],
         ),
         (
-            "Panels and files",
+            i18n::t("help-sheet-panels-and-files"),
             vec![
-                ("Channel settings", k(Action::PanelChannel)),
-                ("Difficulty review", k(Action::PanelReview)),
-                ("Browser", k(Action::PanelBrowser)),
-                ("Mixer", k(Action::PanelMixer)),
-                ("Piano roll", k(Action::PanelPiano)),
-                ("Show or hide the waveform", k(Action::ToggleWaveform)),
-                ("Export", k(Action::Export)),
-                ("Command palette", k(Action::Palette)),
                 (
-                    "New / open project",
+                    i18n::t("help-sheet-channel-settings"),
+                    k(Action::PanelChannel),
+                ),
+                (
+                    i18n::t("help-sheet-difficulty-review"),
+                    k(Action::PanelReview),
+                ),
+                (i18n::t("help-sheet-browser"), k(Action::PanelBrowser)),
+                (i18n::t("help-sheet-mixer"), k(Action::PanelMixer)),
+                (i18n::t("help-sheet-piano-roll"), k(Action::PanelPiano)),
+                (
+                    i18n::t("help-sheet-show-or-hide-the-waveform"),
+                    k(Action::ToggleWaveform),
+                ),
+                (i18n::t("help-sheet-export"), k(Action::Export)),
+                (i18n::t("help-sheet-command-palette"), k(Action::Palette)),
+                (
+                    i18n::t("help-sheet-new-open-project"),
                     both(Action::NewProject, Action::OpenProject),
                 ),
                 (
-                    "Save / close project",
+                    i18n::t("help-sheet-save-close-project"),
                     both(Action::Save, Action::CloseProject),
                 ),
-                ("Undo / redo", both(Action::Undo, Action::Redo)),
-                ("App settings", k(Action::Settings)),
                 (
-                    "Interface scale larger / smaller",
+                    i18n::t("help-sheet-undo-redo"),
+                    both(Action::Undo, Action::Redo),
+                ),
+                (i18n::t("help-sheet-app-settings"), k(Action::Settings)),
+                (
+                    i18n::t("help-sheet-interface-scale-larger-smaller"),
                     both(Action::ScaleUp, Action::ScaleDown),
                 ),
-                ("Interface scale 100%", k(Action::ScaleReset)),
-                ("This sheet", k(Action::Help)),
+                (
+                    i18n::t("help-sheet-interface-scale-100"),
+                    k(Action::ScaleReset),
+                ),
+                (i18n::t("help-sheet-this-sheet"), k(Action::Help)),
             ],
         ),
     ] {
         ui.label(t::display(group, t::TITLE_SIZE));
-        for (action, shortcut) in shortcuts {
+        for (action, (shortcut, notation)) in shortcuts {
             ui.columns(2, |columns| {
                 columns[0].add(egui::Label::new(t::muted(action)).wrap());
                 if shortcut.is_empty() {
-                    columns[1].label(t::meta("No key", t::DIM));
-                } else if shortcut.contains(' ') {
+                    columns[1].label(t::meta(i18n::t("help-sheet-no-key"), t::DIM));
+                } else if !notation || shortcut.contains(' ') {
                     columns[1].add(egui::Label::new(t::meta(shortcut, t::MUTED)).wrap());
                 } else {
                     t::keycaps(&mut columns[1], &shortcut);
@@ -2741,30 +3042,33 @@ fn shortcut_sheet(ui: &mut Ui) {
         }
         ui.add_space(t::SPACE);
     }
-    widgets::help(
-        ui,
-        "Change any key in App settings, under Keyboard shortcuts.",
-    );
+    widgets::help(ui, &i18n::t("help-sheet-change-any-key-in-app"));
 }
 
 fn about(ui: &mut Ui, logo: &TextureHandle, encore: bool) {
     ui.horizontal(|ui| {
         ui.image((logo.id(), vec2(t::HERO_SIZE, t::HERO_SIZE)));
         ui.vertical(|ui| {
-            ui.label(t::display("Introducing hitsounds-rs", t::HEADING_SIZE));
-            ui.label(t::muted("Engineered for an audience of one."));
+            ui.label(t::display(
+                i18n::t("about-introducing-hitsounds-rs"),
+                t::HEADING_SIZE,
+            ));
+            ui.label(t::muted(i18n::t("about-engineered-for-an-audience-of")));
         });
     });
     ui.add_space(t::GAP);
     ui.label(t::meta(
-        format!("Version {}  ·  Market of One", env!("CARGO_PKG_VERSION")),
+        i18n::tf(
+            "about-version",
+            &[("version", env!("CARGO_PKG_VERSION").into())],
+        ),
         t::DIM,
     ));
     if encore {
         ui.horizontal_wrapped(|ui| {
             ui.label(t::icon(icons::SPARKLE).color(t::DIFFICULTY));
             ui.label(t::meta(
-                "STANDING OVATION FROM 100% OF THE AUDIENCE",
+                i18n::t("about-standing-ovation-from-100-of"),
                 t::DIFFICULTY,
             ));
         });
@@ -2789,18 +3093,21 @@ pub fn separation(ctx: &Context, card: &SeparationCard, emit: Emit<'_>) -> f32 {
                         ui.label(t::icon(icons::WAVEFORM).color(t::ACCENT));
                         ui.vertical(|ui| {
                             let title = if card.cancelling {
-                                "Cancelling separation…"
+                                i18n::t("toast-cancelling-separation")
                             } else {
-                                "Separating drums"
+                                i18n::t("toast-separating-drums")
                             };
                             ui.label(RichText::new(title).color(t::TEXT));
                             ui.add(egui::Label::new(t::meta(&card.detail, t::MUTED)).truncate());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let response = ui.add_enabled(!card.cancelling, Button::new("Cancel"));
+                            let response = ui.add_enabled(
+                                !card.cancelling,
+                                Button::new(i18n::t("dialog-cancel")),
+                            );
                             if widgets::describe(
                                 response,
-                                "Stop the separation after the current segment",
+                                &i18n::t("toast-stop-the-separation-after-the"),
                                 "",
                             )
                             .clicked()
@@ -2862,39 +3169,49 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                         response.widget_info(|| {
                             WidgetInfo::labeled(WidgetType::Label, true, &toast.message)
                         });
-                        if t::icon_button(ui, icons::X, "Dismiss message").clicked() {
+                        if t::icon_button(ui, icons::X, &i18n::t("toast-dismiss-message")).clicked()
+                        {
                             emit(Intent::DismissToast);
                         }
                     });
                     if toast.action == Some(ToastAction::Update) {
                         ui.horizontal(|ui| {
-                            if t::primary(ui, (t::icon(icons::ARROW_CLOCKWISE), "Restart now"))
-                                .on_hover_text(RESTART_HINT)
-                                .clicked()
+                            if t::primary(
+                                ui,
+                                (
+                                    t::icon(icons::ARROW_CLOCKWISE),
+                                    i18n::t("toast-restart-now"),
+                                ),
+                            )
+                            .on_hover_text(restart_hint())
+                            .clicked()
                             {
                                 emit(Intent::DismissToast);
                                 emit(Intent::RestartToUpdate);
                             }
-                            if ui.button("What's new").clicked() {
+                            if ui.button(i18n::t("toast-whats-new")).clicked() {
                                 emit(Intent::UpdateNotes);
                             }
-                            if ui.button("Later").clicked() {
+                            if ui.button(i18n::t("toast-later")).clicked() {
                                 emit(Intent::DismissToast);
                             }
                         });
                     }
                     if let Some(ToastAction::MidiChanged(index)) = toast.action {
                         ui.horizontal(|ui| {
-                            if t::primary(ui, (t::icon(icons::ARROW_CLOCKWISE), "Reload"))
-                                .on_hover_text("Apply what changed in the file. Anything you edited in the app stays as it is")
-                                .clicked()
+                            if t::primary(
+                                ui,
+                                (t::icon(icons::ARROW_CLOCKWISE), i18n::t("toast-reload")),
+                            )
+                            .on_hover_text(i18n::t("toast-apply-what-changed-in-the"))
+                            .clicked()
                             {
                                 emit(Intent::Job(Job::ReloadMidi(None)));
                                 emit(Intent::DismissToast);
                             }
                             if ui
-                                .button("Review")
-                                .on_hover_text("Open the import tab with the link's settings and see the changes as ghosts")
+                                .button(i18n::t("toast-review"))
+                                .on_hover_text(i18n::t("toast-open-the-import-tab-with"))
                                 .clicked()
                             {
                                 emit(Intent::Job(Job::EditMidiLink(index)));
@@ -2904,16 +3221,22 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                     }
                     if toast.action == Some(ToastAction::Recover) {
                         ui.horizontal(|ui| {
-                            if t::primary(ui, (t::icon(icons::ARROW_COUNTER_CLOCKWISE), "Restore"))
-                                .on_hover_text("Open the project with the changes it had. They stay unsaved until you save")
-                                .clicked()
+                            if t::primary(
+                                ui,
+                                (
+                                    t::icon(icons::ARROW_COUNTER_CLOCKWISE),
+                                    i18n::t("toast-restore"),
+                                ),
+                            )
+                            .on_hover_text(i18n::t("toast-open-the-project-with-the"))
+                            .clicked()
                             {
                                 emit(Intent::DismissToast);
                                 emit(Intent::Recover { restore: true });
                             }
                             if ui
-                                .button("Discard")
-                                .on_hover_text("Throw the unsaved changes away. The project keeps its last save")
+                                .button(i18n::t("toast-discard"))
+                                .on_hover_text(i18n::t("toast-throw-the-unsaved-changes-away"))
                                 .clicked()
                             {
                                 emit(Intent::DismissToast);
@@ -2923,14 +3246,20 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                     }
                     if toast.action == Some(ToastAction::Separate) {
                         ui.horizontal(|ui| {
-                            if t::primary(ui, (t::icon(icons::WAVEFORM), "Separate drum stem"))
-                                .on_hover_text("Run drum separation on the song now (Project settings has the same button)")
-                                .clicked()
+                            if t::primary(
+                                ui,
+                                (
+                                    t::icon(icons::WAVEFORM),
+                                    i18n::t("toast-separate-drum-stem"),
+                                ),
+                            )
+                            .on_hover_text(i18n::t("toast-run-drum-separation-on-the"))
+                            .clicked()
                             {
                                 emit(Intent::Job(Job::Separate));
                                 emit(Intent::DismissToast);
                             }
-                            if ui.button("Not now").clicked() {
+                            if ui.button(i18n::t("toast-not-now")).clicked() {
                                 emit(Intent::DismissToast);
                             }
                         });

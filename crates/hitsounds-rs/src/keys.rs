@@ -10,6 +10,7 @@
 //! turns them into clipboard events, never key presses), `?` for the gesture sheet, and
 //! the About encore.
 
+use crate::i18n;
 use eframe::egui::{Event, InputState, Key, Modifiers};
 use std::{
     cell::RefCell,
@@ -146,69 +147,45 @@ impl Action {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::PlayPause => "Play / pause",
-            Self::GoToStart => "Go to the start",
-            Self::ToggleMonitor => "Switch song and drum stem",
-            Self::PreviousBookmark => "Previous bookmark",
-            Self::NextBookmark => "Next bookmark",
-            Self::ToolSelect => "Select tool",
-            Self::ToolDraw => "Draw tool",
-            Self::ToolPaint => "Paint tool",
-            Self::ToolDelete => "Delete tool",
-            Self::PlaceHit => "Place a hit at the playhead",
-            Self::SelectAll => "Select all hits",
-            Self::DeleteSelection => "Delete the selected hits",
-            Self::Undo => "Undo",
-            Self::Redo => "Redo",
-            Self::NextIssue => "Next issue",
-            Self::PreviousIssue => "Previous issue",
-            Self::PanelChannel => "Channel settings",
-            Self::PanelReview => "Difficulty review",
-            Self::PanelBrowser => "Browser",
-            Self::PanelMixer => "Mixer",
-            Self::PanelPiano => "Piano roll",
-            Self::GroupNotes => "Group the selected notes into moments",
-            Self::NoteUp => "Move the selected notes up a semitone",
-            Self::NoteDown => "Move the selected notes down a semitone",
-            Self::OctaveUp => "Move the selected notes up an octave",
-            Self::OctaveDown => "Move the selected notes down an octave",
-            Self::ToggleWaveform => "Show or hide the waveform",
-            Self::NewProject => "New project",
-            Self::OpenProject => "Open project",
-            Self::Save => "Save project",
-            Self::CloseProject => "Close project",
-            Self::Export => "Review and export",
-            Self::Palette => "Command palette",
-            Self::Settings => "App settings",
-            Self::Help => "Gestures and shortcuts",
-            Self::ScaleUp => "Larger interface",
-            Self::ScaleDown => "Smaller interface",
-            Self::ScaleReset => "Default interface size",
-        }
+    /// The `keys-action-*` Fluent key of the label, built from the stored id (D-151).
+    fn label_key(self) -> String {
+        format!("keys-action-{}", self.id().replace('_', "-"))
     }
 
-    pub fn group(self) -> &'static str {
+    /// The label in the active language (D-151).
+    pub fn label(self) -> String {
+        i18n::t(&self.label_key())
+    }
+
+    /// The label in English, so App settings finds an action by its English name too
+    /// (D-153).
+    pub fn label_en(self) -> String {
+        i18n::t_en(&self.label_key())
+    }
+
+    /// The `keys-group-*` Fluent key of the group App settings lists the action under.
+    fn group_key(self) -> &'static str {
         match self {
             Self::PlayPause
             | Self::GoToStart
             | Self::ToggleMonitor
             | Self::PreviousBookmark
-            | Self::NextBookmark => "Playback",
-            Self::ToolSelect | Self::ToolDraw | Self::ToolPaint | Self::ToolDelete => "Tools",
+            | Self::NextBookmark => "keys-group-playback",
+            Self::ToolSelect | Self::ToolDraw | Self::ToolPaint | Self::ToolDelete => {
+                "keys-group-tools"
+            }
             Self::PlaceHit
             | Self::SelectAll
             | Self::DeleteSelection
             | Self::Undo
             | Self::Redo
             | Self::NextIssue
-            | Self::PreviousIssue => "Editing",
+            | Self::PreviousIssue => "keys-group-editing",
             Self::GroupNotes
             | Self::NoteUp
             | Self::NoteDown
             | Self::OctaveUp
-            | Self::OctaveDown => "Piano roll",
+            | Self::OctaveDown => "keys-group-piano-roll",
             Self::PanelChannel
             | Self::PanelReview
             | Self::PanelBrowser
@@ -217,7 +194,7 @@ impl Action {
             | Self::ToggleWaveform
             | Self::ScaleUp
             | Self::ScaleDown
-            | Self::ScaleReset => "View",
+            | Self::ScaleReset => "keys-group-view",
             Self::NewProject
             | Self::OpenProject
             | Self::Save
@@ -225,8 +202,18 @@ impl Action {
             | Self::Export
             | Self::Palette
             | Self::Settings
-            | Self::Help => "App",
+            | Self::Help => "keys-group-app",
         }
+    }
+
+    /// The group in the active language (D-151).
+    pub fn group(self) -> String {
+        i18n::t(self.group_key())
+    }
+
+    /// The group in English, for App settings' search (D-153).
+    pub fn group_en(self) -> String {
+        i18n::t_en(self.group_key())
     }
 
     pub fn defaults(self) -> Vec<Binding> {
@@ -353,20 +340,22 @@ impl Binding {
     }
 
     /// Keys that never reach the app as key presses or that it keeps for itself.
-    pub fn reserved(self) -> Option<&'static str> {
+    /// Why, in the active language (D-151).
+    pub fn reserved(self) -> Option<String> {
         let clipboard = (self.ctrl && matches!(self.key, Key::C | Key::X | Key::V | Key::Insert))
             || (self.shift && matches!(self.key, Key::Delete | Key::Insert));
-        if clipboard {
-            Some("Ctrl+C, Ctrl+X and Ctrl+V stay copy, cut and paste.")
+        let key = if clipboard {
+            "keys-reserved-clipboard"
         } else if self.key == Key::Escape {
-            Some("Esc always cancels and closes.")
+            "keys-reserved-escape"
         } else if self.key == Key::Tab {
-            Some("Tab moves between controls.")
+            "keys-reserved-tab"
         } else if self.ctrl && self.shift && self.alt && self.key == Key::H {
-            Some("That one is taken.")
+            "keys-reserved-encore"
         } else {
-            None
-        }
+            return None;
+        };
+        Some(i18n::t(key))
     }
 
     /// The form stored in `settings.json`, such as `Ctrl+Shift+Z` or `Ctrl+Plus`.
@@ -621,6 +610,19 @@ mod tests {
         let mut input = InputState::default();
         input.events = events;
         input
+    }
+
+    #[test]
+    fn every_action_and_group_has_english_text() {
+        // D-151: a missing key would show the key itself.
+        for action in Action::ALL {
+            let (label, group) = (action.label_key(), action.group_key());
+            assert_ne!(i18n::t_en(&label), label, "{action:?}");
+            assert_ne!(i18n::t_en(group), group, "{action:?}");
+            assert_eq!(action.label(), action.label_en(), "tests run in English");
+        }
+        assert_eq!(Action::Export.label(), "Review and export");
+        assert_eq!(Action::PlayPause.group_en(), "Playback");
     }
 
     #[test]

@@ -124,19 +124,22 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
     }
     let _guard = DIALOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ending = if ENDS_APP {
-        "hitsounds-rs ran into a bug and has to close."
+        say("crash-ending", &[])
     } else {
-        "hitsounds-rs ran into a bug. This dev build keeps running, but may misbehave."
+        say("crash-ending-dev", &[])
     };
+    // The panic message itself stays as the code wrote it, as in crash.log.
     let mut text = format!("{ending}\n\n{message}\n\n");
     let dialog = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("hitsounds-rs crashed");
+        .set_title(say("crash-title", &[]));
     if let Some(path) = saved {
+        let shown = path.display().to_string();
         let _ = write!(
             text,
-            "The details are in {}. Include that file when you report this.\n\nShow it in File Explorer?",
-            path.display()
+            "{}\n\n{}",
+            say("crash-details", &[("path", shown.as_str().into())]),
+            say("crash-show-in-explorer", &[])
         );
         let answer = dialog
             .set_description(text)
@@ -147,11 +150,40 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
             reveal_in_explorer(&path);
         }
     } else {
-        text.push_str("The crash log could not be written.");
+        text.push_str(&say("crash-no-log", &[]));
         dialog.set_description(text).show();
     }
     if !ENDS_APP {
         SHOWN.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The crash dialog's text in the active language (D-150), looked up with no chance
+/// of a second panic (D-75). When the catalog can't be had safely, English: the same
+/// words as `en.ftl`, so the dialog always says something.
+fn say(key: &str, args: &[(&str, fluent_bundle::FluentValue<'_>)]) -> String {
+    if let Some(text) = crate::i18n::tf_in_panic(key, args) {
+        return text;
+    }
+    let path = args
+        .iter()
+        .find_map(|(name, value)| match value {
+            fluent_bundle::FluentValue::String(s) if *name == "path" => Some(s.as_ref()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    match key {
+        "crash-title" => "hitsounds-rs crashed".into(),
+        "crash-ending" => "hitsounds-rs ran into a bug and has to close.".into(),
+        "crash-ending-dev" => {
+            "hitsounds-rs ran into a bug. This dev build keeps running, but may misbehave.".into()
+        }
+        "crash-details" => {
+            format!("The details are in {path}. Include that file when you report this.")
+        }
+        "crash-show-in-explorer" => "Show it in File Explorer?".into(),
+        "crash-no-log" => "The crash log could not be written.".into(),
+        _ => key.into(),
     }
 }
 

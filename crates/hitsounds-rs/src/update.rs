@@ -19,6 +19,8 @@ use std::{
     time::Duration,
 };
 
+use crate::i18n;
+
 /// `owner/name` of the repository whose Releases are checked. The release workflow sets
 /// it at build time (D-85); builds from source have none and never update themselves.
 pub const REPO: Option<&str> = option_env!("HITSOUNDS_RS_UPDATE_REPO");
@@ -76,12 +78,73 @@ pub struct Ready {
     install: Install,
 }
 
+/// Why updates can't work for this copy. Kept as a variant, not text, so App settings
+/// says it in whichever language is active (D-151).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    FromSource,
+    NoFolder,
+    ReadOnly,
+    NoDownloadFolder,
+}
+
+impl Unavailable {
+    fn key(self) -> &'static str {
+        match self {
+            Self::FromSource => "update-unavailable-source",
+            Self::NoFolder => "update-unavailable-folder",
+            Self::ReadOnly => "update-unavailable-read-only",
+            Self::NoDownloadFolder => "update-unavailable-download-folder",
+        }
+    }
+}
+
+/// A failed check, download or install: an `update-error-*` Fluent key and, for some,
+/// a detail from the system that stays as the system wrote it. Formatted only when
+/// shown, so a language switch re-renders it (D-151).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateError {
+    key: &'static str,
+    detail: Option<String>,
+}
+
+impl UpdateError {
+    const fn new(key: &'static str) -> Self {
+        Self { key, detail: None }
+    }
+
+    fn with(key: &'static str, detail: impl ToString) -> Self {
+        Self {
+            key,
+            detail: Some(detail.to_string()),
+        }
+    }
+
+    /// A failure only the system can describe.
+    fn other(detail: impl ToString) -> Self {
+        Self::with("update-error-other", detail)
+    }
+
+    pub fn text(&self) -> String {
+        match &self.detail {
+            Some(detail) => i18n::tf(self.key, &[("detail", detail.as_str().into())]),
+            None => i18n::t(self.key),
+        }
+    }
+}
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub enum Status {
     #[default]
     Idle,
     /// Updates can't work for this copy, and why.
-    Unavailable(&'static str),
+    Unavailable(Unavailable),
     Checking,
     UpToDate,
     Downloading {
@@ -90,7 +153,7 @@ pub enum Status {
         total: u64,
     },
     Ready(Ready),
-    Failed(String),
+    Failed(UpdateError),
 }
 
 impl Status {
@@ -135,28 +198,20 @@ pub fn set_enabled(enabled: bool) {
 /// Does nothing while a check runs or once an update is ready.
 pub fn check(ctx: &Context, delay: Duration) {
     let Some(repo) = REPO else {
-        set(Status::Unavailable(
-            "Builds made from source don't update themselves.",
-        ));
+        set(Status::Unavailable(Unavailable::FromSource));
         return;
     };
     let Some(dir) = exe_dir() else {
-        set(Status::Unavailable(
-            "hitsounds-rs could not find its own folder.",
-        ));
+        set(Status::Unavailable(Unavailable::NoFolder));
         return;
     };
     let install = Install::detect(&dir);
     if install == Install::Portable && !writable(&dir) {
-        set(Status::Unavailable(
-            "hitsounds-rs can't write to its folder, so get new versions from the releases page.",
-        ));
+        set(Status::Unavailable(Unavailable::ReadOnly));
         return;
     }
     let Some(cache) = cache_folder() else {
-        set(Status::Unavailable(
-            "No local app data folder is available for downloads.",
-        ));
+        set(Status::Unavailable(Unavailable::NoDownloadFolder));
         return;
     };
     if status().ready().is_some() || RUNNING.swap(true, Ordering::AcqRel) {
@@ -181,7 +236,7 @@ pub fn check(ctx: &Context, delay: Duration) {
         });
     if spawned.is_err() {
         RUNNING.store(false, Ordering::Release);
-        set(Status::Failed("The update check could not start.".into()));
+        set(Status::Failed(UpdateError::new("update-error-start")));
     }
 }
 
@@ -242,18 +297,21 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn net(error: ureq::Error) -> String {
+fn net(error: ureq::Error) -> UpdateError {
     match error {
-        ureq::Error::StatusCode(403 | 429) => {
-            "GitHub is limiting requests from this network. Try again later.".into()
-        }
-        ureq::Error::StatusCode(404) => "The releases page could not be found.".into(),
-        error => format!("Could not reach GitHub ({error})."),
+        ureq::Error::StatusCode(403 | 429) => UpdateError::new("update-error-rate-limited"),
+        ureq::Error::StatusCode(404) => UpdateError::new("update-error-not-found"),
+        error => UpdateError::with("update-error-unreachable", error),
     }
 }
 
-fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Option<Ready>, String> {
-    let current = Version::parse(VERSION).map_err(|e| e.to_string())?;
+fn run(
+    repo: &str,
+    install: Install,
+    cache: &Path,
+    ctx: &Context,
+) -> Result<Option<Ready>, UpdateError> {
+    let current = Version::parse(VERSION).map_err(UpdateError::other)?;
     let agent = agent();
     let releases: Vec<Release> = agent
         .get(format!(
@@ -273,27 +331,27 @@ fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Opti
     // Downloads only ever come from this repository's release files.
     let prefix = format!("https://github.com/{repo}/releases/download/");
     if !asset.browser_download_url.starts_with(&prefix) {
-        return Err("The release file is not on GitHub Releases.".into());
+        return Err(UpdateError::new("update-error-not-github"));
     }
     if asset.size > MAX_DOWNLOAD {
-        return Err("The release file is unexpectedly large.".into());
+        return Err(UpdateError::new("update-error-too-large"));
     }
     // D-128: the checksum comes from the signed list, never from GitHub alone. GitHub's
     // own digest, when there is one, must agree with it.
     let sums = signed_sums(&agent, release, &prefix, &version)?;
-    let expected = parse_sums(&sums, &asset.name)
-        .ok_or("The release's signed checksum list doesn't name its file.")?;
+    let expected =
+        parse_sums(&sums, &asset.name).ok_or(UpdateError::new("update-error-unlisted"))?;
     if let Some(digest) = asset
         .digest
         .as_deref()
         .and_then(|d| d.strip_prefix("sha256:"))
         && !digest.eq_ignore_ascii_case(&expected)
     {
-        return Err("GitHub's checksum of the release file doesn't match the signed one.".into());
+        return Err(UpdateError::new("update-error-digest"));
     }
     let dir = cache.join(version.to_string());
     remove_others(cache, &dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("Could not create the download folder: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| UpdateError::with("update-error-folder", e))?;
     let file = dir.join(install.asset_name(&version));
     let have = file.is_file() && sha256_file(&file).is_ok_and(|hex| hex == expected);
     if !have {
@@ -316,13 +374,13 @@ fn signed_sums(
     release: &Release,
     prefix: &str,
     version: &Version,
-) -> Result<String, String> {
-    let fetch = |name: &str| -> Result<String, String> {
+) -> Result<String, UpdateError> {
+    let fetch = |name: &str| -> Result<String, UpdateError> {
         let asset = release
             .assets
             .iter()
             .find(|a| a.name == name && a.browser_download_url.starts_with(prefix))
-            .ok_or("The release isn't signed, so it wasn't downloaded.")?;
+            .ok_or(UpdateError::new("update-error-unsigned"))?;
         agent
             .get(&asset.browser_download_url)
             .call()
@@ -339,16 +397,21 @@ fn signed_sums(
     Ok(sums)
 }
 
-fn verify_sums(sums: &str, signature: &str, version: &Version, key: &str) -> Result<(), String> {
-    let bad = "The release's signature doesn't match, so it wasn't downloaded.";
-    let key =
-        minisign_verify::PublicKey::decode(key).map_err(|_| "The update key is unreadable.")?;
-    let signature = minisign_verify::Signature::decode(signature).map_err(|_| bad)?;
+fn verify_sums(
+    sums: &str,
+    signature: &str,
+    version: &Version,
+    key: &str,
+) -> Result<(), UpdateError> {
+    let bad = |_| UpdateError::new("update-error-signature");
+    let key = minisign_verify::PublicKey::decode(key)
+        .map_err(|_| UpdateError::new("update-error-key"))?;
+    let signature = minisign_verify::Signature::decode(signature).map_err(bad)?;
     key.verify(sums.as_bytes(), &signature, false)
-        .map_err(|_| bad)?;
+        .map_err(bad)?;
     // The comment is signed too: a signed list from another release can't pass.
     if signature.trusted_comment() != format!("hitsounds-rs {version}") {
-        return Err(bad.into());
+        return Err(UpdateError::new("update-error-signature"));
     }
     Ok(())
 }
@@ -370,7 +433,7 @@ fn download(
     file: &Path,
     expected: &str,
     ctx: &Context,
-) -> Result<(), String> {
+) -> Result<(), UpdateError> {
     let progress = |done| {
         set(Status::Downloading {
             version: version.to_string(),
@@ -381,14 +444,14 @@ fn download(
     };
     progress(0);
     let part = file.with_extension("part");
-    let failed = |e: io::Error| format!("The download failed: {e}");
+    let failed = |e: io::Error| UpdateError::with("update-error-download", e);
     let mut response = agent.get(&asset.browser_download_url).call().map_err(net)?;
     let mut reader = response
         .body_mut()
         .with_config()
         .limit(MAX_DOWNLOAD)
         .reader();
-    let mut write_part = || -> Result<(u64, String), String> {
+    let mut write_part = || -> Result<(u64, String), UpdateError> {
         let mut out = io::BufWriter::new(fs::File::create(&part).map_err(failed)?);
         let mut hasher = Sha256::new();
         let mut buf = vec![0; 64 * 1024];
@@ -418,7 +481,7 @@ fn download(
     };
     if done != asset.size || actual != expected {
         let _ = fs::remove_file(&part);
-        return Err("The downloaded file did not match its checksum, so it was discarded.".into());
+        return Err(UpdateError::new("update-error-checksum"));
     }
     fs::rename(&part, file).map_err(failed)
 }
@@ -530,29 +593,35 @@ pub fn apply_on_exit() {
     }
     if other_instances() > 0 {
         if relaunch {
-            message(&format!(
-                "hitsounds-rs {} will install when every hitsounds-rs window is closed.",
-                ready.version
+            message(&i18n::tf(
+                "update-exit-waiting",
+                &[("version", ready.version.as_str().into())],
             ));
         }
         return;
     }
     let result = open_verified(&ready.file, &ready.sha256).and_then(|file| match ready.install {
-        Install::Installed => run_installer(&ready.file, file, relaunch).map_err(|e| e.to_string()),
+        Install::Installed => {
+            run_installer(&ready.file, file, relaunch).map_err(UpdateError::other)
+        }
         Install::Portable => swap_portable(file, relaunch),
     });
     if let Err(error) = result {
-        message(&format!(
-            "hitsounds-rs {} could not be installed: {error}\n\nhitsounds-rs will try again the next time it closes.",
-            ready.version
-        ));
+        let failed = i18n::tf(
+            "update-exit-failed",
+            &[
+                ("version", ready.version.as_str().into()),
+                ("error", error.text().into()),
+            ],
+        );
+        message(&format!("{failed}\n\n{}", i18n::t("update-exit-retry")));
     }
 }
 
 fn message(text: &str) {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Warning)
-        .set_title("hitsounds-rs update")
+        .set_title(i18n::t("update-exit-title"))
         .set_description(text)
         .show();
 }
@@ -561,23 +630,21 @@ fn message(text: &str) {
 /// and checks it is still the file whose signed checksum was verified (D-128). Hours
 /// can pass between the download and the app closing. Keep the file open until the
 /// update has been used.
-fn open_verified(path: &Path, sha256: &str) -> Result<fs::File, String> {
+fn open_verified(path: &Path, sha256: &str) -> Result<fs::File, UpdateError> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_SHARE_READ: u32 = 0x1;
     let mut file = fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(path)
-        .map_err(|e| format!("the downloaded update can't be opened ({e})."))?;
+        .map_err(|e| UpdateError::with("update-error-open", e))?;
     let mut hasher = Sha256::new();
-    io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
+    io::copy(&mut file, &mut hasher).map_err(UpdateError::other)?;
     if hex(&hasher.finalize()) != sha256 {
         // Its own handle shares no delete access, so close it first.
         drop(file);
         let _ = fs::remove_file(path);
-        return Err(
-            "the downloaded update changed since it was checked, so it was discarded.".into(),
-        );
+        return Err(UpdateError::new("update-error-changed"));
     }
     Ok(file)
 }
@@ -605,20 +672,21 @@ fn run_installer(setup: &Path, verified: fs::File, relaunch: bool) -> io::Result
 /// Unpacks the portable archive next to the exe and swaps each file in by renaming
 /// the current one to `.old` (Windows allows renaming a running exe or loaded DLL).
 /// Any failure puts back the files already swapped.
-fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), String> {
-    let dir = exe_dir().ok_or("hitsounds-rs could not find its own folder.")?;
+fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), UpdateError> {
+    let dir = exe_dir().ok_or(UpdateError::new("update-unavailable-folder"))?;
     let staging = dir.join(STAGING);
     let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&staging).map_err(UpdateError::other)?;
     // D-130: a zip library panic is a failed update, not a crash at exit.
     let names = hs_session::guard::catch("The update archive", || unpack(archive, &staging))
+        .map_err(UpdateError::other)
         .and_then(|unpacked| unpacked)
         .inspect_err(|_| {
             let _ = fs::remove_dir_all(&staging);
         })?;
     if !names.iter().any(|n| n == EXE) {
         let _ = fs::remove_dir_all(&staging);
-        return Err(format!("the archive has no {EXE}."));
+        return Err(UpdateError::with("update-error-archive-no-exe", EXE));
     }
     let mut swapped: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     let result = names.iter().try_for_each(|name| -> io::Result<()> {
@@ -642,13 +710,13 @@ fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), String> {
             }
         }
         let _ = fs::remove_dir_all(&staging);
-        return Err(error.to_string());
+        return Err(UpdateError::other(error));
     }
     let _ = fs::remove_dir_all(&staging);
     if relaunch {
         Command::new(dir.join(EXE))
             .spawn()
-            .map_err(|e| e.to_string())?;
+            .map_err(UpdateError::other)?;
     }
     Ok(())
 }
@@ -656,30 +724,30 @@ fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), String> {
 /// Extracts the archive's files into `into`. The portable archive is flat, so any
 /// entry in a folder, with a name the release never uses, twice, or unpacking past
 /// [`MAX_UNPACKED`] is refused (D-128).
-fn unpack(archive: impl Read + io::Seek, into: &Path) -> Result<Vec<String>, String> {
-    let bad = |e: zip::result::ZipError| format!("the archive is unreadable ({e}).");
+fn unpack(archive: impl Read + io::Seek, into: &Path) -> Result<Vec<String>, UpdateError> {
+    let bad = |e: zip::result::ZipError| UpdateError::with("update-error-archive-unreadable", e);
     let mut zip = zip::ZipArchive::new(archive).map_err(bad)?;
     let mut names: Vec<String> = Vec::new();
     let mut left = MAX_UNPACKED;
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(bad)?;
         if entry.is_dir() {
-            return Err("the archive has folders, which the portable build never has.".into());
+            return Err(UpdateError::new("update-error-archive-folders"));
         }
         let name = entry
             .enclosed_name()
             .filter(|p| p.components().count() == 1)
             .and_then(|p| p.to_str().map(str::to_owned))
             .filter(|name| release_file_name(name))
-            .ok_or("the archive has a file with an unsafe name.")?;
+            .ok_or(UpdateError::new("update-error-archive-name"))?;
         if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-            return Err("the archive has the same file twice.".into());
+            return Err(UpdateError::new("update-error-archive-twice"));
         }
-        let mut out = fs::File::create_new(into.join(&name)).map_err(|e| e.to_string())?;
+        let mut out = fs::File::create_new(into.join(&name)).map_err(UpdateError::other)?;
         // The size in the header can lie, so the copy itself is capped.
-        let written = io::copy(&mut entry.take(left + 1), &mut out).map_err(|e| e.to_string())?;
+        let written = io::copy(&mut entry.take(left + 1), &mut out).map_err(UpdateError::other)?;
         if written > left {
-            return Err("the archive unpacks to more than any release does.".into());
+            return Err(UpdateError::new("update-error-archive-too-large"));
         }
         left -= written;
         names.push(name);
@@ -845,26 +913,34 @@ fn open_url(url: &str) {
     }
 }
 
-/// What App settings says about updates.
+/// What App settings says about updates, in the active language (D-151).
 pub fn describe(status: &Status) -> String {
     match status {
-        Status::Idle => "Not checked yet.".into(),
-        Status::Unavailable(why) => (*why).into(),
-        Status::Checking => "Checking for updates…".into(),
-        Status::UpToDate => format!("hitsounds-rs {VERSION} is the latest version."),
+        Status::Idle => i18n::t("update-status-idle"),
+        Status::Unavailable(why) => i18n::t(why.key()),
+        Status::Checking => i18n::t("update-status-checking"),
+        Status::UpToDate => i18n::tf("update-status-up-to-date", &[("version", VERSION.into())]),
         Status::Downloading {
             version,
             done,
             total,
         } => {
             let percent = (*done as f64 / (*total).max(1) as f64 * 100.0).min(100.0);
-            format!("Downloading hitsounds-rs {version}… {percent:.0} %")
+            i18n::tf(
+                "update-status-downloading",
+                &[
+                    ("version", version.as_str().into()),
+                    ("percent", format!("{percent:.0}").into()),
+                ],
+            )
         }
-        Status::Ready(ready) => format!(
-            "hitsounds-rs {} is downloaded and installs when you close the app.",
-            ready.version
+        Status::Ready(ready) => i18n::tf(
+            "update-status-ready",
+            &[("version", ready.version.as_str().into())],
         ),
-        Status::Failed(error) => format!("The last check failed. {error}"),
+        Status::Failed(error) => {
+            i18n::tf("update-status-failed", &[("error", error.text().into())])
+        }
     }
 }
 

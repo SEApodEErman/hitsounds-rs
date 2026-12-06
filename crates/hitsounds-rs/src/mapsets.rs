@@ -7,6 +7,7 @@
 
 use crate::{
     app::Intent,
+    i18n,
     theme as t,
     views::{Emit, path_label},
     widgets::{self, Segment},
@@ -38,20 +39,20 @@ pub enum Purpose {
 }
 
 impl Purpose {
-    fn title(&self) -> &'static str {
-        match self {
-            Self::Create => "New project",
-            Self::Change => "Change mapset",
-            Self::Relocate { .. } => "Find the mapset",
-        }
+    fn title(&self) -> String {
+        i18n::t(match self {
+            Self::Create => "mapsets-title-create",
+            Self::Change => "mapsets-title-change",
+            Self::Relocate { .. } => "mapsets-title-relocate",
+        })
     }
 
-    fn action(&self) -> &'static str {
-        match self {
-            Self::Create => "Create project",
-            Self::Change => "Use this mapset",
-            Self::Relocate { .. } => "Open with this mapset",
-        }
+    fn action(&self) -> String {
+        i18n::t(match self {
+            Self::Create => "mapsets-action-create",
+            Self::Change => "mapsets-action-change",
+            Self::Relocate { .. } => "mapsets-action-relocate",
+        })
     }
 
     fn job(&self, mapset: Option<PathBuf>) -> Job {
@@ -332,7 +333,7 @@ impl Picker {
                 ui.horizontal(|ui| {
                     ui.label(t::display(self.purpose.title(), t::HEADING_SIZE));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if t::icon_button(ui, icons::X, "Close (Esc)").clicked() {
+                        if t::icon_button(ui, icons::X, &i18n::t("dialog-close-esc")).clicked() {
                             emit(Intent::DismissDialog);
                         }
                     });
@@ -350,22 +351,23 @@ impl Picker {
                 };
 
                 ui.horizontal(|ui| {
-                    let sort = widgets::segmented(
-                        ui,
-                        self.sort,
-                        &[
-                            segment(Sort::Changed, "Newest", "Most recently changed first"),
-                            segment(Sort::Artist, "Artist", "By artist, then title"),
-                            segment(Sort::Title, "Title", "By title, then artist"),
-                        ],
-                        true,
-                    );
+                    let texts = [
+                        (Sort::Changed, "mapsets-sort-newest", "mapsets-sort-newest-hint"),
+                        (Sort::Artist, "mapsets-sort-artist", "mapsets-sort-artist-hint"),
+                        (Sort::Title, "mapsets-sort-title", "mapsets-sort-title-hint"),
+                    ]
+                    .map(|(value, label, hint)| (value, i18n::t(label), i18n::t(hint)));
+                    let segments: Vec<_> = texts
+                        .iter()
+                        .map(|(value, label, hint)| segment(*value, label, hint))
+                        .collect();
+                    let sort = widgets::segmented(ui, self.sort, &segments, true);
                     if let Some(sort) = sort {
                         self.sort = sort;
                     }
                     let field = ui.add(
                         TextEdit::singleline(&mut self.query)
-                            .hint_text("Search artist, title, mapper, difficulty or set ID")
+                            .hint_text(i18n::t("mapsets-search-hint"))
                             .desired_width(f32::INFINITY),
                     );
                     if !field.has_focus() && !ctx.memory(|m| m.focused().is_some()) {
@@ -389,9 +391,10 @@ impl Picker {
                             None => empty(ui, list_height, &scan_text(cx.songs)),
                             Some(_) if self.rows.is_empty() => {
                                 let text = if self.query.trim().is_empty() {
-                                    "No mapsets in this folder. Choose the Songs folder in App settings, or browse for the mapset.".to_owned()
+                                    i18n::t("mapsets-empty-folder")
                                 } else {
-                                    format!("No mapset matches \"{}\".", self.query.trim())
+                                    let query = self.query.trim();
+                                    i18n::tf("mapsets-no-match", &[("query", query.into())])
                                 };
                                 empty(ui, list_height, &text);
                             }
@@ -423,21 +426,19 @@ impl Picker {
     fn subtitle(&self, projects_dir: Option<&Path>) -> String {
         match &self.purpose {
             Purpose::Create => match projects_dir {
-                Some(dir) => format!(
-                    "Choose the mapset to hitsound. The project goes in {}.",
-                    plain(dir)
+                Some(dir) => i18n::tf(
+                    "mapsets-subtitle-create",
+                    &[("folder", plain(dir).into())],
                 ),
-                None => "Choose the mapset to hitsound. You choose where the project goes next."
-                    .into(),
+                None => i18n::t("mapsets-subtitle-create-ask"),
             },
-            Purpose::Change => {
-                "Channels, hits and overrides stay. Difficulty settings carry over by file name."
-                    .into()
-            }
-            Purpose::Relocate { moved, .. } => format!(
-                "The mapset folder of {} is gone ({}). Choose where it is now; saving the project keeps the new folder.",
-                moved.name,
-                plain(&moved.mapset_dir)
+            Purpose::Change => i18n::t("mapsets-subtitle-change"),
+            Purpose::Relocate { moved, .. } => i18n::tf(
+                "mapsets-subtitle-relocate",
+                &[
+                    ("project", moved.name.as_str().into()),
+                    ("folder", plain(&moved.mapset_dir).into()),
+                ],
             ),
         }
     }
@@ -450,26 +451,41 @@ impl Picker {
             let text = if index.is_none() {
                 String::new()
             } else if self.query.trim().is_empty() {
-                format!("{} mapsets", thousands(count))
+                i18n::tf(
+                    "mapsets-count",
+                    &[("count", count.into()), ("shown", thousands(count).into())],
+                )
             } else {
-                format!("{} of {} mapsets", thousands(self.rows.len()), thousands(count))
+                i18n::tf(
+                    "mapsets-count-filtered",
+                    &[
+                        ("count", count.into()),
+                        ("shown", thousands(count).into()),
+                        ("matching", thousands(self.rows.len()).into()),
+                        ("matching_count", self.rows.len().into()),
+                    ],
+                )
             };
             ui.label(t::meta(text, t::MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 refresh = ui
-                    .add_enabled(cx.songs.scan.is_none(), Button::new((t::icon(icons::ARROW_CLOCKWISE), "Refresh")))
-                    .on_hover_text("Read the Songs folder again for new and changed mapsets")
-                    .on_disabled_hover_text("Checking the Songs folder for changes")
+                    .add_enabled(
+                        cx.songs.scan.is_none(),
+                        Button::new((t::icon(icons::ARROW_CLOCKWISE), i18n::t("mapsets-refresh"))),
+                    )
+                    .on_hover_text(i18n::t("mapsets-refresh-hint"))
+                    .on_disabled_hover_text(i18n::t("mapsets-refresh-busy"))
                     .clicked();
                 if cx.songs.scan.is_some() && index.is_some() {
                     ui.label(t::meta(scan_text(cx.songs), t::DIM));
                 } else if let Some(error) = &cx.songs.error {
                     ui.label(t::meta(error, t::WARNING));
                 } else if let Some(n) = index.map(|i| i.unreadable).filter(|&n| n > 0) {
-                    ui.label(t::meta(format!("{n} unreadable folders skipped"), t::DIM));
+                    let text = i18n::tf("mapsets-unreadable", &[("count", n.into())]);
+                    ui.label(t::meta(text, t::DIM));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(t::meta("in", t::DIM));
+                    ui.label(t::meta(i18n::t("mapsets-folder-label"), t::DIM));
                     path_label(ui, root);
                 });
             });
@@ -511,8 +527,8 @@ impl Picker {
         ui.horizontal(|ui| {
             ui.add_enabled_ui(cx.available, |ui| {
                 if ui
-                    .button((t::icon(icons::FOLDER_OPEN), "Browse for a folder…"))
-                    .on_hover_text("Choose the mapset folder in a file dialog instead")
+                    .button((t::icon(icons::FOLDER_OPEN), i18n::t("mapsets-browse")))
+                    .on_hover_text(i18n::t("mapsets-browse-hint"))
                     .clicked()
                 {
                     emit(Intent::Pick(self.purpose.job(None)));
@@ -522,15 +538,13 @@ impl Picker {
                 ui.add_enabled_ui(cx.available && selection.is_some(), |ui| {
                     let response = t::primary(ui, self.purpose.action());
                     let response = if cx.songs_dir.is_some() {
-                        response.on_disabled_hover_text(
-                            "Select a mapset with a standard or catch difficulty",
-                        )
+                        response.on_disabled_hover_text(i18n::t("mapsets-action-disabled"))
                     } else {
                         response
                     };
                     act = response.clicked();
                 });
-                if ui.button("Cancel").clicked() {
+                if ui.button(i18n::t("dialog-cancel")).clicked() {
                     emit(Intent::DismissDialog);
                 }
                 if let Some(dir) = &selection {
@@ -542,7 +556,7 @@ impl Picker {
     }
 }
 
-fn segment(value: Sort, label: &'static str, hint: &'static str) -> Segment<'static, Sort> {
+fn segment<'a>(value: Sort, label: &'a str, hint: &'a str) -> Segment<'a, Sort> {
     Segment {
         value,
         icon: "",
@@ -580,7 +594,7 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
             if !editable {
                 widgets::tag(ui, unusable_reason(mapset), t::DIM);
             } else if mapset.diffs.iter().filter(|d| d.editable()).all(|d| d.mode == 2) {
-                widgets::tag(ui, "Catch", t::MUTED);
+                widgets::tag(ui, i18n::t("mapsets-tag-catch"), t::MUTED);
             }
             if let Some(id) = mapset.set_id {
                 ui.label(t::meta(format!("#{id}"), t::DIM));
@@ -596,7 +610,7 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
     });
     let mut details = Vec::new();
     if !mapset.creator.is_empty() {
-        details.push(format!("mapped by {}", mapset.creator));
+        details.push(i18n::tf("mapsets-mapped-by", &[("creator", mapset.creator.as_str().into())]));
     }
     let names: Vec<&str> = mapset
         .diffs
@@ -610,7 +624,7 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
     }
     let others = mapset.diffs.iter().filter(|d| editable && !d.editable()).count();
     if others > 0 {
-        details.push(format!("+{others} other mode{}", if others == 1 { "" } else { "s" }));
+        details.push(i18n::tf("mapsets-other-modes", &[("count", others.into())]));
     }
     if mapset.modified > 0 {
         details.push(ago(now.saturating_sub(mapset.modified)));
@@ -623,20 +637,20 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
     let response = if editable {
         response
     } else {
-        response.on_hover_text("hitsounds-rs works on standard and catch difficulties, and this mapset has neither")
+        response.on_hover_text(i18n::t("mapsets-unusable-hint"))
     };
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn unusable_reason(mapset: &MapsetEntry) -> &'static str {
+fn unusable_reason(mapset: &MapsetEntry) -> String {
     let modes: Vec<u8> = mapset.diffs.iter().map(|d| d.mode).collect();
-    if modes.iter().all(|&m| m == 3) {
-        "Mania only"
+    i18n::t(if modes.iter().all(|&m| m == 3) {
+        "mapsets-tag-mania"
     } else if modes.iter().all(|&m| m == 1) {
-        "Taiko only"
+        "mapsets-tag-taiko"
     } else {
-        "No standard or catch"
-    }
+        "mapsets-tag-unusable"
+    })
 }
 
 fn no_songs_folder(ui: &mut Ui, available: bool, emit: Emit<'_>) {
@@ -646,14 +660,14 @@ fn no_songs_folder(ui: &mut Ui, available: bool, emit: Emit<'_>) {
         .inner_margin(t::GUTTER)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(t::display("Set your osu! Songs folder", t::TITLE_SIZE));
-            widgets::help(
-                ui,
-                "hitsounds-rs lists the mapsets in it so you can pick one by name. No osu! install was found in the usual place, so choose the folder once; it's kept in App settings.",
-            );
+            ui.label(t::display(i18n::t("mapsets-no-songs-title"), t::TITLE_SIZE));
+            widgets::help(ui, &i18n::t("mapsets-no-songs-body"));
             ui.add_space(t::GAP);
             if ui
-                .add_enabled(available, Button::new((t::icon(icons::FOLDER_OPEN), "Choose Songs folder…")))
+                .add_enabled(
+                    available,
+                    Button::new((t::icon(icons::FOLDER_OPEN), i18n::t("mapsets-choose-songs"))),
+                )
                 .clicked()
             {
                 emit(Intent::Job(Job::ChooseSongs));
@@ -675,21 +689,24 @@ fn scan_text(songs: &Songs) -> String {
     match &songs.scan {
         Some(scan) => {
             let (done, total) = scan.progress();
-            let verb = if songs.index.is_some() {
-                "Checking for changes"
-            } else {
-                "Reading the Songs folder"
+            let key = match (songs.index.is_some(), total == 0) {
+                (true, true) => "mapsets-scan-checking",
+                (true, false) => "mapsets-scan-checking-progress",
+                (false, true) => "mapsets-scan-reading",
+                (false, false) => "mapsets-scan-reading-progress",
             };
-            if total == 0 {
-                format!("{verb}…")
-            } else {
-                format!("{verb}… {} of {}", thousands(done), thousands(total))
-            }
+            i18n::tf(
+                key,
+                &[
+                    ("done", thousands(done).into()),
+                    ("total", thousands(total).into()),
+                ],
+            )
         }
         None => songs
             .error
             .clone()
-            .unwrap_or_else(|| "The Songs folder could not be read.".into()),
+            .unwrap_or_else(|| i18n::t("mapsets-scan-failed")),
     }
 }
 
@@ -705,19 +722,19 @@ fn thousands(n: usize) -> String {
     out
 }
 
-/// "changed today", "changed 3 days ago" and so on.
+/// "changed today", "changed 3 days ago" and so on, with Fluent plurals (D-151).
 fn ago(ms: u64) -> String {
     const DAY: u64 = 24 * 60 * 60 * 1000;
     let days = ms / DAY;
-    let (n, unit) = match days {
-        0 => return "changed today".into(),
-        1 => return "changed yesterday".into(),
-        2..=13 => (days, "day"),
-        14..=59 => (days / 7, "week"),
-        60..=729 => (days / 30, "month"),
-        _ => (days / 365, "year"),
+    let (n, key) = match days {
+        0 => return i18n::t("mapsets-changed-today"),
+        1 => return i18n::t("mapsets-changed-yesterday"),
+        2..=13 => (days, "mapsets-changed-days"),
+        14..=59 => (days / 7, "mapsets-changed-weeks"),
+        60..=729 => (days / 30, "mapsets-changed-months"),
+        _ => (days / 365, "mapsets-changed-years"),
     };
-    format!("changed {n} {unit}s ago")
+    i18n::tf(key, &[("count", n.into())])
 }
 
 /// A path without the Windows verbatim prefix.
