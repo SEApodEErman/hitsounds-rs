@@ -229,31 +229,79 @@ fn host_key_on(path: &Path, windows: bool) -> String {
 /// Whether `child` is `parent` or inside it, comparing whole names so `C:\Songs2` is
 /// not inside `C:\Songs`. Both paths should be resolved already (symlinks and `..`).
 /// Windows ignores case, slash style and the verbatim prefix; other OSes compare names
-/// exactly. Nothing here touches the disk.
+/// exactly. An empty path or `.` contains nothing. Nothing here touches the disk.
 pub fn is_under(child: &Path, parent: &Path) -> bool {
     is_under_on(child, parent, cfg!(windows))
 }
 
-fn is_under_on(child: &Path, parent: &Path, windows: bool) -> bool {
-    let names = |path: &Path| -> Vec<String> {
-        let key = host_key_on(path, windows);
-        // Windows keys have only `\`; a Unix key only `/`.
+/// Where a path starts, and the names after that. The root is read from the text, not
+/// from empty leading names, so `/`, `//x`, `\`, `C:\`, `C:` and `\server\share` are
+/// each a different root.
+struct Anchored {
+    root: String,
+    names: Vec<String>,
+}
+
+impl Anchored {
+    /// `key` is a [`host_key_on`] key: `\` is the only separator on Windows, `/` elsewhere.
+    fn parse(key: &str, windows: bool) -> Self {
         let sep = if windows { '\\' } else { '/' };
-        let mut names: Vec<String> = Vec::new();
-        let mut started = false;
-        for name in key.split(sep) {
-            // A doubled or trailing separator adds nothing, and `.` is the same folder.
-            // Empty names before the first real one stay, so a UNC path (two leading
-            // separators) is not taken for a rooted one (one).
-            if (name.is_empty() && started) || name == "." {
-                continue;
-            }
-            started |= !name.is_empty();
-            names.push(name.to_owned());
+        let names_of = |text: &str| -> Vec<String> {
+            text.split(sep)
+                .filter(|name| !name.is_empty() && *name != ".")
+                .map(str::to_owned)
+                .collect()
+        };
+        if !windows {
+            let root = if key.starts_with('/') { "/" } else { "" };
+            return Self {
+                root: root.to_owned(),
+                names: names_of(key),
+            };
         }
-        names
-    };
-    names(child).starts_with(&names(parent))
+        let mut chars = key.chars();
+        let (first, second) = (chars.next(), chars.next());
+        if first == Some(sep) && second == Some(sep) {
+            // `\server\share`: the server and the share are the root.
+            let mut names = names_of(&key[2..]).into_iter();
+            let mut root = String::from(r"\\");
+            root.push_str(&names.next().unwrap_or_default());
+            if let Some(share) = names.next() {
+                root.push('\\');
+                root.push_str(&share);
+            }
+            return Self {
+                root,
+                names: names.collect(),
+            };
+        }
+        if let (Some(letter), Some(':')) = (first, second)
+            && letter.is_ascii_alphabetic()
+        {
+            // `C:\x` is rooted on the drive; `C:x` is relative to the drive's own folder.
+            let rooted = key[2..].starts_with(sep);
+            return Self {
+                root: format!("{letter}:{}", if rooted { "\\" } else { "" }),
+                names: names_of(&key[2..]),
+            };
+        }
+        let root = if first == Some(sep) { "\\" } else { "" };
+        Self {
+            root: root.to_owned(),
+            names: names_of(key),
+        }
+    }
+
+    /// An empty path or `.`: nothing to be inside.
+    fn is_empty(&self) -> bool {
+        self.root.is_empty() && self.names.is_empty()
+    }
+}
+
+fn is_under_on(child: &Path, parent: &Path, windows: bool) -> bool {
+    let child = Anchored::parse(&host_key_on(child, windows), windows);
+    let parent = Anchored::parse(&host_key_on(parent, windows), windows);
+    !parent.is_empty() && child.root == parent.root && child.names.starts_with(&parent.names)
 }
 
 /// A name as osu! compares file names: ignoring case, and with composed and decomposed
@@ -626,6 +674,62 @@ mod tests {
         assert!(!under("/home/me", "/home/me/Songs", false));
         assert!(!under("home/me/Songs", "/home/me/Songs", false));
         assert!(is_under(Path::new("Songs/Map"), Path::new("Songs")));
+    }
+
+    #[test]
+    fn under_reads_roots_empty_paths_and_dots_as_a_table() {
+        // (child, parent, is under), for each rule set.
+        let unix = [
+            ("/home/me/Songs", "/", true),
+            ("/foo", "/", true),
+            ("//foo", "/", true),
+            ("/", "/", true),
+            ("/home/me/Songs", "", false),
+            ("", "", false),
+            ("/etc/passwd", ".", false),
+            ("a/b", ".", false),
+            ("a/b", "./", false),
+            ("a/b", "a", true),
+            ("a/b", "./a", true),
+            ("a", "/", false),
+            ("/", "/a", false),
+            ("/", "a", false),
+            ("a", "a", true),
+            ("/a/b", "/a/", true),
+            ("/a/B", "/a/b", false),
+        ];
+        for (child, parent, under) in unix {
+            let got = is_under_on(Path::new(child), Path::new(parent), false);
+            assert_eq!(got, under, "unix: {child:?} under {parent:?}");
+        }
+        let windows = [
+            (r"C:\Windows", ".", false),
+            (r"C:\Windows", "", false),
+            (r"\Songs", r"\", true),
+            ("/Songs", r"\", true),
+            (r"\", r"\", true),
+            (r"\Songs", r"C:\", false),
+            (r"C:\Songs", r"\", false),
+            (r"C:\a", r"C:\", true),
+            (r"c:\a", r"C:/", true),
+            (r"C:\a", r"D:\", false),
+            (r"C:a", "C:", true),
+            (r"C:\a", "C:", false),
+            (r"C:a", r"C:\", false),
+            (r"\\nas\kits\x", r"\\nas\kits", true),
+            (r"\\NAS\kits\x", "//nas/KITS/", true),
+            (r"\\?\UNC\nas\kits\x", r"\\nas\kits", true),
+            (r"\\nas\other\x", r"\\nas\kits", false),
+            (r"\\nas\kits", r"\\nas\kits\x", false),
+            (r"\\nas\kits", r"\nas\kits", false),
+            (r"\\?\C:\Songs\Map", r"C:\songs", true),
+            (r"Songs\Map", "songs", true),
+            (r"Songs\Map", ".", false),
+        ];
+        for (child, parent, under) in windows {
+            let got = is_under_on(Path::new(child), Path::new(parent), true);
+            assert_eq!(got, under, "windows: {child:?} under {parent:?}");
+        }
     }
 
     #[test]
