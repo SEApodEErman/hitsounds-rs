@@ -722,7 +722,6 @@ mod tests {
     /// locale may select on an extra plural count, or leave out one English only
     /// selects on (`ja` has no plural forms).
     #[test]
-    #[ignore = "Phase 4 translates non-English locales"]
     fn every_locale_has_exactly_the_english_keys_and_variables() {
         let english = resource(Locale::En);
         let (english_keys, english_vars) = (keys(&english), variables_split(&english));
@@ -765,27 +764,33 @@ mod tests {
         for locale in Locale::ALL {
             let bundle = bundle(locale);
             for (key, names) in &english_vars {
-                let mut args = FluentArgs::new();
-                for name in names.iter().chain(passed.get(key).into_iter().flatten()) {
-                    // Numbers exercise plural selectors; Fluent formats them as text too.
-                    args.set(name.as_str(), FluentValue::from(2));
+                let pattern = bundle
+                    .get_message(key)
+                    .and_then(|m| m.value())
+                    .unwrap_or_else(|| panic!("{}: `{key}` has no value", locale.tag()));
+                // Exercise zero, one, few and many branches (e.g. Russian CLDR plurals).
+                for sample in [0_usize, 1, 2, 5] {
+                    let mut args = FluentArgs::new();
+                    for name in names.iter().chain(passed.get(key).into_iter().flatten()) {
+                        args.set(name.as_str(), FluentValue::from(sample));
+                    }
+                    let mut errors = Vec::new();
+                    let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
+                    assert!(
+                        errors.is_empty(),
+                        "{} `{key}` (n={sample}): {errors:?}",
+                        locale.tag()
+                    );
+                    assert!(
+                        !text.contains('\u{2068}') && !text.contains('\u{2069}'),
+                        "D-151 isolation marks"
+                    );
+                    assert!(
+                        !text.trim().is_empty(),
+                        "{} `{key}` (n={sample}) is empty",
+                        locale.tag()
+                    );
                 }
-                let pattern = bundle.get_message(key).and_then(|m| m.value());
-                // Until Phase 4 translates them, other locales lack most keys and read
-                // them in English; the key parity test will require every one again.
-                if pattern.is_none() && locale != Locale::En {
-                    continue;
-                }
-                let pattern =
-                    pattern.unwrap_or_else(|| panic!("{}: `{key}` has no value", locale.tag()));
-                let mut errors = Vec::new();
-                let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
-                assert!(errors.is_empty(), "{} `{key}`: {errors:?}", locale.tag());
-                assert!(
-                    !text.contains('\u{2068}') && !text.contains('\u{2069}'),
-                    "D-151 isolation marks"
-                );
-                assert!(!text.trim().is_empty(), "{} `{key}` is empty", locale.tag());
             }
         }
     }
