@@ -3,7 +3,7 @@
 //! write out of the project folder, and a path it gives must not reach the network
 //! unless the user trusts that place.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Whether `name` is one plain file or folder name, as Windows allows it: not empty, not
@@ -289,6 +289,58 @@ pub fn pick_name<'a>(names: impl IntoIterator<Item = &'a str>, wanted: &str) -> 
         }
     }
     best.map(|(_, name)| name)
+}
+
+/// Names with a value each, looked up as osu! does ([`pick_name`]) but in time that does
+/// not grow with the number of names: a mapset folder's files and sizes. Two names that
+/// differ only in case are both kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NameIndex<T> {
+    exact: BTreeMap<String, T>,
+    /// Names by [`name_key`], each list in sorted order.
+    by_key: BTreeMap<String, Vec<String>>,
+}
+
+impl<T> Default for NameIndex<T> {
+    fn default() -> Self {
+        Self {
+            exact: BTreeMap::new(),
+            by_key: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> NameIndex<T> {
+    pub fn new(items: impl IntoIterator<Item = (String, T)>) -> Self {
+        let exact: BTreeMap<String, T> = items.into_iter().collect();
+        let mut by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for name in exact.keys() {
+            by_key.entry(name_key(name)).or_default().push(name.clone());
+        }
+        Self { exact, by_key }
+    }
+
+    /// The name as it is in the index, and its value, for the name osu! would open.
+    pub fn find(&self, wanted: &str) -> Option<(&str, &T)> {
+        use unicode_normalization::UnicodeNormalization;
+        if let Some((name, value)) = self.exact.get_key_value(wanted) {
+            return Some((name, value));
+        }
+        let names = self.by_key.get(&name_key(wanted))?;
+        let composed: String = wanted.nfc().collect();
+        let name = names
+            .iter()
+            .find(|name| name.nfc().eq(composed.chars()))
+            .or(names.first())?;
+        self.exact
+            .get_key_value(name.as_str())
+            .map(|(name, value)| (name.as_str(), value))
+    }
+
+    /// Every name, in sorted order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.exact.keys().map(String::as_str)
+    }
 }
 
 /// The servers the user has chosen files on, so a project may use network paths there
@@ -608,6 +660,34 @@ mod tests {
         );
         assert_eq!(pick_name([composed], decomposed), Some(composed));
         assert_eq!(pick_name(files, "missing.wav"), None);
+    }
+
+    #[test]
+    fn a_name_index_answers_like_pick_name() {
+        let composed = "\u{304C}.osu";
+        let decomposed = "\u{304B}\u{3099}.osu";
+        let names = ["Kick.wav", "kick.wav", "KICK.WAV", "snare.wav", decomposed];
+        let index = NameIndex::new(names.iter().enumerate().map(|(i, n)| (n.to_string(), i)));
+        for wanted in [
+            "kick.wav",
+            "Kick.wav",
+            "kIcK.wav",
+            "SNARE.WAV",
+            composed,
+            decomposed,
+            "missing.wav",
+        ] {
+            assert_eq!(
+                index.find(wanted).map(|(name, _)| name),
+                pick_name(names, wanted),
+                "{wanted}"
+            );
+        }
+        // Both spellings that differ only in case stay, with their own values.
+        assert_eq!(index.find("kick.wav"), Some(("kick.wav", &1)));
+        assert_eq!(index.find("Kick.wav"), Some(("Kick.wav", &0)));
+        assert_eq!(index.names().count(), 5);
+        assert!(NameIndex::<u8>::default().find("a").is_none());
     }
 
     #[test]

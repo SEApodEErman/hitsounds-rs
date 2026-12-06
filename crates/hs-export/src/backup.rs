@@ -4,7 +4,7 @@ use crate::export::{ExportError, Manifest, audio_filename, osu_file, unix_ms};
 use crate::names::parse_sample_name;
 use crate::slider;
 use crate::write::{Change, commit, snapshot};
-use hs_core::paths::is_plain_name;
+use hs_core::paths::{is_plain_name, name_key, pick_name};
 use osu_format::OsuDocument;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -164,8 +164,9 @@ pub fn restore_backup(
     }
 
     // Read every restorable file from the backup folder, rejecting symlinks (D-126).
+    // Names that differ only in case are separate files here: the folder was written
+    // from a mapset, and a case-sensitive disk can hold both (D-166).
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut seen_lower: BTreeSet<String> = BTreeSet::new();
     for entry in fs::read_dir(&backup_dir)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
@@ -183,11 +184,7 @@ pub fn restore_backup(
         if !(osu_file(&name) || parse_sample_name(&name).is_some()) {
             continue;
         }
-        let lower = name.to_ascii_lowercase();
-        if !seen_lower.insert(lower) {
-            continue;
-        }
-        files.insert(name, fs::read(entry.path())?);
+        files.insert(name.clone(), fs::read(entry.path())?);
     }
     if files.is_empty() {
         return Err(ExportError::Blocked(format!(
@@ -200,10 +197,32 @@ pub fn restore_backup(
     let mapset_files = snapshot(mapset_dir, |file| {
         osu_file(file) || parse_sample_name(file).is_some()
     })?;
-    let actual: BTreeMap<String, String> = mapset_files
+
+    // Where each backed-up file goes in the mapset (D-166): onto the file of that name,
+    // ignoring case, as osu! reads them. A file whose exact name is in the mapset takes
+    // it first, and each mapset file takes at most one backup file, so two backup files
+    // that differ only in case never write to one path. A file the mapset has no match
+    // for is written under its own name.
+    let mut claimed: BTreeSet<&str> = BTreeSet::new();
+    let mut target_of: BTreeMap<&str, &str> = BTreeMap::new();
+    for name in files.keys().filter(|n| mapset_files.contains_key(*n)) {
+        claimed.insert(name);
+        target_of.insert(name, name);
+    }
+    let unplaced: Vec<&String> = files
         .keys()
-        .map(|file| (file.to_ascii_lowercase(), file.clone()))
+        .filter(|n| !target_of.contains_key(n.as_str()))
         .collect();
+    for name in unplaced {
+        let free = mapset_files
+            .keys()
+            .map(String::as_str)
+            .filter(|f| !claimed.contains(f));
+        let target = pick_name(free, name).unwrap_or(name);
+        claimed.insert(target);
+        target_of.insert(name, target);
+    }
+    let restored: BTreeSet<String> = files.keys().map(|n| name_key(n)).collect();
 
     // Never delete any song audio file referenced by an existing or restored `.osu`.
     let mut protected_audio = BTreeSet::new();
@@ -213,7 +232,7 @@ pub fn restore_backup(
             if let Some(audio) = audio_filename(&doc)
                 && let Some(name) = audio.to_str()
             {
-                protected_audio.insert(name.to_ascii_lowercase());
+                protected_audio.insert(name_key(name));
             }
         }
     }
@@ -225,7 +244,7 @@ pub fn restore_backup(
             if let Some(audio) = audio_filename(&doc)
                 && let Some(audio_name) = audio.to_str()
             {
-                protected_audio.insert(audio_name.to_ascii_lowercase());
+                protected_audio.insert(name_key(audio_name));
             }
         }
     }
@@ -237,35 +256,38 @@ pub fn restore_backup(
     let mut unchanged = 0usize;
 
     let manifest_applies = manifest.applies_to(mapset_dir);
-    let mut remove_candidates: BTreeSet<String> = BTreeSet::new();
+    let mut remove_candidates: BTreeSet<&str> = BTreeSet::new();
     if manifest_applies {
         for file in &manifest.files {
             if is_plain_name(file) && parse_sample_name(file).is_some() {
-                remove_candidates.insert(file.to_ascii_lowercase());
+                remove_candidates.insert(file);
             }
         }
         if let Some(diff) = &manifest.hitsound_diff
             && osu_file(diff)
         {
-            remove_candidates.insert(diff.to_ascii_lowercase());
+            remove_candidates.insert(diff);
         }
     }
-    for lower in &remove_candidates {
-        if seen_lower.contains(lower) || protected_audio.contains(lower) {
+    let mut removing: BTreeSet<&str> = BTreeSet::new();
+    for candidate in remove_candidates {
+        let Some(existing) = pick_name(mapset_files.keys().map(String::as_str), candidate) else {
+            continue;
+        };
+        if claimed.contains(existing)
+            || protected_audio.contains(&name_key(existing))
+            || !removing.insert(existing)
+        {
             continue;
         }
-        if let Some(existing) = actual.get(lower)
-            && let Some(change) = Change::prepare_if_changed(mapset_dir.join(existing), None)?
-        {
+        if let Some(change) = Change::prepare_if_changed(mapset_dir.join(existing), None)? {
             changes.push(change);
             files_removed += 1;
         }
     }
 
     for (name, bytes) in &files {
-        let target = actual
-            .get(&name.to_ascii_lowercase())
-            .map_or(name.as_str(), String::as_str);
+        let target = target_of.get(name.as_str()).copied().unwrap_or(name);
         if let Some(change) =
             Change::prepare_if_changed(mapset_dir.join(target), Some(bytes.as_slice()))?
         {
@@ -301,8 +323,8 @@ pub fn restore_backup(
                 .files
                 .iter()
                 .filter(|f| {
-                    let lower = f.to_ascii_lowercase();
-                    seen_lower.contains(&lower) || protected_audio.contains(&lower)
+                    let key = name_key(f);
+                    restored.contains(&key) || protected_audio.contains(&key)
                 })
                 .cloned()
                 .collect(),
@@ -311,7 +333,7 @@ pub fn restore_backup(
             hitsound_diff: manifest
                 .hitsound_diff
                 .clone()
-                .filter(|d| seen_lower.contains(&d.to_ascii_lowercase())),
+                .filter(|d| restored.contains(&name_key(d))),
         };
         if updated != manifest {
             Some(serde_json::to_vec_pretty(&updated).map_err(std::io::Error::other)?)
@@ -460,6 +482,56 @@ mod tests {
         assert!(planned2.problems.is_empty(), "{:?}", planned2.problems);
         execute(&planned2, &root).unwrap();
         assert!(mapset.join("soft-hitclap.wav").exists());
+    }
+
+    #[test]
+    fn restore_keeps_both_of_two_backup_files_that_differ_only_in_case() {
+        // D-166: a case-sensitive disk can hold both, and neither may be dropped.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("proj.hsproj");
+        let mapset = temp.path().join("mapset");
+        let backup = root.join("backups").join("1700000000000-case");
+        fs::create_dir_all(&backup).unwrap();
+        fs::create_dir_all(&mapset).unwrap();
+        fs::write(backup.join("Hard.osu"), MAP).unwrap();
+        fs::write(backup.join("SOFT-HITCLAP.wav"), b"upper").unwrap();
+        if backup.join("soft-hitclap.wav").exists() {
+            return; // This disk ignores case, so the backup cannot hold both.
+        }
+        fs::write(backup.join("soft-hitclap.wav"), b"lower").unwrap();
+        fs::write(mapset.join("Soft-hitclap.wav"), b"old").unwrap();
+
+        let report = restore_backup(&root, &mapset, "1700000000000-case").unwrap();
+        assert_eq!(report.samples_restored, 2, "{report:?}");
+        // The first in sorted order takes the mapset's file, the other its own name.
+        assert_eq!(fs::read(mapset.join("Soft-hitclap.wav")).unwrap(), b"upper");
+        assert_eq!(fs::read(mapset.join("soft-hitclap.wav")).unwrap(), b"lower");
+        assert!(!mapset.join("SOFT-HITCLAP.wav").exists());
+    }
+
+    #[test]
+    fn restore_writes_onto_the_mapsets_file_of_that_name_ignoring_case() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("proj.hsproj");
+        let mapset = temp.path().join("mapset");
+        let backup = root.join("backups").join("1700000000000-one");
+        fs::create_dir_all(&backup).unwrap();
+        fs::create_dir_all(&mapset).unwrap();
+        fs::write(backup.join("Hard.osu"), MAP).unwrap();
+        fs::write(backup.join("soft-hitclap.wav"), b"restored").unwrap();
+        fs::write(mapset.join("Soft-HitClap.wav"), b"old").unwrap();
+
+        let report = restore_backup(&root, &mapset, "1700000000000-one").unwrap();
+        assert_eq!(report.samples_restored, 1, "{report:?}");
+        assert_eq!(
+            fs::read(mapset.join("Soft-HitClap.wav")).unwrap(),
+            b"restored"
+        );
+        let names: Vec<String> = fs::read_dir(&mapset)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
     }
 
     #[test]

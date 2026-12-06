@@ -28,12 +28,14 @@ pub const SAMPLE_EXTENSIONS: [&str; 3] = ["wav", "mp3", "ogg"];
 /// Rendered sample files are written at this rate.
 pub const RENDER_RATE: u32 = 44_100;
 
-/// Finds `<dir>/<stem>.<wav|ogg|mp3>`.
+/// Finds `<dir>/<stem>.<wav|mp3|ogg>`, as osu! does: the stem and the extension may be
+/// in any case, an exact name wins over one that differs in case, and the extensions are
+/// tried in osu!'s order (D-166).
 pub fn find_sample(dir: &Path, stem: &str) -> Option<PathBuf> {
+    let lookup = crate::lookup::Lookup::new(dir);
     SAMPLE_EXTENSIONS
         .iter()
-        .map(|ext| dir.join(format!("{stem}.{ext}")))
-        .find(|p| p.is_file())
+        .find_map(|ext| lookup.find_file(&format!("{stem}.{ext}")))
 }
 
 /// Decodes and caches the audio behind [`Source`]s for one project.
@@ -265,6 +267,28 @@ mod tests {
         // Forward slashes, as a project made elsewhere may have them, resolve the same.
         let slashes = PathBuf::from("samples/kits/Piano/C4.wav");
         assert_eq!(library.resolve_path(&slashes), folder.join("C4.wav"));
+    }
+
+    #[test]
+    fn skin_samples_are_found_in_any_case_and_osus_extension_order() {
+        // D-166: the stem and the extension may be in any case, and `.wav` comes first.
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["Soft-HitNormal.OGG", "drum-hitclap.mp3", "DRUM-HITCLAP.Wav"] {
+            std::fs::write(dir.path().join(file), file).unwrap();
+        }
+        let name = |stem| {
+            find_sample(dir.path(), stem)
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+        };
+        assert_eq!(
+            name("soft-hitnormal").as_deref(),
+            Some("soft-hitnormal.ogg")
+        );
+        assert_eq!(name("Drum-HitClap").as_deref(), Some("drum-hitclap.wav"));
+        assert_eq!(name("normal-hitwhistle"), None);
+        // On a case-sensitive disk the file really is the one in the other case.
+        let found = find_sample(dir.path(), "drum-hitclap").unwrap();
+        assert_eq!(std::fs::read_to_string(found).unwrap(), "DRUM-HITCLAP.Wav");
     }
 
     #[test]

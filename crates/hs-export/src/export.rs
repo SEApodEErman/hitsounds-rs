@@ -18,6 +18,7 @@ pub use crate::write::write_atomic;
 use crate::write::{Change, commit, snapshot};
 use hs_core::import::general_sample_set;
 use hs_core::packing::{self, CustomIndex, SliderSound, Source, SourceMix};
+use hs_core::paths::pick_name;
 use hs_core::project::{SampleFormat, WriteMode};
 use hs_core::projection::{DiffTimeline, EdgeKind, HitKind, Target, Warning};
 use hs_core::resolve::Playing;
@@ -1588,28 +1589,26 @@ fn execute_direct(plan: &ExportPlan, project_dir: &Path) -> Result<ExportReport,
     let mapset = &plan.mapset_dir;
     let changed: Vec<&DiffExport> = plan.diffs.iter().filter(|d| d.changed).collect();
     let mut changes = Vec::new();
-    let actual: BTreeMap<_, _> = plan
-        .inputs
-        .keys()
-        .map(|file| (file.to_ascii_lowercase(), file))
-        .collect();
-    let replacing: BTreeSet<_> = plan
+    // D-166: a sample replaces the mapset's file of that name ignoring case, as osu! reads
+    // it. Where two files differ only in case (a case-sensitive disk) the exact name wins,
+    // and the other is its own file, kept or removed on its own account.
+    let targets: Vec<&str> = plan
         .samples
         .iter()
-        .map(|sample| sample.name.to_ascii_lowercase())
+        .map(|sample| {
+            let existing = plan.inputs.keys().map(String::as_str);
+            pick_name(existing, &sample.name).unwrap_or(&sample.name)
+        })
         .collect();
+    let replacing: BTreeSet<&str> = targets.iter().copied().collect();
     let mut removed = 0;
     for file in plan.taken_over.iter().chain(&plan.stale) {
-        if !replacing.contains(&file.to_ascii_lowercase()) {
+        if !replacing.contains(file.as_str()) {
             changes.push(Change::prepare(mapset.join(file), None)?);
             removed += 1;
         }
     }
-    for sample in &plan.samples {
-        let name = actual
-            .get(&sample.name.to_ascii_lowercase())
-            .copied()
-            .unwrap_or(&sample.name);
+    for (sample, name) in plan.samples.iter().zip(&targets) {
         changes.push(Change::prepare(mapset.join(name), Some(&sample.bytes))?);
     }
     for d in &changed {
@@ -1672,23 +1671,31 @@ fn execute_hitsound_only(
     for s in &plan.samples {
         write_atomic(&staged.path().join(&s.name), &s.bytes)?;
     }
-    let mut audio: BTreeMap<String, PathBuf> = BTreeMap::new();
+    // Every spelling of the audio file the difficulties use. Two spellings that differ
+    // only in case may be two files on a case-sensitive disk, so they are told apart by
+    // the file they resolve to below, not by their text (D-166).
+    let mut audio: BTreeSet<PathBuf> = BTreeSet::new();
     for d in &plan.diffs {
         write_atomic(&staged.path().join(&d.out_file), d.updated.as_bytes())?;
         if let Some(relative) = audio_filename(&OsuDocument::parse(&d.updated)) {
-            let key = relative.to_string_lossy().to_ascii_lowercase();
-            audio.entry(key).or_insert(relative);
+            audio.insert(relative);
         }
     }
     let mapset = plan.mapset_dir.canonicalize()?;
-    for name in audio.into_values() {
-        let Ok(source) = mapset.join(&name).canonicalize() else {
+    let mut copied: BTreeSet<PathBuf> = BTreeSet::new();
+    for name in audio {
+        let Some(source) = name
+            .to_str()
+            .and_then(|name| crate::lookup::resolve_relative(&mapset, name))
+            .and_then(|found| found.canonicalize().ok())
+        else {
             continue;
         };
-        if !source.starts_with(&mapset) || !source.is_file() {
+        if !source.starts_with(&mapset) || !source.is_file() || !copied.insert(source.clone()) {
             continue;
         }
-        let target = staged.path().join(name);
+        // The name as the difficulty writes it, with its `\` read as a separator.
+        let target = staged.path().join(hs_core::paths::from_stored(&name));
         std::fs::create_dir_all(target.parent().expect("audio has a parent folder"))?;
         let mut output = std::fs::File::create_new(target)?;
         std::io::copy(&mut std::fs::File::open(source)?, &mut output)?;
@@ -1718,11 +1725,11 @@ fn execute_hitsound_only(
     })
 }
 
+/// The audio file a difficulty names, if it is a plain relative path with `\` or `/`
+/// between its names (D-166). Nothing here checks the disk.
 pub(crate) fn audio_filename(doc: &OsuDocument) -> Option<PathBuf> {
-    let value = doc.value("General", "AudioFilename")?.trim_matches('"');
-    let path = Path::new(value);
-    (!value.is_empty() && path.components().all(|c| matches!(c, Component::Normal(_))))
-        .then(|| path.to_path_buf())
+    let path = Path::new(doc.value("General", "AudioFilename")?.trim_matches('"'));
+    hs_core::paths::is_inside(path).then(|| path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -1963,6 +1970,71 @@ mod tests {
         let next = execute(&plan, &fixture.root).unwrap();
         assert_ne!(next.out_dir, report.out_dir);
         assert!(report.out_dir.is_dir());
+    }
+
+    /// Whether `dir` holds `A` and `a` as two files, which Linux does and Windows and
+    /// macOS (by default) do not.
+    fn is_case_sensitive(dir: &Path) -> bool {
+        fs::write(dir.join("Probe.TMP"), "").unwrap();
+        !dir.join("probe.tmp").exists()
+    }
+
+    #[test]
+    fn hitsound_only_export_copies_audio_found_ignoring_case_in_a_subfolder() {
+        // D-166: `Audio\SONG.WAV` is the file `Audio/song.wav`, as osu! reads it.
+        let mut fixture = Fixture::new();
+        fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+        let mapset = fixture.project.mapset_dir.clone();
+        fs::create_dir(mapset.join("Audio")).unwrap();
+        fs::rename(
+            mapset.join("audio.wav"),
+            mapset.join("Audio").join("song.wav"),
+        )
+        .unwrap();
+        fs::write(fixture.map(), MAP.replace("audio.wav", r"Audio\SONG.WAV")).unwrap();
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let report = execute(&plan, &fixture.root).unwrap();
+        let copied = report.out_dir.join("Audio").join("SONG.WAV");
+        assert_eq!(
+            fs::read(copied).unwrap(),
+            fs::read(mapset.join("Audio").join("song.wav")).unwrap()
+        );
+        // The difficulty keeps the name it had.
+        let diff = fs::read_to_string(report.out_dir.join(&plan.diffs[0].out_file)).unwrap();
+        assert!(diff.contains(r"AudioFilename: Audio\SONG.WAV"));
+    }
+
+    #[test]
+    fn taking_over_two_samples_that_differ_only_in_case_replaces_one_and_removes_the_other() {
+        // D-166: only a case-sensitive disk can hold both. The sample we write takes
+        // the first in sorted order, and the other is a leftover that goes.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        if !is_case_sensitive(&mapset) {
+            return;
+        }
+        fixture.project.export.take_over_samples = true;
+        fs::write(mapset.join("DRUM-HITNORMAL.WAV"), b"foreign upper").unwrap();
+        fs::write(mapset.join("Drum-HitNormal.wav"), b"foreign mixed").unwrap();
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert!(plan.taken_over.contains(&"DRUM-HITNORMAL.WAV".to_owned()));
+        assert!(plan.taken_over.contains(&"Drum-HitNormal.wav".to_owned()));
+        let ours = plan
+            .samples
+            .iter()
+            .find(|s| s.name == "drum-hitnormal.wav")
+            .unwrap_or_else(|| {
+                let names: Vec<_> = plan.samples.iter().map(|s| &s.name).collect();
+                panic!("{names:?}")
+            })
+            .bytes
+            .clone();
+        execute(&plan, &fixture.root).unwrap();
+        assert_eq!(fs::read(mapset.join("DRUM-HITNORMAL.WAV")).unwrap(), ours);
+        assert!(!mapset.join("Drum-HitNormal.wav").exists());
+        assert!(!mapset.join("drum-hitnormal.wav").exists());
     }
 
     const BASE: &str = "Hard [Hitsounds (base layer)].osu";

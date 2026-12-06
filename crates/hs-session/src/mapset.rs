@@ -4,7 +4,7 @@ use crate::Notice;
 use hs_core::{DiffProfile, DiffTimeline, Ms, Project};
 use osu_format::{HitObject, OsuDocument, SampleSet, TimingPoint};
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub struct Difficulty {
@@ -81,17 +81,12 @@ impl Difficulty {
                         .filter(|v| !v.is_empty())
                         .map_or_else(|| title.to_owned(), |artist| format!("{artist} - {title}"))
                 }),
+            // D-166: osu! finds the audio ignoring case, and a subfolder may be written
+            // with `\` or `/`. The file must still be inside the mapset folder.
             audio: doc.value("General", "AudioFilename").and_then(|name| {
-                let relative = Path::new(name.trim_matches('"'));
-                if relative.as_os_str().is_empty()
-                    || !relative
-                        .components()
-                        .all(|c| matches!(c, Component::Normal(_)))
-                {
-                    return None;
-                }
                 let dir = path.parent()?.canonicalize().ok()?;
-                let audio = dir.join(relative).canonicalize().ok()?;
+                let found = hs_export::lookup::resolve_relative(&dir, name.trim_matches('"'))?;
+                let audio = found.canonicalize().ok()?;
                 (audio.is_file() && audio.starts_with(&dir)).then_some(audio)
             }),
             timeline,
@@ -235,6 +230,73 @@ mod tests {
         assert_eq!(kiai_ranges(&points), vec![(2001, Ms::MAX)]);
         assert!(kiai_ranges(&[point(0.0, true, false)]).is_empty());
         assert!(kiai_ranges(&[]).is_empty());
+    }
+
+    /// The audio file a difficulty finds for `AudioFilename: <name>` in a folder with
+    /// `files`, as a path relative to the (resolved) folder.
+    fn audio_of(files: &[&str], name: &str) -> Option<(PathBuf, String)> {
+        let dir = tempfile::tempdir().unwrap();
+        for file in files {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file).unwrap();
+        }
+        let text = format!(
+            "osu file format v14\n\n[General]\nAudioFilename: {name}\n\n[Metadata]\nVersion: Easy\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n256,192,0,1,0,0:0:0:0:\n"
+        );
+        let path = dir.path().join("a.osu");
+        std::fs::write(&path, text).unwrap();
+        let audio = Difficulty::read(&path).unwrap().unwrap().audio?;
+        let content = std::fs::read_to_string(&audio).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(audio.starts_with(&root), "{audio:?} is outside {root:?}");
+        Some((audio.strip_prefix(&root).unwrap().to_path_buf(), content))
+    }
+
+    #[test]
+    fn audio_is_found_ignoring_case_and_in_subfolders_written_with_either_separator() {
+        // D-166: osu! finds the file as Windows does, on every OS.
+        let content = |found: Option<(PathBuf, String)>| found.map(|(_, content)| content);
+        assert_eq!(
+            content(audio_of(&["audio.mp3"], "Audio.MP3")).as_deref(),
+            Some("audio.mp3")
+        );
+        assert_eq!(
+            content(audio_of(&["Sound/Song.ogg"], r"sound\SONG.OGG")).as_deref(),
+            Some("Sound/Song.ogg")
+        );
+        assert_eq!(
+            content(audio_of(&["Sound/Song.ogg"], "sound/song.ogg")).as_deref(),
+            Some("Sound/Song.ogg")
+        );
+        // A decomposed name (macOS) is the same file as its composed spelling.
+        assert!(audio_of(&["\u{304B}\u{3099}.mp3"], "\u{304C}.mp3").is_some());
+        // Nothing outside the mapset folder, and nothing that isn't a file.
+        for name in [
+            r"..\audio.mp3",
+            "../audio.mp3",
+            "/audio.mp3",
+            r"C:\audio.mp3",
+            "Sound",
+            "gone.mp3",
+        ] {
+            assert_eq!(audio_of(&["audio.mp3", "Sound/x"], name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_exact_audio_name_wins_over_one_that_differs_in_case() {
+        let probe = tempfile::tempdir().unwrap();
+        std::fs::write(probe.path().join("A"), "").unwrap();
+        if probe.path().join("a").exists() {
+            return; // This disk ignores case, so it cannot hold both.
+        }
+        let both = ["audio.mp3", "Audio.mp3"];
+        let content = |name| audio_of(&both, name).map(|(_, content)| content);
+        assert_eq!(content("Audio.mp3").as_deref(), Some("Audio.mp3"));
+        assert_eq!(content("audio.mp3").as_deref(), Some("audio.mp3"));
+        // With no exact match the first in sorted order does, so the choice is stable.
+        assert_eq!(content("AUDIO.MP3").as_deref(), Some("Audio.mp3"));
     }
 
     #[test]
