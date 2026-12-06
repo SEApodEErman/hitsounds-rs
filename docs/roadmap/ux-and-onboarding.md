@@ -16,3 +16,8 @@ Index: [roadmap.md](../roadmap.md) · Decisions: [decisions/ux-and-onboarding.md
 ## Phase 3 — Verification & release readiness
 - [x] `cargo test --workspace` and `cargo clippy --workspace --all-targets` pass cleanly.
 - [x] All checklist items marked done and committed cleanly.
+
+## Follow-up — Guide objects drawn osu!-style (D-162)
+- [x] `hs-session`: `Session::object_timelines()`; worker caches `ProjectView::guide_objects` with `guides`.
+- [x] `editor/{model,paint,canvas}.rs`: `Objects::reference`, Guide strip drawn through `object_lane` in a read-only neutral look, hover names the object kind (all six locales).
+- [x] Tests: slider head/tail pair into one body, hover/seek, and a drag on the Guide edits and selects nothing.

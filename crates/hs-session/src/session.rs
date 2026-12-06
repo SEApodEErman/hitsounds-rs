@@ -1870,6 +1870,17 @@ impl Session {
             .collect()
     }
 
+    /// Every difficulty's object timeline (circles, slider spans, repeats, ticks), so the
+    /// Base layer's Guide strip can draw a reference difficulty the way the osu! editor
+    /// does (D-154).
+    pub fn object_timelines(&self) -> std::collections::BTreeMap<String, DiffTimeline> {
+        self.mapset
+            .diffs
+            .iter()
+            .map(|(file, d)| (file.clone(), d.timeline.clone()))
+            .collect()
+    }
+
     /// Plays a kit from the Browser before it's used (D-114): a short rising arpeggio
     /// around middle C, under `middle_c` when the user chose one for the kit.
     pub fn audition_kit(

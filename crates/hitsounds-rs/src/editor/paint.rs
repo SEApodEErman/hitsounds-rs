@@ -4,7 +4,7 @@
 use super::{
     canvas::{Canvas, Geometry, Timeline, Tool, Viewport, VolumeBubble, bubble_place, envelope},
     grid::{self, Ticks},
-    model::{IssueKind, Objects},
+    model::{IssueKind, Lane, Objects},
 };
 use crate::{i18n, theme as t, worker::ProjectView};
 use eframe::egui::{
@@ -80,7 +80,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         volume_bubble(ui, g, bubble, accent);
     }
     if let Some(objects) = &view.layer.objects {
-        object_lane(&painter, g, state, canvas, objects, from, until);
+        object_lane(&painter, g, state, objects, (from, until), LaneLook::Edit);
     } else if g.objects.height() > 0.0 {
         guide_lane(&painter, g, state, canvas, (from, until), hover);
     }
@@ -692,22 +692,22 @@ fn add_oct(mesh: &mut Mesh, center: Pos2, radius: f32, color: Color32) {
     }
 }
 
-/// The Base layer's read-only Guide strip (D-154): one tick per object of the reference
-/// difficulty, in neutral grey so Base never looks like a difficulty layer (orchid). A
-/// tick with a Base hit within 5 ms is brighter, one without stays dim.
+/// The Base layer's read-only Guide strip (D-154, D-162): the reference difficulty's objects
+/// drawn as the difficulty Objects lane draws them (circles, slider bodies, repeats,
+/// ticks, combo numbers), so breaks and rhythm read at a glance. It stays neutral grey so
+/// Base never looks like a difficulty layer (orchid), and a node with a Base hit within
+/// 5 ms is brighter than one without.
 fn guide_lane(
     painter: &Painter,
     g: Geometry,
     state: &Timeline,
     canvas: &Canvas<'_>,
-    (from, until): (f64, f64),
+    span: (f64, f64),
     hover: Option<Pos2>,
 ) {
-    let p = painter.with_clip_rect(g.objects);
-    let y = g.objects.center().y;
-    let Some((_, times)) = state.resolved_guide(canvas.view) else {
-        p.text(
-            pos2(g.plot.left() + t::SPACE, y),
+    let Some((_, objects)) = state.resolved_guide(canvas.view) else {
+        painter.with_clip_rect(g.objects).text(
+            pos2(g.plot.left() + t::SPACE, g.objects.center().y),
             Align2::LEFT_CENTER,
             i18n::t("lane-guide-off"),
             FontId::proportional(t::META_SIZE),
@@ -715,60 +715,45 @@ fn guide_lane(
         );
         return;
     };
-    p.hline(g.objects.x_range(), y, t::stroke(t::GRID));
     let lit = hover
         .and_then(|point| state.guide_tick_at(canvas, point))
-        .map(|(_, time)| time);
-    let half = if state.viewport.scale < 0.045 {
-        4.0
-    } else {
-        7.0
+        .map(|(_, edge)| edge.time);
+    let look = LaneLook::Guide {
+        lit,
+        lanes: &canvas.view.layer.lanes,
     };
-    let mut mesh = Mesh::default();
-    let mut last_x = f32::NEG_INFINITY;
-    for &time in &times[grid::visible(times, from, until, |time| *time)] {
-        let x = state.viewport.x(g.plot, f64::from(time));
-        // At song scale many ticks share a pixel: draw one.
-        if x - last_x < 1.0 && lit != Some(time) {
-            continue;
-        }
-        last_x = x;
-        let landed = canvas
-            .view
-            .layer
-            .lanes
-            .iter()
-            .any(|lane| grid::nearest(&lane.hits, f64::from(time), |hit| *hit, 5.0).is_some());
-        let color = if lit == Some(time) {
-            t::TEXT
-        } else if landed {
-            t::TEXT.gamma_multiply(0.75)
-        } else {
-            t::DIM
-        };
-        let width = if lit == Some(time) { 3.0 } else { 2.0 };
-        mesh.add_colored_rect(
-            Rect::from_center_size(pos2(x, y), vec2(width, half * 2.0)),
-            color,
-        );
-    }
-    if !mesh.is_empty() {
-        p.add(Shape::mesh(mesh));
+    object_lane(painter, g, state, objects, span, look);
+}
+
+/// How [`object_lane`] draws its objects.
+#[derive(Clone, Copy)]
+enum LaneLook<'a> {
+    /// A difficulty layer's own objects: projection colours, selection, overrides (D-147).
+    Edit,
+    /// The Base layer's read-only Guide (D-154): neutral greys, no selection, `lit` is
+    /// the hovered object's time, and `lanes` are Base's hits.
+    Guide { lit: Option<Ms>, lanes: &'a [Lane] },
+}
+
+impl LaneLook<'_> {
+    fn editable(self) -> bool {
+        matches!(self, Self::Edit)
     }
 }
 
-/// osu!-editor-style object timeline on difficulty layers (D-147): filled slider body
-/// capsules connecting head → repeats → tail, round nodes with osu! combo numbers inside
-/// circles/slider heads, and projection state on the outer ring colour.
+/// osu!-editor-style object timeline (D-147): filled slider body capsules connecting
+/// head → repeats → tail, round nodes with osu! combo numbers inside circles/slider
+/// heads, and, on difficulty layers, projection state on the outer ring colour. The Base
+/// layer's Guide draws through here too, read-only (D-154).
 fn object_lane(
     painter: &Painter,
     g: Geometry,
     state: &Timeline,
-    _canvas: &Canvas<'_>,
     objects: &Objects,
-    from: f64,
-    until: f64,
+    (from, until): (f64, f64),
+    look: LaneLook<'_>,
 ) {
+    let editable = look.editable();
     let p = painter.with_clip_rect(g.objects);
     let y = g.objects.center().y;
     let x = |ms| state.viewport.x(g.plot, f64::from(ms));
@@ -793,8 +778,8 @@ fn object_lane(
         }
         let x0 = x(span.start);
         let x1 = x(span.end);
-        let selected = state.slider_bodies.contains(&span.start);
-        let drop_hot = state.drop_slider == Some(span.start);
+        let selected = editable && state.slider_bodies.contains(&span.start);
+        let drop_hot = editable && state.drop_slider == Some(span.start);
         let visual = objects.slider_visuals.get(first_slider + offset);
         let has_override = visual.is_some_and(|v| v.has_override);
         let has_custom = visual.is_some_and(|v| v.has_custom);
@@ -917,7 +902,7 @@ fn object_lane(
     let mut last_x = f32::NEG_INFINITY;
     for i in grid::visible(&objects.timeline.ticks, from, until, |tick| tick.time) {
         let tx = x(objects.timeline.ticks[i].time);
-        let selected = state.object == Some(Target::Tick(i));
+        let selected = editable && state.object == Some(Target::Tick(i));
         let custom = objects.ticks[i];
         if tx - last_x < 2.0 && !custom && !selected {
             continue;
@@ -947,14 +932,31 @@ fn object_lane(
     for i in visible {
         let edge = edges[i];
         let ex = x(edge.time);
-        let selected = state.object == Some(Target::Edge(i));
+        let selected = editable && state.object == Some(Target::Edge(i));
         let kind = objects.edges[i];
-        let notable = selected || matches!(kind, HitKind::Empty | HitKind::Fallback);
+        let (color, lit) = match look {
+            LaneLook::Edit => (hit_color(kind), false),
+            LaneLook::Guide { lit, lanes } => {
+                let landed = lanes.iter().any(|lane| {
+                    grid::nearest(&lane.hits, f64::from(edge.time), |hit| *hit, 5.0).is_some()
+                });
+                let lit = lit == Some(edge.time);
+                let color = if lit {
+                    t::TEXT
+                } else if landed {
+                    t::TEXT.gamma_multiply(0.75)
+                } else {
+                    t::DIM
+                };
+                (color, lit)
+            }
+        };
+        let notable =
+            selected || lit || (editable && matches!(kind, HitKind::Empty | HitKind::Fallback));
         if ex - last_x < min_node_gap && !notable {
             continue;
         }
         let pos = pos2(ex, y);
-        let color = hit_color(kind);
         let crowded = (ex - last_x) < 13.0;
         let base_r = match edge.kind {
             EdgeKind::Circle | EdgeKind::SliderHead => {
@@ -974,7 +976,7 @@ fn object_lane(
             }
             EdgeKind::SpinnerEnd => 7.0,
         };
-        if (dense_view || crowded) && !selected {
+        if (dense_view || crowded) && !selected && !lit {
             add_oct(&mut node_mesh, pos, base_r, color);
             add_oct(&mut node_mesh, pos, (base_r - 2.0).max(1.5), t::STAGE);
             if edge.kind == EdgeKind::SliderRepeat {
@@ -983,9 +985,10 @@ fn object_lane(
             last_x = ex;
             continue;
         }
-        let r = if selected { base_r + 1.0 } else { base_r };
-        let fill = if selected { t::RAISED } else { t::STAGE };
-        let ring = Stroke::new(if selected { 2.5_f32 } else { 2.0_f32 }, color);
+        let emphasis = selected || lit;
+        let r = if emphasis { base_r + 1.0 } else { base_r };
+        let fill = if emphasis { t::RAISED } else { t::STAGE };
+        let ring = Stroke::new(if emphasis { 2.5_f32 } else { 2.0_f32 }, color);
         p.circle(pos, r, fill, ring);
         if selected {
             p.circle_stroke(pos, r + 1.8, Stroke::new(1.2_f32, t::TEXT));
@@ -1008,7 +1011,7 @@ fn object_lane(
     }
 
     // 4. Objects-lane box selection marquee for multi-selecting slider bodies (D-147).
-    if let Some(rect) = state.object_box() {
+    if editable && let Some(rect) = state.object_box() {
         p.rect(
             rect,
             2,

@@ -1296,7 +1296,7 @@ canvas-notes-in-piano-roll = { $hover }  ·  Las notas se dibujan en el piano ro
 # $time es una posición de la canción como 01:23.456.
 canvas-volume-at = Volumen { $volume }% en { $time }
 canvas-bookmark-at = Marcador en { $time }  ·  Clic para saltar
-canvas-guide-object = { $time }  ·  Objeto de referencia de { $difficulty }  ·  Clic para saltar
+canvas-guide-object = { $time }  ·  { $object } de { $difficulty }  ·  Clic para saltar
 # $object es un nombre de borde como Inicio de slider.
 canvas-object-at = { $object } en { $time }
 edge-slider-tick = Tick de slider

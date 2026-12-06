@@ -1265,7 +1265,7 @@ canvas-notes-in-piano-roll = { $hover }  ·  Notes are drawn in the piano roll
 # $time is a song position such as 01:23.456.
 canvas-volume-at = Volume { $volume }% at { $time }
 canvas-bookmark-at = Bookmark at { $time }  ·  Click to seek
-canvas-guide-object = { $time }  ·  Reference object from { $difficulty }  ·  Click to seek
+canvas-guide-object = { $time }  ·  { $object } from { $difficulty }  ·  Click to seek
 # $object is an edge name such as Slider head.
 canvas-object-at = { $object } at { $time }
 edge-slider-tick = Slider tick

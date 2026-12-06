@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/ux-and-onboarding.md](../decisions/ux-and-onboarding.md) · Checklist: [roadmap/ux-and-onboarding.md](../roadmap/ux-and-onboarding.md)
 
-Status: **built** (D-154 to D-161).
+Status: **built** (D-154 to D-162).
 
 ## 16.1 Goals and guardrails
 
@@ -14,19 +14,25 @@ mental model** that experienced hitsounders already rely on:
 - No mandatory tours, popups, or hidden mode switches.
 - Keep `osu-format`, `hs-core`, and `hs-session` GUI-free (D-48).
 
-## 16.2 Base layer Reference Objects lane (D-154)
+## 16.2 Base layer Reference Objects lane (D-154, D-162)
 
 While on `Base`, the timeline can show a read-only **Objects** guide strip above the
-channel lanes, using `ProjectView::guides` (already computed for the piano roll, D-97):
+channel lanes. It draws the reference difficulty's objects the way a difficulty's
+Objects lane does (D-147): circles with combo numbers, slider bodies from head to tail,
+repeats, slider ticks and spinner ends (D-162), from `ProjectView::guide_objects` (every
+difficulty's `DiffTimeline`, built once per mapset alongside `guides` and `guide_cues`):
 
 - **Rail header cell**: shows `"Guide"` (or `"Objects"` in muted text) plus a compact
   difficulty picker (`<diff label>` / `Off`). Defaults to the difficulty with the most
   objects (matching `piano_roll.rs`'s default) and remembers the user's choice per session.
-- **Visual separation from difficulty mode**: uses neutral muted chrome/ticks (`t::MUTED`
-  / `t::DIM`) instead of orchid/purple (`t::DIFFICULTY`), so editing `Base` still looks
-  unmistakably distinct from editing a difficulty layer.
-- **Interaction**: clicking a tick seeks the playhead there; hovering shows the timestamp
-  and whether `Base` has hits near it. No right-click diff overrides.
+- **Visual separation from difficulty mode**: node rings are neutral grey (`t::DIM`, or
+  a brighter `t::TEXT` tint where `Base` has a hit within 5 ms) and slider bodies use the
+  plain `t::RAISED` fill, never orchid/purple (`t::DIFFICULTY`) or projection colours,
+  so editing `Base` still looks unmistakably distinct from editing a difficulty layer.
+- **Interaction**: clicking an object seeks the playhead there; hovering highlights it and
+  names it with its timestamp and difficulty (*Slider end from Hard*). Strictly
+  read-only: no selection, box select, right-click sounds, overrides or sample drops on
+  slider bodies, so no slider slide/whistle sound can be made universal from `Base`.
 
 ## 16.3 Starter drum kit & interactive empty timeline (D-155)
 

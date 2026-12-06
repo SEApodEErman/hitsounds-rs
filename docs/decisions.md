@@ -19,7 +19,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-134 to D-141 | Editor merge marks and hitsound import with NNLS unmixing & per-diff overrides | [decisions/hitsound-import.md](decisions/hitsound-import.md) |
 | D-142 to D-149 | Custom slider ticks/slides/whistles, format 3, osu!-style Objects lane, slider import, in-app backup restore | [decisions/custom-sliders.md](decisions/custom-sliders.md) |
 | D-150 to D-153 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette | [decisions/localization.md](decisions/localization.md) |
-| D-154 to D-161 | UX & onboarding pass: Base reference objects, starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |
+| D-154 to D-162 | UX & onboarding pass: Base reference objects (drawn osu!-style), starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |
 
 ## Answered questions
 

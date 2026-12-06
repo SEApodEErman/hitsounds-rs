@@ -2,7 +2,7 @@ use super::{
     Act,
     canvas::{Geometry, Timeline, Tool},
     grid::BeatGrid,
-    model::{Layer, Wave},
+    model::{Layer, Objects, Wave},
     piano_roll::{self, PianoRoll, RollLayout},
     rail::DragItem,
 };
@@ -112,6 +112,7 @@ impl Fixture {
             bookmarks: Arc::default(),
             kiai_ranges: Arc::default(),
             guide_cues: Arc::default(),
+            guide_objects: Arc::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -3529,7 +3530,8 @@ fn objects_precomputes_slider_lookups_and_visuals() {
 
 // UX & onboarding, Phase 2 (D-154 to D-159).
 
-/// The Base layer's mapset has two reference difficulties: Hard with 3 objects, Easy with 2.
+/// The Base layer's mapset has two reference difficulties: Hard with a circle at 500 and
+/// a slider from 1000 to 1500, Easy with circles at 500 and 1000.
 fn with_guides(fixture: &mut Fixture) {
     for (file, label) in [("hard.osu", "Hard"), ("easy.osu", "Easy")] {
         fixture
@@ -3538,9 +3540,38 @@ fn with_guides(fixture: &mut Fixture) {
             .diffs
             .push(DiffProfile::new(file, label));
     }
+    let edge = |time, kind, object, combo_number| Edge {
+        time,
+        kind,
+        object,
+        edge: usize::from(kind == EdgeKind::SliderTail),
+        slides: u32::from(kind != EdgeKind::Circle),
+        object_duration_ms: if kind == EdgeKind::Circle { 0.0 } else { 500.0 },
+        point_set: SampleSet::Auto,
+        combo_number,
+    };
+    let timeline = |edges: Vec<Edge>| DiffTimeline {
+        edges,
+        ticks: Vec::new(),
+        redlines: Vec::new(),
+        sample_sets: Vec::new(),
+    };
+    let hard = timeline(vec![
+        edge(500, EdgeKind::Circle, 0, 1),
+        edge(1000, EdgeKind::SliderHead, 1, 2),
+        edge(1500, EdgeKind::SliderTail, 1, 0),
+    ]);
+    let easy = timeline(vec![
+        edge(500, EdgeKind::Circle, 0, 1),
+        edge(1000, EdgeKind::Circle, 1, 2),
+    ]);
     fixture.view.guides = Arc::new(std::collections::BTreeMap::from([
         ("hard.osu".to_owned(), vec![500, 1000, 1500]),
         ("easy.osu".to_owned(), vec![500, 1000]),
+    ]));
+    fixture.view.guide_objects = Arc::new(std::collections::BTreeMap::from([
+        ("hard.osu".to_owned(), Objects::reference(hard)),
+        ("easy.osu".to_owned(), Objects::reference(easy)),
     ]));
 }
 
@@ -3611,7 +3642,10 @@ fn base_guide_defaults_to_the_busiest_difficulty_and_can_be_turned_off() {
     let guide = |timeline: &Timeline| {
         timeline
             .resolved_guide(&fixture.view)
-            .map(|(file, times)| (file.to_owned(), times.to_vec()))
+            .map(|(file, objects)| {
+                let times = objects.timeline.edges.iter().map(|edge| edge.time);
+                (file.to_owned(), times.collect::<Vec<_>>())
+            })
     };
     assert_eq!(
         guide(&timeline),
@@ -3636,8 +3670,9 @@ fn base_guide_defaults_to_the_busiest_difficulty_and_can_be_turned_off() {
     assert!(Timeline::default().resolved_guide(&fixture.view).is_none());
 }
 
-/// D-154: Base shows the Guide strip only while the mapset has reference objects; its
-/// ticks are neutral, hovering one names its difficulty and a click seeks to it.
+/// D-154: Base shows the Guide strip only while the mapset has reference objects; it
+/// draws them osu!-style (slider bodies paired head to tail), hovering one names the
+/// object and its difficulty, and a click seeks to it without editing anything.
 #[test]
 fn base_guide_strip_shows_reference_objects_and_seeks() {
     let mut h = harness(Fixture::new(2));
@@ -3646,13 +3681,22 @@ fn base_guide_strip_shows_reference_objects_and_seeks() {
     h.run_steps(2);
     let g = h.state().geometry();
     assert_eq!(g.objects.height(), theme::OBJECTS_HEIGHT);
+    let (_, hard) = h.state().timeline.resolved_guide(&h.state().view).unwrap();
+    assert_eq!(
+        hard.sliders
+            .iter()
+            .map(|span| (span.start, span.end))
+            .collect::<Vec<_>>(),
+        vec![(1000, 1500)],
+        "the slider's head and tail pair into one body"
+    );
 
     let tick = pos2(h.state().x(1_500.0), g.objects.center().y);
     h.hover_at(tick);
     h.run_steps(2);
     let hover = h.state().timeline.hover.clone();
     assert!(
-        hover.contains("Reference object from Hard") && hover.contains("00:01.500"),
+        hover.contains("Slider end from Hard") && hover.contains("00:01.500"),
         "{hover}"
     );
     click(&mut h, tick, PointerButton::Primary, Modifiers::NONE);
@@ -3661,6 +3705,13 @@ fn base_guide_strip_shows_reference_objects_and_seeks() {
         "a click on a guide tick seeks to it"
     );
     assert!(h.state().edits.is_empty(), "the guide is read-only");
+    // A drag across the guide's slider body neither selects nor edits it.
+    let body = pos2(h.state().x(1_250.0), g.objects.center().y);
+    let end = pos2(h.state().x(1_400.0), g.objects.center().y);
+    drag(&mut h, body, end);
+    h.run_steps(2);
+    assert!(h.state().edits.is_empty());
+    assert!(h.state().timeline.slider_bodies.is_empty());
 
     // Off keeps the lane, so the picker can turn it back on, but it has no ticks.
     h.state_mut().timeline.guide_diff = Some(String::new());

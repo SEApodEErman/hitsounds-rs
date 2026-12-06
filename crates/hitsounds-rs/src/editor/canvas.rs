@@ -20,7 +20,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icons;
 use hs_core::{
-    Channel, ChannelId, Curve, Edit, Ms, Note, Override, SliderSample, Target, TimeRange,
+    Channel, ChannelId, Curve, Edge, Edit, Ms, Note, Override, SliderSample, Target, TimeRange,
     VolumeEnvelope, VolumePoint,
 };
 use hs_session::{Clock, Transport};
@@ -583,14 +583,17 @@ impl Timeline {
         self.pin(view, f64::from(time));
     }
 
-    /// The reference difficulty and its object times behind the Base layer's Guide strip
+    /// The reference difficulty and its objects behind the Base layer's Guide strip
     /// (D-154). `None` in a difficulty layer, with the guide off, or with nothing to show.
-    pub(crate) fn resolved_guide<'a>(&self, view: &'a ProjectView) -> Option<(&'a str, &'a [Ms])> {
+    pub(crate) fn resolved_guide<'a>(
+        &self,
+        view: &'a ProjectView,
+    ) -> Option<(&'a str, &'a super::model::Objects)> {
         if view.layer.file.is_some() {
             return None;
         }
         let file = guide_file(self.guide_diff.as_deref(), view)?;
-        Some((file, view.guides.get(file)?.as_slice()))
+        Some((file, view.guide_objects.get(file)?))
     }
 
     /// The editor bookmarks and Kiai ranges the ruler shows (D-159): the shown difficulty's,
@@ -642,16 +645,17 @@ impl Timeline {
         &self,
         canvas: &Canvas<'a>,
         point: Pos2,
-    ) -> Option<(&'a str, Ms)> {
+    ) -> Option<(&'a str, Edge)> {
         let g = canvas.geometry;
         if !g.objects.contains(point) {
             return None;
         }
-        let (file, times) = self.resolved_guide(canvas.view)?;
+        let (file, objects) = self.resolved_guide(canvas.view)?;
+        let edges = &objects.timeline.edges;
         let time = self.viewport.time(g.plot, point.x);
         let limit = f64::from(t::HIT_RADIUS) / self.viewport.scale;
-        let index = grid::nearest(times, time, |time| *time, limit)?;
-        Some((file, times[index]))
+        let index = grid::nearest(edges, time, |edge| edge.time, limit)?;
+        Some((file, edges[index]))
     }
 
     /// The editor bookmark whose ruler tick is within 6 pt of `point` (D-159).
@@ -1909,8 +1913,8 @@ impl Timeline {
             }
         } else if g.objects.contains(point) && view.layer.file.is_none() {
             // D-154: the Base layer's Guide is read-only. A click on a tick seeks to it.
-            if let Some((_, time)) = self.guide_tick_at(canvas, point) {
-                seek(emit, f64::from(time));
+            if let Some((_, edge)) = self.guide_tick_at(canvas, point) {
+                seek(emit, f64::from(edge.time));
             }
         } else if g.objects.contains(point) {
             self.issue = None;
@@ -2669,7 +2673,7 @@ impl Timeline {
                 &[("time", grid::timecode(f64::from(mark)).into())],
             );
         }
-        if let Some((file, time)) = self.guide_tick_at(canvas, point) {
+        if let Some((file, edge)) = self.guide_tick_at(canvas, point) {
             let label = view
                 .project
                 .diff(file)
@@ -2677,7 +2681,8 @@ impl Timeline {
             return i18n::tf(
                 "canvas-guide-object",
                 &[
-                    ("time", grid::timecode(f64::from(time)).into()),
+                    ("time", grid::timecode(f64::from(edge.time)).into()),
+                    ("object", super::edge_name(edge.kind).into()),
                     ("difficulty", label.into()),
                 ],
             );

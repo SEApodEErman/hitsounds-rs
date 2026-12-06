@@ -258,6 +258,67 @@ pub struct Objects {
 }
 
 impl Objects {
+    /// The lane data for `timeline`, with each edge's projected kind and whether each
+    /// tick plays a custom sound. Slider spans are paired from heads and tails here, so
+    /// painting never does it per frame.
+    pub fn from_timeline(timeline: DiffTimeline, edges: Vec<HitKind>, ticks: Vec<bool>) -> Self {
+        let mut heads: BTreeMap<usize, (usize, Ms)> = BTreeMap::new();
+        let mut tails: BTreeMap<usize, (usize, Ms)> = BTreeMap::new();
+        for (i, edge) in timeline.edges.iter().enumerate() {
+            match edge.kind {
+                hs_core::EdgeKind::SliderHead => {
+                    heads.insert(edge.object, (i, edge.time));
+                }
+                hs_core::EdgeKind::SliderTail => {
+                    tails.insert(edge.object, (i, edge.time));
+                }
+                _ => {}
+            }
+        }
+        let mut sliders: Vec<SliderSpan> = heads
+            .into_iter()
+            .filter_map(|(object, (head_edge, start))| {
+                let (tail_edge, end) = tails.get(&object).copied()?;
+                (end >= start).then_some(SliderSpan {
+                    object,
+                    head_edge,
+                    tail_edge,
+                    start,
+                    end,
+                })
+            })
+            .collect();
+        sliders.sort_by_key(|s| (s.start, s.end));
+        let max_slider_len = sliders
+            .iter()
+            .map(|s| s.end.saturating_sub(s.start))
+            .max()
+            .unwrap_or(0);
+        let object_to_slider = sliders
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| (s.object, idx))
+            .collect();
+        Self {
+            timeline,
+            edges,
+            ticks,
+            sliders,
+            slider_visuals: Vec::new(),
+            max_slider_len,
+            object_to_slider,
+            slider_plays: BTreeMap::new(),
+        }
+    }
+
+    /// A reference difficulty's objects for the Base layer's read-only Guide strip
+    /// (D-154): no projection, so no edge kinds, custom ticks or slider sounds.
+    pub fn reference(timeline: DiffTimeline) -> Self {
+        let edges = vec![HitKind::Matched; timeline.edges.len()];
+        let ticks = vec![false; timeline.ticks.len()];
+        Self::from_timeline(timeline, edges, ticks)
+    }
+
     pub fn time(&self, target: Target) -> Option<Ms> {
         match target {
             Target::Edge(i) => self.timeline.edges.get(i).map(|edge| edge.time),
@@ -514,53 +575,7 @@ impl Layer {
                 }
             }
             issues.sort_by_key(|issue| (issue.time, issue.kind));
-            let mut heads: BTreeMap<usize, (usize, Ms)> = BTreeMap::new();
-            let mut tails: BTreeMap<usize, (usize, Ms)> = BTreeMap::new();
-            for (i, edge) in timeline.edges.iter().enumerate() {
-                match edge.kind {
-                    hs_core::EdgeKind::SliderHead => {
-                        heads.insert(edge.object, (i, edge.time));
-                    }
-                    hs_core::EdgeKind::SliderTail => {
-                        tails.insert(edge.object, (i, edge.time));
-                    }
-                    _ => {}
-                }
-            }
-            let mut sliders: Vec<SliderSpan> = heads
-                .into_iter()
-                .filter_map(|(object, (head_edge, start))| {
-                    let (tail_edge, end) = tails.get(&object).copied()?;
-                    (end >= start).then_some(SliderSpan {
-                        object,
-                        head_edge,
-                        tail_edge,
-                        start,
-                        end,
-                    })
-                })
-                .collect();
-            sliders.sort_by_key(|s| (s.start, s.end));
-            let max_slider_len = sliders
-                .iter()
-                .map(|s| s.end.saturating_sub(s.start))
-                .max()
-                .unwrap_or(0);
-            let object_to_slider = sliders
-                .iter()
-                .enumerate()
-                .map(|(idx, s)| (s.object, idx))
-                .collect();
-            let mut objects = Objects {
-                timeline: timeline.clone(),
-                edges,
-                ticks,
-                sliders,
-                slider_visuals: Vec::new(),
-                max_slider_len,
-                object_to_slider,
-                slider_plays: BTreeMap::new(),
-            };
+            let mut objects = Objects::from_timeline(timeline.clone(), edges, ticks);
             objects.rebuild_slider_visuals(file.and_then(|f| project.diff(f)));
             objects
         });

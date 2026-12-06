@@ -2,7 +2,7 @@
 
 use crate::{
     chrome::Owner,
-    editor::model::{Layer, Wave},
+    editor::model::{Layer, Objects, Wave},
     export_view::{ExportRequest, ExportReview, LineDiff},
     i18n, theme,
 };
@@ -684,6 +684,9 @@ pub struct ProjectView {
     /// Every difficulty's bookmarks and Kiai ranges, built alongside `guides`, so the
     /// Base ruler follows the Guide difficulty it shows (D-154, D-159).
     pub guide_cues: Arc<BTreeMap<String, hs_session::GuideCues>>,
+    /// Every difficulty's objects, built alongside `guides`, for the Base layer's
+    /// read-only osu!-style Guide strip (D-154).
+    pub guide_objects: Arc<BTreeMap<String, Objects>>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -1028,6 +1031,7 @@ impl ProjectView {
         waveform: Arc<Wave>,
         guides: Arc<BTreeMap<String, Vec<hs_core::Ms>>>,
         guide_cues: Arc<BTreeMap<String, hs_session::GuideCues>>,
+        guide_objects: Arc<BTreeMap<String, Objects>>,
         backups: Arc<Vec<hs_export::BackupEntry>>,
         diff_badges: &mut Option<BTreeMap<String, usize>>,
     ) -> Self {
@@ -1077,6 +1081,7 @@ impl ProjectView {
             bookmarks: session.bookmarks(),
             kiai_ranges: session.kiai_ranges(),
             guide_cues,
+            guide_objects,
         }
     }
 }
@@ -1171,6 +1176,7 @@ impl Worker {
                     if job.invalidates_guides() {
                         state.guides = None;
                         state.guide_cues = None;
+                        state.guide_objects = None;
                     }
                     if job.invalidates_backups() {
                         state.backups = None;
@@ -1270,6 +1276,7 @@ struct State {
     waveform: Option<(u32, Monitor, Arc<Wave>)>,
     guides: Option<Arc<BTreeMap<String, Vec<hs_core::Ms>>>>,
     guide_cues: Option<Arc<BTreeMap<String, hs_session::GuideCues>>>,
+    guide_objects: Option<Arc<BTreeMap<String, Objects>>>,
     backups: Option<Arc<Vec<hs_export::BackupEntry>>>,
     diff_badges: Option<BTreeMap<String, usize>>,
     project_view: Option<Arc<ProjectView>>,
@@ -1493,6 +1500,7 @@ impl State {
             waveform: None,
             guides: None,
             guide_cues: None,
+            guide_objects: None,
             backups: None,
             diff_badges: None,
             project_view: None,
@@ -1544,6 +1552,15 @@ impl State {
                 self.guide_cues
                     .get_or_insert_with(|| Arc::new(session.guide_cues())),
             );
+            let guide_objects = Arc::clone(self.guide_objects.get_or_insert_with(|| {
+                Arc::new(
+                    session
+                        .object_timelines()
+                        .into_iter()
+                        .map(|(file, timeline)| (file, Objects::reference(timeline)))
+                        .collect(),
+                )
+            }));
             let backups = Arc::clone(
                 self.backups
                     .get_or_insert_with(|| Arc::new(session.backups())),
@@ -1556,6 +1573,7 @@ impl State {
                 wave,
                 guides,
                 guide_cues,
+                guide_objects,
                 backups,
                 &mut self.diff_badges,
             )));
@@ -1720,6 +1738,7 @@ impl State {
         self.waveform = None;
         self.guides = None;
         self.guide_cues = None;
+        self.guide_objects = None;
         self.backups = None;
         self.diff_badges = None;
         // Each session opens its own audio engine, so it starts at the app's levels.
@@ -2004,6 +2023,7 @@ impl State {
                 self.waveform = None;
                 self.guides = None;
                 self.guide_cues = None;
+                self.guide_objects = None;
                 self.backups = None;
                 self.diff_badges = None;
                 self.midi_changed = Arc::default();
