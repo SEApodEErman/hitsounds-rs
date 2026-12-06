@@ -102,13 +102,19 @@ even when the window works.
     which kept only one of two names that differ only in case. A sample or backup file
     now takes the mapset file of its name (exact first), and each mapset file takes at
     most one, so the other file is kept or removed on its own account
-  - export ownership: `manifest.json` records the file names as written, and
-    `Manifest::owned` maps them to the mapset's own files (the exact name first, then
-    the first unclaimed one that differs in case, one file per entry). Any other
-    variant is foreign: reported, or taken over with *take over samples*. A manifest
-    written with lower-cased names still finds its files, which is how Windows keeps
-    working. On a case-sensitive disk the fallback can claim a user's file that only
-    differs in case when ours has been deleted; that is the cost of the fallback
+  - **Ownership is not matching.** Finding a file osu! will read ignores case, but
+    deciding what hitsounds-rs owns does not, because ownership leads to deleting and
+    overwriting. `hs_core::paths::owns` and `claim_owned` are the one rule. *Off
+    Windows a file is ours only under exactly the name recorded*, so a file that only
+    differs in case is the user's: reported (`ForeignSample`, or a foreign hitsound that
+    keeps its index free) or taken over with *take over samples*, and never deleted or
+    overwritten as ours. On Windows, where the spellings are one file, ownership ignores
+    case, and a manifest written with lower-cased names still finds its files.
+  - It applies to: `Manifest::owned` (`manifest.json` records the names as written);
+    the file a sample is written to (`target_name`, its own name off Windows); the
+    stale list; the base difficulty (`hitsound_diff`); where a restore writes each
+    backed-up file (`restore_targets`); what a restore removes; and which manifest
+    entries a restore keeps (only while the file it recorded is back).
 - **Symlinks:** the Songs scan (`songs.rs`) and the mapset reader (`mapset.rs`) used
   `DirEntry::file_type()`, which skips symlinked folders and `.osu` files. Symlinks
   are common with Wine setups. *Built:* reading follows them (the scan is only two
