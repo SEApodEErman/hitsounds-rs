@@ -3,7 +3,7 @@
 //! in case (D-166). Windows and Wine find files this way, and on macOS the disk does,
 //! but a case-sensitive Linux disk needs the work done here.
 
-use hs_core::paths::{is_plain_name, pick_name};
+use hs_core::paths::{is_inside, is_plain_name, name_key, pick_name, stored_parts};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
@@ -22,15 +22,31 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    /// The entry (a file or a folder) osu! would open for `name`: the exact name if
-    /// there is one, else the first that differs only in case or Unicode form. `name`
-    /// is one plain name, never a path.
+    /// The entry (a file, a folder or anything else) osu! would open for `name`: the
+    /// exact name if there is one, else the first that differs only in case or Unicode
+    /// form. `name` is one plain name, never a path.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
+        self.find_where(name, Path::exists)
+    }
+
+    /// Like [`Self::find`], for a file. Only files are candidates, so a folder or a
+    /// broken link that has a name of its own cannot hide the file that has another
+    /// spelling of the name.
+    pub fn find_file(&self, name: &str) -> Option<PathBuf> {
+        self.find_where(name, Path::is_file)
+    }
+
+    /// Like [`Self::find_file`], for a folder.
+    pub fn find_dir(&self, name: &str) -> Option<PathBuf> {
+        self.find_where(name, Path::is_dir)
+    }
+
+    fn find_where(&self, name: &str, wanted: fn(&Path) -> bool) -> Option<PathBuf> {
         if !is_plain_name(name) {
             return None;
         }
         let exact = self.dir.join(name);
-        if exact.exists() {
+        if wanted(&exact) {
             return Some(exact);
         }
         let listing = self.listing.get_or_init(|| {
@@ -40,26 +56,35 @@ impl<'a> Lookup<'a> {
                 .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
                 .collect()
         });
-        let found = pick_name(listing.iter().map(String::as_str), name)?;
+        // The entries that could be this name, and of the right kind, are the only ones
+        // `pick_name` may choose from.
+        let key = name_key(name);
+        let candidates = listing
+            .iter()
+            .filter(|entry| name_key(entry) == key && wanted(&self.dir.join(entry)))
+            .map(String::as_str);
+        let found = pick_name(candidates, name)?;
         Some(self.dir.join(found))
-    }
-
-    /// Like [`Self::find`], for a file: a folder of that name does not count.
-    pub fn find_file(&self, name: &str) -> Option<PathBuf> {
-        self.find(name).filter(|path| path.is_file())
     }
 }
 
 /// The file `relative` names inside `dir`, with every name along the way matched as osu!
 /// does. `relative` is how a beatmap writes a path, with `\` or `/` between names (an
-/// `AudioFilename` in a subfolder). Any name that isn't one plain name, such as `..` or
-/// a drive, gives `None`, so the result never leaves `dir`.
+/// `AudioFilename` in a subfolder), read as `Path::components` reads one on Windows: a
+/// doubled separator or a `.` between names changes nothing. Anything that is not a
+/// relative path of plain names, such as `..`, a drive or a leading `\`, gives `None`,
+/// so the result never leaves `dir`.
 pub fn resolve_relative(dir: &Path, relative: &str) -> Option<PathBuf> {
-    let mut found = dir.to_path_buf();
-    for name in relative.split(['\\', '/']) {
-        found = Lookup::new(&found).find(name)?;
+    if !is_inside(Path::new(relative)) {
+        return None;
     }
-    Some(found)
+    let names = stored_parts(Path::new(relative));
+    let (file, folders) = names.split_last()?;
+    let mut found = dir.to_path_buf();
+    for name in folders {
+        found = Lookup::new(&found).find_dir(name)?;
+    }
+    Lookup::new(&found).find_file(file)
 }
 
 #[cfg(test)]
@@ -141,6 +166,59 @@ mod tests {
             text(lookup.find_file(decomposed)).as_deref(),
             Some(decomposed)
         );
+    }
+
+    #[test]
+    fn doubled_separators_and_inner_dots_resolve_as_they_did_on_windows() {
+        // `Path::components` skipped these on Windows, and `is_inside` accepts them.
+        let dir = folder(&["Audio/song.mp3"]);
+        for relative in [
+            r"Audio\\song.mp3",
+            "Audio//song.mp3",
+            "Audio/./song.mp3",
+            r"Audio\.\song.mp3",
+            r"audio\.\\SONG.mp3",
+            "Audio/song.mp3",
+        ] {
+            let found = resolve_relative(dir.path(), relative);
+            assert_eq!(text(found).as_deref(), Some("Audio/song.mp3"), "{relative}");
+        }
+        for relative in [r".\Audio\song.mp3", "./Audio/song.mp3", r"\Audio\song.mp3"] {
+            assert!(
+                resolve_relative(dir.path(), relative).is_none(),
+                "{relative}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_with_another_spelling_does_not_hide_the_file() {
+        // Only a case-sensitive disk can hold both, and this test runs there (Linux).
+        let dir = folder(&["soft-hitnormal.wav"]);
+        if !disk_ignores_case(dir.path()) {
+            std::fs::create_dir(dir.path().join("SOFT-HITNORMAL.WAV")).unwrap();
+            let lookup = Lookup::new(dir.path());
+            let found = lookup.find_file("Soft-HitNormal.wav");
+            assert_eq!(text(found).as_deref(), Some("soft-hitnormal.wav"));
+            // The folder is found as a folder, by the same rule.
+            let found = lookup.find_dir("Soft-HitNormal.wav").unwrap();
+            assert!(found.ends_with("SOFT-HITNORMAL.WAV"));
+            // A path resolves through a folder that a file of another spelling shadows.
+            std::fs::create_dir_all(dir.path().join("Audio")).unwrap();
+            std::fs::write(dir.path().join("AUDIO"), "not a folder").unwrap();
+            std::fs::write(dir.path().join("Audio").join("Song.mp3"), "song").unwrap();
+            let found = resolve_relative(dir.path(), "audio/song.MP3");
+            assert_eq!(text(found).as_deref(), Some("song"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_link_with_the_same_name_does_not_hide_the_file() {
+        let dir = folder(&["Kick.wav"]);
+        std::os::unix::fs::symlink("gone.wav", dir.path().join("kick.wav")).unwrap();
+        let found = Lookup::new(dir.path()).find_file("kick.wav");
+        assert_eq!(text(found).as_deref(), Some("Kick.wav"));
     }
 
     #[test]
