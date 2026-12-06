@@ -229,6 +229,11 @@ mod tests {
     #[test]
     fn a_broken_link_with_the_same_name_does_not_hide_the_file() {
         let dir = folder(&["Kick.wav"]);
+        // Unix is not case-sensitive everywhere: the default macOS disk is not, and
+        // cannot hold both names.
+        if disk_ignores_case(dir.path()) {
+            return;
+        }
         std::os::unix::fs::symlink("gone.wav", dir.path().join("kick.wav")).unwrap();
         let found = Lookup::new(dir.path()).find_file("kick.wav");
         assert_eq!(text(found).as_deref(), Some("Kick.wav"));
