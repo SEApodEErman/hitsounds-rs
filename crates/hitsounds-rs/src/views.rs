@@ -1216,13 +1216,17 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             },
             emit,
         );
+        // D-168: off Windows separation doesn't ship until Phase 6 of the port, so the
+        // row says so and offers no Windows model script.
         setup_row(
             ui,
-            available,
+            available && cfg!(windows),
             false,
             SetupRow {
                 name: i18n::t("home-drum-separation"),
-                detail: if state.model_ready {
+                detail: if !cfg!(windows) {
+                    i18n::t("separation-unavailable-here")
+                } else if state.model_ready {
                     i18n::t("home-drums-model-configured")
                 } else if state.made_model.is_some() {
                     i18n::t("home-the-model-script-made-a")
@@ -2285,7 +2289,8 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                 emit(Intent::Job(Job::ChooseModel(Some(made.clone()))));
             }
             ui.add_space(t::SMALL);
-        } else if state.settings.separation_model.is_none() {
+        } else if state.settings.separation_model.is_none() && cfg!(windows) {
+            // The model script is PowerShell for now (D-121); Phase 6 ports it.
             ui.add_space(t::SMALL);
             ui.label(i18n::t("settings-1-write-the-script-explorer"));
             if ui
