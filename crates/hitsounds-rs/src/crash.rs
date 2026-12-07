@@ -1,7 +1,7 @@
 //! Crash reports (D-75). Release builds abort on a panic and have no console, so a
 //! panic on any thread used to close the app without a word. The hook appends the
-//! panic to `crash.log` in the config folder, then says so in a dialog before the
-//! process ends.
+//! panic to `crash.log` in the config folder, then says so before the process ends:
+//! in a dialog on Windows, on stderr elsewhere (§17.9).
 
 use std::{
     backtrace::Backtrace,
@@ -10,10 +10,7 @@ use std::{
     io::Write as _,
     panic::PanicHookInfo,
     path::PathBuf,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Mutex,
 };
 
 const LOG: &str = "crash.log";
@@ -109,7 +106,37 @@ fn save(report: &str) -> Option<PathBuf> {
     None
 }
 
+/// Off Windows the report goes to stderr only. A native dialog can't be shown safely
+/// from a panic: on macOS AppKit runs it on the main thread, which may be the thread
+/// that panicked or one waiting on it, so it could hang; on Linux it needs zenity
+/// (§17.9). `crash.log` is already written, and the recovery copy stays because the
+/// worker is never shut down (D-131).
+#[cfg(not(windows))]
 fn tell_user(message: &str, saved: Option<PathBuf>) {
+    let ending = if ENDS_APP {
+        say("crash-ending", &[])
+    } else {
+        say("crash-ending-dev", &[])
+    };
+    let log = match saved {
+        Some(path) => {
+            let shown = path.display().to_string();
+            say("crash-details", &[("path", shown.as_str().into())])
+        }
+        None => say("crash-no-log", &[]),
+    };
+    // A closed stderr must not panic again, so no `eprintln!`.
+    let _ = writeln!(
+        std::io::stderr(),
+        "{ending}
+{message}
+{log}"
+    );
+}
+
+#[cfg(windows)]
+fn tell_user(message: &str, saved: Option<PathBuf>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
     // Two threads panicking together would otherwise stack two dialogs, or in a release
     // build the second thread would abort while the user is still reading the first.
     static DIALOG_LOCK: Mutex<()> = Mutex::new(());
@@ -193,4 +220,63 @@ fn local_time() -> String {
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         t.year, t.month, t.day, t.hour, t.minute, t.second
     )
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const CHILD: &str = "HITSOUNDS_RS_CRASH_TEST_CHILD";
+
+    /// D-75, §17.9: a panic on a worker thread is written to `crash.log` and said on
+    /// stderr, and the hook returns: no dialog to wait on, no second panic. Runs in a
+    /// child process, since the hook is process-wide.
+    #[test]
+    fn a_panic_on_a_thread_is_logged_without_hanging() {
+        if std::env::var_os(CHILD).is_some() {
+            super::install();
+            let worker = std::thread::Builder::new()
+                .name("hitsounds-rs-worker".into())
+                .spawn(|| panic!("boom on the worker"))
+                .unwrap();
+            assert!(worker.join().is_err());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "crash::tests::a_panic_on_a_thread_is_logged_without_hanging",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HITSOUNDS_RS_CONFIG_DIR", dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                panic!("the panic hook hung");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+        assert!(
+            status.success(),
+            "{status:?}
+{stderr}"
+        );
+        let log = std::fs::read_to_string(dir.path().join(super::LOG)).unwrap();
+        assert!(log.contains("Panic: boom on the worker"), "{log}");
+        assert!(log.contains("Thread: hitsounds-rs-worker"), "{log}");
+        assert!(stderr.contains("crash.log"), "{stderr}");
+    }
 }
