@@ -4,6 +4,7 @@ mod app;
 mod crash;
 mod editor;
 mod export_view;
+mod file_dialog;
 mod i18n;
 mod keys;
 #[cfg(test)]

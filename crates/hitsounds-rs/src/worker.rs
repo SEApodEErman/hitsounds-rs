@@ -1,8 +1,11 @@
 //! Disk, decoding, and audio schedule rebuilds run here (D-48, D-55).
 
+#[cfg(not(windows))]
+use crate::file_dialog;
 use crate::{
     editor::model::{Layer, Objects, Wave},
     export_view::{ExportRequest, ExportReview, LineDiff},
+    file_dialog::{Kind, Spec},
     i18n,
     platform::Owner,
     theme,
@@ -23,7 +26,6 @@ use hs_session::{
     songs::SongIndex,
 };
 use osu_format::{Hitsound, SampleSet};
-use rfd::FileDialog;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
@@ -1138,6 +1140,10 @@ pub struct Worker {
     pub replies: Receiver<Reply>,
     /// Joined on drop, so the last job (D-131's shutdown) finishes before the app ends.
     thread: Option<thread::JoinHandle<()>>,
+    /// The file dialogs the worker asks the UI thread for (§17.9). Dropped before the
+    /// join, which cancels a dialog still open.
+    #[cfg(not(windows))]
+    dialogs: Option<file_dialog::Host>,
 }
 
 impl Worker {
@@ -1146,10 +1152,19 @@ impl Worker {
         let (replies, receive_reply) = mpsc::channel();
         let session = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&session);
+        // What the worker opens its file dialogs with: the window that owns them on
+        // Windows, the UI thread's dialog host elsewhere (§17.9).
+        #[cfg(windows)]
+        let opener = owner;
+        #[cfg(not(windows))]
+        let (opener, dialogs) = {
+            let _ = owner;
+            file_dialog::channel(&ctx)
+        };
         let thread = thread::Builder::new()
             .name("hitsounds-rs-worker".into())
             .spawn(move || {
-                let mut state = State::new(ctx, owner);
+                let mut state = State::new(ctx, opener);
                 let offer = state.recovery_offer();
                 if !state.reply(&replies, &None, Ok(offer)) {
                     return;
@@ -1202,8 +1217,22 @@ impl Worker {
             jobs: send_job,
             replies: receive_reply,
             thread: Some(thread),
+            #[cfg(not(windows))]
+            dialogs: Some(dialogs),
         })
     }
+
+    /// Opens and polls the file dialogs the worker asked for, on the UI thread (§17.9).
+    /// Windows opens them on the worker itself, so there is nothing to do there.
+    #[cfg(not(windows))]
+    pub fn poll_dialogs(&mut self, window: &eframe::Frame) {
+        if let Some(host) = &mut self.dialogs {
+            host.poll(|spec| file_dialog::start_rfd(spec, window));
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn poll_dialogs(&mut self, _window: &eframe::Frame) {}
 
     pub fn clock(&self) -> Option<Clock> {
         Some(self.session.try_lock().ok()?.as_ref()?.playback.clock())
@@ -1243,6 +1272,9 @@ impl Drop for Worker {
         }
         // Closing the channel ends the worker's loop.
         self.jobs = mpsc::channel().0;
+        // A dialog still open is cancelled, so a job waiting on it ends (§17.9).
+        #[cfg(not(windows))]
+        drop(self.dialogs.take());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -1269,7 +1301,10 @@ type NewSession = (Session, Arc<AtomicBool>, Arc<AtomicBool>);
 
 struct State {
     ctx: Context,
+    #[cfg(windows)]
     owner: Owner,
+    #[cfg(not(windows))]
+    dialogs: file_dialog::Client,
     settings: Settings,
     mapset_changed: Arc<AtomicBool>,
     /// Set by the session when a linked MIDI file changes (D-104).
@@ -1291,46 +1326,52 @@ struct State {
 }
 
 /// A file dialog that remembers what the user chose, so the server of a network path
-/// they pick is trusted (D-127).
+/// they pick is trusted (D-127). Windows opens it here, owned by the main window; the
+/// other OSes open it on the UI thread (§17.9, `file_dialog`).
 struct Picker<'a> {
-    dialog: FileDialog,
+    spec: Spec,
     picked: &'a RefCell<Vec<PathBuf>>,
+    #[cfg(windows)]
+    owner: &'a Owner,
+    #[cfg(not(windows))]
+    dialogs: &'a file_dialog::Client,
 }
 
 impl Picker<'_> {
-    fn add_filter(self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
-        Self {
-            dialog: self.dialog.add_filter(name, extensions),
-            ..self
-        }
+    fn add_filter(mut self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
+        let extensions = extensions.iter().map(ToString::to_string).collect();
+        self.spec.filters.push((name.into(), extensions));
+        self
     }
 
-    fn set_directory<P: AsRef<Path>>(self, path: P) -> Self {
-        Self {
-            dialog: self.dialog.set_directory(path),
-            ..self
-        }
+    fn set_directory<P: AsRef<Path>>(mut self, path: P) -> Self {
+        self.spec.directory = Some(path.as_ref().to_path_buf());
+        self
     }
 
-    fn set_file_name(self, name: impl Into<String>) -> Self {
-        Self {
-            dialog: self.dialog.set_file_name(name),
-            ..self
-        }
+    fn set_file_name(mut self, name: impl Into<String>) -> Self {
+        self.spec.file_name = Some(name.into());
+        self
     }
 
     fn pick_file(self) -> Option<PathBuf> {
-        let picked = self.dialog.pick_file();
-        Self::keep(self.picked, picked)
+        self.run(Kind::PickFile)
     }
 
     fn pick_folder(self) -> Option<PathBuf> {
-        let picked = self.dialog.pick_folder();
-        Self::keep(self.picked, picked)
+        self.run(Kind::PickFolder)
     }
 
     fn save_file(self) -> Option<PathBuf> {
-        let picked = self.dialog.save_file();
+        self.run(Kind::SaveFile)
+    }
+
+    fn run(mut self, kind: Kind) -> Option<PathBuf> {
+        self.spec.kind = kind;
+        #[cfg(windows)]
+        let picked = self.spec.run_blocking(self.owner);
+        #[cfg(not(windows))]
+        let picked = self.dialogs.run(self.spec);
         Self::keep(self.picked, picked)
     }
 
@@ -1444,12 +1485,19 @@ pub fn settings_file() -> Option<PathBuf> {
 }
 
 impl State {
-    fn new(ctx: Context, owner: Owner) -> Self {
+    fn new(
+        ctx: Context,
+        #[cfg(windows)] owner: Owner,
+        #[cfg(not(windows))] dialogs: file_dialog::Client,
+    ) -> Self {
         // App-wide settings: skin folder, recent projects, library (D-40, D-41, D-45).
         let settings = Settings::load(settings_file());
         Self {
             ctx,
+            #[cfg(windows)]
             owner,
+            #[cfg(not(windows))]
+            dialogs,
             settings,
             mapset_changed: Arc::default(),
             midi_changed: Arc::default(),
@@ -1576,8 +1624,12 @@ impl State {
 
     fn dialog(&self, title: &str) -> Picker<'_> {
         Picker {
-            dialog: FileDialog::new().set_title(title).set_parent(&self.owner),
+            spec: Spec::new(Kind::PickFile, title),
             picked: &self.picked,
+            #[cfg(windows)]
+            owner: &self.owner,
+            #[cfg(not(windows))]
+            dialogs: &self.dialogs,
         }
     }
 

@@ -1207,11 +1207,13 @@ impl eframe::App for Studio {
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
         qa_capture(ctx);
         let now = ctx.input(|i| i.time);
         let hovered = widgets::begin_hints(ctx);
+        // §17.9: off Windows the worker's file dialogs run on this thread.
+        self.worker.poll_dialogs(frame);
         self.poll(ctx, now);
         self.poll_separation(now);
         self.poll_made_model(ctx, now);
