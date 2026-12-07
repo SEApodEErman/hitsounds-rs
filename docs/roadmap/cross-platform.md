@@ -9,10 +9,13 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
   was then fixed and closed without a further review, per the rules below.
 - **Phase 2 is closed.** Its review passed in round 1, and that review's non-blocking
   items are in the [Backlog](#backlog).
-- **Phase 3a is next and has not started.** Its first attempt was stopped before it
-  committed anything. Start it again from the head of this branch, using the
-  acceptance list under Phase 3a below.
-- **CI is green** on Windows, macOS and Linux at the head of this branch.
+- **Phase 3a is built (2026-12-07) and waits for its review** against the acceptance
+  list below, then for the user's friend to try the Mac build with the
+  [tester checklist](#tester-checklist-for-the-mac-build). Phase 3b starts after that
+  feedback.
+- **CI is green** on Windows, macOS and Linux at the head of this branch, and every
+  run uploads the test builds `hitsounds-rs-test-macos-arm64` and
+  `hitsounds-rs-test-linux-x86_64`.
 
 **How the work is run** (user's choices, 2026-12-06):
 - **Branch.** All port work is on `cross-platform`, pushed to `origin`. It merges into
@@ -161,6 +164,80 @@ and §17.15 lists what is settled.
   7. **Windows is unchanged,** including the D-57 frame. The test count doesn't drop.
   8. **Every `TODO(port 3a)` is replaced** or moved to a later phase with a reason.
      Docs are updated, and anything deferred goes to the Backlog or 3b.
+  **Built** (2026-12-07). Design §17.3 and §17.9 say how. Against the list:
+  1. Off Windows the worker hands each dialog to the UI thread (`file_dialog.rs`),
+     which opens it as an `rfd` async dialog parented to the window (a sheet on
+     macOS, the XDG portal on Linux) and polls it each frame. `Worker::drop` drops
+     the host before the join, which cancels an open dialog. Windows still opens
+     them on the worker, owned by the main window, through the same `rfd` calls.
+  2. An `applicationShouldTerminate:` added to winit's app delegate turns Cmd+Q and
+     the app, Dock and menu Quit into `request_exit`. Window close was already
+     routed. Alt+F4 and the close button on Windows are untouched.
+  3. Off Windows the panic hook writes `crash.log`, then stderr, and shows no
+     dialog. A test panics a worker thread in a child process and checks both.
+  4. Paste through `arboard` (NSPasteboard file URLs; `text/uri-list` on X11). The
+     drop point comes from AppKit or the X server; a drop with no point asks where
+     to drop. Wayland drops and Wayland-only paste are in the Backlog.
+  5. All in `platform/unix.rs`, `macos.rs` and `linux.rs` (§17.3).
+  6. CI job `test-build`; [tester checklist](#tester-checklist-for-the-mac-build)
+     below. Drum separation says it isn't available on macOS or Linux yet, in the
+     home setup row, the Stem menu and Project settings, and the PowerShell model
+     script isn't offered there.
+  7. Windows code paths are as before; the Windows test count went from 614 to 618.
+  8. No `TODO(port 3a)` is left.
+
+  *Verified:* `cargo test --workspace --locked` and `cargo clippy --workspace
+  --all-targets --locked -- -D warnings` pass on Windows (618 passed, 11 ignored;
+  614 before) and in WSL Ubuntu (628 passed, 11 ignored; the app crate has 169, 160
+  before). `cargo clippy -p hitsounds-rs --target aarch64-apple-darwin --all-targets
+  -- -D warnings` passes on Windows, with `zig cc` as the C compiler, so the macOS
+  code was checked before CI. CI run 47833089725 is green on Windows (618 passed),
+  macOS (628 passed, including `proc_pidpath`, `NSLocale` and the crash hook) and
+  Linux (628 passed), with `cargo audit` passing after `serde_json` went to 1.0.157
+  for RUSTSEC-2026-0649 and -0650. It uploaded both test builds; the `.app` passed
+  `plutil -lint` and `codesign --verify --deep --strict`. Under WSLg on Wayland, with
+  no portal, two Ctrl+O dialog requests went through the UI thread (including the
+  Wayland parent export) and the app stayed responsive and went back to idle. **Unverified until a real Mac:**
+  the dialogs as sheets, Cmd+Q and Dock Quit through the prompt, Finder paste and
+  drop position, Reveal in Finder, reduce motion, the `.app` launching after
+  *Open Anyway*. **Unverified on a Linux desktop:** the portal dialog's parent,
+  `ShowItems` in a real file manager, X11 drop position and paste (WSLg has no
+  portal or file manager).
+
+  #### Tester checklist for the Mac build
+
+  For someone who isn't a developer, on a Mac with Apple Silicon (M1 or newer).
+
+  **Get it**
+  1. Open the repository's *Actions* tab on GitHub, pick the newest green *CI* run
+     on `cross-platform`, and download `hitsounds-rs-test-macos-arm64` under
+     *Artifacts* (you need to be signed in to GitHub).
+  2. Double-click the downloaded zip, then the `hitsounds-rs-…-macos-arm64.zip`
+     inside it. Move `hitsounds-rs.app` to *Applications*.
+  3. Open it. macOS says it can't check the app. Click *Done*, then open
+     System Settings → Privacy & Security, scroll down, and click *Open Anyway*
+     next to hitsounds-rs. Confirm with your password. After this it opens normally.
+
+  **Try**
+  - Create a project from a mapset in your Songs folder, and open one with
+    *Open project*. Each file or folder dialog should slide down from the window.
+  - Copy a few `.wav` files in Finder, then press Cmd+V over a Browser folder. Drag
+    a `.wav` from Finder onto a sample row, and check it lands on the row under the
+    pointer.
+  - Make a change, then press Cmd+Q: the app should ask to save. Try *Cancel*,
+    then quit from the menu bar (hitsounds-rs → Quit) and from the Dock.
+  - Play the song (Space), and change the output device while it plays (AirPods).
+  - Use *Reveal in Finder* on an exported or backed-up file.
+  - Export to the mapset, and check the result in osu! if you have it under Wine.
+  - Drum separation should say it isn't available on macOS yet.
+
+  **Report back**
+  - What didn't work, what you did just before, and a screenshot if you can.
+  - If the app closed by itself, send
+    `~/Library/Application Support/dev.hitsounds-rs.app/crash.log` (in Finder:
+    Go → Go to Folder…, paste that path).
+  - Your macOS version and Mac model (Apple menu → About This Mac).
+
 - [ ] **Phase 3b, chrome polish (§17.3, D-164).** After the 3a feedback.
   - The shared egui title bar on every OS.
   - macOS: full-size content view with the native traffic lights.
@@ -231,9 +308,8 @@ From the Phase 2 review (2026-12-06), none of them blocking:
 - **Audio reopen loop:** `hs-audio` `run_output` has no back-off when a device fails
   right after it opens. A late callback from the stream being dropped can also
   trigger one extra reopen of the new stream.
-- **Reveal and open folder off Windows** (`platform/other.rs`) pass the path straight
-  to `open`/`xdg-open`. A relative path or one starting with `-` would be read as an
-  option. Every caller passes an absolute path today, and 3a reworks this code.
+- ~~**Reveal and open folder off Windows** pass the path straight to `open`/`xdg-open`.~~
+  Fixed in 3a: paths are made absolute first.
 - **`zip` is an unconditional dependency** of `hitsounds-rs`. Off Windows only the
   tests use it, so Linux and macOS builds warn "unused dependency". Make it a Windows
   dependency plus a dev-dependency elsewhere.
@@ -243,8 +319,31 @@ From the Phase 2 review (2026-12-06), none of them blocking:
   one already plays at the right rate.
 - **Unclear audio error:** with a default format the app can't play, such as DSD,
   and no configs listed, the error says "none listed" instead of naming the format.
-- **Replaced binary on Linux:** `/proc/<pid>/exe` reads `<path> (deleted)` after the
-  binary is replaced, so `update::runs_this_app` misses that process.
+- ~~**Replaced binary on Linux:** `/proc/<pid>/exe` reads `<path> (deleted)`.~~ Fixed
+  in 3a: the suffix is removed.
 - **`rfd` portal dependencies:** its async feature pulls `async-io`/`async-fs`, not
   the `async-std` crate itself. `zbus`/`zvariant` add three unmaintained warnings to
   `cargo audit`, which don't fail it.
+
+From Phase 3a (2026-12-07), none of them blocking:
+- **No file drops on Wayland:** winit 0.30 has no drag and drop on Wayland, so files
+  dropped on the window in a native Wayland session never arrive (X11 and XWayland
+  work). Needs a winit with Wayland drops, or the app to prefer X11; not the
+  user's call to make silently, since D-164 wants native Wayland.
+- **File paste on Wayland** reads the clipboard through XWayland (`arboard` without
+  its `wayland-data-control` feature). GNOME and KDE sync it, so it usually works; a
+  session with no XWayland gets no file paste. Text paste is unaffected.
+- **Linux paste key:** the shortcut is seen through egui's input, so a clipboard
+  read waits for V's release when the clipboard holds only files.
+- **No crash dialog off Windows:** a crash writes `crash.log` and stderr, which an
+  app started from Finder or a launcher doesn't show. Telling the user on the next
+  start would close that gap.
+- **macOS logout with the app open:** `applicationShouldTerminate:` always cancels,
+  so a logout or restart stops at hitsounds-rs even with nothing unsaved (the app
+  then closes). Replying `NSTerminateLater` would let the logout go on.
+- **Reduce motion on Linux** reads GNOME's `enable-animations` once at start; other
+  desktops and a change while running aren't seen.
+- **Reveal on Linux** needs `dbus-send` (the `dbus` package, almost always
+  installed); without it the folder opens instead.
+- **The Mac test download is a zip in a zip:** GitHub zips every artifact, and the
+  `.app` must stay in its own `ditto` zip to keep its signature and permissions.

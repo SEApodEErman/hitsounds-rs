@@ -60,11 +60,38 @@ pointer as the drop point, reduce motion off, the locale from `LC_ALL`,
 the process lookup on Linux and none on macOS, and no registered osu! install. Each
 is marked `TODO(port 3a)`, `TODO(port 3b)` or `TODO(port 4)` in `other.rs`.
 
+*Built in Phase 3a:* `other.rs` became `unix.rs` (what macOS and Linux share) plus
+`macos.rs` and `linux.rs`. Still on the stock frame (`TODO(port 3b)`).
+- **File dialogs** run on the UI thread off Windows (`file_dialog.rs`, 17.9).
+- **Quit:** `take_quit_request` (macOS) reports Cmd+Q and the app, Dock or menu Quit,
+  which `app.rs` routes through `request_exit` (17.9).
+- **File paste (D-124):** `watch_paste` sees Cmd/Ctrl+V in egui's input (egui-winit
+  sends V's release but not its press, and `Event::Paste` only when there is text) and
+  reads the clipboard's files through `arboard`: NSPasteboard file URLs on macOS,
+  `text/uri-list` on X11. When files are found, the text paste of their names is
+  dropped, so it doesn't paste hits (D-88). Wayland reads go through XWayland's
+  clipboard (best effort, see the roadmap Backlog).
+- **Drop position (D-124):** AppKit's mouse location converted into the view (macOS),
+  `QueryPointer` on the window (X11), else egui's pointer. A drop with no position at
+  all lands outside every target, so the editor asks where to drop instead of losing
+  the files. winit 0.30 has no file drops on Wayland at all (Backlog).
+- **Reduce motion:** `NSWorkspace.accessibilityDisplayShouldReduceMotion` (macOS);
+  GNOME's `enable-animations`, read once at start on a thread (Linux), else off.
+- **Locale (D-150):** `NSLocale.preferredLanguages` (then `LANG`) on macOS;
+  `LC_ALL`/`LC_MESSAGES`/`LANG`, then `LANGUAGE`'s first choice as gettext does, on
+  Linux. `i18n::from_windows_tag` maps both to the six locales.
+- **Reveal:** `open -R` (macOS); D-Bus `FileManager1.ShowItems` through `dbus-send` with
+  a percent-encoded `file://` URI, falling back to `xdg-open` on the folder (Linux).
+  Paths passed to an opener are made absolute, so a name starting with `-` is never
+  an option; arguments go without a shell, and nothing waits on the UI thread.
+- **Process lookup (D-131):** `proc_pidpath` (macOS); `/proc/<pid>/exe` with a
+  trailing ` (deleted)` removed, for a binary replaced since it started (Linux).
+
 The layer also holds: reveal a file and open a folder (`explorer.exe` → `open -R`, and
 `xdg-open` or D-Bus `FileManager1.ShowItems`), open URL (`ShellExecuteW` → `open` /
 `xdg-open`; used by update notes and the F1 wiki link), "is this PID this app"
-(`update::runs_this_app`, used by crash recovery D-131), local time (`GetLocalTime`;
-the non-Windows stub in `export_view.rs` returns UTC today), and the UI locale.
+(`update::runs_this_app`, used by crash recovery D-131), local time (`GetLocalTime`,
+`localtime_r`), and the UI locale.
 
 ### 17.4 Paths and file names (D-165, D-166)
 
@@ -242,6 +269,24 @@ even when the window works.
   and stderr first.
 - The project-creation flow saves `.hsproj` through `save_file` and then creates a
   folder. Check this against NSSavePanel and the portal dialog.
+
+*Built in Phase 3a:*
+- **Dialogs.** Windows is unchanged: the worker opens each dialog, owned by the main
+  window. Off Windows the worker's `Picker` sends the dialog to the UI thread through
+  `file_dialog::Client` and waits. The `Host` there starts it as an `rfd`
+  `AsyncFileDialog` parented to the window (a sheet on macOS, the portal's parent on
+  Linux) and polls it once per frame, so the window keeps drawing and no AppKit call
+  runs off the main thread. `Worker::drop` drops the host before it joins, which
+  answers a waiting dialog with "cancelled", so quitting with one open never hangs.
+- **Quit.** winit's app delegate has no `applicationShouldTerminate:`, so Cmd+Q ended
+  the process at once. `platform::install` adds the method to the delegate's class:
+  it cancels the quit and asks the app to close, and `app.rs` calls `request_exit`,
+  so the save prompt (D-131) comes first. An approved close ends the event loop
+  without asking the delegate again. An exit the user didn't approve never runs
+  `Worker::drop`, so the recovery copy stays.
+- **Crashes.** Off Windows `crash::tell_user` writes to stderr only, after
+  `crash.log`: no dialog, so the hook can't hang on the main thread or need zenity.
+
 
 ### 17.10 Copy
 
