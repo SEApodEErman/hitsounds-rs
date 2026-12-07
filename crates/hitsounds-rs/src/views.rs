@@ -1874,7 +1874,7 @@ fn drum_stem(
                 ui.add_enabled(can, Button::new((t::icon(icons::WAVEFORM), label)))
             };
             let why = if !state.runtime_ready {
-                i18n::t("project-onnx-runtime-onnxruntime-dll-is")
+                i18n::runtime_missing("project-onnx-runtime-onnxruntime-dll-is")
             } else {
                 i18n::t("project-choose-the-drums-model-in")
             };
@@ -2259,7 +2259,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
         }
         if !state.runtime_ready {
             ui.label(t::meta(
-                i18n::t("settings-onnx-runtime-onnxruntime-dll-is"),
+                i18n::runtime_missing("settings-onnx-runtime-onnxruntime-dll-is"),
                 t::WARNING,
             ));
         }

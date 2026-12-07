@@ -300,6 +300,7 @@ settings-drum-separation-model = 鼓组分离模型
 settings-the-ht-demucs-ft-drums = ONNX 格式的 HT-Demucs FT 鼓组模型，供“项目设置”中的“从原曲分离”使用。由于 Demucs 权重的许可证尚不明确，hitsounds-rs 无法直接附带，需要你在本机生成一次。
 settings-this-file-is-not-available = 此文件不可用
 settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），因此无法使用分离功能。
+separation-unavailable-here = 鼓声分离暂不支持 macOS 和 Linux，将在后续版本中提供。
 settings-make-drums-model-ps1-made = make-drums-model.ps1 已生成模型：
 settings-use-this-model = 使用此模型
 settings-hitsounds-rs-loads-the-file = hitsounds-rs 会加载一次该文件以确认它是鼓组模型

@@ -288,6 +288,7 @@ settings-drum-separation-model = Drum separation model
 settings-the-ht-demucs-ft-drums = The HT-Demucs FT drums model as an ONNX file, used by Separate from song in Project settings. hitsounds-rs can't include it, because the licence of the Demucs weights is unclear, so you make it once on this computer.
 settings-this-file-is-not-available = This file is not available
 settings-onnx-runtime-onnxruntime-dll-is = ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs, so separation is unavailable.
+separation-unavailable-here = Drum separation isn't available on macOS or Linux yet. It's coming in a later version.
 # make-drums-model.ps1 is a file name; keep it.
 settings-make-drums-model-ps1-made = make-drums-model.ps1 made a model:
 settings-use-this-model = Use this model

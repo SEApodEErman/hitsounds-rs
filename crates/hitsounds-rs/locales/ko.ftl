@@ -267,6 +267,7 @@ settings-drum-separation-model = 드럼 분리 모델
 settings-the-ht-demucs-ft-drums = 프로젝트 설정의 '곡에서 분리'에 쓰이는 HT-Demucs FT 드럼 모델 ONNX 파일입니다. Demucs 가중치의 라이선스가 불분명해 hitsounds-rs에 포함할 수 없으므로 이 컴퓨터에서 한 번 직접 생성합니다.
 settings-this-file-is-not-available = 이 파일을 사용할 수 없습니다
 settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없어 분리 기능을 사용할 수 없습니다.
+separation-unavailable-here = 드럼 분리는 아직 macOS와 Linux에서 사용할 수 없습니다. 이후 버전에서 지원할 예정입니다.
 settings-make-drums-model-ps1-made = make-drums-model.ps1이 모델을 생성했습니다:
 settings-use-this-model = 이 모델 사용
 settings-hitsounds-rs-loads-the-file = hitsounds-rs가 파일을 한 번 불러와 드럼 모델인지 확인합니다

@@ -316,6 +316,7 @@ settings-drum-separation-model = Modelo de separación de batería
 settings-the-ht-demucs-ft-drums = El modelo de batería HT-Demucs FT como archivo ONNX, usado por Separar de la canción en Ajustes del proyecto. hitsounds-rs no puede incluirlo porque la licencia de los pesos de Demucs no está clara, así que lo generas una vez en este equipo.
 settings-this-file-is-not-available = Este archivo no está disponible
 settings-onnx-runtime-onnxruntime-dll-is = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs, por lo que la separación no está disponible.
+separation-unavailable-here = La separación de batería aún no está disponible en macOS ni Linux. Llegará en una versión futura.
 # make-drums-model.ps1 es un nombre de archivo; se conserva tal cual.
 settings-make-drums-model-ps1-made = make-drums-model.ps1 creó un modelo:
 settings-use-this-model = Usar este modelo

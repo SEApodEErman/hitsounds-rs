@@ -274,6 +274,7 @@ settings-drum-separation-model = ドラム分離モデル
 settings-the-ht-demucs-ft-drums = プロジェクト設定の「楽曲から分離」で使う ONNX 形式の HT-Demucs FT ドラムモデルです。Demucs の重みデータのライセンスが不明確なため hitsounds-rs には同梱できず、この PC 上で一度作成する必要があります。
 settings-this-file-is-not-available = このファイルは利用できません
 settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つからないため、分離機能を利用できません。
+separation-unavailable-here = ドラム分離は macOS と Linux ではまだ使えません。今後のバージョンで対応予定です。
 settings-make-drums-model-ps1-made = make-drums-model.ps1 がモデルを作成しました:
 settings-use-this-model = このモデルを使用
 settings-hitsounds-rs-loads-the-file = ドラムモデルであることを確認するため、一度だけファイルを読み込みます

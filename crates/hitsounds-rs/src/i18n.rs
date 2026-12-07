@@ -131,6 +131,17 @@ impl Locale {
     }
 }
 
+/// Why drum separation can't run: on Windows the runtime DLL is missing (`key`), and
+/// off Windows it doesn't ship until Phase 6 of the port (D-168, §17.8), which the
+/// user is told plainly.
+pub fn runtime_missing(key: &str) -> String {
+    t(if cfg!(windows) {
+        key
+    } else {
+        "separation-unavailable-here"
+    })
+}
+
 /// The locale the OS display language asks for (D-150), detected once per run.
 pub fn system_locale() -> Locale {
     static SYSTEM: OnceLock<Locale> = OnceLock::new();

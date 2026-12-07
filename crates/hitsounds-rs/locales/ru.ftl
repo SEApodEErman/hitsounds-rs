@@ -290,6 +290,7 @@ settings-drum-separation-model = Модель отделения ударных
 settings-the-ht-demucs-ft-drums = Модель ударных HT-Demucs FT в формате ONNX для функции «Отделить от песни» в настройках проекта. hitsounds-rs не может включать её из-за неясной лицензии весов Demucs, поэтому вы создаёте её один раз на своём компьютере.
 settings-this-file-is-not-available = Этот файл недоступен
 settings-onnx-runtime-onnxruntime-dll-is = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll), поэтому отделение недоступно.
+separation-unavailable-here = Отделение ударных пока недоступно на macOS и Linux. Оно появится в одной из следующих версий.
 settings-make-drums-model-ps1-made = make-drums-model.ps1 создал модель:
 settings-use-this-model = Использовать модель
 settings-hitsounds-rs-loads-the-file = hitsounds-rs загрузит файл один раз, чтобы убедиться, что это модель ударных
