@@ -2,17 +2,37 @@
 
 Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md)
 
-## Resume here (handoff, 2026-12-06)
+## Resume here (handoff, 2026-12-07)
 
 **Where it stands:**
 - **Phase 1 is closed.** Its final review round (round 4) found one small item, which
   was then fixed and closed without a further review, per the rules below.
 - **Phase 2 is closed.** Its review passed in round 1, and that review's non-blocking
   items are in the [Backlog](#backlog).
-- **Phase 3a is built (2026-12-07) and waits for its review** against the acceptance
-  list below, then for the user's friend to try the Mac build with the
-  [tester checklist](#tester-checklist-for-the-mac-build). Phase 3b starts after that
-  feedback.
+- **Phase 3a is built (2026-12-07, head `918f756`) and its review round 1 FAILED on
+  one blocking finding.** The lead checked it against the code and confirmed it. The
+  next session sends it to an implementer, then runs review round 2 (the last one).
+  - **Blocking: an exit the user didn't approve deletes the recovery copy (D-131,
+    acceptance item 2).** `Worker::drop` (`worker.rs`) sends `Job::Shutdown` whenever
+    the thread isn't panicking, and `State::shut_down` removes the recovery copy. Any
+    exit that drops `Studio` without approval runs it: eframe's `exiting` calls
+    `save_and_destroy` on `Event::LoopExiting`. Examples are macOS
+    `applicationWillTerminate:` (logout, restart), the session or display server
+    ending, or an eframe error exit. *Repro:* edit a project, wait 3 s for the
+    recovery copy, end the event loop without approving the exit; the copy is gone.
+    *Must hold:* the copy is removed on shutdown only when the user approved the exit
+    (`Studio::exit_approved`) or nothing is unsaved. Windows has the same path
+    (`Worker::drop` was unconditional before the port), so the fix must keep the
+    Windows behaviour for an approved close. The *Quit* note in
+    `docs/design/cross-platform.md` claims an unapproved exit never runs
+    `Worker::drop`; correct it with the fix.
+  - Round 1's non-blocking findings are in the [Backlog](#backlog).
+  - After 3a closes, the user's friend tries the Mac build with the
+    [tester checklist](#tester-checklist-for-the-mac-build), and Phase 3b starts after
+    that feedback.
+  - **While waiting for the Mac feedback** (lead's suggestion, not yet agreed with the
+    user): Phase 5 (shortcuts and copy), then Phase 6 (drum separation), one at a time.
+    CI can verify both. Phase 4 needs a real Wine install.
 - **CI is green** on Windows, macOS and Linux at the head of this branch, and every
   run uploads the test builds `hitsounds-rs-test-macos-arm64` and
   `hitsounds-rs-test-linux-x86_64`.
@@ -203,6 +223,9 @@ and §17.15 lists what is settled.
   *Open Anyway*. **Unverified on a Linux desktop:** the portal dialog's parent,
   `ShowItems` in a real file manager, X11 drop position and paste (WSLg has no
   portal or file manager).
+  **Reviewed: FAIL in round 1** (2026-12-07). One blocking finding: an unapproved
+  exit deletes the recovery copy (see *Resume here*). The non-blocking items are in
+  the [Backlog](#backlog). Round 2 is the last.
 
   #### Tester checklist for the Mac build
 
@@ -270,6 +293,19 @@ and §17.15 lists what is settled.
 ## Backlog
 Edge cases that don't block a phase (see *How a phase closes*). Each needs a real
 setup, or is safe as it is.
+
+From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
+- **Command palette offers drum separation off Windows** (`palette.rs`, the
+  `palette-separate` entry). Running it fails with "Choose the drums model in App
+  settings first" (or a missing `onnxruntime.dll`) instead of the
+  `separation-unavailable-here` message the Home row, Stem menu and Settings show.
+- **Cmd+V in a text field with files on the clipboard** (`platform/unix.rs`
+  `watch_paste`): Finder puts both file URLs and the file name text on the
+  pasteboard. `watch_paste` strips `Event::Paste` whenever there are files, and
+  `take_files` (`app.rs`) then ignores them because a text field has focus, so the
+  text never arrives. The text should stay when the files won't be used.
+- **`LANGUAGE` fallback lists on Linux** (`platform/linux.rs` `locale_from`): only the
+  first entry is used, so `LANGUAGE=fr:ja` gives English instead of Japanese.
 
 - **File IDs on exFAT, FAT32, SMB and FUSE:** untested. `disk::FileId` holds its
   Windows handle while comparing and treats a file number of 0 as unknown (foreign),
