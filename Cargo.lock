@@ -1681,6 +1681,7 @@ name = "hitsounds-rs"
 version = "1.1.0"
 dependencies = [
  "ab_glyph",
+ "arboard",
  "dirs",
  "eframe",
  "egui-phosphor",
@@ -1692,6 +1693,9 @@ dependencies = [
  "hs-session",
  "libc",
  "minisign-verify",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "osu-format",
  "raw-window-handle",
  "rfd",
@@ -1706,6 +1710,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "winit",
  "winresource",
+ "x11rb",
  "zip",
 ]
 

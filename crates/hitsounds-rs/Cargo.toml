@@ -52,6 +52,15 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(unix)'.dependencies]
 # Local time for crash.log and export stamps (platform layer, D-164).
 libc = "0.2"
+# Files copied in Finder or a Linux file manager, pasted with Cmd/Ctrl+V (D-124).
+arboard = { version = "3.7", default-features = false }
+
+# AppKit, on the main thread: the pointer during a drop, reduce motion, the preferred
+# language, and Quit through the save prompt (§17.3, §17.9).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSEvent", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSLocale", "NSString", "objc2-core-foundation"] }
 
 # §17.11: X11 and Wayland, with libwayland-client opened at run time so an X11-only
 # system doesn't need it. Until the window draws its own frame (D-164), the adwaita
@@ -62,6 +71,8 @@ libc = "0.2"
 eframe = { version = "0.33.3", default-features = false, features = ["wayland", "x11"] }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "wayland", "async-std"] }
 winit = { version = "0.30.13", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
+# The pointer during a drop on X11, where the window gets no mouse moves (D-124).
+x11rb = "0.13"
 
 [dev-dependencies]
 egui_kittest = "0.33.3"

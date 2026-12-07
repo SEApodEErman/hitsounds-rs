@@ -281,6 +281,14 @@ pub fn take_alt_space() -> bool {
     STATE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| std::mem::take(&mut s.alt_space)))
 }
 
+/// The window procedure already watches Ctrl+V (D-124), so there is nothing to do.
+pub fn watch_paste(_ctx: &Context) {}
+
+/// Quit always comes as a window close on Windows (Alt+F4, the close button).
+pub fn take_quit_request() -> bool {
+    false
+}
+
 /// Files pasted with Ctrl+V since the last call (D-124).
 pub fn take_pasted_files() -> Vec<PathBuf> {
     STATE.with_borrow_mut(|s| s.as_mut().map(|s| std::mem::take(&mut s.pasted)).unwrap_or_default())

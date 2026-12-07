@@ -175,6 +175,15 @@ pub struct Studio {
     update_announced: bool,
 }
 
+/// Where a drop lands when the OS tells nothing about the pointer: off Windows,
+/// outside every target, so the editor says where to drop instead of losing the
+/// files without a word (D-124, §17.3). Windows keeps its old behaviour.
+const DROP_ANYWHERE: Option<egui::Pos2> = if cfg!(windows) {
+    None
+} else {
+    Some(egui::pos2(-1.0, -1.0))
+};
+
 impl Studio {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -328,7 +337,7 @@ impl Studio {
                 if self.active().is_none() {
                     self.announce(i18n::t("app-drop-samples-no-project"), true, now);
                 }
-            } else if let Some(pos) = at {
+            } else if let Some(pos) = at.or(DROP_ANYWHERE) {
                 self.editor.os_drop = Some(crate::editor::OsDrop {
                     pos,
                     files: dropped,
@@ -1226,6 +1235,10 @@ impl eframe::App for Studio {
             self.exit_when_ready = false;
             self.request_exit(ctx, now);
         }
+        // D-131: Cmd+Q and the macOS app menu's Quit ask like closing the window.
+        if platform::take_quit_request() {
+            self.request_exit(ctx, now);
+        }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.exit_approved
             && (self.busy.is_some() || self.active().is_some_and(|p| p.dirty))
@@ -1271,6 +1284,7 @@ impl eframe::App for Studio {
             };
             self.start(job, now);
         }
+        platform::watch_paste(ctx);
         self.take_files(ctx, hovering, others, now);
         if let Some(path) = midi.into_iter().next() {
             if self.active().is_some() && self.ready() && self.export.is_none() {
