@@ -399,7 +399,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             emit(Intent::Show(Dialog::Settings));
         }
         ui.separator();
-        if item(ui, &i18n::t("menu-exit"), "Alt+F4", true) {
+        if item(ui, &i18n::t("menu-exit"), keys::exit_label(), true) {
             emit(Intent::Exit);
         }
     });
@@ -443,17 +443,27 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             emit(Intent::Editor(Act::DeleteSelection));
         }
         ui.separator();
-        if item(ui, &i18n::t("menu-cut-selected-hits"), "Ctrl+X", selected) {
+        if item(
+            ui,
+            &i18n::t("menu-cut-selected-hits"),
+            keys::cut_label(),
+            selected,
+        ) {
             emit(Intent::Editor(Act::Cut));
         }
-        if item(ui, &i18n::t("menu-copy-selected-hits"), "Ctrl+C", selected) {
+        if item(
+            ui,
+            &i18n::t("menu-copy-selected-hits"),
+            keys::copy_label(),
+            selected,
+        ) {
             emit(Intent::Editor(Act::Copy));
         }
         let copied = editor.is_some_and(|status| status.copied > 0);
         if item(
             ui,
             &i18n::t("menu-paste-at-the-playhead"),
-            "Ctrl+V",
+            keys::paste_label(),
             editing && copied,
         ) {
             emit(Intent::Editor(Act::Paste));
@@ -510,7 +520,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-zoom-in"),
-            &i18n::t("menu-zoom-in-gesture"),
+            &keys::t("menu-zoom-in-gesture"),
             editing,
         ) {
             emit(Intent::Editor(Act::ZoomIn));
@@ -518,7 +528,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-zoom-out"),
-            &i18n::t("menu-zoom-out-gesture"),
+            &keys::t("menu-zoom-out-gesture"),
             editing,
         ) {
             emit(Intent::Editor(Act::ZoomOut));
@@ -2360,7 +2370,7 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
     });
     // D-123: off by default, since stray clicks changed the curve (D-89).
     widgets::section(ui, &i18n::t("settings-hit-volume-lane"), |ui| {
-        widgets::help(ui, &i18n::t("settings-adding-a-volume-point-takes"));
+        widgets::help(ui, &keys::t("settings-adding-a-volume-point-takes"));
         let mut on = state.settings.plain_click_adds_volume();
         if ui
             .checkbox(&mut on, i18n::t("settings-add-volume-points-with-a"))
@@ -2370,7 +2380,7 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
         }
     });
     widgets::section(ui, &i18n::t("settings-interface-scale"), |ui| {
-        widgets::help(ui, &i18n::t("settings-makes-text-and-controls-larger"));
+        widgets::help(ui, &keys::t("settings-makes-text-and-controls-larger"));
         let current = state.settings.ui_scale.unwrap_or(1.0);
         ui.horizontal_wrapped(|ui| {
             for option in t::UI_SCALES {
@@ -2554,7 +2564,7 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
                     .any(|binding| binding.display().to_lowercase().contains(&needle))
         };
         ui.add_space(t::SMALL);
-        widgets::help(ui, &i18n::t("settings-click-change-and-press-the"));
+        widgets::help(ui, &keys::t("settings-click-change-and-press-the"));
         let note: String = ui.data(|d| d.get_temp(note_id())).unwrap_or_default();
         if !note.is_empty() {
             ui.label(t::meta(note, t::FALLBACK));
@@ -2836,7 +2846,7 @@ fn shortcut_sheet(ui: &mut Ui) {
     let keycap = |s: &str| (s.to_owned(), true);
     // A mouse gesture with a key, such as Ctrl+click: shown as a keycap, but its words
     // translate.
-    let gesture = |key: &str| (i18n::t(key), true);
+    let gesture = |key: &str| (keys::t(key), true);
     for (group, shortcuts) in [
         (
             i18n::t("help-sheet-placing-hits"),
@@ -2873,11 +2883,11 @@ fn shortcut_sheet(ui: &mut Ui) {
                 (i18n::t("help-sheet-clear-the-selection"), keycap("Esc")),
                 (
                     i18n::t("help-sheet-copy-cut-the-selection"),
-                    keycap("Ctrl+C / Ctrl+X"),
+                    keycap(&format!("{} / {}", keys::copy_label(), keys::cut_label())),
                 ),
                 (
                     i18n::t("help-sheet-paste-at-the-playhead"),
-                    keycap("Ctrl+V"),
+                    keycap(keys::paste_label()),
                 ),
             ],
         ),
@@ -2926,7 +2936,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 (
                     i18n::t("help-sheet-step-by-snap-four-steps"),
-                    text(i18n::t("help-sheet-wheel-shift-wheel")),
+                    text(keys::t("help-sheet-wheel-shift-wheel")),
                 ),
                 (
                     i18n::t("help-sheet-zoom-at-the-pointer"),

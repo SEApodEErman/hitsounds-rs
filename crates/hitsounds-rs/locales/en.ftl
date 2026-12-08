@@ -6,7 +6,7 @@
 
 language-label = Language
 language-hint = The language of the interface. Each language is listed in its own name, so you can always find yours.
-# $language is the native name of the language Windows uses, such as 日本語.
+# $language is the native name of the system language, such as 日本語.
 language-system-default = System default ({ $language })
 
 ## Title bar: window buttons and the File, Edit, View, Tools and Help menus (D-61)
@@ -55,8 +55,8 @@ menu-view = View
 menu-zoom-in = Zoom in
 menu-zoom-out = Zoom out
 # The shortcut column for Zoom in and Zoom out: scroll the mouse wheel with Alt held.
-menu-zoom-in-gesture = Alt+Wheel up
-menu-zoom-out-gesture = Alt+Wheel down
+menu-zoom-in-gesture = { $alt }+Wheel up
+menu-zoom-out-gesture = { $alt }+Wheel down
 menu-fit-the-whole-song = Fit the whole song
 menu-follow-the-playhead = Follow the playhead
 menu-keep-the-playhead-in-place = Keep the playhead in place
@@ -308,20 +308,20 @@ settings-sample-set-merges = Sample set merges
 settings-when-channels-of-different-sample = When channels of different sample sets play the same kind of sound at once, the higher channel's set wins and the others are mixed into it, as in Mapping Tools. The map sounds as you built it, but a player who ignores beatmap hitsounds hears only the winning set's skin sound there. Turn this on to see it in a difficulty: an amber mark on each merged channel's rack row and under each merged hit, and a Sets merged issue in the Difficulty review.
 settings-show-where-sample-sets-merge = Show where sample sets merge
 settings-hit-volume-lane = Hit volume lane
-settings-adding-a-volume-point-takes = Adding a volume point takes Ctrl+click, so a stray click can't change the curve. Turn this on to add points with a plain click; Ctrl+Z undoes one added by mistake.
+settings-adding-a-volume-point-takes = Adding a volume point takes { $ctrl }+click, so a stray click can't change the curve. Turn this on to add points with a plain click; { $undo } undoes one added by mistake.
 settings-add-volume-points-with-a = Add volume points with a plain click
 settings-interface-scale = Interface scale
-settings-makes-text-and-controls-larger = Makes text and controls larger or smaller, on top of the Windows display scale. The Larger and Smaller interface keys (Ctrl+= and Ctrl+- unless you changed them) step through the sizes.
+settings-makes-text-and-controls-larger = Makes text and controls larger or smaller, on top of the system display scale. The Larger and Smaller interface keys ({ $larger } and { $smaller } unless you changed them) step through the sizes.
 settings-the-window-would-not-fit = The window would not fit on this display at this size
 # Heading for the reduce-motion (animation) settings.
 settings-motion = Motion
 settings-reduce-motion = Reduce motion
-settings-follow-the-windows-setting = Follow the Windows setting
-settings-following-the-windows-animation-setting = Following the Windows animation setting.
+settings-follow-the-windows-setting = Follow the system setting
+settings-following-the-windows-animation-setting = Following the system animation setting.
 settings-keyboard-shortcuts = Keyboard shortcuts
 settings-search-shortcuts = Search shortcuts
 settings-clear-the-search = Clear the search
-settings-click-change-and-press-the = Click Change and press the new key, with Ctrl, Shift or Alt if you like. A key that another action uses moves to the new one. Esc, Ctrl+C, Ctrl+X and Ctrl+V can't be changed.
+settings-click-change-and-press-the = Click Change and press the new key, with { $ctrl }, { $shift } or { $alt } if you like. A key that another action uses moves to the new one. Esc, { $copy }, { $cut } and { $paste } can't be changed.
 settings-no-shortcut-matches-that-search = No shortcut matches that search.
 settings-reset-every-shortcut = Reset every shortcut
 settings-press-a-key-esc-cancels = Press a key (Esc cancels)
@@ -406,11 +406,11 @@ help-sheet-song-or-drum-stem = Song or drum stem
 help-sheet-seek = Seek
 help-sheet-click-the-ruler-or-waveform = Click the ruler or waveform
 help-sheet-step-by-snap-four-steps = Step by snap / four steps
-help-sheet-wheel-shift-wheel = Wheel / Shift+wheel
+help-sheet-wheel-shift-wheel = Wheel / { $shift }+wheel
 # Mouse gestures with a held key, shown as keycaps.
-help-sheet-ctrl-click = Ctrl+click
-help-sheet-alt-wheel = Alt+wheel
-help-sheet-ctrl-wheel = Ctrl+wheel
+help-sheet-ctrl-click = { $ctrl }+click
+help-sheet-alt-wheel = { $alt }+wheel
+help-sheet-ctrl-wheel = { $ctrl }+wheel
 help-sheet-zoom-at-the-pointer = Zoom at the pointer
 help-sheet-change-the-snap-divisor = Change the snap divisor
 help-sheet-channels = Channels
@@ -543,11 +543,12 @@ keys-group-view = View
 keys-group-app = App
 
 # Why a key can't be bound.
-keys-reserved-clipboard = Ctrl+C, Ctrl+X and Ctrl+V stay copy, cut and paste.
+keys-reserved-clipboard = { $copy }, { $cut } and { $paste } stay copy, cut and paste.
 keys-reserved-escape = Esc always cancels and closes.
 keys-reserved-tab = Tab moves between controls.
 # Ctrl+Shift+Alt+H opens a hidden Easter egg; keep it coy.
 keys-reserved-encore = That one is taken.
+keys-reserved-macos = macOS reserves that shortcut.
 
 ## Command palette, Ctrl+K (D-59). English searches find every command (D-153).
 
@@ -1162,10 +1163,10 @@ key-double-click = Double-click
 key-right-click = Right-click
 key-drag = Drag
 key-wheel = Wheel
-key-alt-wheel = Alt+Wheel
-key-ctrl-wheel = Ctrl+Wheel
-key-ctrl-click = Ctrl+Click
-key-shift-drag = Shift+Drag
+key-alt-wheel = { $alt }+Wheel
+key-ctrl-wheel = { $ctrl }+Wheel
+key-ctrl-click = { $ctrl }+Click
+key-shift-drag = { $shift }+Drag
 key-click-or-drag = Click or drag
 key-drag-across = Drag across
 key-release = Release
@@ -1755,7 +1756,11 @@ browser-no-folders = No sample folders yet
 browser-no-folders-help = Add the folders where you keep your hitsound samples. You can then preview them here and drag them onto channels.
 browser-add-folder = Add folder…
 browser-search = Search samples
-browser-help = Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument. Drop or paste (Ctrl+V) files from Explorer on a folder to copy them in.
+browser-help = Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument. Drop or paste ({ $paste }) files from { $os ->
+    [windows] Explorer
+    [macos] Finder
+   *[other] your file manager
+} on a folder to copy them in.
 browser-preview-selected = Preview the selected sample
 browser-load-into = Load into { $channel }
 browser-load-into-hint = Replace the selected channel's sample with this file
@@ -1819,7 +1824,7 @@ lane-waveform-hidden = Waveform hidden
 lane-no-hits = No hits yet. Click a step to place one, or press Space to listen first.
 lane-no-waveform = No waveform available
 lane-volume-empty-click = Every hit at full volume. Click here to add a volume point
-lane-volume-empty-ctrl-click = Every hit at full volume. Ctrl+click here to add a volume point
+lane-volume-empty-ctrl-click = Every hit at full volume. { $ctrl }+click here to add a volume point
 lane-guide-off = Guide off
 
 ## SoundFont preset picker (D-116)

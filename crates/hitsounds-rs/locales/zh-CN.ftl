@@ -95,8 +95,8 @@ menu-rename-selected-channel = 重命名所选通道
 menu-view = 视图
 menu-zoom-in = 放大
 menu-zoom-out = 缩小
-menu-zoom-in-gesture = Alt+滚轮向上
-menu-zoom-out-gesture = Alt+滚轮向下
+menu-zoom-in-gesture = { $alt }+滚轮向上
+menu-zoom-out-gesture = { $alt }+滚轮向下
 menu-fit-the-whole-song = 适配整首歌曲
 menu-follow-the-playhead = 跟随播放头
 menu-keep-the-playhead-in-place = 固定播放头位置
@@ -319,19 +319,19 @@ settings-sample-set-merges = 采样组合并
 settings-when-channels-of-different-sample = 当不同采样组的通道同时播放同类音效时，排序靠上的通道的采样组胜出，其余通道会混入其中（与 Mapping Tools 一致）。谱面听起来与你制作的一样，但关闭谱面音效的玩家在该处只会听到胜出组的皮肤音效。开启此项可在难度中显示合并标记：合并通道的行头与对应音效点下方会出现琥珀色标记，并在“难度审查”中显示“采样组已合并”问题。
 settings-show-where-sample-sets-merge = 显示采样组合并位置
 settings-hit-volume-lane = 音效音量轨
-settings-adding-a-volume-point-takes = 默认需要 Ctrl+点击 才能添加音量点，以防误触改变曲线。开启后单击即可直接添加；误添时按 Ctrl+Z 撤销即可。
+settings-adding-a-volume-point-takes = 默认需要 { $ctrl }+点击 才能添加音量点，以防误触改变曲线。开启后单击即可直接添加；误添时按 { $undo } 撤销即可。
 settings-add-volume-points-with-a = 单击直接添加音量点
 settings-interface-scale = 界面缩放
-settings-makes-text-and-controls-larger = 在 Windows 显示缩放的基础上放大或缩小文字与控件。界面缩放快捷键（默认为 Ctrl+= 和 Ctrl+-）可逐级切换。
+settings-makes-text-and-controls-larger = 在系统显示缩放的基础上放大或缩小文字与控件。界面缩放快捷键（默认为 { $larger } 和 { $smaller }）可逐级切换。
 settings-the-window-would-not-fit = 此缩放比例下窗口会超出当前屏幕
 settings-motion = 动效
 settings-reduce-motion = 减弱动态效果
-settings-follow-the-windows-setting = 跟随 Windows 设置
-settings-following-the-windows-animation-setting = 当前跟随 Windows 动画设置。
+settings-follow-the-windows-setting = 跟随系统设置
+settings-following-the-windows-animation-setting = 当前跟随系统动画设置。
 settings-keyboard-shortcuts = 键盘快捷键
 settings-search-shortcuts = 搜索快捷键
 settings-clear-the-search = 清除搜索
-settings-click-change-and-press-the = 点击“修改”并按下新按键，可搭配 Ctrl、Shift 或 Alt。若该按键已被其他操作占用，会自动转移过来。Esc、Ctrl+C、Ctrl+X 和 Ctrl+V 不可修改。
+settings-click-change-and-press-the = 点击“修改”并按下新按键，可搭配 { $ctrl }、{ $shift } 或 { $alt }。若该按键已被其他操作占用，会自动转移过来。Esc、{ $copy }、{ $cut } 和 { $paste } 不可修改。
 settings-no-shortcut-matches-that-search = 没有匹配的快捷键。
 settings-reset-every-shortcut = 重置所有快捷键
 settings-press-a-key-esc-cancels = 请按键（Esc 取消）
@@ -402,10 +402,10 @@ help-sheet-song-or-drum-stem = 切换原曲 / 鼓组分轨
 help-sheet-seek = 跳转播放位置
 help-sheet-click-the-ruler-or-waveform = 点击时间标尺或波形
 help-sheet-step-by-snap-four-steps = 按吸附步进 / 四步移动
-help-sheet-wheel-shift-wheel = 滚轮 / Shift+滚轮
-help-sheet-ctrl-click = Ctrl+点击
-help-sheet-alt-wheel = Alt+滚轮
-help-sheet-ctrl-wheel = Ctrl+滚轮
+help-sheet-wheel-shift-wheel = 滚轮 / { $shift }+滚轮
+help-sheet-ctrl-click = { $ctrl }+点击
+help-sheet-alt-wheel = { $alt }+滚轮
+help-sheet-ctrl-wheel = { $ctrl }+滚轮
 help-sheet-zoom-at-the-pointer = 以指针为中心缩放
 help-sheet-change-the-snap-divisor = 更改吸附分度
 help-sheet-channels = 通道
@@ -529,10 +529,11 @@ keys-group-piano-roll = 钢琴卷帘
 keys-group-view = 视图
 keys-group-app = 应用
 
-keys-reserved-clipboard = Ctrl+C、Ctrl+X 和 Ctrl+V 固定用于复制、剪切和粘贴。
+keys-reserved-clipboard = { $copy }、{ $cut } 和 { $paste } 固定用于复制、剪切和粘贴。
 keys-reserved-escape = Esc 始终用于取消和关闭。
 keys-reserved-tab = Tab 用于在控件间切换焦点。
 keys-reserved-encore = 这个快捷键已经被占用了。
+keys-reserved-macos = 此快捷键为 macOS 系统保留。
 
 ## 命令面板，Ctrl+K（D-59）。英文搜索也能匹配所有命令（D-153）。
 
@@ -954,10 +955,10 @@ key-double-click = 双击
 key-right-click = 右键
 key-drag = 拖动
 key-wheel = 滚轮
-key-alt-wheel = Alt+滚轮
-key-ctrl-wheel = Ctrl+滚轮
-key-ctrl-click = Ctrl+点击
-key-shift-drag = Shift+拖动
+key-alt-wheel = { $alt }+滚轮
+key-ctrl-wheel = { $ctrl }+滚轮
+key-ctrl-click = { $ctrl }+点击
+key-shift-drag = { $shift }+拖动
 key-click-or-drag = 点击或拖动
 key-drag-across = 划过
 key-release = 松开
@@ -1440,7 +1441,11 @@ browser-no-folders = 尚无采样文件夹
 browser-no-folders-help = 添加存放个人音效采样的文件夹，即可在此试听并将其拖放到通道上。
 browser-add-folder = 添加文件夹…
 browser-search = 搜索采样
-browser-help = 点击采样即可试听；双击或拖放到通道上即可使用。将套件拖放到“添加通道”可作为乐器演奏。从资源管理器拖放或粘贴（Ctrl+V）文件到文件夹上即可复制进去。
+browser-help = 点击采样即可试听；双击或拖放到通道上即可使用。将套件拖放到“添加通道”可作为乐器演奏。从{ $os ->
+    [windows] 资源管理器
+    [macos] 访达
+   *[other] 文件管理器
+}拖放或粘贴（{ $paste }）文件到文件夹上即可复制进去。
 browser-preview-selected = 试听所选采样
 browser-load-into = 载入到 { $channel }
 browser-load-into-hint = 用此文件替换所选通道的采样
@@ -1498,7 +1503,7 @@ lane-waveform-hidden = 波形已隐藏
 lane-no-hits = 尚无音效点。点击步进格放置，或先按空格键试听。
 lane-no-waveform = 无可用波形
 lane-volume-empty-click = 所有音效点均为满音量。点击此处添加音量点
-lane-volume-empty-ctrl-click = 所有音效点均为满音量。Ctrl+点击此处添加音量点
+lane-volume-empty-ctrl-click = 所有音效点均为满音量。{ $ctrl }+点击此处添加音量点
 lane-guide-off = 参考轨已关闭
 
 ## SoundFont 预设选择器（D-116）

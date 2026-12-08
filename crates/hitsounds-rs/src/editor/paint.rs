@@ -6,7 +6,7 @@ use super::{
     grid::{self, Ticks},
     model::{IssueKind, Lane, Objects},
 };
-use crate::{i18n, theme as t, worker::ProjectView};
+use crate::{i18n, keys, theme as t, worker::ProjectView};
 use eframe::egui::{
     Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
@@ -570,11 +570,11 @@ fn volume(
         p.text(
             pos2(g.plot.left() + t::SPACE, (y(100.0) + floor) / 2.0),
             Align2::LEFT_CENTER,
-            i18n::t(if lane.plain_click_adds {
-                "lane-volume-empty-click"
+            if lane.plain_click_adds {
+                i18n::t("lane-volume-empty-click")
             } else {
-                "lane-volume-empty-ctrl-click"
-            }),
+                keys::t("lane-volume-empty-ctrl-click")
+            },
             FontId::proportional(t::META_SIZE),
             t::TEXT.gamma_multiply(0.8),
         );

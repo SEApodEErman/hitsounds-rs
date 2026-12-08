@@ -4,7 +4,7 @@
 use super::{OsDrop, rail::DragItem};
 use crate::{
     app::Intent,
-    i18n, theme as t,
+    i18n, keys, theme as t,
     views::Emit,
     widgets,
     worker::{Job, Snapshot},
@@ -143,7 +143,7 @@ impl Library {
             .show_separator_line(true)
             .show_inside(ui, |ui| {
                 let Some(path) = self.selected.clone() else {
-                    widgets::help(ui, &i18n::t("browser-help"));
+                    widgets::help(ui, &keys::t("browser-help"));
                     return;
                 };
                 if let Some(kit) = self.kits.get(&path) {

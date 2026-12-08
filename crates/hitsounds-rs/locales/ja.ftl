@@ -69,8 +69,8 @@ menu-rename-selected-channel = 選択中のチャンネル名を変更
 menu-view = 表示
 menu-zoom-in = 拡大
 menu-zoom-out = 縮小
-menu-zoom-in-gesture = Alt+ホイール上
-menu-zoom-out-gesture = Alt+ホイール下
+menu-zoom-in-gesture = { $alt }+ホイール上
+menu-zoom-out-gesture = { $alt }+ホイール下
 menu-fit-the-whole-song = 曲全体を表示
 menu-follow-the-playhead = 再生ヘッドを追従
 menu-keep-the-playhead-in-place = 再生ヘッドを固定
@@ -293,19 +293,19 @@ settings-sample-set-merges = サンプルセットの統合
 settings-when-channels-of-different-sample = 異なるサンプルセットのチャンネルが同じ種類の音を同時に鳴らすと、Mapping Tools と同様に上位チャンネルのセットが優先され、他方はそこへミックスされます。作成した通りの音になりますが、ビートマップのヒットサウンドを無効にしたプレイヤーには優先されたセットのスキン音だけが聞こえます。オンにすると難易度上で確認できます (統合されたチャンネル行とヒット下に琥珀色の印、難易度レビューに「セット統合」の問題を表示)。
 settings-show-where-sample-sets-merge = サンプルセットが統合される箇所を表示
 settings-hit-volume-lane = ヒット音量レーン
-settings-adding-a-volume-point-takes = 誤クリックでカーブが変わらないよう、音量ポイントの追加には Ctrl+クリックが必要です。オンにすると通常クリックで追加できます (誤って追加した場合は Ctrl+Z で元に戻せます)。
+settings-adding-a-volume-point-takes = 誤クリックでカーブが変わらないよう、音量ポイントの追加には { $ctrl }+クリックが必要です。オンにすると通常クリックで追加できます (誤って追加した場合は { $undo } で元に戻せます)。
 settings-add-volume-points-with-a = 通常クリックで音量ポイントを追加
 settings-interface-scale = インターフェース倍率
-settings-makes-text-and-controls-larger = Windows の表示倍率に加えて、テキストやコントロールの大きさを調整します。拡大・縮小キー (既定では Ctrl+= と Ctrl+-) で段階的に切り替えられます。
+settings-makes-text-and-controls-larger = システムの表示倍率に加えて、テキストやコントロールの大きさを調整します。拡大・縮小キー (既定では { $larger } と { $smaller }) で段階的に切り替えられます。
 settings-the-window-would-not-fit = この倍率ではウィンドウが画面に収まりません
 settings-motion = モーション
 settings-reduce-motion = 視覚効果を減らす
-settings-follow-the-windows-setting = Windows の設定に従う
-settings-following-the-windows-animation-setting = Windows のアニメーション設定に従っています。
+settings-follow-the-windows-setting = システムの設定に従う
+settings-following-the-windows-animation-setting = システムのアニメーション設定に従っています。
 settings-keyboard-shortcuts = キーボードショートカット
 settings-search-shortcuts = ショートカットを検索
 settings-clear-the-search = 検索をクリア
-settings-click-change-and-press-the = 「変更」をクリックして新しいキーを押してください (Ctrl・Shift・Alt の併用可)。他の操作に割り当て済みのキーは新しい操作へ移動します。Esc、Ctrl+C、Ctrl+X、Ctrl+V は変更できません。
+settings-click-change-and-press-the = 「変更」をクリックして新しいキーを押してください ({ $ctrl }・{ $shift }・{ $alt } の併用可)。他の操作に割り当て済みのキーは新しい操作へ移動します。Esc、{ $copy }、{ $cut }、{ $paste } は変更できません。
 settings-no-shortcut-matches-that-search = 一致するショートカットはありません。
 settings-reset-every-shortcut = すべてのショートカットをリセット
 settings-press-a-key-esc-cancels = キーを入力 (Esc でキャンセル)
@@ -376,10 +376,10 @@ help-sheet-song-or-drum-stem = 楽曲 / ドラムステムを切り替え
 help-sheet-seek = シーク
 help-sheet-click-the-ruler-or-waveform = ルーラーまたは波形をクリック
 help-sheet-step-by-snap-four-steps = 1 スナップ / 4 スナップずつ移動
-help-sheet-wheel-shift-wheel = ホイール / Shift+ホイール
-help-sheet-ctrl-click = Ctrl+クリック
-help-sheet-alt-wheel = Alt+ホイール
-help-sheet-ctrl-wheel = Ctrl+ホイール
+help-sheet-wheel-shift-wheel = ホイール / { $shift }+ホイール
+help-sheet-ctrl-click = { $ctrl }+クリック
+help-sheet-alt-wheel = { $alt }+ホイール
+help-sheet-ctrl-wheel = { $ctrl }+ホイール
 help-sheet-zoom-at-the-pointer = ポインター位置を中心に拡大縮小
 help-sheet-change-the-snap-divisor = スナップ分割数を変更
 help-sheet-channels = チャンネル
@@ -503,10 +503,11 @@ keys-group-piano-roll = ピアノロール
 keys-group-view = 表示
 keys-group-app = アプリ
 
-keys-reserved-clipboard = Ctrl+C、Ctrl+X、Ctrl+V はコピー・切り取り・貼り付けに固定されています。
+keys-reserved-clipboard = { $copy }、{ $cut }、{ $paste } はコピー・切り取り・貼り付けに固定されています。
 keys-reserved-escape = Esc は常にキャンセルと閉じるに固定されています。
 keys-reserved-tab = Tab はコントロール間の移動に使われます。
 keys-reserved-encore = そのキーは予約済みです。
+keys-reserved-macos = このショートカットは macOS で予約されています。
 
 ## Command palette, Ctrl+K (D-59). English searches find every command (D-153).
 
@@ -929,10 +930,10 @@ key-double-click = ダブルクリック
 key-right-click = 右クリック
 key-drag = ドラッグ
 key-wheel = ホイール
-key-alt-wheel = Alt+ホイール
-key-ctrl-wheel = Ctrl+ホイール
-key-ctrl-click = Ctrl+クリック
-key-shift-drag = Shift+ドラッグ
+key-alt-wheel = { $alt }+ホイール
+key-ctrl-wheel = { $ctrl }+ホイール
+key-ctrl-click = { $ctrl }+クリック
+key-shift-drag = { $shift }+ドラッグ
 key-click-or-drag = クリックまたはドラッグ
 key-drag-across = ドラッグでなぞる
 key-release = 離す
@@ -1411,7 +1412,11 @@ browser-no-folders = サンプルフォルダーがまだありません
 browser-no-folders-help = ヒットサウンドサンプルを保存しているフォルダーを追加すると、ここで試聴してチャンネルへドラッグできます。
 browser-add-folder = フォルダーを追加…
 browser-search = サンプルを検索
-browser-help = サンプルをクリックで試聴、ダブルクリックまたはチャンネルへドラッグで適用します。キットを「チャンネルを追加」へドラッグすると楽器として鳴らせます。エクスプローラーからフォルダーへドロップまたは貼り付け (Ctrl+V) するとコピーされます。
+browser-help = サンプルをクリックで試聴、ダブルクリックまたはチャンネルへドラッグで適用します。キットを「チャンネルを追加」へドラッグすると楽器として鳴らせます。{ $os ->
+    [windows] エクスプローラー
+    [macos] Finder
+   *[other] ファイルマネージャー
+}からフォルダーへドロップまたは貼り付け ({ $paste }) するとコピーされます。
 browser-preview-selected = 選択中のサンプルを試聴
 browser-load-into = { $channel } に読み込む
 browser-load-into-hint = 選択中のチャンネルのサンプルをこのファイルに置き換えます
@@ -1469,7 +1474,7 @@ lane-waveform-hidden = 波形を非表示中
 lane-no-hits = ヒットがまだありません。ステップをクリックして配置するか、Space キーでまず試聴しましょう。
 lane-no-waveform = 波形を利用できません
 lane-volume-empty-click = すべてのヒットが最大音量です。クリックして音量ポイントを追加
-lane-volume-empty-ctrl-click = すべてのヒットが最大音量です。Ctrl+クリックして音量ポイントを追加
+lane-volume-empty-ctrl-click = すべてのヒットが最大音量です。{ $ctrl }+クリックして音量ポイントを追加
 lane-guide-off = ガイドオフ
 
 ## SoundFont preset picker (D-116)

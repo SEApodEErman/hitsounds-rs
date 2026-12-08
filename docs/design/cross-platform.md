@@ -240,6 +240,22 @@ even when the window works.
   menu takes Cmd+H, Cmd+M and Cmd+Q.
 - The Easter egg in `app.rs` checks `Modifiers::CTRL` only.
 
+*Built in Phase 5:*
+- `keys::Binding::display_for(macos)` formats macOS shortcuts in Apple modifier order
+  (`⌥⇧⌘`) with `+` rendered directly as `⌘+` (stored `settings.json` bindings keep
+  `Ctrl+…` and parse `Ctrl`/`Cmd`/`Command` on every OS). `theme::keycap_parts` splits
+  both `Ctrl+Shift+Z` / `Ctrl++` and `⌘S` / `⇧⌘Z` / `⌘+` / `⌘+click` into separate
+  keycaps.
+- `theme::font_definitions` places `Inter` right behind `IBM Plex Mono` in
+  `FontFamily::Monospace` (before `Noto Sans CJK`, which lacks `⌥`), so `⌘`, `⌥` and
+  `⇧` render in both Proportional and Monospace without tofu boxes.
+- On macOS, `Action::DeleteSelection` defaults to `[Backspace, Delete]`, `views.rs`
+  menu/sheet fixed labels use `⌘Q` / `⌘C` / `⌘X` / `⌘V` (`Alt+F4` / `Ctrl+…`
+  elsewhere), and `Binding::reserved_for(true)` additionally reserves `⌘H`, `⌥⌘H`,
+  `⌘M` and `⌘Q`.
+- `app.rs` uses `keys::encore_binding().pressed(i)`, matching both `Ctrl` and `Command`
+  on `Ctrl/Cmd+Shift+Alt+H`.
+
 ### 17.8 Drum separation (D-168)
 
 - Runtime names per OS: `worker.rs` `runtime_path`, `build.rs`, the `main.rs` DLL
@@ -298,6 +314,16 @@ All six `.ftl` files name Windows, File Explorer, PowerShell, `make-drums-model.
 `onnxruntime.dll` and Ctrl/Alt. Use OS-neutral wording, or a Fluent argument for the
 OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 `i18n.rs` apply as before.
+
+*Built in Phase 5:*
+- Cross-platform `Windows` wording in all six `.ftl` files (display scale and
+  reduce-motion settings) is now OS-neutral (`system`).
+- `browser-help` selects `Explorer` / `Finder` / `file manager` via Fluent `$os`, and
+  shortcut/gesture strings in all six `.ftl` files parameterize `$ctrl`, `$alt`,
+  `$shift`, `$copy`, `$cut`, `$paste`, `$undo`, `$larger` and `$smaller` through
+  `keys::t` so macOS shows `⌘`/`⌥`/`⇧` while Windows and Linux keep `Ctrl`/`Alt`/`Shift`.
+- Windows-only drum-separation strings (`make-drums-model.ps1`, `onnxruntime.dll`,
+  `PowerShell`) stay gated to Windows until Phase 6.
 
 ### 17.11 Build, packaging and updates
 

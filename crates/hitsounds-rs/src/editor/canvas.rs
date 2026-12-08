@@ -2518,7 +2518,7 @@ impl Timeline {
         if g.hscroll.contains(point) {
             Hint::new(i18n::t("canvas-song-overview"))
                 .key(i18n::t("key-drag"), i18n::t("canvas-do-scroll"))
-                .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
+                .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.volume.contains(point) {
             let on_point = self.volume_point(g, envelope(canvas.view), point).is_some();
             if on_point {
@@ -2531,11 +2531,11 @@ impl Timeline {
                     )
             } else {
                 let add = if self.plain_click_adds {
-                    "key-click"
+                    i18n::t("key-click")
                 } else {
-                    "key-ctrl-click"
+                    keys::t("key-ctrl-click")
                 };
-                let line = line.key(i18n::t(add), i18n::t("canvas-do-add-point"));
+                let line = line.key(add, i18n::t("canvas-do-add-point"));
                 if self
                     .volume_segment(g, envelope(canvas.view), point)
                     .is_some()
@@ -2556,7 +2556,7 @@ impl Timeline {
             } else {
                 Hint::new(i18n::t("canvas-guide-hint"))
                     .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
-                    .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
+                    .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
             }
         } else if g.objects.contains(point) {
             if self.object_at(canvas, point).is_some() {
@@ -2564,7 +2564,7 @@ impl Timeline {
                     .key(i18n::t("key-right-click"), i18n::t("canvas-do-add-sound"))
             } else if self.slider_body_at(canvas, point).is_some() {
                 line.key(i18n::t("key-click"), i18n::t("canvas-do-select-body"))
-                    .key(i18n::t("key-ctrl-click"), i18n::t("canvas-do-multi-select"))
+                    .key(keys::t("key-ctrl-click"), i18n::t("canvas-do-multi-select"))
                     .key(
                         i18n::t("key-drop-sample"),
                         i18n::t("canvas-do-slide-or-whistle"),
@@ -2579,15 +2579,15 @@ impl Timeline {
         } else if !g.lanes.contains(point) {
             line.key(i18n::t("key-click"), i18n::t("canvas-do-seek"))
                 .key(i18n::t("key-wheel"), i18n::t("canvas-do-step-by-snap"))
-                .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
-                .key(i18n::t("key-ctrl-wheel"), i18n::t("canvas-do-change-snap"))
+                .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
+                .key(keys::t("key-ctrl-wheel"), i18n::t("canvas-do-change-snap"))
         } else if g
             .row_at(point.y, self.scroll)
             .is_none_or(|row| row >= canvas.view.project.channels.len())
         {
             Hint::new(i18n::t("canvas-below-last-channel"))
                 .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
-                .key(i18n::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
+                .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g
             .row_at(point.y, self.scroll)
             .and_then(|row| canvas.view.project.channels.get(row))
@@ -2630,7 +2630,7 @@ impl Timeline {
                     .key(i18n::t("key-drag"), i18n::t("canvas-do-move"))
                     .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete"))
                     .key(
-                        i18n::t("key-ctrl-click"),
+                        keys::t("key-ctrl-click"),
                         i18n::t("canvas-do-add-to-selection"),
                     ),
                 (Tool::Draw, false) => line

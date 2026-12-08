@@ -79,8 +79,8 @@ menu-view = Ver
 menu-zoom-in = Acercar
 menu-zoom-out = Alejar
 # Columna de atajo para Acercar y Alejar: rueda del ratón con Alt pulsado.
-menu-zoom-in-gesture = Alt+Rueda arriba
-menu-zoom-out-gesture = Alt+Rueda abajo
+menu-zoom-in-gesture = { $alt }+Rueda arriba
+menu-zoom-out-gesture = { $alt }+Rueda abajo
 menu-fit-the-whole-song = Ajustar toda la canción
 menu-follow-the-playhead = Seguir el cabezal
 menu-keep-the-playhead-in-place = Mantener el cabezal fijo
@@ -336,20 +336,20 @@ settings-sample-set-merges = Fusiones de sample sets
 settings-when-channels-of-different-sample = Cuando canales de distintos sample sets tocan el mismo tipo de sonido a la vez, gana el sample set del canal superior y los demás se mezclan en él, como en Mapping Tools. El mapa suena como lo armaste, pero quien ignore los hitsounds del beatmap solo oirá el sonido de skin del set ganador. Actívalo para verlo en una dificultad: una marca ámbar en la fila del rack y bajo cada golpe fusionado, y un problema Sets fusionados en Revisión de dificultad.
 settings-show-where-sample-sets-merge = Mostrar dónde se fusionan sample sets
 settings-hit-volume-lane = Carril de volumen de golpes
-settings-adding-a-volume-point-takes = Añadir un punto de volumen requiere Ctrl+clic, para evitar cambios accidentales en la curva. Actívalo para añadir puntos con un clic simple; Ctrl+Z deshace los errores.
+settings-adding-a-volume-point-takes = Añadir un punto de volumen requiere { $ctrl }+clic, para evitar cambios accidentales en la curva. Actívalo para añadir puntos con un clic simple; { $undo } deshace los errores.
 settings-add-volume-points-with-a = Añadir puntos de volumen con un clic simple
 settings-interface-scale = Escala de interfaz
-settings-makes-text-and-controls-larger = Agranda o reduce el texto y los controles sobre la escala de pantalla de Windows. Las teclas de interfaz más grande y más pequeña (Ctrl+= y Ctrl+- por defecto) recorren los tamaños.
+settings-makes-text-and-controls-larger = Agranda o reduce el texto y los controles sobre la escala de pantalla del sistema. Las teclas de interfaz más grande y más pequeña ({ $larger } y { $smaller } por defecto) recorren los tamaños.
 settings-the-window-would-not-fit = La ventana no cabría en esta pantalla a este tamaño
 # Encabezado de los ajustes de reducción de movimiento (animaciones).
 settings-motion = Movimiento
 settings-reduce-motion = Reducir movimiento
-settings-follow-the-windows-setting = Seguir el ajuste de Windows
-settings-following-the-windows-animation-setting = Siguiendo el ajuste de animaciones de Windows.
+settings-follow-the-windows-setting = Seguir el ajuste del sistema
+settings-following-the-windows-animation-setting = Siguiendo el ajuste de animaciones del sistema.
 settings-keyboard-shortcuts = Atajos de teclado
 settings-search-shortcuts = Buscar atajos
 settings-clear-the-search = Borrar búsqueda
-settings-click-change-and-press-the = Haz clic en Cambiar y pulsa la nueva tecla, con Ctrl, Shift o Alt si quieres. Si otra acción usa esa tecla, pasará a la nueva. Esc, Ctrl+C, Ctrl+X y Ctrl+V no se pueden cambiar.
+settings-click-change-and-press-the = Haz clic en Cambiar y pulsa la nueva tecla, con { $ctrl }, { $shift } o { $alt } si quieres. Si otra acción usa esa tecla, pasará a la nueva. Esc, { $copy }, { $cut } y { $paste } no se pueden cambiar.
 settings-no-shortcut-matches-that-search = Ningún atajo coincide con esa búsqueda.
 settings-reset-every-shortcut = Restablecer todos los atajos
 settings-press-a-key-esc-cancels = Pulsa una tecla (Esc cancela)
@@ -434,11 +434,11 @@ help-sheet-song-or-drum-stem = Canción o stem de batería
 help-sheet-seek = Saltar
 help-sheet-click-the-ruler-or-waveform = Clic en la regla o forma de onda
 help-sheet-step-by-snap-four-steps = Avanzar un snap / cuatro pasos
-help-sheet-wheel-shift-wheel = Rueda / Shift+rueda
+help-sheet-wheel-shift-wheel = Rueda / { $shift }+rueda
 # Gestos de ratón con tecla pulsada, mostrados como teclas.
-help-sheet-ctrl-click = Ctrl+clic
-help-sheet-alt-wheel = Alt+rueda
-help-sheet-ctrl-wheel = Ctrl+rueda
+help-sheet-ctrl-click = { $ctrl }+clic
+help-sheet-alt-wheel = { $alt }+rueda
+help-sheet-ctrl-wheel = { $ctrl }+rueda
 help-sheet-zoom-at-the-pointer = Zoom en el puntero
 help-sheet-change-the-snap-divisor = Cambiar el divisor de snap
 help-sheet-channels = Canales
@@ -571,11 +571,12 @@ keys-group-view = Ver
 keys-group-app = App
 
 # Motivos por los que una tecla no se puede asignar.
-keys-reserved-clipboard = Ctrl+C, Ctrl+X y Ctrl+V siguen siendo copiar, cortar y pegar.
+keys-reserved-clipboard = { $copy }, { $cut } y { $paste } siguen siendo copiar, cortar y pegar.
 keys-reserved-escape = Esc siempre cancela y cierra.
 keys-reserved-tab = Tab mueve el foco entre controles.
 # Ctrl+Shift+Alt+H abre un huevo de Pascua oculto; mantenerlo discreto.
 keys-reserved-encore = Esa ya está ocupada.
+keys-reserved-macos = macOS reserva ese atajo.
 
 ## Paleta de comandos, Ctrl+K (D-59). Las búsquedas en inglés encuentran cualquier comando (D-153).
 
@@ -1193,10 +1194,10 @@ key-double-click = Doble clic
 key-right-click = Clic derecho
 key-drag = Arrastrar
 key-wheel = Rueda
-key-alt-wheel = Alt+Rueda
-key-ctrl-wheel = Ctrl+Rueda
-key-ctrl-click = Ctrl+Clic
-key-shift-drag = Shift+Arrastrar
+key-alt-wheel = { $alt }+Rueda
+key-ctrl-wheel = { $ctrl }+Rueda
+key-ctrl-click = { $ctrl }+Clic
+key-shift-drag = { $shift }+Arrastrar
 key-click-or-drag = Clic o arrastrar
 key-drag-across = Arrastrar sobre
 key-release = Soltar
@@ -1793,7 +1794,11 @@ browser-no-folders = Sin carpetas de samples aún
 browser-no-folders-help = Añade las carpetas donde guardas tus samples de hitsounds. Luego podrás escucharlos aquí y arrastrarlos a los canales.
 browser-add-folder = Añadir carpeta…
 browser-search = Buscar samples
-browser-help = Haz clic en un sample para escucharlo. Haz doble clic o arrástralo a un canal para usarlo. Arrastra un kit a Añadir canal para tocarlo como instrumento. Suelta o pega (Ctrl+V) archivos del Explorador de Windows sobre una carpeta para copiarlos dentro.
+browser-help = Haz clic en un sample para escucharlo. Haz doble clic o arrástralo a un canal para usarlo. Arrastra un kit a Añadir canal para tocarlo como instrumento. Suelta o pega ({ $paste }) archivos { $os ->
+    [windows] del Explorador de Windows
+    [macos] de Finder
+   *[other] de tu gestor de archivos
+} sobre una carpeta para copiarlos dentro.
 browser-preview-selected = Escuchar el sample seleccionado
 browser-load-into = Cargar en { $channel }
 browser-load-into-hint = Reemplaza el sample del canal seleccionado con este archivo
@@ -1857,7 +1862,7 @@ lane-waveform-hidden = Forma de onda oculta
 lane-no-hits = Sin golpes aún. Haz clic en un paso para colocar uno, o pulsa Espacio para escuchar primero.
 lane-no-waveform = Forma de onda no disponible
 lane-volume-empty-click = Todos los golpes al volumen máximo. Haz clic aquí para añadir un punto de volumen
-lane-volume-empty-ctrl-click = Todos los golpes al volumen máximo. Ctrl+clic aquí para añadir un punto de volumen
+lane-volume-empty-ctrl-click = Todos los golpes al volumen máximo. { $ctrl }+clic aquí para añadir un punto de volumen
 lane-guide-off = Guía desactivada
 
 ## Selector de presets de SoundFont (D-116)

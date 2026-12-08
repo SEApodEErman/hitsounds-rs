@@ -1072,8 +1072,7 @@ impl Studio {
             if pressed(i, Action::Help) || question {
                 return Some(Intent::Show(Dialog::Help));
             }
-            let ctrl_shift_alt = Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT;
-            if i.consume_key(ctrl_shift_alt, Key::H) {
+            if keys::encore_binding().pressed(i) {
                 // D-56: the encore is a visual detail in About and never edits the project.
                 return Some(Intent::Show(Dialog::Encore));
             }
@@ -1813,5 +1812,36 @@ mod tests {
         assert!(studio.exit_approved);
         drop(studio);
         assert!(!hs_session::recovery::path_for(&recovery_dir, &file).exists());
+    }
+
+    #[test]
+    fn encore_shortcut_accepts_ctrl_and_command() {
+        let root = tempfile::tempdir().unwrap();
+        for modifiers in [
+            Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+            Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT,
+        ] {
+            let ctx = Context::default();
+            let studio = Studio::new_for_test(&ctx, root.path().join("recovery"));
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+            let input = egui::RawInput {
+                modifiers,
+                events: vec![Event::Key {
+                    key: Key::H,
+                    physical_key: Some(Key::H),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut intent = None;
+            let _ = ctx.run(input, |ctx| {
+                if intent.is_none() {
+                    intent = studio.shortcut(ctx, false);
+                }
+            });
+            assert!(matches!(intent, Some(Intent::Show(Dialog::Encore))));
+        }
     }
 }

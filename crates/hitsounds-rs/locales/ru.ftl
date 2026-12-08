@@ -80,8 +80,8 @@ menu-rename-selected-channel = Переименовать канал
 menu-view = Вид
 menu-zoom-in = Приблизить
 menu-zoom-out = Отдалить
-menu-zoom-in-gesture = Alt+Колесо вверх
-menu-zoom-out-gesture = Alt+Колесо вниз
+menu-zoom-in-gesture = { $alt }+Колесо вверх
+menu-zoom-out-gesture = { $alt }+Колесо вниз
 menu-fit-the-whole-song = Показать всю песню
 menu-follow-the-playhead = Следовать за курсором
 menu-keep-the-playhead-in-place = Держать курсор на месте
@@ -309,19 +309,19 @@ settings-sample-set-merges = Слияние наборов сэмплов
 settings-when-channels-of-different-sample = Когда каналы из разных наборов сэмплов играют один тип звука одновременно, побеждает набор верхнего канала, а остальные смешиваются в него, как в Mapping Tools. Карта звучит так, как вы задумали, но игрок с отключёнными хитсаундами карты услышит только звук скина победившего набора. Включите эту опцию, чтобы видеть такие места в сложности: янтарную метку на строке канала и под ударом, а также проблему «Наборы слиты» в «Обзоре сложности».
 settings-show-where-sample-sets-merge = Показывать слияние наборов сэмплов
 settings-hit-volume-lane = Дорожка громкости ударов
-settings-adding-a-volume-point-takes = Добавление точки громкости требует Ctrl+клик, чтобы случайный клик не сбил кривую. Включите эту опцию, чтобы добавлять точки обычным кликом; Ctrl+Z отменит случайную точку.
+settings-adding-a-volume-point-takes = Добавление точки громкости требует { $ctrl }+клик, чтобы случайный клик не сбил кривую. Включите эту опцию, чтобы добавлять точки обычным кликом; { $undo } отменит случайную точку.
 settings-add-volume-points-with-a = Добавлять точки громкости обычным кликом
 settings-interface-scale = Масштаб интерфейса
-settings-makes-text-and-controls-larger = Увеличивает или уменьшает текст и элементы поверх системного масштаба Windows. Клавиши масштаба (Ctrl+= и Ctrl+-, если вы их не меняли) переключают размеры пошагово.
+settings-makes-text-and-controls-larger = Увеличивает или уменьшает текст и элементы поверх системного масштаба экрана. Клавиши масштаба ({ $larger } и { $smaller }, если вы их не меняли) переключают размеры пошагово.
 settings-the-window-would-not-fit = Окно не поместится на этом экране при таком масштабе
 settings-motion = Анимация
 settings-reduce-motion = Уменьшить анимацию
-settings-follow-the-windows-setting = Как в настройках Windows
-settings-following-the-windows-animation-setting = Используется системная настройка анимаций Windows.
+settings-follow-the-windows-setting = Как в настройках системы
+settings-following-the-windows-animation-setting = Используется системная настройка анимаций.
 settings-keyboard-shortcuts = Горячие клавиши
 settings-search-shortcuts = Поиск клавиш
 settings-clear-the-search = Очистить поиск
-settings-click-change-and-press-the = Нажмите «Изменить» и нажмите новую клавишу (можно с Ctrl, Shift или Alt). Если клавиша занята другим действием, она перейдёт сюда. Esc, Ctrl+C, Ctrl+X и Ctrl+V изменить нельзя.
+settings-click-change-and-press-the = Нажмите «Изменить» и нажмите новую клавишу (можно с { $ctrl }, { $shift } или { $alt }). Если клавиша занята другим действием, она перейдёт сюда. Esc, { $copy }, { $cut } и { $paste } изменить нельзя.
 settings-no-shortcut-matches-that-search = Ни одна горячая клавиша не подходит под поиск.
 settings-reset-every-shortcut = Сбросить все клавиши
 settings-press-a-key-esc-cancels = Нажмите клавишу (Esc — отмена)
@@ -397,10 +397,10 @@ help-sheet-song-or-drum-stem = Песня или дорожка ударных
 help-sheet-seek = Перемотка
 help-sheet-click-the-ruler-or-waveform = Клик по линейке или волновой форме
 help-sheet-step-by-snap-four-steps = Шаг по привязке / четыре шага
-help-sheet-wheel-shift-wheel = Колесо / Shift+колесо
-help-sheet-ctrl-click = Ctrl+клик
-help-sheet-alt-wheel = Alt+колесо
-help-sheet-ctrl-wheel = Ctrl+колесо
+help-sheet-wheel-shift-wheel = Колесо / { $shift }+колесо
+help-sheet-ctrl-click = { $ctrl }+клик
+help-sheet-alt-wheel = { $alt }+колесо
+help-sheet-ctrl-wheel = { $ctrl }+колесо
 help-sheet-zoom-at-the-pointer = Масштаб в точке курсора
 help-sheet-change-the-snap-divisor = Изменить делитель привязки
 help-sheet-channels = Каналы
@@ -524,10 +524,11 @@ keys-group-piano-roll = Пиано-ролл
 keys-group-view = Вид
 keys-group-app = Приложение
 
-keys-reserved-clipboard = Ctrl+C, Ctrl+X и Ctrl+V всегда отвечают за копирование, вырезание и вставку.
+keys-reserved-clipboard = { $copy }, { $cut } и { $paste } всегда отвечают за копирование, вырезание и вставку.
 keys-reserved-escape = Esc всегда отменяет и закрывает.
 keys-reserved-tab = Tab переключает элементы управления.
 keys-reserved-encore = Эта комбинация уже занята.
+keys-reserved-macos = Это сочетание зарезервировано macOS.
 
 ## Палитра команд, Ctrl+K (D-59)
 
@@ -1107,10 +1108,10 @@ key-double-click = Двойной клик
 key-right-click = ПКМ
 key-drag = Перетащить
 key-wheel = Колесо
-key-alt-wheel = Alt+Колесо
-key-ctrl-wheel = Ctrl+Колесо
-key-ctrl-click = Ctrl+Клик
-key-shift-drag = Shift+Перетащить
+key-alt-wheel = { $alt }+Колесо
+key-ctrl-wheel = { $ctrl }+Колесо
+key-ctrl-click = { $ctrl }+Клик
+key-shift-drag = { $shift }+Перетащить
 key-click-or-drag = Клик или протяжка
 key-drag-across = Протяжка
 key-release = Отпустить
@@ -1657,7 +1658,11 @@ browser-no-folders = Папки сэмплов не добавлены
 browser-no-folders-help = Добавьте папки, где хранятся ваши сэмплы хитсаундов. После этого их можно прослушивать здесь и перетаскивать на каналы.
 browser-add-folder = Добавить папку…
 browser-search = Поиск сэмплов
-browser-help = Кликните по сэмплу для прослушивания. Двойной клик или перетаскивание на канал назначит его. Перетащите набор на «Добавить канал», чтобы играть на нём как на инструменте. Перетащите или вставьте (Ctrl+V) файлы из Проводника на папку, чтобы скопировать их туда.
+browser-help = Кликните по сэмплу для прослушивания. Двойной клик или перетаскивание на канал назначит его. Перетащите набор на «Добавить канал», чтобы играть на нём как на инструменте. Перетащите или вставьте ({ $paste }) файлы из { $os ->
+    [windows] Проводника
+    [macos] Finder
+   *[other] файлового менеджера
+} на папку, чтобы скопировать их туда.
 browser-preview-selected = Прослушать выбранный сэмпл
 browser-load-into = Загрузить в «{ $channel }»
 browser-load-into-hint = Заменить сэмпл выбранного канала этим файлом
@@ -1715,7 +1720,7 @@ lane-waveform-hidden = Волновая форма скрыта
 lane-no-hits = Ударов пока нет. Кликните по шагу, чтобы поставить удар, или нажмите Пробел, чтобы сначала послушать.
 lane-no-waveform = Волновая форма недоступна
 lane-volume-empty-click = Все удары на полной громкости. Кликните здесь, чтобы добавить точку громкости
-lane-volume-empty-ctrl-click = Все удары на полной громкости. Ctrl+клик здесь, чтобы добавить точку громкости
+lane-volume-empty-ctrl-click = Все удары на полной громкости. { $ctrl }+клик здесь, чтобы добавить точку громкости
 lane-guide-off = Ориентир выключен
 
 ## Выбор пресета SoundFont (D-116)

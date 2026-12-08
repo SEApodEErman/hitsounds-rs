@@ -1107,4 +1107,92 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn macos_shortcut_symbols_have_glyphs_in_proportional_and_monospace() {
+        let inter = ttf_parser::Face::parse(INTER, 0).unwrap();
+        let inter_display = ttf_parser::Face::parse(INTER_DISPLAY, 0).unwrap();
+        let plex = ttf_parser::Face::parse(PLEX_MONO, 0).unwrap();
+        let symbols = "⌘⌥⇧⌃+=-";
+        for locale in Locale::ALL {
+            let cjk = ttf_parser::Face::parse(NOTO_CJK, locale.cjk_face()).unwrap();
+            for ch in symbols.chars() {
+                assert!(
+                    covers(&inter, ch) || covers(&cjk, ch),
+                    "Proportional lacks {ch:?} for {}",
+                    locale.tag()
+                );
+                assert!(
+                    covers(&plex, ch) || covers(&inter, ch) || covers(&cjk, ch),
+                    "Monospace lacks {ch:?} for {}",
+                    locale.tag()
+                );
+                assert!(
+                    covers(&inter_display, ch) || covers(&inter, ch) || covers(&cjk, ch),
+                    "Display lacks {ch:?} for {}",
+                    locale.tag()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn platform_aware_copy_formats_for_windows_linux_and_macos() {
+        for locale in Locale::ALL {
+            with_test_locale(locale, || {
+                let tag = locale.tag();
+                for (macos, os) in [(false, "windows"), (false, "linux"), (true, "macos")] {
+                    let zoom_in = crate::keys::t_for("menu-zoom-in-gesture", macos, os);
+                    let zoom_out = crate::keys::t_for("menu-zoom-out-gesture", macos, os);
+                    let add_point =
+                        crate::keys::t_for("settings-adding-a-volume-point-takes", macos, os);
+                    let ui_scale =
+                        crate::keys::t_for("settings-makes-text-and-controls-larger", macos, os);
+                    let bind_help =
+                        crate::keys::t_for("settings-click-change-and-press-the", macos, os);
+                    let browser = crate::keys::t_for("browser-help", macos, os);
+                    let shift_drag = crate::keys::t_for("key-shift-drag", macos, os);
+                    let follow = t("settings-follow-the-windows-setting");
+                    let following = t("settings-following-the-windows-animation-setting");
+
+                    for neutral in [&ui_scale, &follow, &following] {
+                        assert!(
+                            !neutral.contains("Windows"),
+                            "{tag} ({os}) still mentions Windows: {neutral}"
+                        );
+                    }
+                    if macos {
+                        assert!(zoom_in.contains('⌥') && zoom_out.contains('⌥'), "{tag}");
+                        assert!(add_point.contains('⌘') && add_point.contains("⌘Z"), "{tag}");
+                        assert!(ui_scale.contains("⌘=") && ui_scale.contains("⌘-"), "{tag}");
+                        assert!(
+                            bind_help.contains('⌘')
+                                && bind_help.contains('⇧')
+                                && bind_help.contains('⌥'),
+                            "{tag}"
+                        );
+                        assert!(shift_drag.contains('⇧'), "{tag}");
+                        assert!(browser.contains("⌘V"), "{tag}");
+                        assert!(
+                            browser.contains("Finder") || browser.contains("访达"),
+                            "{tag}: {browser}"
+                        );
+                    } else {
+                        assert!(!zoom_in.contains('⌥') && zoom_in.contains("Alt"), "{tag}");
+                        assert!(add_point.contains("Ctrl+"), "{tag}");
+                        assert!(
+                            ui_scale.contains("Ctrl+=") && ui_scale.contains("Ctrl+-"),
+                            "{tag}"
+                        );
+                        assert!(shift_drag.contains("Shift+"), "{tag}");
+                        assert!(browser.contains("Ctrl+V"), "{tag}");
+                        if os == "linux" {
+                            assert!(!browser.contains("Windows"), "{tag}: {browser}");
+                            assert!(!browser.contains("Finder"), "{tag}: {browser}");
+                        }
+                    }
+                }
+            });
+        }
+    }
 }
