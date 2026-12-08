@@ -2,39 +2,26 @@
 
 Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md)
 
-## Resume here (handoff, 2026-12-07)
+## Resume here (handoff, 2026-12-08)
 
 **Where it stands:**
 - **Phase 1 is closed.** Its final review round (round 4) found one small item, which
   was then fixed and closed without a further review, per the rules below.
 - **Phase 2 is closed.** Its review passed in round 1, and that review's non-blocking
   items are in the [Backlog](#backlog).
-- **Phase 3a is built (2026-12-07, head `918f756`) and its review round 1 FAILED on
-  one blocking finding.** The lead checked it against the code and confirmed it. The
-  next session sends it to an implementer, then runs review round 2 (the last one).
-  - **Blocking: an exit the user didn't approve deletes the recovery copy (D-131,
-    acceptance item 2).** `Worker::drop` (`worker.rs`) sends `Job::Shutdown` whenever
-    the thread isn't panicking, and `State::shut_down` removes the recovery copy. Any
-    exit that drops `Studio` without approval runs it: eframe's `exiting` calls
-    `save_and_destroy` on `Event::LoopExiting`. Examples are macOS
-    `applicationWillTerminate:` (logout, restart), the session or display server
-    ending, or an eframe error exit. *Repro:* edit a project, wait 3 s for the
-    recovery copy, end the event loop without approving the exit; the copy is gone.
-    *Must hold:* the copy is removed on shutdown only when the user approved the exit
-    (`Studio::exit_approved`) or nothing is unsaved. Windows has the same path
-    (`Worker::drop` was unconditional before the port), so the fix must keep the
-    Windows behaviour for an approved close. The *Quit* note in
-    `docs/design/cross-platform.md` claims an unapproved exit never runs
-    `Worker::drop`; correct it with the fix.
-  - Round 1's non-blocking findings are in the [Backlog](#backlog).
-  - After 3a closes, the user's friend tries the Mac build with the
+- **Phase 3a is closed (2026-12-08, code head `1bbedfb`).** Round 1 failed on one
+  blocking finding (unapproved exit deleting the D-131 recovery copy); `1bbedfb` fixed
+  it with 10 new tests and the §17.9 doc update, and review round 2 **PASSED** with no
+  blocking findings. Round 1 and round 2 non-blocking items are in the
+  [Backlog](#backlog).
+  - Next: the user's friend tries the Mac build with the
     [tester checklist](#tester-checklist-for-the-mac-build), and Phase 3b starts after
     that feedback.
   - **While waiting for the Mac feedback** (lead's suggestion, not yet agreed with the
     user): Phase 5 (shortcuts and copy), then Phase 6 (drum separation), one at a time.
     CI can verify both. Phase 4 needs a real Wine install.
-- **CI is green** on Windows, macOS and Linux at the head of this branch, and every
-  run uploads the test builds `hitsounds-rs-test-macos-arm64` and
+- **CI is green** on Windows, macOS and Linux (run `48054511570` on `1bbedfb`), and
+  every run uploads the test builds `hitsounds-rs-test-macos-arm64` and
   `hitsounds-rs-test-linux-x86_64`.
 
 **How the work is run** (user's choices, 2026-12-06):
@@ -49,10 +36,10 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
 - **CI.** It runs on every push to `cross-platform`: a temporary `on.push.branches`
   entry in `.github/workflows/ci.yml`, to remove at merge. It covers windows-latest,
   ubuntu-22.04, macos-latest and `cargo audit`.
-- **Loop.** For each phase, an implementer agent (Claude Opus 5.5, **medium** effort)
-  builds it, pushes, and gets CI green on all three OSes. Then a fresh reviewer agent
-  (Gemini 4 Neon, **high**) checks it against the phase's acceptance list and the
-  rules in *How a phase closes*.
+- **Loop.** For each phase, an implementer agent (Gemini 4 Hydrogen, **high** effort;
+  Claude Opus 5.5 medium was used earlier) builds it, pushes, and gets CI green on all
+  three OSes. Then a fresh reviewer agent (Gemini 4 Neon, **high**) checks it against
+  the phase's acceptance list and the rules in *How a phase closes*.
   - On FAIL, the lead checks the findings against the code and sends the confirmed
     ones back.
   - At most 2 review rounds per phase, then the lead triages.
@@ -122,7 +109,7 @@ and §17.15 lists what is settled.
   only CI has run it; the stand-ins are in 3a and 3b below.
   **Reviewed: PASS in round 1** (2026-12-06), with no blocking findings. The
   reviewer's non-blocking items are in the [Backlog](#backlog).
-- [ ] **Phase 3a, platform layer, functional (§17.3, §17.9).** On the stock window
+- [x] **Phase 3a, platform layer, functional (§17.3, §17.9).** On the stock window
   frame, for an early `.app` to test by hand on a real Mac.
   - File dialogs on the UI thread.
   - Cmd+Q through `request_exit`.
@@ -224,8 +211,13 @@ and §17.15 lists what is settled.
   `ShowItems` in a real file manager, X11 drop position and paste (WSLg has no
   portal or file manager).
   **Reviewed: FAIL in round 1** (2026-12-07). One blocking finding: an unapproved
-  exit deletes the recovery copy (see *Resume here*). The non-blocking items are in
-  the [Backlog](#backlog). Round 2 is the last.
+  exit deleted the recovery copy (D-131). Fixed in `1bbedfb` (2026-12-08) by gating
+  recovery removal in `State::shut_down` on `Studio::exit_approved` or nothing
+  unsaved, with 10 new `Worker`/`Studio` tests and updated §17.9 docs; Windows (627
+  passed), WSL Ubuntu (638 passed), and CI run `48054511570` (Windows, macOS, Linux,
+  `cargo audit`, both `test-build` artifacts) are all green.
+  **Reviewed: PASS in round 2** (2026-12-08), with no blocking findings. **Closed.**
+  Non-blocking items from both rounds are in the [Backlog](#backlog).
 
   #### Tester checklist for the Mac build
 
@@ -293,6 +285,20 @@ and §17.15 lists what is settled.
 ## Backlog
 Edge cases that don't block a phase (see *How a phase closes*). Each needs a real
 setup, or is safe as it is.
+
+From the Phase 3a review, round 2 (2026-12-08), none of them blocking:
+- **Unflushed recent edit on unapproved exit** (`worker.rs` `State::autosave` /
+  `shut_down`): `autosave` throttles writes during `AUTOSAVE_BUSY` (10 s) and waits
+  3 s (`AUTOSAVE_IDLE`) for subsequent edits (and `autosave.last` isn't reset when a
+  save cleans the copy). If an unapproved exit drops `Studio` inside that window,
+  `shut_down` preserves the copy already on disk without flushing the newer in-memory
+  project. Pre-existing D-131 cadence; flushing on `!approved && unsaved` (and
+  clearing `autosave.last` when clean) would narrow the window.
+- **Clean-shutdown test nuance** (`worker.rs`
+  `unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy`): `Job::Save`
+  already removes the recovery copy via `autosave` before `drop(worker)` runs, so the
+  test checks the end-to-end invariant rather than the `!unsaved` branch inside
+  `State::shut_down` directly. Safe as-is.
 
 From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
 - **Command palette offers drum separation off Windows** (`palette.rs`, the
