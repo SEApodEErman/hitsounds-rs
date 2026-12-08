@@ -23,6 +23,11 @@ impl Owner {
             window: window.window_handle().ok().map(|handle| handle.as_raw()),
         })
     }
+
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        Self { window: None }
+    }
 }
 
 /// Where the top bar's drag area and maximize button are. The stock frame needs

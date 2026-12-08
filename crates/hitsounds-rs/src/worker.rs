@@ -211,8 +211,10 @@ pub enum Job {
     Recover(PathBuf),
     /// Drop this recovery copy (D-131).
     DiscardRecovery(PathBuf),
-    /// The app is closing, after the save prompt (D-131).
-    Shutdown,
+    /// The app is closing; `approved` records whether the user approved the exit (D-131).
+    Shutdown {
+        approved: bool,
+    },
     Save,
     Refresh {
         automatic: bool,
@@ -427,7 +429,7 @@ impl Job {
             Self::Close => Busy::ClosingProject,
             Self::Recover(_) => Busy::RestoringRecovery,
             Self::DiscardRecovery(_) => Busy::DiscardingRecovery,
-            Self::Shutdown => Busy::ClosingApp,
+            Self::Shutdown { .. } => Busy::ClosingApp,
             Self::Save => Busy::SavingProject,
             Self::Refresh { .. } => Busy::RefreshingMapset,
             Self::ChooseSkin | Self::ClearSkin => Busy::UpdatingSkinFolder,
@@ -496,7 +498,7 @@ impl Job {
         !matches!(
             self,
             Self::DiscardRecovery(_)
-                | Self::Shutdown
+                | Self::Shutdown { .. }
                 | Self::ReduceMotion(_)
                 | Self::UpdateChecks(_)
                 | Self::KeepPitch(_)
@@ -1138,6 +1140,8 @@ pub struct Worker {
     session: Arc<Mutex<Option<Session>>>,
     pub jobs: Sender<Job>,
     pub replies: Receiver<Reply>,
+    /// Whether the user approved closing the app (D-131).
+    exit_approved: bool,
     /// Joined on drop, so the last job (D-131's shutdown) finishes before the app ends.
     thread: Option<thread::JoinHandle<()>>,
     /// The file dialogs the worker asks the UI thread for (§17.9). Dropped before the
@@ -1148,6 +1152,20 @@ pub struct Worker {
 
 impl Worker {
     pub fn start(ctx: Context, owner: Owner) -> std::io::Result<Self> {
+        Self::start_in(ctx, owner, settings_file(), recovery_folder())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_for_test(ctx: Context, recovery_dir: PathBuf) -> std::io::Result<Self> {
+        Self::start_in(ctx, Owner::for_test(), None, Some(recovery_dir))
+    }
+
+    fn start_in(
+        ctx: Context,
+        owner: Owner,
+        settings_path: Option<PathBuf>,
+        recovery_dir: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         let (send_job, jobs) = mpsc::channel::<Job>();
         let (replies, receive_reply) = mpsc::channel();
         let session = Arc::new(Mutex::new(None));
@@ -1164,7 +1182,7 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("hitsounds-rs-worker".into())
             .spawn(move || {
-                let mut state = State::new(ctx, opener);
+                let mut state = State::new(ctx, opener, settings_path, recovery_dir);
                 let offer = state.recovery_offer();
                 if !state.reply(&replies, &None, Ok(offer)) {
                     return;
@@ -1182,8 +1200,8 @@ impl Worker {
                         state.autosave(&session, true);
                         continue;
                     };
-                    if matches!(job, Job::Shutdown) {
-                        state.shut_down();
+                    if let Job::Shutdown { approved } = job {
+                        state.shut_down(&session, approved);
                         continue;
                     }
                     if job.changes_project_view() {
@@ -1216,10 +1234,26 @@ impl Worker {
             session,
             jobs: send_job,
             replies: receive_reply,
+            exit_approved: false,
             thread: Some(thread),
             #[cfg(not(windows))]
             dialogs: Some(dialogs),
         })
+    }
+
+    /// Marks this exit as approved by the user so shutdown may remove the recovery copy
+    /// (D-131).
+    pub fn approve_exit(&mut self) {
+        self.exit_approved = true;
+    }
+
+    #[cfg(all(test, not(windows)))]
+    pub(crate) fn poll_pending_dialog_for_test(&mut self) -> bool {
+        let Some(host) = &mut self.dialogs else {
+            return false;
+        };
+        host.poll(|_| Box::pin(std::future::pending()));
+        host.is_open()
     }
 
     /// Opens and polls the file dialogs the worker asked for, on the UI thread (§17.9).
@@ -1264,11 +1298,14 @@ const AUTOSAVE_IDLE: Duration = Duration::from_secs(3);
 const AUTOSAVE_BUSY: Duration = Duration::from_secs(10);
 
 impl Drop for Worker {
-    /// The app is closing: the user has saved or discarded (D-131), so the recovery
-    /// copy goes, unless this is a panic unwinding, when it must stay.
+    /// The app is closing: tell the worker (unless unwinding from a panic) so it removes
+    /// the recovery copy only when the user approved the exit or nothing is unsaved, and
+    /// keeps it otherwise (D-131).
     fn drop(&mut self) {
         if !thread::panicking() {
-            let _ = self.jobs.send(Job::Shutdown);
+            let _ = self.jobs.send(Job::Shutdown {
+                approved: self.exit_approved,
+            });
         }
         // Closing the channel ends the worker's loop.
         self.jobs = mpsc::channel().0;
@@ -1322,6 +1359,7 @@ struct State {
     soundfonts: SoundFonts,
     /// What the file dialogs of the current job returned (D-127).
     picked: RefCell<Vec<PathBuf>>,
+    recovery_dir: Option<PathBuf>,
     autosave: Autosave,
 }
 
@@ -1489,9 +1527,11 @@ impl State {
         ctx: Context,
         #[cfg(windows)] owner: Owner,
         #[cfg(not(windows))] dialogs: file_dialog::Client,
+        settings_path: Option<PathBuf>,
+        recovery_dir: Option<PathBuf>,
     ) -> Self {
         // App-wide settings: skin folder, recent projects, library (D-40, D-41, D-45).
-        let settings = Settings::load(settings_file());
+        let settings = Settings::load(settings_path);
         Self {
             ctx,
             #[cfg(windows)]
@@ -1512,6 +1552,7 @@ impl State {
             detected_songs: detect_songs_dir(),
             soundfonts: Arc::default(),
             picked: RefCell::default(),
+            recovery_dir,
             autosave: Autosave::default(),
         }
     }
@@ -1636,8 +1677,8 @@ impl State {
     /// A recovery copy left by a run that ended without the user deciding (D-131),
     /// newest first. A copy a running hitsounds-rs is still writing isn't one.
     fn recovery_offer(&self) -> Option<Outcome> {
-        let dir = recovery_folder()?;
-        recovery::list_trusted(&dir, &self.settings.value.network_trust())
+        let dir = self.recovery_dir.as_deref()?;
+        recovery::list_trusted(dir, &self.settings.value.network_trust())
             .into_iter()
             .find(|copy| !crate::update::runs_this_app(copy.pid))
             .map(Outcome::Recoverable)
@@ -1646,14 +1687,18 @@ impl State {
     /// Keeps the recovery copy of the open project current (D-131): written while it
     /// has unsaved changes, removed once it has none or the user closed it.
     fn autosave(&mut self, slot: &Option<Session>, idle: bool) {
-        let Some(dir) = recovery_folder().filter(|_| !self.autosave.closed) else {
+        let Some(dir) = self
+            .recovery_dir
+            .as_deref()
+            .filter(|_| !self.autosave.closed)
+        else {
             return;
         };
         let current = slot.as_ref().map(|s| s.file().to_path_buf());
         if self.autosave.tracked != current {
             // Closed or replaced after the save prompt, so its copy is no longer needed.
             if let Some(old) = self.autosave.tracked.take().filter(|_| self.autosave.ours) {
-                recovery::remove(&dir, &old);
+                recovery::remove(dir, &old);
             }
             self.autosave = Autosave {
                 tracked: current,
@@ -1665,7 +1710,7 @@ impl State {
         };
         if !session.dirty() {
             if self.autosave.written.take().is_some() {
-                recovery::remove(&dir, session.file());
+                recovery::remove(dir, session.file());
             }
             return;
         }
@@ -1679,23 +1724,27 @@ impl State {
             return;
         }
         // A failed write leaves the last copy; the next change tries again.
-        if recovery::write(&dir, session.file(), &session.project).is_ok() {
+        if recovery::write(dir, session.file(), &session.project).is_ok() {
             self.autosave.written = Some(session.project.clone());
             self.autosave.ours = true;
         }
         self.autosave.last = Some(std::time::Instant::now());
     }
 
-    /// The user saved or discarded before closing, so this run's copy goes (D-131).
-    fn shut_down(&mut self) {
-        if let Some(dir) = recovery_folder()
+    /// On shutdown, removes this run's recovery copy only when the user approved the
+    /// exit or nothing is unsaved (D-131). Otherwise the copy stays so the next run
+    /// can offer it back.
+    fn shut_down(&mut self, slot: &Option<Session>, approved: bool) {
+        let unsaved = slot.as_ref().is_some_and(Session::dirty);
+        if (approved || !unsaved)
+            && let Some(dir) = self.recovery_dir.as_deref()
             && let Some(file) = self
                 .autosave
                 .tracked
                 .as_ref()
                 .filter(|_| self.autosave.ours)
         {
-            recovery::remove(&dir, file);
+            recovery::remove(dir, file);
         }
         self.autosave.closed = true;
     }
@@ -2046,7 +2095,7 @@ impl State {
                 active(slot)?.restore(project);
                 // Its changes are in the project now, and this run's copy replaces it
                 // when the job ends.
-                if copy.parent() == recovery_folder().as_deref() {
+                if copy.parent() == self.recovery_dir.as_deref() {
                     let _ = std::fs::remove_file(&copy);
                 }
                 // The restored changes are this run's now: kept current, and removed
@@ -2059,12 +2108,12 @@ impl State {
                 "worker-recovery-restored"
             }
             Job::DiscardRecovery(copy) => {
-                if copy.parent() == recovery_folder().as_deref() {
+                if copy.parent() == self.recovery_dir.as_deref() {
                     let _ = std::fs::remove_file(&copy);
                 }
                 "worker-recovery-discarded"
             }
-            Job::Shutdown => return Ok(None),
+            Job::Shutdown { .. } => return Ok(None),
             Job::Save => {
                 active(slot)?.save()?;
                 "worker-project-saved"
@@ -3145,6 +3194,136 @@ mod tests {
         assert_eq!(
             free_project_path(dir.path(), " . "),
             dir.path().join("New project.hsproj")
+        );
+    }
+
+    fn make_synthetic_project(root: &Path) -> PathBuf {
+        let mapset = root.join("1 A - B");
+        std::fs::create_dir_all(&mapset).unwrap();
+        std::fs::write(
+            mapset.join("A - B (me) [Hard].osu"),
+            "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mapset = mapset.canonicalize().unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &mapset, &root.join("song.hsproj"), None).unwrap();
+        session.save().unwrap();
+        session.file().to_path_buf()
+    }
+
+    fn start_dirty_worker(root: &Path) -> (Worker, PathBuf, PathBuf) {
+        let recovery_dir = root.join("recovery");
+        let file = make_synthetic_project(root);
+        let worker = Worker::start_for_test(Context::default(), recovery_dir.clone()).unwrap();
+        let startup = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(startup.result.is_ok());
+
+        worker.jobs.send(Job::OpenRecent(file.clone())).unwrap();
+        let opened = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(opened.result.is_ok());
+
+        worker.jobs.send(Job::AddChannel).unwrap();
+        let edited = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(edited.result.is_ok());
+        assert!(edited.snapshot.active.as_ref().is_some_and(|p| p.dirty));
+
+        let copy = recovery::path_for(&recovery_dir, &file);
+        assert!(copy.is_file(), "recovery copy should be written on edit");
+        (worker, file, copy)
+    }
+
+    #[test]
+    fn unapproved_exit_with_unsaved_changes_preserves_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, file, copy) = start_dirty_worker(root.path());
+        drop(worker);
+
+        assert!(
+            copy.is_file(),
+            "unapproved exit must leave the recovery copy on disk"
+        );
+        let (loaded_file, project) = recovery::load(&copy).unwrap();
+        assert_eq!(loaded_file, file);
+        assert_eq!(project.channels.len(), 1);
+    }
+
+    #[test]
+    fn approved_exit_with_unsaved_changes_removes_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut worker, _, copy) = start_dirty_worker(root.path());
+        worker.approve_exit();
+        drop(worker);
+
+        assert!(
+            !copy.exists(),
+            "approved exit must remove the recovery copy"
+        );
+    }
+
+    #[test]
+    fn unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, copy) = start_dirty_worker(root.path());
+        worker.jobs.send(Job::Save).unwrap();
+        let saved = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(saved.result.is_ok());
+        assert!(!saved.snapshot.active.as_ref().is_some_and(|p| p.dirty));
+        drop(worker);
+
+        assert!(
+            !copy.exists(),
+            "clean project shutdown must leave no recovery copy"
+        );
+    }
+
+    #[test]
+    fn panic_unwinding_keeps_recovery_copy_even_when_exit_was_approved() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut worker, _, copy) = start_dirty_worker(root.path());
+        worker.approve_exit();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _worker = worker;
+            panic!("simulated UI panic");
+        }));
+        assert!(caught.is_err());
+        assert!(
+            copy.is_file(),
+            "panic unwinding must keep the recovery copy"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unapproved_exit_with_open_dialog_preserves_recovery_copy_and_joins() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut worker, _, copy) = start_dirty_worker(root.path());
+        worker.jobs.send(Job::Open).unwrap();
+        let started = std::time::Instant::now();
+        while !worker.poll_pending_dialog_for_test() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "worker did not open the file dialog"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(worker);
+
+        assert!(
+            copy.is_file(),
+            "unapproved exit with an open dialog must preserve the recovery copy"
         );
     }
 }

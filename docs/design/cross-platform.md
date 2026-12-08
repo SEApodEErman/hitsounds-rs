@@ -282,8 +282,12 @@ even when the window works.
   the process at once. `platform::install` adds the method to the delegate's class:
   it cancels the quit and asks the app to close, and `app.rs` calls `request_exit`,
   so the save prompt (D-131) comes first. An approved close ends the event loop
-  without asking the delegate again. An exit the user didn't approve never runs
-  `Worker::drop`, so the recovery copy stays.
+  without asking the delegate again. An exit the user didn't approve (such as
+  `Event::LoopExiting` from `applicationWillTerminate:`, a display server
+  disconnect, or an eframe error exit) still drops `Studio` and runs `Worker::drop`,
+  so `Worker::drop` passes `Studio::exit_approved` to `State::shut_down`, which
+  removes the recovery copy only when the exit was approved or nothing is unsaved
+  (while still cancelling any open dialog and joining the worker cleanly).
 - **Crashes.** Off Windows `crash::tell_user` writes to stderr only, after
   `crash.log`: no dialog, so the hook can't hang on the main thread or need zenity.
 

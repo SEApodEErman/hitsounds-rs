@@ -193,14 +193,6 @@ impl Studio {
         t::install(ctx);
         let owner = platform::Owner::new(cc)?;
         let custom_frame = platform::install(owner, ctx.clone());
-        let logo = ctx.load_texture(
-            "hitsounds-rs mark",
-            ColorImage::from_rgba_unmultiplied(
-                [icon.width as usize, icon.height as usize],
-                &icon.rgba,
-            ),
-            TextureOptions::LINEAR,
-        );
         let worker = Worker::start(ctx.clone(), owner)?;
         #[cfg(debug_assertions)]
         if std::env::var_os("HITSOUNDS_RS_QA_INPUT").is_some()
@@ -215,13 +207,42 @@ impl Studio {
                 }
             });
         }
+        Ok(Self::build(ctx, cc.storage, icon, custom_frame, worker))
+    }
+
+    #[cfg(test)]
+    fn new_for_test(ctx: &Context, recovery_dir: std::path::PathBuf) -> Self {
+        let icon = IconData {
+            rgba: vec![0; 4],
+            width: 1,
+            height: 1,
+        };
+        let worker = Worker::start_for_test(ctx.clone(), recovery_dir).expect("start test worker");
+        Self::build(ctx, None, &icon, false, worker)
+    }
+
+    fn build(
+        ctx: &Context,
+        storage: Option<&dyn eframe::Storage>,
+        icon: &IconData,
+        custom_frame: bool,
+        worker: Worker,
+    ) -> Self {
+        let logo = ctx.load_texture(
+            "hitsounds-rs mark",
+            ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            TextureOptions::LINEAR,
+        );
         // D-56: a startup line with the launch parody's tone.
         let startup_lines = [
             "app-startup-stage",
             "app-startup-front-row",
             "app-startup-audience",
         ];
-        Ok(Self {
+        Self {
             worker,
             state: None,
             busy: Some(Busy::LoadingSettings),
@@ -239,7 +260,7 @@ impl Studio {
             recovery: None,
             clock: Clock::default(),
             last_frame: 0.0,
-            editor: Editor::new(cc.storage),
+            editor: Editor::new(storage),
             export: None,
             settle_until: 0.0,
             refresh_at: None,
@@ -254,7 +275,7 @@ impl Studio {
             picker: None,
             update_started: false,
             update_announced: false,
-        })
+        }
     }
 
     /// Opens the mapset picker and refreshes the Songs list behind it (D-82).
@@ -485,8 +506,34 @@ impl Studio {
             }
             Departure::Job(job) => self.start(*job, now),
             Departure::Exit => {
-                self.exit_approved = true;
+                self.approve_exit();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Records that the user approved closing the app so shutdown may remove the
+    /// recovery copy (D-131).
+    fn approve_exit(&mut self) {
+        self.exit_approved = true;
+        self.worker.approve_exit();
+    }
+
+    fn handle_exit_requests(&mut self, ctx: &Context, now: f64) {
+        if self.exit_when_ready && self.busy.is_none() {
+            self.exit_when_ready = false;
+            self.request_exit(ctx, now);
+        }
+        // D-131: Cmd+Q and the macOS app menu's Quit ask like closing the window.
+        if platform::take_quit_request() {
+            self.request_exit(ctx, now);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.exit_approved {
+            if self.busy.is_some() || self.active().is_some_and(|p| p.dirty) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.request_exit(ctx, now);
+            } else {
+                self.approve_exit();
             }
         }
     }
@@ -1231,21 +1278,7 @@ impl eframe::App for Studio {
             keys::install(&state.settings.keybinds);
         }
         self.watch_updates(ctx, now);
-        if self.exit_when_ready && self.busy.is_none() {
-            self.exit_when_ready = false;
-            self.request_exit(ctx, now);
-        }
-        // D-131: Cmd+Q and the macOS app menu's Quit ask like closing the window.
-        if platform::take_quit_request() {
-            self.request_exit(ctx, now);
-        }
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.exit_approved
-            && (self.busy.is_some() || self.active().is_some_and(|p| p.dirty))
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.request_exit(ctx, now);
-        }
+        self.handle_exit_requests(ctx, now);
         self.apply_language(ctx);
         self.apply_scale(ctx);
         // §12.9: a .mid dropped on the window opens the import tab.
@@ -1642,4 +1675,143 @@ fn qa_capture(ctx: &Context) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn make_synthetic_project(root: &Path) -> PathBuf {
+        let mapset = root.join("1 A - B");
+        std::fs::create_dir_all(&mapset).unwrap();
+        std::fs::write(
+            mapset.join("A - B (me) [Hard].osu"),
+            "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mapset = mapset.canonicalize().unwrap();
+        let mut session =
+            hs_session::Session::create(Arc::new(|_| {}), &mapset, &root.join("song.hsproj"), None)
+                .unwrap();
+        session.save().unwrap();
+        session.file().to_path_buf()
+    }
+
+    fn poll_until(studio: &mut Studio, ctx: &Context, mut done: impl FnMut(&Studio) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(studio) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "timed out waiting for Studio state"
+            );
+            studio.poll(ctx, 1.0);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn open_dirty_studio(root: &Path) -> (Studio, Context, PathBuf, PathBuf) {
+        let recovery_dir = root.join("recovery");
+        let file = make_synthetic_project(root);
+        let ctx = Context::default();
+        let mut studio = Studio::new_for_test(&ctx, recovery_dir.clone());
+        poll_until(&mut studio, &ctx, |s| s.state.is_some() && s.ready());
+        studio.start(Job::OpenRecent(file.clone()), 1.0);
+        poll_until(&mut studio, &ctx, |s| s.active().is_some() && s.ready());
+        studio.dispatch(Intent::Job(Job::AddChannel), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| {
+            s.active().is_some_and(|p| p.dirty) && s.ready()
+        });
+        let copy = hs_session::recovery::path_for(&recovery_dir, &file);
+        assert!(copy.is_file(), "recovery copy should exist after edit");
+        (studio, ctx, file, copy)
+    }
+
+    #[test]
+    fn unapproved_studio_drop_preserves_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (studio, _, _, copy) = open_dirty_studio(root.path());
+        drop(studio);
+        assert!(copy.is_file());
+    }
+
+    #[test]
+    fn unapproved_studio_drop_with_confirm_dialog_open_preserves_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = ctx.run(input, |ctx| {
+            studio.handle_exit_requests(ctx, 1.0);
+        });
+        assert!(
+            output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .is_some_and(|v| v.commands.contains(&ViewportCommand::CancelClose))
+        );
+        assert!(studio.dialog == Some(Dialog::Confirm));
+        assert!(!studio.exit_approved);
+        drop(studio);
+        assert!(copy.is_file());
+    }
+
+    #[test]
+    fn approved_discard_exit_removes_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
+        assert!(studio.exit_approved);
+        drop(studio);
+        assert!(!copy.exists());
+    }
+
+    #[test]
+    fn approved_save_exit_removes_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| s.exit_approved);
+        drop(studio);
+        assert!(!copy.exists());
+    }
+
+    #[test]
+    fn clean_close_request_approves_exit_without_cancelling() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery_dir = root.path().join("recovery");
+        let file = make_synthetic_project(root.path());
+        let ctx = Context::default();
+        let mut studio = Studio::new_for_test(&ctx, recovery_dir.clone());
+        poll_until(&mut studio, &ctx, |s| s.state.is_some() && s.ready());
+        studio.start(Job::OpenRecent(file.clone()), 1.0);
+        poll_until(&mut studio, &ctx, |s| s.active().is_some() && s.ready());
+
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = ctx.run(input, |ctx| {
+            studio.handle_exit_requests(ctx, 1.0);
+        });
+        assert!(
+            !output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .is_some_and(|v| v.commands.contains(&ViewportCommand::CancelClose))
+        );
+        assert!(studio.exit_approved);
+        drop(studio);
+        assert!(!hs_session::recovery::path_for(&recovery_dir, &file).exists());
+    }
 }

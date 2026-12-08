@@ -59,6 +59,11 @@ impl Owner {
     fn hwnd(self) -> HWND {
         self.0.get() as HWND
     }
+
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        Self(NonZeroIsize::new(1).expect("1 is non-zero"))
+    }
 }
 
 impl HasWindowHandle for Owner {
@@ -152,7 +157,15 @@ unsafe fn fit_maximized(hwnd: HWND) {
         };
         let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if GetMonitorInfoW(monitor, &mut info) == 0 {
-            SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
+                flags | SWP_NOMOVE | SWP_NOSIZE,
+            );
             return;
         }
         let dpi = GetDpiForWindow(hwnd);
@@ -291,7 +304,11 @@ pub fn take_quit_request() -> bool {
 
 /// Files pasted with Ctrl+V since the last call (D-124).
 pub fn take_pasted_files() -> Vec<PathBuf> {
-    STATE.with_borrow_mut(|s| s.as_mut().map(|s| std::mem::take(&mut s.pasted)).unwrap_or_default())
+    STATE.with_borrow_mut(|s| {
+        s.as_mut()
+            .map(|s| std::mem::take(&mut s.pasted))
+            .unwrap_or_default()
+    })
 }
 
 /// Where the mouse is over the window, in points (D-124). Windows sends the window no
