@@ -18,13 +18,19 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
   Mac defaults, and OS-neutral/OS-aware copy across all six `.ftl` files passed review
   in round 1 with no blocking findings; non-blocking items are in the
   [Backlog](#backlog).
+- **Phase 6 is closed (2026-12-08, code head `e9f4852`).** POSIX ONNX Runtime fetch
+  (`tools/fetch-onnxruntime.sh`), per-OS runtime bundling and lookup (`Contents/Frameworks/`
+  in the macOS `.app` bundle), `make-drums-model.sh` with hash-locked Linux/macOS
+  requirements, and OS-aware UI/copy across all six `.ftl` files passed review in
+  round 1 with no blocking findings; non-blocking items are in the [Backlog](#backlog).
 - **Next:**
   - The user's friend tries the Mac build with the
     [tester checklist](#tester-checklist-for-the-mac-build), and Phase 3b starts after
     that feedback.
-  - **While waiting for the Mac feedback:** Phase 6 (drum separation) can run next and
-    be verified in CI. Phase 4 needs a real Wine install.
-- **CI is green** on Windows, macOS and Linux (run `48062804371` on `b1fc720`), and
+  - Remaining phases: **Phase 3b** (chrome polish, after Mac feedback), **Phase 4**
+    (osu! under Wine, needs real Wine installs), **Phase 7** (packaging, signing and
+    notify-only updater toast/asset matching), and **Phase 8** (hands-on QA and merge).
+- **CI is green** on Windows, macOS and Linux (run `48075665056` on `e9f4852`), and
   every run uploads the test builds `hitsounds-rs-test-macos-arm64` and
   `hitsounds-rs-test-linux-x86_64`.
 
@@ -248,7 +254,8 @@ and §17.15 lists what is settled.
   - Play the song (Space), and change the output device while it plays (AirPods).
   - Use *Reveal in Finder* on an exported or backed-up file.
   - Export to the mapset, and check the result in osu! if you have it under Wine.
-  - Drum separation should say it isn't available on macOS yet.
+  - Optional (Phase 6): in App settings → *Drum separation model*, write
+    `make-drums-model.sh`, run it in Terminal, and test separating a song's drums.
 
   **Report back**
   - What didn't work, what you did just before, and a screenshot if you can.
@@ -279,9 +286,24 @@ and §17.15 lists what is settled.
   `test-build` artifacts.
   **Reviewed: PASS in round 1** (2026-12-08), with no blocking findings. **Closed.**
   Non-blocking items are in the [Backlog](#backlog).
-- [ ] **Phase 6, drum separation (§17.8, D-168).** POSIX fetch script, runtime names
+- [x] **Phase 6, drum separation (§17.8, D-168).** POSIX fetch script, runtime names
   for each OS (`build.rs` copies only `onnxruntime.dll`, `TODO(port 6)`),
   `make-drums-model.sh`, and requirements locked for each platform.
+
+  **Built** (2026-12-08, heads `9905f13` and `e9f4852`). Design §17.8 says how.
+  *Verified:* `cargo test --workspace --locked` and `cargo clippy --workspace
+  --all-targets --locked -- -D warnings` pass on Windows (638 passed, 11 ignored;
+  636 before) and in WSL Ubuntu (650 passed, 11 ignored; 647 before, with ONNX Runtime
+  fetched via `tools/fetch-onnxruntime.sh` and loaded by
+  `onnx_runtime_loads_from_the_bundled_path`). CI run `48075665056` is green on
+  Windows (638 passed), macOS (650 passed, loading `libonnxruntime.dylib`), Linux (650
+  passed, loading `libonnxruntime.so`), `cargo audit`, and both `test-build` artifacts
+  (macOS `.app` passes `codesign --verify --deep --strict` with `libonnxruntime.dylib`
+  in `Contents/Frameworks/`).
+  **Reviewed: PASS in round 1** (2026-12-08), with no blocking findings. **Closed.**
+  Non-blocking items are in the [Backlog](#backlog). **Unverified until a real
+  machine (Phase 8):** running `make-drums-model.sh` end-to-end and separating drums
+  on Apple Silicon and Linux aarch64.
 - [ ] **Phase 7, packaging and updates (§17.11, D-169, D-170).**
   - An ad-hoc-signed `.app` in a `.dmg`, with `Info.plist`/`.icns`.
   - An AppImage (static runtime, glibc 2.35 floor) with a `.desktop` file.
@@ -298,6 +320,23 @@ and §17.15 lists what is settled.
 ## Backlog
 Edge cases that don't block a phase (see *How a phase closes*). Each needs a real
 setup, or is safe as it is.
+
+From the Phase 6 review, round 1 (2026-12-08), none of them blocking:
+- **Test runtime lookup under a `build/` ancestor** (`main.rs`
+  `onnx_runtime_loads_from_the_bundled_path`): looks for an ancestor ending in `build`
+  (logic meant for `build.rs`'s `OUT_DIR`) before falling back to `deps`'s grandparent.
+  A checkout or `CARGO_TARGET_DIR` inside any parent directory named `build` resolves
+  the wrong folder.
+- **Symlinked macOS binary path in `runtime_path_for`** (`worker.rs`):
+  `std::env::current_exe()` on macOS uses `_NSGetExecutablePath` without resolving
+  symlinks, so launching via a symlink outside `*.app/Contents/MacOS/` looks beside the
+  symlink instead of `Contents/Frameworks/`. Normal `.app` launches are unaffected.
+- **`make-test-app.sh` license copy errors and `mktemp` cleanup** (`tools/make-test-app.sh`):
+  `cp ... 2>/dev/null || true` could hide a copy error on the ONNX license files
+  (existence is checked beforehand), and `mktemp -d` dirs (`iconset`, `stage`) have no
+  `EXIT` cleanup trap (pre-existing from 3a).
+- **Empty `--out=` value in `make-drums-model.sh`**: `--out=` sets `out=""` instead
+  of rejecting an empty path (unlike bare `--out` with no argument).
 
 From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
 - **Shortcut search by modifier name on macOS** (`views.rs` `keybinds_section`):
@@ -327,10 +366,9 @@ From the Phase 3a review, round 2 (2026-12-08), none of them blocking:
   `State::shut_down` directly. Safe as-is.
 
 From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
-- **Command palette offers drum separation off Windows** (`palette.rs`, the
-  `palette-separate` entry). Running it fails with "Choose the drums model in App
-  settings first" (or a missing `onnxruntime.dll`) instead of the
-  `separation-unavailable-here` message the Home row, Stem menu and Settings show.
+- ~~**Command palette offers drum separation off Windows** (`palette.rs`, the
+  `palette-separate` entry).~~ Fixed in Phase 6: drum separation is enabled on macOS
+  and Linux.
 - **Cmd+V in a text field with files on the clipboard** (`platform/unix.rs`
   `watch_paste`): Finder puts both file URLs and the file name text on the
   pasteboard. `watch_paste` strips `Event::Paste` whenever there are files, and
