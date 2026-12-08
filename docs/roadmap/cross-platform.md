@@ -14,13 +14,17 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
   it with 10 new tests and the §17.9 doc update, and review round 2 **PASSED** with no
   blocking findings. Round 1 and round 2 non-blocking items are in the
   [Backlog](#backlog).
-  - Next: the user's friend tries the Mac build with the
+- **Phase 5 is closed (2026-12-08, code head `b1fc720`).** Shortcuts, keycaps/fonts,
+  Mac defaults, and OS-neutral/OS-aware copy across all six `.ftl` files passed review
+  in round 1 with no blocking findings; non-blocking items are in the
+  [Backlog](#backlog).
+- **Next:**
+  - The user's friend tries the Mac build with the
     [tester checklist](#tester-checklist-for-the-mac-build), and Phase 3b starts after
     that feedback.
-  - **While waiting for the Mac feedback** (lead's suggestion, not yet agreed with the
-    user): Phase 5 (shortcuts and copy), then Phase 6 (drum separation), one at a time.
-    CI can verify both. Phase 4 needs a real Wine install.
-- **CI is green** on Windows, macOS and Linux (run `48054511570` on `1bbedfb`), and
+  - **While waiting for the Mac feedback:** Phase 6 (drum separation) can run next and
+    be verified in CI. Phase 4 needs a real Wine install.
+- **CI is green** on Windows, macOS and Linux (run `48062804371` on `b1fc720`), and
   every run uploads the test builds `hitsounds-rs-test-macos-arm64` and
   `hitsounds-rs-test-linux-x86_64`.
 
@@ -263,9 +267,18 @@ and §17.15 lists what is settled.
 - [ ] **Phase 4, osu! under Wine (§17.5, D-167).** Prefix search and `dosdevices`
   path conversion for `BeatmapDirectory`. Confirm on real installs and record the
   results in `findings.md`.
-- [ ] **Phase 5, shortcuts and copy (§17.7, §17.10).**
+- [x] **Phase 5, shortcuts and copy (§17.7, §17.10).**
   - `⌘` labels, the keycap font fallback, and Mac defaults (Backspace deletes).
   - OS-neutral wording in all six `.ftl` files.
+
+  **Built** (2026-12-08, head `b1fc720`). Design §17.7 and §17.10 say how.
+  *Verified:* `cargo test --workspace --locked` and `cargo clippy --workspace
+  --all-targets --locked -- -D warnings` pass on Windows (636 passed, 11 ignored;
+  627 before) and in WSL Ubuntu (647 passed, 11 ignored; 638 before), and CI run
+  `48062804371` is green on Windows, macOS, Linux, `cargo audit`, and both
+  `test-build` artifacts.
+  **Reviewed: PASS in round 1** (2026-12-08), with no blocking findings. **Closed.**
+  Non-blocking items are in the [Backlog](#backlog).
 - [ ] **Phase 6, drum separation (§17.8, D-168).** POSIX fetch script, runtime names
   for each OS (`build.rs` copies only `onnxruntime.dll`, `TODO(port 6)`),
   `make-drums-model.sh`, and requirements locked for each platform.
@@ -285,6 +298,19 @@ and §17.15 lists what is settled.
 ## Backlog
 Edge cases that don't block a phase (see *How a phase closes*). Each needs a real
 setup, or is safe as it is.
+
+From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
+- **Shortcut search by modifier name on macOS** (`views.rs` `keybinds_section`):
+  search matches `binding.display().to_lowercase()`, which renders `⌘S` / `⇧⌘Z` on
+  macOS, so typing `cmd`, `command`, `opt`, or `shift` doesn't match by modifier name
+  (key letters and action names still match). Matching `binding.text()` or modifier
+  aliases as well would cover that.
+- **MacBook `Home` and function-key defaults** (`keys.rs`): MacBooks have no
+  dedicated `Home` key (`GoToStart`) and default `F1`/`F6`–`F10` to media keys. Phase
+  5 adds `Backspace` to `DeleteSelection` and leaves `Home`/F-keys rebindable; revisit
+  if Mac testers want secondary defaults.
+- **Minor prose consistency in `midi-offset-help`** (`locales/*.ftl`): says `Shift`
+  in prose rather than `{ $shift }`. Still accurate on macOS keyboards.
 
 From the Phase 3a review, round 2 (2026-12-08), none of them blocking:
 - **Unflushed recent edit on unapproved exit** (`worker.rs` `State::autosave` /
@@ -337,14 +363,14 @@ From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
 - **QA hook clicks under WSLg:** the `HITSOUNDS_RS_QA_INPUT` clicks don't register
   there (keys do), maybe because the real pointer leaves the window between frames.
   The Phase 2 run used keys only.
-- **A Windows CI stall in `hs-session`:** once, on run 47658259455,
-  `mapset::tests::audio_is_found_ignoring_case_and_in_subfolders_written_with_either_separator`
-  hung for over 8 minutes on `windows-latest`. Every other suite had passed, and the
-  code was the same as two green runs where it took under 2 s. A rerun passed, and
-  300 runs in a loop on a local Windows machine never hung. Nothing on its path
-  loops or locks, so it looks like the runner (file scanning or the disk). Watch
-  for it again; if it repeats, run it with `--test-threads=1` and a timeout to find
-  the call.
+- **A Windows CI stall in `hs-session`:** seen twice on `windows-latest`: run
+  47658259455 hung in
+  `mapset::tests::audio_is_found_ignoring_case_and_in_subfolders_written_with_either_separator`,
+  and run 48062804371 hung once in
+  `songs::tests::rescan_reuses_unchanged_folders_and_rereads_changed_ones` before
+  passing in 3m18s on rerun. Both do plain directory scans; 300 local Windows loops
+  never hung, so it looks like the runner's disk/file scanning. Watch for it again; if
+  it repeats, run with `--test-threads=1` and a timeout to find the call.
 
 From the Phase 2 review (2026-12-06), none of them blocking:
 - **Audio reopen loop:** `hs-audio` `run_output` has no back-off when a device fails
