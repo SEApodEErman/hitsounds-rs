@@ -35,8 +35,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
 `origin`; it merges into `main` when the port is done). This copy of the port's docs
 is out of date. To resume, read `docs/roadmap/cross-platform.md` *on that branch*
 (`git show origin/cross-platform:docs/roadmap/cross-platform.md`) and start at its
-*Resume here* section. As of 2026-12-07, Phases 1 and 2 are closed. Phase 3a is
-built, but its first review failed on one blocking finding that still needs a fix.
+*Resume here* section. As of 2026-12-08, Phases 1, 2 and 3a are closed; the Mac test
+build is ready for hands-on testing before Phase 3b.
 
 ## Later (post-v1)
 - Keysounds workflow polish and remaining features.
