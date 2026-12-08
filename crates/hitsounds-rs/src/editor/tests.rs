@@ -3923,12 +3923,14 @@ fn stem_menu_explains_a_missing_runtime() {
     h.step();
     h.get_by_label("Stem").click();
     h.run_steps(3);
-    // Off Windows the runtime doesn't ship yet, which the menu says instead (D-168).
-    let _ = h.get_by_label(if cfg!(windows) {
+    let expected = if cfg!(windows) {
         "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs."
+    } else if cfg!(target_os = "macos") {
+        "ONNX Runtime (libonnxruntime.dylib) is missing from hitsounds-rs."
     } else {
-        "Drum separation isn't available on macOS or Linux yet. It's coming in a later version."
-    });
+        "ONNX Runtime (libonnxruntime.so) is missing next to hitsounds-rs."
+    };
+    let _ = h.get_by_label(expected);
     assert!(
         h.get_by_label("Separate drums from song")
             .accesskit_node()

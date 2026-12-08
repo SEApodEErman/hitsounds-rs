@@ -28,7 +28,6 @@ oldest that eframe, cpal and ONNX Runtime support.
   `windows-sys` and the `winresource` build dependency are Windows-only. All OS calls
   sit in `platform/` (17.3).
 - **Still Windows only:**
-  - `build.rs` copies the ONNX Runtime only inside its Windows branch (Phase 6).
   - Packaging (`package.ps1`, Inno Setup) (Phase 7).
 
 ### 17.3 Platform layer and window frame (D-164)
@@ -270,6 +269,51 @@ even when the window works.
   `make-drums-model.sh` (mode `0755`) and lock files for each platform, chosen by
   `target_os` when the app writes them out.
 
+*Built in Phase 6:*
+- **Verified NuGet `Microsoft.ML.OnnxRuntime` 1.31.1 `.nupkg`** (SHA-256
+  `6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a`): ships
+  `runtimes/linux-x64/native/libonnxruntime.so`
+  (`a96f132e5eb5ca04e23a7d2fc1078fb95aa591e8d71d0f237702ece3a1e0f4ea`),
+  `runtimes/linux-arm64/native/libonnxruntime.so`
+  (`7e17c55d675be73f67a218dbecb55522395f61dafb3da03ebc7ade56a4c2f813`), and
+  `runtimes/osx-arm64/native/libonnxruntime.dylib`
+  (`2685dc296147c47b0dbd8e0615547b12fc0c445d158d1f374cbd0705d9626fdc`), plus
+  `win-x64` and `win-arm64`. There is **no `osx-x64` or universal `osx`** binary
+  in 1.31.1. `tools/fetch-onnxruntime.sh` checks both the `.nupkg` and the extracted
+  library SHA-256 and writes the runtime and licenses into
+  `crates/hitsounds-rs/runtime/`.
+- **Runtime bundling and lookup:** `build.rs` copies the target OS's runtime and
+  licenses into `target/<profile>/` on every OS. `worker.rs` `runtime_path_for`
+  resolves `<exe_dir>/onnxruntime.dll` (Windows), `<exe_dir>/libonnxruntime.so`
+  (Linux), `<app>/Contents/Frameworks/libonnxruntime.dylib` inside a macOS `.app`
+  bundle, and `<exe_dir>/libonnxruntime.dylib` for unpackaged macOS binaries (`cargo
+  run` / `cargo test`). `tools/make-test-app.sh` places `libonnxruntime.dylib` in
+  `Contents/Frameworks/` (and licenses in `Contents/Resources/`) before ad-hoc signing
+  with `codesign --force --deep --sign -` and `codesign --verify --deep --strict`,
+  and includes `libonnxruntime.so` and licenses in the Linux tarball. `ci.yml` runs
+  `tools/fetch-onnxruntime.sh` in both `check` and `test-build` on macOS and Linux.
+- **Model export script and locked requirements:** `tools/demucs-export/make-drums-model.sh`
+  (mode `0755`) mirrors `make-drums-model.ps1` using `uv` and Python 3.12 with
+  `--require-hashes`. Locked requirements files cover Windows x86_64
+  (`requirements.txt`), Linux x86_64 (`requirements-linux-x86_64.txt`, CPU PyTorch
+  index), Linux aarch64 (`requirements-linux-aarch64.txt`, CPU PyTorch index), and
+  macOS arm64 (`requirements-macos-arm64.txt`); Linux installs pass
+  `--index-strategy unsafe-best-match` so PyPI and PyTorch's CPU wheel index work
+  together while `--require-hashes` still enforces every archive hash. Intel macOS
+  (`x86_64`) has no ONNX Runtime 1.31.1 NuGet binary and PyTorch dropped macOS x86_64
+  wheels at 2.2.2 (before `torch.onnx.export`'s `dynamo=False` flag), so unsupported
+  OS/arch pairs fail cleanly in `worker.rs` `model_bundle_for` instead of writing a
+  broken script.
+- **UI and copy:** removed the Phase 3a `cfg!(windows)` separation gating in Home
+  setup, Stem menu, Project settings, and App settings, removed
+  `separation-unavailable-here`, and parameterized runtime and script instructions
+  across all six `.ftl` files via `$os`.
+- **Verification:** `main.rs` `runtime_tests::onnx_runtime_loads_from_the_bundled_path`
+  loads the bundled ONNX Runtime on Windows, Linux, and macOS (and fails in CI if not
+  fetched). End-to-end separation of a real song and running `make-drums-model.sh`
+  on Apple Silicon and Linux aarch64 stay **unverified** until Phase 8 real-machine
+  testing (17.12).
+
 ### 17.9 Quit, dialogs and threads (macOS)
 
 - **Unverified:** Cmd+Q may end the app without `close_requested`. That would skip
@@ -322,8 +366,10 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
   shortcut/gesture strings in all six `.ftl` files parameterize `$ctrl`, `$alt`,
   `$shift`, `$copy`, `$cut`, `$paste`, `$undo`, `$larger` and `$smaller` through
   `keys::t` so macOS shows `⌘`/`⌥`/`⇧` while Windows and Linux keep `Ctrl`/`Alt`/`Shift`.
-- Windows-only drum-separation strings (`make-drums-model.ps1`, `onnxruntime.dll`,
-  `PowerShell`) stay gated to Windows until Phase 6.
+*Built in Phase 6:*
+- Removed `separation-unavailable-here` and parameterized drum-separation runtime,
+  script (`make-drums-model.ps1` / `make-drums-model.sh`), and file-manager
+  instructions across all six `.ftl` files via `$os` (`keys::t`).
 
 ### 17.11 Build, packaging and updates
 
@@ -381,8 +427,9 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
   *Phase 2:* the app's tests run on every OS. Two stay Windows-only because they
   test Win32 itself: the `where.exe` test checks the Win32 share mode that locks a
   download only the Windows updater makes (D-170), and the `osu!.exe` command test
-  moved to `platform/windows.rs` with the registry read it parses. The D-132 DLL test
-  is Windows-only as before.
+  moved to `platform/windows.rs` with the registry read it parses. The D-132 runtime
+  load test (`main.rs` `runtime_tests`) now runs on Windows, macOS, and Linux
+  (Phase 6).
 - Round-trip tests: a project with `\` paths saved on Windows loads on Unix. Lookups
   ignore case on a case-sensitive temporary folder. `BeatmapDirectory` is converted
   through `dosdevices`.

@@ -1,26 +1,45 @@
 #!/usr/bin/env bash
-# Packs a release build into a test download for macOS or Linux (port Phase 3a,
-# roadmap/cross-platform.md). Not the Phase 7 packaging: no .dmg, no AppImage, no
-# drum separation (D-168, Phase 6), and no signed checksums.
+# Packs a release build into a test download for macOS or Linux (roadmap/cross-platform.md,
+# D-168, D-169). Not the Phase 7 packaging: no .dmg, no AppImage, and no signed checksums.
 #
 #   macOS: dist/hitsounds-rs-<version>-macos-arm64.zip, holding an ad-hoc-signed
-#          hitsounds-rs.app (D-169) with a minimal Info.plist and an .icns icon.
-#   Linux: dist/hitsounds-rs-<version>-linux-x86_64.tar.gz, the binary and licenses.
+#          hitsounds-rs.app (D-169) with libonnxruntime.dylib in Contents/Frameworks/,
+#          a minimal Info.plist, and an .icns icon.
+#   Linux: dist/hitsounds-rs-<version>-linux-x86_64.tar.gz, the binary,
+#          libonnxruntime.so, and licenses.
 #
-# Run from the repository root after `cargo build --release -p hitsounds-rs`.
+# Run from the repository root after `tools/fetch-onnxruntime.sh` and
+# `cargo build --release -p hitsounds-rs`.
 set -euo pipefail
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 binary=target/release/hitsounds-rs
+runtime_dir=crates/hitsounds-rs/runtime
 mkdir -p dist
 
 case "$(uname -s)" in
 Darwin)
+    for req in \
+        "$runtime_dir/libonnxruntime.dylib" \
+        "$runtime_dir/onnxruntime-LICENSE.txt" \
+        "$runtime_dir/onnxruntime-ThirdPartyNotices.txt"
+    do
+        if [ ! -f "$req" ]; then
+            echo "Missing $req. Run bash tools/fetch-onnxruntime.sh first." >&2
+            exit 1
+        fi
+    done
+
     app=dist/hitsounds-rs.app
     rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
     cp "$binary" "$app/Contents/MacOS/hitsounds-rs"
-    cp LICENSE* THIRD_PARTY_NOTICES.md "$app/Contents/Resources/" 2>/dev/null || true
+    cp "$runtime_dir/libonnxruntime.dylib" "$app/Contents/Frameworks/libonnxruntime.dylib"
+    chmod 0755 "$app/Contents/Frameworks/libonnxruntime.dylib"
+    cp LICENSE* THIRD_PARTY_NOTICES.md \
+        "$runtime_dir/onnxruntime-LICENSE.txt" \
+        "$runtime_dir/onnxruntime-ThirdPartyNotices.txt" \
+        "$app/Contents/Resources/" 2>/dev/null || true
 
     # The icon: every size iconutil takes up to the 256 px source.
     iconset=$(mktemp -d)/hitsounds-rs.iconset
@@ -64,10 +83,26 @@ PLIST
     ditto -c -k --keepParent "$app" "dist/hitsounds-rs-${version}-macos-arm64.zip"
     ;;
 Linux)
+    for req in \
+        "$runtime_dir/libonnxruntime.so" \
+        "$runtime_dir/onnxruntime-LICENSE.txt" \
+        "$runtime_dir/onnxruntime-ThirdPartyNotices.txt"
+    do
+        if [ ! -f "$req" ]; then
+            echo "Missing $req. Run bash tools/fetch-onnxruntime.sh first." >&2
+            exit 1
+        fi
+    done
+
     stage=$(mktemp -d)/hitsounds-rs-${version}
     mkdir -p "$stage"
     cp "$binary" "$stage/"
-    cp LICENSE* THIRD_PARTY_NOTICES.md "$stage/" 2>/dev/null || true
+    cp "$runtime_dir/libonnxruntime.so" "$stage/"
+    chmod 0755 "$stage/libonnxruntime.so"
+    cp LICENSE* THIRD_PARTY_NOTICES.md \
+        "$runtime_dir/onnxruntime-LICENSE.txt" \
+        "$runtime_dir/onnxruntime-ThirdPartyNotices.txt" \
+        "$stage/" 2>/dev/null || true
     tar -C "$(dirname "$stage")" -czf "dist/hitsounds-rs-${version}-linux-x86_64.tar.gz" \
         "$(basename "$stage")"
     ;;

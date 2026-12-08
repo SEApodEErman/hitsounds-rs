@@ -252,7 +252,11 @@ project-a-drum-only-track-with = 与原曲长度和偏移完全一致的纯鼓�
 project-separating = 正在分离…
 project-separate-again = 重新分离
 project-separate-from-song = 从原曲分离
-project-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），请重新安装以启用分离功能。
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），请重新安装以启用分离功能。
+    [macos] hitsounds-rs 内缺少 ONNX Runtime（libonnxruntime.dylib），请重新安装以启用分离功能。
+   *[other] hitsounds-rs 同目录下缺少 ONNX Runtime（libonnxruntime.so），请重新安装以启用分离功能。
+}
 project-choose-the-drums-model-in = 请先在“应用设置”中选择鼓组模型
 project-replace-with-file = 用文件替换…
 project-import-file = 导入文件…
@@ -299,14 +303,27 @@ settings-add-soundfont = 添加 SoundFont…
 settings-drum-separation-model = 鼓组分离模型
 settings-the-ht-demucs-ft-drums = ONNX 格式的 HT-Demucs FT 鼓组模型，供“项目设置”中的“从原曲分离”使用。由于 Demucs 权重的许可证尚不明确，hitsounds-rs 无法直接附带，需要你在本机生成一次。
 settings-this-file-is-not-available = 此文件不可用
-settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），因此无法使用分离功能。
-separation-unavailable-here = 鼓声分离暂不支持 macOS 和 Linux，将在后续版本中提供。
-settings-make-drums-model-ps1-made = make-drums-model.ps1 已生成模型：
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），因此无法使用分离功能。
+    [macos] hitsounds-rs 内缺少 ONNX Runtime（libonnxruntime.dylib），因此无法使用分离功能。
+   *[other] hitsounds-rs 同目录下缺少 ONNX Runtime（libonnxruntime.so），因此无法使用分离功能。
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 已生成模型：
+   *[other] make-drums-model.sh 已生成模型：
+}
 settings-use-this-model = 使用此模型
 settings-hitsounds-rs-loads-the-file = hitsounds-rs 会加载一次该文件以确认它是鼓组模型
-settings-1-write-the-script-explorer = 1. 生成脚本，资源管理器会自动定位到该文件。
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. 生成脚本，资源管理器会自动定位到该文件。
+    [macos] 1. 生成脚本，访达会自动定位到该文件。
+   *[other] 1. 生成脚本，文件管理器会自动定位到该文件。
+}
 settings-make-the-model-script = 生成模型脚本…
-settings-2-right-click-make-drums = 2. 右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”。
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. 右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”。
+   *[other] 2. 在该文件夹中打开终端并运行 ./make-drums-model.sh。
+}
 settings-it-downloads-the-official-weights = 脚本会下载官方权重（80 MB）以及转换所需的 Python 工具（约 1 GB），转换完成后自动清理工具。预计需要几分钟。
 settings-3-when-it-says-done = 3. 提示完成后，“使用此模型”按钮会出现在这里。
 settings-already-have-the-onnx-file = 已经有 .onnx 文件了？直接选择即可。
@@ -1343,7 +1360,11 @@ rail-drum-stem = 鼓组分轨
 rail-separating = 正在分离鼓组…
 rail-cancel = 取消
 rail-separate = 从原曲分离鼓组
-rail-no-runtime = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll）。
+rail-no-runtime = { $os ->
+    [windows] hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll）。
+    [macos] hitsounds-rs 内缺少 ONNX Runtime（libonnxruntime.dylib）。
+   *[other] hitsounds-rs 同目录下缺少 ONNX Runtime（libonnxruntime.so）。
+}
 rail-set-up-model = 配置鼓组模型…
 rail-set-up-model-hint = 打开“应用设置 › 配置与库”以生成鼓组模型
 rail-import-stem = 导入鼓组分轨…
@@ -1821,7 +1842,10 @@ worker-recent-removed = 已从最近项目中移除
 worker-stem-imported = 鼓组分轨已导入
 worker-stem-cleared = 鼓组分轨已清除
 worker-model-ready = 鼓组模型已就绪
-worker-model-script = 请右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”
+worker-model-script = { $os ->
+    [windows] 请右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”
+   *[other] 请在该文件夹中打开终端并运行 ./make-drums-model.sh
+}
 worker-model-cleared = 鼓组模型已清除
 worker-soundfont-added = SoundFont 已添加
 worker-soundfont-removed = SoundFont 已移除

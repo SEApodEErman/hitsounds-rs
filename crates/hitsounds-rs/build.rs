@@ -1,18 +1,20 @@
 use std::path::{Path, PathBuf};
 
-/// ONNX Runtime files that ship next to the exe for drum separation (D-72), fetched
-/// into `runtime/` by `tools/fetch-onnxruntime.ps1`.
-const RUNTIME_FILES: [&str; 3] = [
-    "onnxruntime.dll",
+/// ONNX Runtime license files that ship alongside the shared library (D-72, D-168).
+const LICENSE_FILES: [&str; 2] = [
     "onnxruntime-LICENSE.txt",
     "onnxruntime-ThirdPartyNotices.txt",
 ];
 
 fn main() -> std::io::Result<()> {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let (runtime_lib, fetch_script) = match target_os.as_str() {
+        "windows" => ("onnxruntime.dll", "tools/fetch-onnxruntime.ps1"),
+        "macos" => ("libonnxruntime.dylib", "tools/fetch-onnxruntime.sh"),
+        _ => ("libonnxruntime.so", "tools/fetch-onnxruntime.sh"),
+    };
+    if target_os == "windows" {
         windows_resources()?;
-        // TODO(port 6): the runtime's name on macOS and Linux (D-168).
-        bundle_runtime()?;
         // D-132: the DLLs the exe imports are looked up in System32 only, never next to
         // it, so a DLL planted beside a portable copy (say in Downloads) isn't loaded.
         // 0x800 is LOAD_LIBRARY_SEARCH_SYSTEM32.
@@ -20,6 +22,7 @@ fn main() -> std::io::Result<()> {
             println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
         }
     }
+    bundle_runtime(runtime_lib, fetch_script)?;
     Ok(())
 }
 
@@ -42,15 +45,16 @@ fn windows_resources() -> std::io::Result<()> {
     ))
 }
 
-/// Copies the runtime into the profile folder (`target/<profile>/`), where the exe is (D-74).
-fn bundle_runtime() -> std::io::Result<()> {
+/// Copies the runtime into the profile folder (`target/<profile>/`), where the binary is (D-74, D-168).
+fn bundle_runtime(runtime_lib: &str, fetch_script: &str) -> std::io::Result<()> {
     let source = Path::new("runtime");
-    for file in RUNTIME_FILES {
+    let files = [runtime_lib, LICENSE_FILES[0], LICENSE_FILES[1]];
+    for file in files {
         println!("cargo:rerun-if-changed=runtime/{file}");
     }
-    if !source.join(RUNTIME_FILES[0]).is_file() {
+    if !source.join(runtime_lib).is_file() {
         println!(
-            "cargo:warning=ONNX Runtime is missing, so drum separation will be unavailable. Run tools/fetch-onnxruntime.ps1 once."
+            "cargo:warning=ONNX Runtime ({runtime_lib}) is missing, so drum separation will be unavailable. Run {fetch_script} once."
         );
         return Ok(());
     }
@@ -70,7 +74,7 @@ fn bundle_runtime() -> std::io::Result<()> {
             ),
         ));
     };
-    for file in RUNTIME_FILES {
+    for file in files {
         let from = source.join(file);
         let to = profile.join(file);
         let stale = std::fs::metadata(&to)

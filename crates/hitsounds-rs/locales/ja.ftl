@@ -226,7 +226,11 @@ project-a-drum-only-track-with = 楽曲と同じ長さ・オフセットのド�
 project-separating = 分離中…
 project-separate-again = 再度分離
 project-separate-from-song = 楽曲から分離
-project-onnx-runtime-onnxruntime-dll-is = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。分離機能を使うには再インストールしてください。
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。分離機能を使うには再インストールしてください。
+    [macos] hitsounds-rs 内に ONNX Runtime (libonnxruntime.dylib) が見つかりません。分離機能を使うには再インストールしてください。
+   *[other] hitsounds-rs と同じ場所に ONNX Runtime (libonnxruntime.so) が見つかりません。分離機能を使うには再インストールしてください。
+}
 project-choose-the-drums-model-in = 先にアプリ設定でドラムモデルを選択してください
 project-replace-with-file = ファイルで置換…
 project-import-file = ファイルをインポート…
@@ -273,14 +277,27 @@ settings-add-soundfont = SoundFont を追加…
 settings-drum-separation-model = ドラム分離モデル
 settings-the-ht-demucs-ft-drums = プロジェクト設定の「楽曲から分離」で使う ONNX 形式の HT-Demucs FT ドラムモデルです。Demucs の重みデータのライセンスが不明確なため hitsounds-rs には同梱できず、この PC 上で一度作成する必要があります。
 settings-this-file-is-not-available = このファイルは利用できません
-settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つからないため、分離機能を利用できません。
-separation-unavailable-here = ドラム分離は macOS と Linux ではまだ使えません。今後のバージョンで対応予定です。
-settings-make-drums-model-ps1-made = make-drums-model.ps1 がモデルを作成しました:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つからないため、分離機能を利用できません。
+    [macos] hitsounds-rs 内に ONNX Runtime (libonnxruntime.dylib) が見つからないため、分離機能を利用できません。
+   *[other] hitsounds-rs と同じ場所に ONNX Runtime (libonnxruntime.so) が見つからないため、分離機能を利用できません。
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 がモデルを作成しました:
+   *[other] make-drums-model.sh がモデルを作成しました:
+}
 settings-use-this-model = このモデルを使用
 settings-hitsounds-rs-loads-the-file = ドラムモデルであることを確認するため、一度だけファイルを読み込みます
-settings-1-write-the-script-explorer = 1. スクリプトを書き出します (エクスプローラーで開きます)。
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. スクリプトを書き出します (エクスプローラーで開きます)。
+    [macos] 1. スクリプトを書き出します (Finder で開きます)。
+   *[other] 1. スクリプトを書き出します (ファイルマネージャーで開きます)。
+}
 settings-make-the-model-script = モデル作成スクリプトを出力…
-settings-2-right-click-make-drums = 2. make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択します。
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択します。
+   *[other] 2. そのフォルダーでターミナルを開き、./make-drums-model.sh を実行します。
+}
 settings-it-downloads-the-official-weights = 公式の重みデータ (80 MB) と変換用 Python ツール (約 1 GB) をダウンロードして変換し、完了後にツールを削除します。数分かかります。
 settings-3-when-it-says-done = 3. 完了 (Done) と表示されると、ここに「このモデルを使用」が表示されます。
 settings-already-have-the-onnx-file = すでに .onnx ファイルをお持ちの場合は、直接選択してください。
@@ -1314,7 +1331,11 @@ rail-drum-stem = ドラムステム
 rail-separating = ドラムを分離中…
 rail-cancel = キャンセル
 rail-separate = 楽曲からドラムを分離
-rail-no-runtime = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。
+rail-no-runtime = { $os ->
+    [windows] hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。
+    [macos] hitsounds-rs 内に ONNX Runtime (libonnxruntime.dylib) が見つかりません。
+   *[other] hitsounds-rs と同じ場所に ONNX Runtime (libonnxruntime.so) が見つかりません。
+}
 rail-set-up-model = ドラムモデルをセットアップ…
 rail-set-up-model-hint = アプリ設定の「セットアップ・ライブラリー」を開いてドラムモデルを作成
 rail-import-stem = ドラムステムをインポート…
@@ -1792,7 +1813,10 @@ worker-recent-removed = 最近のプロジェクトから削除しました
 worker-stem-imported = ドラムステムをインポートしました
 worker-stem-cleared = ドラムステムを削除しました
 worker-model-ready = ドラムモデルの準備ができました
-worker-model-script = make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択してください
+worker-model-script = { $os ->
+    [windows] make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択してください
+   *[other] そのフォルダーでターミナルを開き、./make-drums-model.sh を実行してください
+}
 worker-model-cleared = ドラムモデルをクリアしました
 worker-soundfont-added = SoundFont を追加しました
 worker-soundfont-removed = SoundFont を削除しました

@@ -242,7 +242,11 @@ project-a-drum-only-track-with = Дорожка только с ударными
 project-separating = Отделение…
 project-separate-again = Отделить заново
 project-separate-from-song = Отделить от песни
-project-onnx-runtime-onnxruntime-dll-is = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll). Переустановите его для отделения ударных.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll). Переустановите его для отделения ударных.
+    [macos] В hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.dylib). Переустановите его для отделения ударных.
+   *[other] Рядом с hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.so). Переустановите его для отделения ударных.
+}
 project-choose-the-drums-model-in = Сначала выберите модель ударных в настройках приложения
 project-replace-with-file = Заменить файлом…
 project-import-file = Импортировать файл…
@@ -289,14 +293,27 @@ settings-add-soundfont = Добавить SoundFont…
 settings-drum-separation-model = Модель отделения ударных
 settings-the-ht-demucs-ft-drums = Модель ударных HT-Demucs FT в формате ONNX для функции «Отделить от песни» в настройках проекта. hitsounds-rs не может включать её из-за неясной лицензии весов Demucs, поэтому вы создаёте её один раз на своём компьютере.
 settings-this-file-is-not-available = Этот файл недоступен
-settings-onnx-runtime-onnxruntime-dll-is = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll), поэтому отделение недоступно.
-separation-unavailable-here = Отделение ударных пока недоступно на macOS и Linux. Оно появится в одной из следующих версий.
-settings-make-drums-model-ps1-made = make-drums-model.ps1 создал модель:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll), поэтому отделение недоступно.
+    [macos] В hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.dylib), поэтому отделение недоступно.
+   *[other] Рядом с hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.so), поэтому отделение недоступно.
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 создал модель:
+   *[other] make-drums-model.sh создал модель:
+}
 settings-use-this-model = Использовать модель
 settings-hitsounds-rs-loads-the-file = hitsounds-rs загрузит файл один раз, чтобы убедиться, что это модель ударных
-settings-1-write-the-script-explorer = 1. Создайте скрипт — Проводник откроется на нём.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. Создайте скрипт — Проводник откроется на нём.
+    [macos] 1. Создайте скрипт — Finder откроется на нём.
+   *[other] 1. Создайте скрипт — файловый менеджер откроется на нём.
+}
 settings-make-the-model-script = Создать скрипт модели…
-settings-2-right-click-make-drums = 2. Нажмите правой кнопкой на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell».
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. Нажмите правой кнопкой на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell».
+   *[other] 2. Откройте там Терминал и запустите ./make-drums-model.sh.
+}
 settings-it-downloads-the-official-weights = Скрипт скачает официальные веса (80 МБ) и инструменты Python для конвертации (около 1 ГБ), а затем удалит инструменты. Это займёт несколько минут.
 settings-3-when-it-says-done = 3. Когда появится надпись Done, здесь станет доступна кнопка «Использовать модель».
 settings-already-have-the-onnx-file = Уже есть файл .onnx? Просто выберите его.
@@ -1535,7 +1552,11 @@ rail-drum-stem = Дорожка ударных
 rail-separating = Отделение ударных…
 rail-cancel = Отмена
 rail-separate = Отделить ударные от песни
-rail-no-runtime = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll).
+rail-no-runtime = { $os ->
+    [windows] Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll).
+    [macos] В hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.dylib).
+   *[other] Рядом с hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.so).
+}
 rail-set-up-model = Настроить модель…
 rail-set-up-model-hint = Открыть вкладку «Настройка» в настройках приложения, чтобы создать модель ударных
 rail-import-stem = Импорт дорожки ударных…
@@ -2268,7 +2289,10 @@ worker-recent-removed = Удалено из недавних проектов
 worker-stem-imported = Дорожка ударных импортирована
 worker-stem-cleared = Дорожка ударных удалена
 worker-model-ready = Модель ударных готова
-worker-model-script = Нажмите ПКМ на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell»
+worker-model-script = { $os ->
+    [windows] Нажмите ПКМ на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell»
+   *[other] Откройте Терминал в этой папке и запустите ./make-drums-model.sh
+}
 worker-model-cleared = Модель ударных очищена
 worker-soundfont-added = SoundFont добавлен
 worker-soundfont-removed = SoundFont удалён

@@ -1,9 +1,22 @@
-# What make-drums-model.ps1 installs (D-121, D-133). Edit this file, then lock it again
-# for Windows and Python 3.12, with hashes:
+# What make-drums-model.ps1 and make-drums-model.sh install (D-121, D-133, D-168).
+# Edit this file, then lock each supported platform again for Python 3.12 with hashes:
 #
+#   Windows x86_64:
 #     uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-pc-windows-msvc --generate-hashes -o requirements.txt
 #
-# PyPI's Windows builds of PyTorch are CPU-only, which is all the export needs.
+#   Linux x86_64 (CPU-only PyTorch wheels):
+#     uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-unknown-linux-gnu --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match --generate-hashes --emit-index-url -o requirements-linux-x86_64.txt
+#
+#   Linux aarch64 (CPU-only PyTorch wheels):
+#     uv pip compile requirements.in --python-version 3.12 --python-platform aarch64-unknown-linux-gnu --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match --generate-hashes --emit-index-url -o requirements-linux-aarch64.txt
+#
+#   macOS arm64:
+#     uv pip compile requirements.in --python-version 3.12 --python-platform aarch64-apple-darwin --generate-hashes -o requirements-macos-arm64.txt
+#
+# PyPI's Windows and macOS arm64 builds of PyTorch are CPU-only; Linux uses PyTorch's
+# CPU wheel index so users don't download multi-GB CUDA wheels. macOS x86_64 is not
+# supported: ONNX Runtime 1.31.1 ships no osx-x64 build and PyTorch dropped macOS
+# x86_64 wheels at 2.2.2 (before torch.onnx.export's dynamo=False flag).
 demucs==4.1.0
 torch
 torchaudio

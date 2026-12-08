@@ -260,7 +260,11 @@ project-a-drum-only-track-with = Una pista solo de batería con la misma duraci�
 project-separating = Separando…
 project-separate-again = Separar de nuevo
 project-separate-from-song = Separar de la canción
-project-onnx-runtime-onnxruntime-dll-is = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs. Reinstálalo para separar.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs. Reinstálalo para separar.
+    [macos] Falta ONNX Runtime (libonnxruntime.dylib) en hitsounds-rs. Reinstálalo para separar.
+   *[other] Falta ONNX Runtime (libonnxruntime.so) junto a hitsounds-rs. Reinstálalo para separar.
+}
 project-choose-the-drums-model-in = Elige primero el modelo de batería en Ajustes de la app
 project-replace-with-file = Reemplazar con archivo…
 project-import-file = Importar archivo…
@@ -315,15 +319,28 @@ settings-add-soundfont = Añadir SoundFont…
 settings-drum-separation-model = Modelo de separación de batería
 settings-the-ht-demucs-ft-drums = El modelo de batería HT-Demucs FT como archivo ONNX, usado por Separar de la canción en Ajustes del proyecto. hitsounds-rs no puede incluirlo porque la licencia de los pesos de Demucs no está clara, así que lo generas una vez en este equipo.
 settings-this-file-is-not-available = Este archivo no está disponible
-settings-onnx-runtime-onnxruntime-dll-is = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs, por lo que la separación no está disponible.
-separation-unavailable-here = La separación de batería aún no está disponible en macOS ni Linux. Llegará en una versión futura.
-# make-drums-model.ps1 es un nombre de archivo; se conserva tal cual.
-settings-make-drums-model-ps1-made = make-drums-model.ps1 creó un modelo:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs, por lo que la separación no está disponible.
+    [macos] Falta ONNX Runtime (libonnxruntime.dylib) en hitsounds-rs, por lo que la separación no está disponible.
+   *[other] Falta ONNX Runtime (libonnxruntime.so) junto a hitsounds-rs, por lo que la separación no está disponible.
+}
+# make-drums-model.ps1 / make-drums-model.sh son nombres de archivo; se conservan tal cual.
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 creó un modelo:
+   *[other] make-drums-model.sh creó un modelo:
+}
 settings-use-this-model = Usar este modelo
 settings-hitsounds-rs-loads-the-file = hitsounds-rs carga el archivo una vez para comprobar que es el modelo de batería
-settings-1-write-the-script-explorer = 1. Crea el script. Se abrirá en el Explorador de archivos.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. Crea el script. Se abrirá en el Explorador de archivos.
+    [macos] 1. Crea el script. Se abrirá en Finder.
+   *[other] 1. Crea el script. Se abrirá en tu gestor de archivos.
+}
 settings-make-the-model-script = Crear script del modelo…
-settings-2-right-click-make-drums = 2. Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell.
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell.
+   *[other] 2. Abre la Terminal allí y ejecuta ./make-drums-model.sh.
+}
 settings-it-downloads-the-official-weights = Descarga los pesos oficiales (80 MB) y las herramientas de Python para convertirlos (aprox. 1 GB), y luego borra las herramientas. Tarda unos minutos.
 settings-3-when-it-says-done = 3. Cuando indique Done, aparecerá aquí Usar este modelo.
 settings-already-have-the-onnx-file = ¿Ya tienes el archivo .onnx? Elígelo directamente.
@@ -1661,7 +1678,11 @@ rail-drum-stem = Stem de batería
 rail-separating = Separando batería…
 rail-cancel = Cancelar
 rail-separate = Separar batería de la canción
-rail-no-runtime = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs.
+rail-no-runtime = { $os ->
+    [windows] Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs.
+    [macos] Falta ONNX Runtime (libonnxruntime.dylib) en hitsounds-rs.
+   *[other] Falta ONNX Runtime (libonnxruntime.so) junto a hitsounds-rs.
+}
 rail-set-up-model = Configurar modelo de batería…
 rail-set-up-model-hint = Abre Ajustes de la app en Ajustes y rutas para crear el modelo de batería
 rail-import-stem = Importar stem de batería…
@@ -2398,7 +2419,10 @@ worker-recent-removed = Quitado de proyectos recientes
 worker-stem-imported = Stem de batería importado
 worker-stem-cleared = Stem de batería quitado
 worker-model-ready = Modelo de batería listo
-worker-model-script = Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell
+worker-model-script = { $os ->
+    [windows] Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell
+   *[other] Abre la Terminal en esa carpeta y ejecuta ./make-drums-model.sh
+}
 worker-model-cleared = Modelo de batería quitado
 worker-soundfont-added = SoundFont añadido
 worker-soundfont-removed = SoundFont quitado

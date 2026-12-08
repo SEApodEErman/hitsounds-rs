@@ -582,10 +582,7 @@ impl Rail {
                     }
                 } else if !state.runtime_ready {
                     ui.add_enabled(false, Button::new(i18n::t("rail-separate")));
-                    ui.label(t::meta(
-                        i18n::runtime_missing("rail-no-runtime"),
-                        t::WARNING,
-                    ));
+                    ui.label(t::meta(crate::keys::t("rail-no-runtime"), t::WARNING));
                 } else if state.model_ready {
                     if ui.button(i18n::t("rail-separate")).clicked() {
                         emit(Intent::Job(Job::Separate));

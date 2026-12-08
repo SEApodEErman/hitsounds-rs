@@ -1226,17 +1226,13 @@ fn setup(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
             },
             emit,
         );
-        // D-168: off Windows separation doesn't ship until Phase 6 of the port, so the
-        // row says so and offers no Windows model script.
         setup_row(
             ui,
-            available && cfg!(windows),
+            available,
             false,
             SetupRow {
                 name: i18n::t("home-drum-separation"),
-                detail: if !cfg!(windows) {
-                    i18n::t("separation-unavailable-here")
-                } else if state.model_ready {
+                detail: if state.model_ready {
                     i18n::t("home-drums-model-configured")
                 } else if state.made_model.is_some() {
                     i18n::t("home-the-model-script-made-a")
@@ -1888,7 +1884,7 @@ fn drum_stem(
                 ui.add_enabled(can, Button::new((t::icon(icons::WAVEFORM), label)))
             };
             let why = if !state.runtime_ready {
-                i18n::runtime_missing("project-onnx-runtime-onnxruntime-dll-is")
+                keys::t("project-onnx-runtime-onnxruntime-dll-is")
             } else {
                 i18n::t("project-choose-the-drums-model-in")
             };
@@ -2273,7 +2269,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
         }
         if !state.runtime_ready {
             ui.label(t::meta(
-                i18n::runtime_missing("settings-onnx-runtime-onnxruntime-dll-is"),
+                keys::t("settings-onnx-runtime-onnxruntime-dll-is"),
                 t::WARNING,
             ));
         }
@@ -2284,7 +2280,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             .filter(|made| state.settings.separation_model.as_ref() != Some(*made));
         if let Some(made) = made {
             ui.add_space(t::SMALL);
-            ui.label(i18n::t("settings-make-drums-model-ps1-made"));
+            ui.label(keys::t("settings-make-drums-model-ps1-made"));
             path_label(ui, made);
             if ui
                 .add_enabled(state.runtime_ready, |ui: &mut Ui| {
@@ -2299,10 +2295,9 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                 emit(Intent::Job(Job::ChooseModel(Some(made.clone()))));
             }
             ui.add_space(t::SMALL);
-        } else if state.settings.separation_model.is_none() && cfg!(windows) {
-            // The model script is PowerShell for now (D-121); Phase 6 ports it.
+        } else if state.settings.separation_model.is_none() {
             ui.add_space(t::SMALL);
-            ui.label(i18n::t("settings-1-write-the-script-explorer"));
+            ui.label(keys::t("settings-1-write-the-script-explorer"));
             if ui
                 .button((
                     t::icon(icons::TERMINAL_WINDOW),
@@ -2312,7 +2307,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             {
                 emit(Intent::Job(Job::MakeModelScript));
             }
-            ui.label(i18n::t("settings-2-right-click-make-drums"));
+            ui.label(keys::t("settings-2-right-click-make-drums"));
             widgets::help(ui, &i18n::t("settings-it-downloads-the-official-weights"));
             ui.label(i18n::t("settings-3-when-it-says-done"));
             ui.add_space(t::SMALL);

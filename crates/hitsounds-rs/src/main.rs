@@ -27,7 +27,8 @@ fn main() {
     update::tidy();
     // D-150: pick the language before the window opens, so the first frame already
     // has its strings and CJK font face (theme::install reads it).
-    let stored = worker::settings_file().and_then(|file| hs_session::settings::peek_language(&file));
+    let stored =
+        worker::settings_file().and_then(|file| hs_session::settings::peek_language(&file));
     i18n::set_locale(i18n::resolve_locale(stored.as_deref()));
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
         .expect("bundled app icon is a PNG");
@@ -72,16 +73,34 @@ fn main() {
     }
 }
 
-#[cfg(all(test, windows))]
-mod dll_tests {
+#[cfg(test)]
+mod runtime_tests {
     #[test]
-    fn onnx_runtime_still_loads_with_the_restricted_dll_search() {
-        // D-132. build.rs copies the runtime next to the exe, one folder above tests.
+    fn onnx_runtime_loads_from_the_bundled_path() {
+        // D-132, D-168. build.rs copies the OS runtime into target/<profile>/, one folder
+        // above deps/. On Windows this also verifies System32-only DLL search stays
+        // intact when loading ONNX Runtime by full path.
         crate::platform::harden_dll_search();
         let exe = std::env::current_exe().unwrap();
-        let dll = exe.parent().unwrap().parent().unwrap().join("onnxruntime.dll");
-        if !dll.is_file() {
-            eprintln!("skipped: run tools/fetch-onnxruntime.ps1 for ONNX Runtime");
+        let lib_name = crate::worker::runtime_lib_name(std::env::consts::OS);
+        let profile = exe
+            .ancestors()
+            .find(|path| path.ends_with("build"))
+            .and_then(std::path::Path::parent)
+            .unwrap_or_else(|| exe.parent().unwrap().parent().unwrap());
+        let lib = profile.join(lib_name);
+        if !lib.is_file() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "ONNX Runtime ({lib_name}) must be fetched in CI at {}",
+                lib.display()
+            );
+            let hint = if cfg!(windows) {
+                "tools/fetch-onnxruntime.ps1"
+            } else {
+                "tools/fetch-onnxruntime.sh"
+            };
+            eprintln!("skipped: run {hint} for ONNX Runtime");
             return;
         }
         // The runtime loads before the model is read, so a model that isn't one fails
@@ -89,7 +108,7 @@ mod dll_tests {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("not-a-model.onnx");
         std::fs::write(&model, b"not a model").unwrap();
-        let error = hs_session::separation::check_model(&model, &dll).unwrap_err();
+        let error = hs_session::separation::check_model(&model, &lib).unwrap_err();
         assert!(!error.contains("cannot load ONNX Runtime"), "{error}");
         assert!(error.contains("not a drums model"), "{error}");
     }

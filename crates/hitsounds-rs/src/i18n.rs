@@ -131,17 +131,6 @@ impl Locale {
     }
 }
 
-/// Why drum separation can't run: on Windows the runtime DLL is missing (`key`), and
-/// off Windows it doesn't ship until Phase 6 of the port (D-168, §17.8), which the
-/// user is told plainly.
-pub fn runtime_missing(key: &str) -> String {
-    t(if cfg!(windows) {
-        key
-    } else {
-        "separation-unavailable-here"
-    })
-}
-
 /// The locale the OS display language asks for (D-150), detected once per run.
 pub fn system_locale() -> Locale {
     static SYSTEM: OnceLock<Locale> = OnceLock::new();
@@ -1190,6 +1179,58 @@ mod tests {
                             assert!(!browser.contains("Windows"), "{tag}: {browser}");
                             assert!(!browser.contains("Finder"), "{tag}: {browser}");
                         }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn drum_separation_copy_formats_for_windows_linux_and_macos() {
+        for locale in Locale::ALL {
+            with_test_locale(locale, || {
+                let tag = locale.tag();
+                for (macos, os, expected_lib, expected_script) in [
+                    (false, "windows", "onnxruntime.dll", "make-drums-model.ps1"),
+                    (false, "linux", "libonnxruntime.so", "make-drums-model.sh"),
+                    (true, "macos", "libonnxruntime.dylib", "make-drums-model.sh"),
+                ] {
+                    for key in [
+                        "project-onnx-runtime-onnxruntime-dll-is",
+                        "settings-onnx-runtime-onnxruntime-dll-is",
+                        "rail-no-runtime",
+                    ] {
+                        let text = crate::keys::t_for(key, macos, os);
+                        assert!(
+                            text.contains(expected_lib),
+                            "{tag} ({os}) `{key}` missing {expected_lib}: {text}"
+                        );
+                    }
+                    for key in [
+                        "settings-make-drums-model-ps1-made",
+                        "settings-2-right-click-make-drums",
+                        "worker-model-script",
+                    ] {
+                        let text = crate::keys::t_for(key, macos, os);
+                        assert!(
+                            text.contains(expected_script),
+                            "{tag} ({os}) `{key}` missing {expected_script}: {text}"
+                        );
+                    }
+                    let step1 =
+                        crate::keys::t_for("settings-1-write-the-script-explorer", macos, os);
+                    if os == "macos" {
+                        assert!(
+                            step1.contains("Finder") || step1.contains("访达"),
+                            "{tag} (macos): {step1}"
+                        );
+                    } else if os == "linux" {
+                        assert!(
+                            !step1.contains("Explorer")
+                                && !step1.contains("Finder")
+                                && !step1.contains("访达"),
+                            "{tag} (linux): {step1}"
+                        );
                     }
                 }
             });

@@ -236,7 +236,11 @@ project-a-drum-only-track-with = A drum-only track with the same length and offs
 project-separating = Separating…
 project-separate-again = Separate again
 project-separate-from-song = Separate from song
-project-onnx-runtime-onnxruntime-dll-is = ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs. Reinstall it to separate.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs. Reinstall it to separate.
+    [macos] ONNX Runtime (libonnxruntime.dylib) is missing from hitsounds-rs. Reinstall it to separate.
+   *[other] ONNX Runtime (libonnxruntime.so) is missing next to hitsounds-rs. Reinstall it to separate.
+}
 project-choose-the-drums-model-in = Choose the drums model in App settings first
 project-replace-with-file = Replace with file…
 project-import-file = Import file…
@@ -287,15 +291,28 @@ settings-add-soundfont = Add SoundFont…
 settings-drum-separation-model = Drum separation model
 settings-the-ht-demucs-ft-drums = The HT-Demucs FT drums model as an ONNX file, used by Separate from song in Project settings. hitsounds-rs can't include it, because the licence of the Demucs weights is unclear, so you make it once on this computer.
 settings-this-file-is-not-available = This file is not available
-settings-onnx-runtime-onnxruntime-dll-is = ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs, so separation is unavailable.
-separation-unavailable-here = Drum separation isn't available on macOS or Linux yet. It's coming in a later version.
-# make-drums-model.ps1 is a file name; keep it.
-settings-make-drums-model-ps1-made = make-drums-model.ps1 made a model:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs, so separation is unavailable.
+    [macos] ONNX Runtime (libonnxruntime.dylib) is missing from hitsounds-rs, so separation is unavailable.
+   *[other] ONNX Runtime (libonnxruntime.so) is missing next to hitsounds-rs, so separation is unavailable.
+}
+# make-drums-model.ps1 / make-drums-model.sh are file names; keep them.
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 made a model:
+   *[other] make-drums-model.sh made a model:
+}
 settings-use-this-model = Use this model
 settings-hitsounds-rs-loads-the-file = hitsounds-rs loads the file once to check it is the drums model
-settings-1-write-the-script-explorer = 1. Write the script. Explorer opens on it.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. Write the script. Explorer opens on it.
+    [macos] 1. Write the script. Finder opens on it.
+   *[other] 1. Write the script. Your file manager opens on it.
+}
 settings-make-the-model-script = Make the model script…
-settings-2-right-click-make-drums = 2. Right-click make-drums-model.ps1 and choose Run with PowerShell.
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. Right-click make-drums-model.ps1 and choose Run with PowerShell.
+   *[other] 2. Open Terminal there and run ./make-drums-model.sh.
+}
 settings-it-downloads-the-official-weights = It downloads the official weights (80 MB) and the Python tools to convert them (about 1 GB), then removes the tools. Expect a few minutes.
 settings-3-when-it-says-done = 3. When it says Done, Use this model appears here.
 settings-already-have-the-onnx-file = Already have the .onnx file? Choose it instead.
@@ -1627,7 +1644,11 @@ rail-drum-stem = Drum stem
 rail-separating = Separating drums…
 rail-cancel = Cancel
 rail-separate = Separate drums from song
-rail-no-runtime = ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.
+rail-no-runtime = { $os ->
+    [windows] ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.
+    [macos] ONNX Runtime (libonnxruntime.dylib) is missing from hitsounds-rs.
+   *[other] ONNX Runtime (libonnxruntime.so) is missing next to hitsounds-rs.
+}
 rail-set-up-model = Set up drums model…
 rail-set-up-model-hint = Open App settings on Setup & Libraries to make the drums model
 rail-import-stem = Import drum stem…
@@ -2334,7 +2355,10 @@ worker-recent-removed = Removed from recent projects
 worker-stem-imported = Drum stem imported
 worker-stem-cleared = Drum stem cleared
 worker-model-ready = Drums model ready
-worker-model-script = Right-click make-drums-model.ps1 and choose Run with PowerShell
+worker-model-script = { $os ->
+    [windows] Right-click make-drums-model.ps1 and choose Run with PowerShell
+   *[other] Open Terminal in that folder and run ./make-drums-model.sh
+}
 worker-model-cleared = Drums model cleared
 worker-soundfont-added = SoundFont added
 worker-soundfont-removed = SoundFont removed

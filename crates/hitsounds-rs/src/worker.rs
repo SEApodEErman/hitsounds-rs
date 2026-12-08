@@ -633,9 +633,9 @@ pub struct Snapshot {
     pub skin_ready: bool,
     /// The drums model setting points at a file (D-71).
     pub model_ready: bool,
-    /// `onnxruntime.dll` is next to the app (D-72).
+    /// `onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib` is present (D-72, D-168).
     pub runtime_ready: bool,
-    /// The model that `make-drums-model.ps1` wrote, once it exists (D-121).
+    /// The model that `make-drums-model` wrote, once it exists (D-121).
     pub made_model: Option<PathBuf>,
     pub recent_exists: Vec<bool>,
     /// The Songs folder the mapset picker lists: the setting, else the one found in
@@ -1435,10 +1435,40 @@ pub fn songs_cache() -> Option<PathBuf> {
     config_folder().map(|dir| dir.join("songs.json"))
 }
 
-/// The ONNX Runtime the app ships next to its exe (D-72). `HS_ORT_DYLIB` overrides it
-/// in dev builds only, so an environment variable can't make a release load another
-/// DLL (D-132). Always a full path: a bare name would be searched for. With no exe
-/// folder the path is empty, and separation reports the runtime as missing.
+/// The ONNX Runtime library filename for `target_os` (`std::env::consts::OS`, D-168).
+pub fn runtime_lib_name(target_os: &str) -> &'static str {
+    match target_os {
+        "windows" => "onnxruntime.dll",
+        "macos" => "libonnxruntime.dylib",
+        _ => "libonnxruntime.so",
+    }
+}
+
+/// Resolves the ONNX Runtime library path from the running executable `exe` and
+/// `target_os` (D-132, D-168): `<app>/Contents/Frameworks/libonnxruntime.dylib` inside
+/// a macOS `.app` bundle, otherwise next to the executable.
+pub(crate) fn runtime_path_for(exe: &Path, target_os: &str) -> Option<PathBuf> {
+    let exe_dir = exe.parent()?;
+    let lib = runtime_lib_name(target_os);
+    if target_os == "macos"
+        && exe_dir.file_name() == Some(std::ffi::OsStr::new("MacOS"))
+        && let Some(contents) = exe_dir.parent()
+        && contents.file_name() == Some(std::ffi::OsStr::new("Contents"))
+        && contents
+            .parent()
+            .and_then(|app| app.extension())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return Some(contents.join("Frameworks").join(lib));
+    }
+    Some(exe_dir.join(lib))
+}
+
+/// The ONNX Runtime the app ships next to its binary (or in `Contents/Frameworks/` on
+/// macOS, D-72, D-168). `HS_ORT_DYLIB` overrides it in dev builds only, so an
+/// environment variable can't make a release load another library (D-132). Always a full
+/// path: a bare name would be searched for. With no exe folder the path is empty, and
+/// separation reports the runtime as missing.
 pub fn runtime_path() -> PathBuf {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("HS_ORT_DYLIB") {
@@ -1446,33 +1476,74 @@ pub fn runtime_path() -> PathBuf {
     }
     std::env::current_exe()
         .ok()
-        .and_then(|exe| Some(exe.parent()?.join("onnxruntime.dll")))
+        .and_then(|exe| runtime_path_for(&exe, std::env::consts::OS))
         .unwrap_or_default()
 }
 
 /// The scripts that make the drums model, embedded so a release can write them out
-/// (D-121). The portable archive must stay flat (D-84), so they don't ship as files.
-const MODEL_SCRIPTS: [(&str, &str); 4] = [
-    (
-        "make-drums-model.ps1",
-        include_str!("../../../tools/demucs-export/make-drums-model.ps1"),
-    ),
-    (
-        "export_drums_onnx.py",
-        include_str!("../../../tools/demucs-export/export_drums_onnx.py"),
-    ),
-    (
-        "reference.py",
-        include_str!("../../../tools/demucs-export/reference.py"),
-    ),
-    // D-133: the packages the script installs, each pinned with its hash.
-    (
-        "requirements.txt",
-        include_str!("../../../tools/demucs-export/requirements.txt"),
-    ),
-];
+/// (D-121, D-168). The portable archive must stay flat (D-84), so they don't ship as
+/// files.
+const EXPORT_DRUMS_PY: &str = include_str!("../../../tools/demucs-export/export_drums_onnx.py");
+const REFERENCE_PY: &str = include_str!("../../../tools/demucs-export/reference.py");
+const MAKE_DRUMS_PS1: &str = include_str!("../../../tools/demucs-export/make-drums-model.ps1");
+const MAKE_DRUMS_SH: &str = include_str!("../../../tools/demucs-export/make-drums-model.sh");
+// D-133: the packages each script installs, pinned with SHA-256 hashes per platform.
+const REQUIREMENTS_WIN_X64: &str = include_str!("../../../tools/demucs-export/requirements.txt");
+const REQUIREMENTS_LINUX_X64: &str =
+    include_str!("../../../tools/demucs-export/requirements-linux-x86_64.txt");
+const REQUIREMENTS_LINUX_ARM64: &str =
+    include_str!("../../../tools/demucs-export/requirements-linux-aarch64.txt");
+const REQUIREMENTS_MACOS_ARM64: &str =
+    include_str!("../../../tools/demucs-export/requirements-macos-arm64.txt");
 
-/// The file `make-drums-model.ps1` writes next to itself by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModelBundle {
+    pub script_name: &'static str,
+    pub script_text: &'static str,
+    pub executable: bool,
+    pub requirements_name: &'static str,
+    pub requirements_text: &'static str,
+}
+
+/// Picks the model-export script and hash-locked requirements for `(os, arch)`
+/// (D-121, D-133, D-168).
+pub(crate) fn model_bundle_for(os: &str, arch: &str) -> Result<ModelBundle, String> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(ModelBundle {
+            script_name: "make-drums-model.ps1",
+            script_text: MAKE_DRUMS_PS1,
+            executable: false,
+            requirements_name: "requirements.txt",
+            requirements_text: REQUIREMENTS_WIN_X64,
+        }),
+        ("linux", "x86_64") => Ok(ModelBundle {
+            script_name: "make-drums-model.sh",
+            script_text: MAKE_DRUMS_SH,
+            executable: true,
+            requirements_name: "requirements-linux-x86_64.txt",
+            requirements_text: REQUIREMENTS_LINUX_X64,
+        }),
+        ("linux", "aarch64") => Ok(ModelBundle {
+            script_name: "make-drums-model.sh",
+            script_text: MAKE_DRUMS_SH,
+            executable: true,
+            requirements_name: "requirements-linux-aarch64.txt",
+            requirements_text: REQUIREMENTS_LINUX_ARM64,
+        }),
+        ("macos", "aarch64") => Ok(ModelBundle {
+            script_name: "make-drums-model.sh",
+            script_text: MAKE_DRUMS_SH,
+            executable: true,
+            requirements_name: "requirements-macos-arm64.txt",
+            requirements_text: REQUIREMENTS_MACOS_ARM64,
+        }),
+        _ => Err(format!(
+            "No locked model-export requirements exist for {os} ({arch})."
+        )),
+    }
+}
+
+/// The file `make-drums-model` writes next to itself by default.
 pub const MADE_MODEL: &str = "htdemucs_ft_drums.onnx";
 
 /// Where the model scripts are written: local app data, since the model is 185 MB
@@ -1500,14 +1571,39 @@ pub fn made_model() -> Option<PathBuf> {
     Some(model_script_folder()?.join(MADE_MODEL)).filter(|path| path.is_file())
 }
 
-/// Writes the model scripts into `folder` and returns the path of the one to run.
-/// Only the scripts are replaced; the Python environment and a made model stay.
-fn write_model_scripts(folder: &Path) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
-    for (name, text) in MODEL_SCRIPTS {
-        std::fs::write(folder.join(name), text)?;
+/// Writes the model scripts for `(os, arch)` into `folder` and returns the path of the
+/// one to run. Only the scripts are replaced; the Python environment and a made model
+/// stay.
+pub(crate) fn write_model_scripts_for(
+    folder: &Path,
+    os: &str,
+    arch: &str,
+) -> Result<PathBuf, String> {
+    let bundle = model_bundle_for(os, arch)?;
+    let io = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(folder).map_err(io)?;
+    for (name, text) in [
+        (bundle.script_name, bundle.script_text),
+        ("export_drums_onnx.py", EXPORT_DRUMS_PY),
+        ("reference.py", REFERENCE_PY),
+        (bundle.requirements_name, bundle.requirements_text),
+    ] {
+        std::fs::write(folder.join(name), text).map_err(io)?;
     }
-    Ok(folder.join(MODEL_SCRIPTS[0].0))
+    #[cfg(unix)]
+    if bundle.executable {
+        use std::os::unix::fs::PermissionsExt;
+        let script = folder.join(bundle.script_name);
+        let mut perms = std::fs::metadata(&script).map_err(io)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).map_err(io)?;
+    }
+    Ok(folder.join(bundle.script_name))
+}
+
+/// Writes the model scripts for the current OS and architecture into `folder`.
+fn write_model_scripts(folder: &Path) -> Result<PathBuf, String> {
+    write_model_scripts_for(folder, std::env::consts::OS, std::env::consts::ARCH)
 }
 
 pub fn config_folder() -> Option<PathBuf> {
@@ -2304,14 +2400,11 @@ impl State {
             }
             Job::MakeModelScript => {
                 let folder = model_script_folder().ok_or_else(|| i18n::t("worker-no-app-data"))?;
-                let script = write_model_scripts(&folder).map_err(|e| {
-                    i18n::tf(
-                        "worker-model-script-failed",
-                        &[("detail", e.to_string().into())],
-                    )
+                let script = write_model_scripts(&folder).map_err(|detail| {
+                    i18n::tf("worker-model-script-failed", &[("detail", detail.into())])
                 })?;
                 crate::platform::reveal(&script);
-                "worker-model-script"
+                return Ok(Some(Outcome::Notice(crate::keys::t("worker-model-script"))));
             }
             Job::ClearModel => {
                 self.change_settings(|settings| settings.set_separation_model(None))?;
@@ -3144,18 +3237,113 @@ mod tests {
 
     #[test]
     fn model_scripts_are_written_without_touching_a_made_model() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("drums-model");
-        std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join(MADE_MODEL), b"model").unwrap();
-        let script = write_model_scripts(&folder).unwrap();
-        assert_eq!(script, folder.join("make-drums-model.ps1"));
-        for (name, text) in MODEL_SCRIPTS {
-            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), text);
+        for (os, arch, expected_script, expected_req) in [
+            (
+                "windows",
+                "x86_64",
+                "make-drums-model.ps1",
+                "requirements.txt",
+            ),
+            (
+                "linux",
+                "x86_64",
+                "make-drums-model.sh",
+                "requirements-linux-x86_64.txt",
+            ),
+            (
+                "linux",
+                "aarch64",
+                "make-drums-model.sh",
+                "requirements-linux-aarch64.txt",
+            ),
+            (
+                "macos",
+                "aarch64",
+                "make-drums-model.sh",
+                "requirements-macos-arm64.txt",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("drums-model");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join(MADE_MODEL), b"model").unwrap();
+            let bundle = model_bundle_for(os, arch).unwrap();
+            let script = write_model_scripts_for(&folder, os, arch).unwrap();
+            assert_eq!(script, folder.join(expected_script));
+            assert_eq!(bundle.script_name, expected_script);
+            assert_eq!(bundle.requirements_name, expected_req);
+            assert_eq!(
+                std::fs::read_to_string(&script).unwrap(),
+                bundle.script_text
+            );
+            assert_eq!(
+                std::fs::read_to_string(folder.join("export_drums_onnx.py")).unwrap(),
+                EXPORT_DRUMS_PY
+            );
+            assert_eq!(
+                std::fs::read_to_string(folder.join("reference.py")).unwrap(),
+                REFERENCE_PY
+            );
+            let req_text = std::fs::read_to_string(folder.join(expected_req)).unwrap();
+            assert_eq!(req_text, bundle.requirements_text);
+            assert!(
+                req_text.contains("--hash=sha256:"),
+                "{expected_req} must contain SHA-256 hashes"
+            );
+            assert!(!req_text.contains('\r'), "{expected_req} must use LF");
+            assert_eq!(std::fs::read(folder.join(MADE_MODEL)).unwrap(), b"model");
+            if os == "windows" {
+                // The PowerShell script must run in Windows PowerShell 5.1, which reads it as ANSI.
+                assert!(bundle.script_text.is_ascii());
+            } else {
+                assert!(
+                    !bundle.script_text.contains('\r'),
+                    "{expected_script} must use LF"
+                );
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = std::fs::metadata(&script).unwrap().permissions().mode() & 0o777;
+                    assert_eq!(mode, 0o755, "{expected_script} must be executable");
+                }
+            }
         }
-        assert_eq!(std::fs::read(folder.join(MADE_MODEL)).unwrap(), b"model");
-        // The script must run in Windows PowerShell 5.1, which reads it as ANSI.
-        assert!(MODEL_SCRIPTS[0].1.is_ascii());
+        // Unsupported OS/arch fails clearly without writing a broken bundle.
+        let dir = tempfile::tempdir().unwrap();
+        let err = write_model_scripts_for(dir.path(), "macos", "x86_64").unwrap_err();
+        assert!(err.contains("macos") && err.contains("x86_64"), "{err}");
+        assert!(!dir.path().join("make-drums-model.sh").exists());
+    }
+
+    #[test]
+    fn runtime_path_resolves_per_os_and_macos_bundle() {
+        let win_exe = PathBuf::from("app").join("hitsounds-rs.exe");
+        assert_eq!(
+            runtime_path_for(&win_exe, "windows"),
+            Some(PathBuf::from("app").join("onnxruntime.dll"))
+        );
+        assert_eq!(
+            runtime_path_for(Path::new("/usr/local/bin/hitsounds-rs"), "linux"),
+            Some(PathBuf::from("/usr/local/bin/libonnxruntime.so"))
+        );
+        assert_eq!(
+            runtime_path_for(Path::new("/Users/me/target/debug/hitsounds-rs"), "macos"),
+            Some(PathBuf::from("/Users/me/target/debug/libonnxruntime.dylib"))
+        );
+        assert_eq!(
+            runtime_path_for(
+                Path::new("/Applications/hitsounds-rs.app/Contents/MacOS/hitsounds-rs"),
+                "macos"
+            ),
+            Some(PathBuf::from(
+                "/Applications/hitsounds-rs.app/Contents/Frameworks/libonnxruntime.dylib"
+            ))
+        );
+        // Plain MacOS folder without a .app bundle keeps the sibling lookup.
+        assert_eq!(
+            runtime_path_for(Path::new("/tmp/Contents/MacOS/hitsounds-rs"), "macos"),
+            Some(PathBuf::from("/tmp/Contents/MacOS/libonnxruntime.dylib"))
+        );
     }
 
     #[test]

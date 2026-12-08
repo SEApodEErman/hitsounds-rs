@@ -219,7 +219,11 @@ project-a-drum-only-track-with = 곡과 길이 및 오프셋이 동일한 드럼
 project-separating = 분리 중…
 project-separate-again = 다시 분리
 project-separate-from-song = 곡에서 분리
-project-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+    [macos] hitsounds-rs 안에 ONNX Runtime(libonnxruntime.dylib)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+   *[other] hitsounds-rs 옆에 ONNX Runtime(libonnxruntime.so)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+}
 project-choose-the-drums-model-in = 먼저 앱 설정에서 드럼 모델을 선택하세요
 project-replace-with-file = 파일로 교체…
 project-import-file = 파일 가져오기…
@@ -266,14 +270,27 @@ settings-add-soundfont = SoundFont 추가…
 settings-drum-separation-model = 드럼 분리 모델
 settings-the-ht-demucs-ft-drums = 프로젝트 설정의 '곡에서 분리'에 쓰이는 HT-Demucs FT 드럼 모델 ONNX 파일입니다. Demucs 가중치의 라이선스가 불분명해 hitsounds-rs에 포함할 수 없으므로 이 컴퓨터에서 한 번 직접 생성합니다.
 settings-this-file-is-not-available = 이 파일을 사용할 수 없습니다
-settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없어 분리 기능을 사용할 수 없습니다.
-separation-unavailable-here = 드럼 분리는 아직 macOS와 Linux에서 사용할 수 없습니다. 이후 버전에서 지원할 예정입니다.
-settings-make-drums-model-ps1-made = make-drums-model.ps1이 모델을 생성했습니다:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없어 분리 기능을 사용할 수 없습니다.
+    [macos] hitsounds-rs 안에 ONNX Runtime(libonnxruntime.dylib)이 없어 분리 기능을 사용할 수 없습니다.
+   *[other] hitsounds-rs 옆에 ONNX Runtime(libonnxruntime.so)이 없어 분리 기능을 사용할 수 없습니다.
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1이 모델을 생성했습니다:
+   *[other] make-drums-model.sh가 모델을 생성했습니다:
+}
 settings-use-this-model = 이 모델 사용
 settings-hitsounds-rs-loads-the-file = hitsounds-rs가 파일을 한 번 불러와 드럼 모델인지 확인합니다
-settings-1-write-the-script-explorer = 1. 스크립트를 생성합니다. 파일 탐색기가 해당 위치로 열립니다.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. 스크립트를 생성합니다. 파일 탐색기가 해당 위치로 열립니다.
+    [macos] 1. 스크립트를 생성합니다. Finder가 해당 위치로 열립니다.
+   *[other] 1. 스크립트를 생성합니다. 파일 관리자가 해당 위치로 열립니다.
+}
 settings-make-the-model-script = 모델 스크립트 만들기…
-settings-2-right-click-make-drums = 2. make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요.
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요.
+   *[other] 2. 해당 폴더에서 터미널을 열고 ./make-drums-model.sh를 실행하세요.
+}
 settings-it-downloads-the-official-weights = 공식 가중치(80 MB)와 변환용 Python 도구(약 1 GB)를 내려받은 뒤 도구를 삭제합니다. 몇 분 정도 걸립니다.
 settings-3-when-it-says-done = 3. 완료(Done)가 표시되면 여기에 '이 모델 사용' 버튼이 나타납니다.
 settings-already-have-the-onnx-file = 이미 .onnx 파일이 있나요? 직접 선택할 수 있습니다.
@@ -1308,7 +1325,11 @@ rail-drum-stem = 드럼 스템
 rail-separating = 드럼 분리 중…
 rail-cancel = 취소
 rail-separate = 곡에서 드럼 분리
-rail-no-runtime = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다.
+rail-no-runtime = { $os ->
+    [windows] hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다.
+    [macos] hitsounds-rs 안에 ONNX Runtime(libonnxruntime.dylib)이 없습니다.
+   *[other] hitsounds-rs 옆에 ONNX Runtime(libonnxruntime.so)이 없습니다.
+}
 rail-set-up-model = 드럼 모델 설정…
 rail-set-up-model-hint = 앱 설정 › 설정 및 라이브러리를 열어 드럼 모델을 만듭니다
 rail-import-stem = 드럼 스템 가져오기…
@@ -1786,7 +1807,10 @@ worker-recent-removed = 최근 프로젝트에서 제거되었습니다
 worker-stem-imported = 드럼 스템을 가져왔습니다
 worker-stem-cleared = 드럼 스템이 제거되었습니다
 worker-model-ready = 드럼 모델이 준비되었습니다
-worker-model-script = make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요
+worker-model-script = { $os ->
+    [windows] make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요
+   *[other] 해당 폴더에서 터미널을 열고 ./make-drums-model.sh를 실행하세요
+}
 worker-model-cleared = 드럼 모델 설정이 지워졌습니다
 worker-soundfont-added = SoundFont가 추가되었습니다
 worker-soundfont-removed = SoundFont가 제거되었습니다
