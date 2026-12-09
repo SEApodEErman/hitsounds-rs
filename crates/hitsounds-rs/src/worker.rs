@@ -36,7 +36,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What the app is waiting on: a running job, or the settings load at startup. Control
@@ -1325,12 +1325,98 @@ struct Autosave {
     tracked: Option<PathBuf>,
     /// What the copy holds, so an unchanged project isn't written again.
     written: Option<Project>,
-    last: Option<std::time::Instant>,
+    /// When the copy was last written, for the busy interval. Cleared once the project
+    /// is clean, because no copy is left to protect then.
+    last: Option<Instant>,
     /// Whether this run wrote the copy. A copy left by an earlier run that the user
     /// didn't restore stays until they discard it or this run writes its own.
     ours: bool,
     /// After shutdown, nothing is written.
     closed: bool,
+}
+
+/// What the recovery copy needs to know of the open session.
+struct Open<'a> {
+    file: &'a Path,
+    dirty: bool,
+    project: &'a Project,
+}
+
+impl<'a> Open<'a> {
+    fn of(slot: &'a Option<Session>) -> Option<Self> {
+        slot.as_ref().map(|session| Self {
+            file: session.file(),
+            dirty: session.dirty(),
+            project: &session.project,
+        })
+    }
+}
+
+impl Autosave {
+    /// Keeps the copy of the open project current (D-131): written while it has unsaved
+    /// changes, removed once it has none or the user closed it. After a write, a busy
+    /// worker (`idle` false) waits [`AUTOSAVE_BUSY`] before the next one; an idle wake
+    /// writes at once. `now` is the time of the call.
+    fn sync(&mut self, dir: &Path, open: Option<Open<'_>>, idle: bool, now: Instant) {
+        if self.closed {
+            return;
+        }
+        let current = open.as_ref().map(|open| open.file.to_path_buf());
+        if self.tracked != current {
+            // Closed or replaced after the save prompt, so its copy is no longer needed.
+            if let Some(old) = self.tracked.take().filter(|_| self.ours) {
+                recovery::remove(dir, &old);
+            }
+            *self = Self {
+                tracked: current,
+                ..Self::default()
+            };
+        }
+        let Some(open) = open else {
+            return;
+        };
+        if !open.dirty {
+            if self.written.take().is_some() {
+                recovery::remove(dir, open.file);
+            }
+            // The copy is gone, so the next change gets one at once. Otherwise an edit
+            // right after a save would wait out the busy interval of a copy that no
+            // longer exists, and an exit in that window would leave none.
+            self.last = None;
+            return;
+        }
+        if self.written.as_ref() == Some(open.project)
+            || (!idle
+                && self
+                    .last
+                    .is_some_and(|t| now.saturating_duration_since(t) < AUTOSAVE_BUSY))
+        {
+            return;
+        }
+        // A failed write leaves the last copy; the next change tries again.
+        if recovery::write(dir, open.file, open.project).is_ok() {
+            self.written = Some(open.project.clone());
+            self.ours = true;
+        }
+        self.last = Some(now);
+    }
+
+    /// Shutdown. The copy is removed only when the user approved the exit or nothing is
+    /// unsaved. Otherwise the exit was not the user's decision and the copy stays for
+    /// the next run to offer back, so it is first brought up to date: the busy
+    /// interval may be holding back the newest edit, and a copy that lags behind loses
+    /// it (D-131).
+    fn finish(&mut self, dir: &Path, open: Option<Open<'_>>, approved: bool, now: Instant) {
+        let unsaved = open.as_ref().is_some_and(|open| open.dirty);
+        if approved || !unsaved {
+            if let Some(file) = self.tracked.as_ref().filter(|_| self.ours) {
+                recovery::remove(dir, file);
+            }
+        } else {
+            self.sync(dir, open, true, now);
+        }
+        self.closed = true;
+    }
 }
 
 /// A newly opened or created session paired with its mapset and MIDI change flags.
@@ -1783,66 +1869,23 @@ impl State {
     /// Keeps the recovery copy of the open project current (D-131): written while it
     /// has unsaved changes, removed once it has none or the user closed it.
     fn autosave(&mut self, slot: &Option<Session>, idle: bool) {
-        let Some(dir) = self
-            .recovery_dir
-            .as_deref()
-            .filter(|_| !self.autosave.closed)
-        else {
-            return;
-        };
-        let current = slot.as_ref().map(|s| s.file().to_path_buf());
-        if self.autosave.tracked != current {
-            // Closed or replaced after the save prompt, so its copy is no longer needed.
-            if let Some(old) = self.autosave.tracked.take().filter(|_| self.autosave.ours) {
-                recovery::remove(dir, &old);
-            }
-            self.autosave = Autosave {
-                tracked: current,
-                ..Autosave::default()
-            };
+        if let Some(dir) = self.recovery_dir.as_deref() {
+            self.autosave
+                .sync(dir, Open::of(slot), idle, Instant::now());
         }
-        let Some(session) = slot else {
-            return;
-        };
-        if !session.dirty() {
-            if self.autosave.written.take().is_some() {
-                recovery::remove(dir, session.file());
-            }
-            return;
-        }
-        if self.autosave.written.as_ref() == Some(&session.project)
-            || (!idle
-                && self
-                    .autosave
-                    .last
-                    .is_some_and(|t| t.elapsed() < AUTOSAVE_BUSY))
-        {
-            return;
-        }
-        // A failed write leaves the last copy; the next change tries again.
-        if recovery::write(dir, session.file(), &session.project).is_ok() {
-            self.autosave.written = Some(session.project.clone());
-            self.autosave.ours = true;
-        }
-        self.autosave.last = Some(std::time::Instant::now());
     }
 
     /// On shutdown, removes this run's recovery copy only when the user approved the
     /// exit or nothing is unsaved (D-131). Otherwise the copy stays so the next run
-    /// can offer it back.
+    /// can offer it back, and it is first brought up to date with the project in
+    /// memory (`Autosave::finish`).
     fn shut_down(&mut self, slot: &Option<Session>, approved: bool) {
-        let unsaved = slot.as_ref().is_some_and(Session::dirty);
-        if (approved || !unsaved)
-            && let Some(dir) = self.recovery_dir.as_deref()
-            && let Some(file) = self
+        match self.recovery_dir.as_deref() {
+            Some(dir) => self
                 .autosave
-                .tracked
-                .as_ref()
-                .filter(|_| self.autosave.ours)
-        {
-            recovery::remove(dir, file);
+                .finish(dir, Open::of(slot), approved, Instant::now()),
+            None => self.autosave.closed = true,
         }
-        self.autosave.closed = true;
     }
 
     /// Trusts the servers of paths the user chose (D-127) and gives the open project
@@ -3386,6 +3429,11 @@ mod tests {
     }
 
     fn make_synthetic_project(root: &Path) -> PathBuf {
+        synthetic_session(root).file().to_path_buf()
+    }
+
+    /// A saved project over a one-note synthetic mapset under `root`.
+    fn synthetic_session(root: &Path) -> Session {
         let mapset = root.join("1 A - B");
         std::fs::create_dir_all(&mapset).unwrap();
         std::fs::write(
@@ -3397,7 +3445,7 @@ mod tests {
         let mut session =
             Session::create(Arc::new(|_| {}), &mapset, &root.join("song.hsproj"), None).unwrap();
         session.save().unwrap();
-        session.file().to_path_buf()
+        session
     }
 
     fn start_dirty_worker(root: &Path) -> (Worker, PathBuf, PathBuf) {
@@ -3458,8 +3506,11 @@ mod tests {
         );
     }
 
+    /// End to end: a save removes the copy, and the exit that follows finds nothing to
+    /// remove. The shutdown branch itself is tested by
+    /// `unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy`.
     #[test]
-    fn unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy() {
+    fn unapproved_exit_after_a_save_leaves_no_recovery_copy() {
         let root = tempfile::tempdir().unwrap();
         let (worker, _, copy) = start_dirty_worker(root.path());
         worker.jobs.send(Job::Save).unwrap();
@@ -3475,6 +3526,203 @@ mod tests {
             !copy.exists(),
             "clean project shutdown must leave no recovery copy"
         );
+    }
+
+    /// A worker state with a recovery folder, and a saved project open in it.
+    fn state_with_open_project(root: &Path) -> (State, Option<Session>, PathBuf) {
+        let ctx = Context::default();
+        #[cfg(windows)]
+        let opener = Owner::for_test();
+        #[cfg(not(windows))]
+        let (opener, _host) = file_dialog::channel(&ctx);
+        let state = State::new(ctx, opener, None, Some(root.join("recovery")));
+        let session = synthetic_session(root);
+        let file = session.file().to_path_buf();
+        (state, Some(session), file)
+    }
+
+    /// Changes the open project, which makes it unsaved.
+    fn edit(slot: &mut Option<Session>, name: &str) {
+        slot.as_mut().unwrap().project.name = name.into();
+        assert!(slot.as_ref().unwrap().dirty());
+    }
+
+    #[test]
+    fn unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mut slot, file) = state_with_open_project(root.path());
+        let copy = recovery::path_for(&root.path().join("recovery"), &file);
+        edit(&mut slot, "edited");
+        state.autosave(&slot, false);
+        assert!(copy.is_file(), "the edit should have a recovery copy");
+        // The save happens outside the autosave, so the copy is still there when the
+        // exit arrives: `shut_down` itself must see that nothing is unsaved.
+        slot.as_mut().unwrap().save().unwrap();
+        assert!(copy.is_file());
+        state.shut_down(&slot, false);
+
+        assert!(
+            !copy.exists(),
+            "an exit with nothing unsaved must remove this run's recovery copy"
+        );
+    }
+
+    #[test]
+    fn unapproved_exit_with_unsaved_changes_writes_the_newest_project_to_the_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mut slot, file) = state_with_open_project(root.path());
+        let copy = recovery::path_for(&root.path().join("recovery"), &file);
+        edit(&mut slot, "first");
+        state.autosave(&slot, false);
+        edit(&mut slot, "second");
+        // The busy interval holds this one back; the exit must not leave it out.
+        state.autosave(&slot, false);
+        state.shut_down(&slot, false);
+
+        let (loaded, project) = recovery::load(&copy).unwrap();
+        assert_eq!(loaded, file);
+        assert_eq!(project.name, "second");
+    }
+
+    #[test]
+    fn unapproved_exit_flushes_an_edit_the_busy_interval_held_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, copy) = start_dirty_worker(root.path());
+        // A second edit right after the first lands inside the busy interval.
+        worker.jobs.send(Job::AddChannel).unwrap();
+        let edited = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(edited.result.is_ok());
+        drop(worker);
+
+        let (_, project) = recovery::load(&copy).unwrap();
+        assert_eq!(
+            project.channels.len(),
+            2,
+            "the copy must hold the project as it was at exit"
+        );
+    }
+
+    fn named(name: &str) -> Project {
+        Project::new(name, "mapset")
+    }
+
+    fn open<'a>(file: &'a Path, project: &'a Project, dirty: bool) -> Option<Open<'a>> {
+        Some(Open {
+            file,
+            dirty,
+            project,
+        })
+    }
+
+    /// The name of the project the copy for `file` holds, if there is a copy.
+    fn copy_name(dir: &Path, file: &Path) -> Option<String> {
+        let copy = recovery::path_for(dir, file);
+        copy.is_file()
+            .then(|| recovery::load(&copy).unwrap().1.name)
+    }
+
+    #[test]
+    fn busy_edits_are_written_at_most_once_per_busy_interval() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b, c) = (named("a"), named("b"), named("c"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+        let copy = || copy_name(dir.path(), &file);
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        assert_eq!(copy().as_deref(), Some("a"));
+        // Jobs keep coming: the copy waits until the interval is up.
+        let nearly = t0 + AUTOSAVE_BUSY - Duration::from_millis(1);
+        for at in [t0 + Duration::from_secs(1), nearly] {
+            autosave.sync(dir.path(), open(&file, &b, true), false, at);
+            assert_eq!(copy().as_deref(), Some("a"), "at {at:?}");
+        }
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0 + AUTOSAVE_BUSY);
+        assert_eq!(copy().as_deref(), Some("b"));
+        // An idle wake writes at once, whatever the interval says.
+        let soon = t0 + AUTOSAVE_BUSY + Duration::from_secs(1);
+        autosave.sync(dir.path(), open(&file, &c, true), true, soon);
+        assert_eq!(copy().as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn the_first_edit_after_a_save_gets_a_copy_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b) = (named("a"), named("b"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("a"));
+        // A save cleans the project, which removes the copy.
+        autosave.sync(dir.path(), open(&file, &a, false), false, t0 + second);
+        assert_eq!(copy_name(dir.path(), &file), None);
+        // The edit that follows must not wait for the interval of a copy that is gone.
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0 + 2 * second);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn an_unapproved_exit_leaves_the_copy_at_the_latest_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b, c) = (named("a"), named("b"), named("c"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0 + second);
+        assert_eq!(
+            copy_name(dir.path(), &file).as_deref(),
+            Some("a"),
+            "the busy interval is holding the newer project back"
+        );
+        autosave.finish(dir.path(), open(&file, &b, true), false, t0 + 2 * second);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("b"));
+        // After shutdown nothing is written.
+        autosave.sync(dir.path(), open(&file, &c, true), true, t0 + 3 * second);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn an_approved_exit_removes_the_copy_without_writing_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b) = (named("a"), named("b"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0);
+        autosave.finish(dir.path(), open(&file, &b, true), true, t0);
+        assert_eq!(copy_name(dir.path(), &file), None);
+    }
+
+    #[test]
+    fn an_exit_with_nothing_unsaved_removes_only_the_copy_this_run_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let a = named("a");
+        let t0 = Instant::now();
+
+        let mut ours = Autosave::default();
+        ours.sync(dir.path(), open(&file, &a, true), false, t0);
+        ours.finish(dir.path(), open(&file, &a, false), false, t0);
+        assert_eq!(copy_name(dir.path(), &file), None);
+
+        // A copy an earlier run left stays until the user decides about it (D-131).
+        recovery::write(dir.path(), &file, &named("earlier")).unwrap();
+        let mut theirs = Autosave::default();
+        theirs.sync(dir.path(), open(&file, &a, false), false, t0);
+        theirs.finish(dir.path(), open(&file, &a, false), false, t0);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("earlier"));
     }
 
     #[test]

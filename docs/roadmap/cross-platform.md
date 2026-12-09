@@ -352,18 +352,26 @@ From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
   in prose rather than `{ $shift }`. Still accurate on macOS keyboards.
 
 From the Phase 3a review, round 2 (2026-12-08), none of them blocking:
-- **Unflushed recent edit on unapproved exit** (`worker.rs` `State::autosave` /
+- ~~**Unflushed recent edit on unapproved exit** (`worker.rs` `State::autosave` /
   `shut_down`): `autosave` throttles writes during `AUTOSAVE_BUSY` (10 s) and waits
   3 s (`AUTOSAVE_IDLE`) for subsequent edits (and `autosave.last` isn't reset when a
   save cleans the copy). If an unapproved exit drops `Studio` inside that window,
   `shut_down` preserves the copy already on disk without flushing the newer in-memory
   project. Pre-existing D-131 cadence; flushing on `!approved && unsaved` (and
-  clearing `autosave.last` when clean) would narrow the window.
-- **Clean-shutdown test nuance** (`worker.rs`
+  clearing `autosave.last` when clean) would narrow the window.~~ Fixed in the
+  backlog cleanup (2026-12-09): the autosave logic moved into `Autosave::sync` and
+  `finish` with injected time. An unapproved exit with unsaved changes first writes
+  the in-memory project to the copy, and `last` is cleared when the project is clean,
+  so the first edit after a save is written at once. The cadence while editing is
+  unchanged (tests with fake time).
+- ~~**Clean-shutdown test nuance** (`worker.rs`
   `unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy`): `Job::Save`
   already removes the recovery copy via `autosave` before `drop(worker)` runs, so the
   test checks the end-to-end invariant rather than the `!unsaved` branch inside
-  `State::shut_down` directly. Safe as-is.
+  `State::shut_down` directly. Safe as-is.~~ Fixed in the backlog cleanup
+  (2026-12-09): the test now saves outside the autosave and calls `State::shut_down`
+  itself; the old end-to-end check stays as
+  `unapproved_exit_after_a_save_leaves_no_recovery_copy`.
 
 From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
 - ~~**Command palette offers drum separation off Windows** (`palette.rs`, the

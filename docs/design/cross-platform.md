@@ -350,7 +350,12 @@ even when the window works.
   disconnect, or an eframe error exit) still drops `Studio` and runs `Worker::drop`,
   so `Worker::drop` passes `Studio::exit_approved` to `State::shut_down`, which
   removes the recovery copy only when the exit was approved or nothing is unsaved
-  (while still cancelling any open dialog and joining the worker cleanly).
+  (while still cancelling any open dialog and joining the worker cleanly). When it
+  keeps the copy, it first writes the project as it is in memory (`Autosave::finish`),
+  because the busy interval (`AUTOSAVE_BUSY`, 10 s) or the idle wait (`AUTOSAVE_IDLE`,
+  3 s) may be holding back the newest edit. The busy interval also restarts when a
+  save makes the project clean, so the first edit after a save gets a copy at once.
+  Normal editing keeps the D-131 cadence.
 - **Crashes.** Off Windows `crash::tell_user` writes to stderr only, after
   `crash.log`: no dialog, so the hook can't hang on the main thread or need zenity.
 
