@@ -28,7 +28,8 @@ EOF
 while [ "$#" -gt 0 ]; do
     case "$1" in
     --out)
-        if [ "$#" -lt 2 ]; then
+        # An empty path is as missing as none: `--out ""` and `--out=` are refused too.
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then
             echo "--out requires a path" >&2
             exit 2
         fi
@@ -37,6 +38,10 @@ while [ "$#" -gt 0 ]; do
         ;;
     --out=*)
         out=${1#--out=}
+        if [ -z "$out" ]; then
+            echo "--out requires a path" >&2
+            exit 2
+        fi
         shift
         ;;
     --keep-environment)

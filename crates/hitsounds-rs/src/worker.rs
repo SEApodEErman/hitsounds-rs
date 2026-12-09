@@ -3358,6 +3358,44 @@ mod tests {
         assert!(!dir.path().join("make-drums-model.sh").exists());
     }
 
+    /// The script checks its arguments before it does anything else, so an empty output
+    /// path is refused at once. It runs on macOS and Linux only.
+    #[cfg(unix)]
+    #[test]
+    fn the_model_script_refuses_an_empty_output_path() {
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let script = write_model_scripts_for(dir.path(), "linux", "x86_64").unwrap();
+        let run = |args: &[&str]| {
+            Command::new("bash")
+                .arg(&script)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        for args in [
+            &["--out"][..],
+            &["--out", ""],
+            &["--out="],
+            &["--no-pause", "--out="],
+        ] {
+            let output = run(args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("--out requires a path"),
+                "{args:?}"
+            );
+        }
+        // A path is accepted: `--help` then stops the script right after the arguments.
+        for args in [
+            &["--out=model.onnx", "-h"][..],
+            &["--out", "model.onnx", "-h"],
+        ] {
+            assert_eq!(run(args).status.code(), Some(0), "{args:?}");
+        }
+    }
+
     #[test]
     fn runtime_path_resolves_per_os_and_macos_bundle() {
         let win_exe = PathBuf::from("app").join("hitsounds-rs.exe");

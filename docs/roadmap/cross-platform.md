@@ -339,8 +339,11 @@ From the Phase 6 review, round 1 (2026-12-08), none of them blocking:
   `mktemp -d` is removed by an `EXIT` trap. Checked by hand under WSL (normal run,
   missing license, temp folder empty after both, and the old script fails the same
   checks); the macOS branch is the same code and is **unverified** until CI runs it.
-- **Empty `--out=` value in `make-drums-model.sh`**: `--out=` sets `out=""` instead
-  of rejecting an empty path (unlike bare `--out` with no argument).
+- ~~**Empty `--out=` value in `make-drums-model.sh`**: `--out=` sets `out=""` instead
+  of rejecting an empty path (unlike bare `--out` with no argument).~~ Fixed in the
+  backlog cleanup (2026-12-09): `--out=` and `--out ""` are refused like a bare `--out`
+  (exit 2, "--out requires a path"); a test runs the script with `bash` on macOS and
+  Linux.
 
 From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
 - ~~**Shortcut search by modifier name on macOS** (`views.rs` `keybinds_section`):
