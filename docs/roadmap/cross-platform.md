@@ -2,7 +2,7 @@
 
 Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md)
 
-## Resume here (handoff, 2026-12-08)
+## Resume here (handoff, 2026-12-09)
 
 **Where it stands:**
 - **Phase 1 is closed.** Its final review round (round 4) found one small item, which
@@ -23,6 +23,13 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
   in the macOS `.app` bundle), `make-drums-model.sh` with hash-locked Linux/macOS
   requirements, and OS-aware UI/copy across all six `.ftl` files passed review in
   round 1 with no blocking findings; non-blocking items are in the [Backlog](#backlog).
+- **Backlog cleanup (2026-12-09, code head `f0ad169`).** Thirteen Backlog items that CI
+  can check are fixed (struck through below): paste into text fields, the recovery copy
+  on an unapproved exit, Linux `LANGUAGE` lists, shortcut search by modifier name, audio
+  back-off and errors, macOS logout, a crash notice off Windows, and build and script
+  tidying. The lead's review found one blocking issue (a macOS yes reply from inside a
+  frame re-entered winit's handler), fixed in `f0ad169`. The macOS quit and logout flow
+  is unverified on a real Mac (§17.9).
 - **Next:**
   - The user's friend tries the Mac build with the
     [tester checklist](#tester-checklist-for-the-mac-build), and Phase 3b starts after
@@ -30,7 +37,7 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
   - Remaining phases: **Phase 3b** (chrome polish, after Mac feedback), **Phase 4**
     (osu! under Wine, needs real Wine installs), **Phase 7** (packaging, signing and
     notify-only updater toast/asset matching), and **Phase 8** (hands-on QA and merge).
-- **CI is green** on Windows, macOS and Linux (run `48075665056` on `e9f4852`), and
+- **CI is green** on Windows, macOS and Linux (run `48306162989` on `f0ad169`), and
   every run uploads the test builds `hitsounds-rs-test-macos-arm64` and
   `hitsounds-rs-test-linux-x86_64`.
 
