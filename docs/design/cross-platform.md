@@ -333,9 +333,11 @@ even when the window works.
   across all six `.ftl` files via `$os`.
 - **Verification:** `main.rs` `runtime_tests::onnx_runtime_loads_from_the_bundled_path`
   loads the bundled ONNX Runtime on Windows, Linux, and macOS (and fails in CI if not
-  fetched). End-to-end separation of a real song and running `make-drums-model.sh`
-  on Apple Silicon and Linux aarch64 stay **unverified** until Phase 8 real-machine
-  testing (17.12).
+  fetched). It finds the profile folder from the test binary with `profile_dir`, for
+  Cargo's `deps/` layout and the newer `build/<package>/<hash>/out/` one, whatever the
+  checkout's path contains. End-to-end separation of a real song and running
+  `make-drums-model.sh` on Apple Silicon and Linux aarch64 stay **unverified** until
+  Phase 8 real-machine testing (17.12).
 
 ### 17.9 Quit, dialogs and threads (macOS)
 

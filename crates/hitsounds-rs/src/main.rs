@@ -75,6 +75,51 @@ fn main() {
 
 #[cfg(test)]
 mod runtime_tests {
+    use std::path::Path;
+
+    /// The folder build.rs copied the runtime into, `target/<profile>/`, found from the
+    /// test binary. Cargo has two layouts: the binary is in `<profile>/deps/`, or (from
+    /// Cargo 1.100) in `<profile>/build/<package>/<hash>/out/`. In the second the
+    /// nearest folder named `build` above the binary is the profile's own. The first is
+    /// recognised by `deps` and never searched, because a checkout or `CARGO_TARGET_DIR`
+    /// below any folder named `build` would be found instead.
+    fn profile_dir(exe: &Path) -> Option<&Path> {
+        let dir = exe.parent()?;
+        if dir.file_name()? == "deps" {
+            return dir.parent();
+        }
+        exe.ancestors()
+            .skip(1)
+            .find(|path| path.file_name().is_some_and(|name| name == "build"))
+            .and_then(Path::parent)
+    }
+
+    #[test]
+    fn the_profile_folder_is_found_under_any_checkout_path() {
+        for root in [
+            "/home/me/repo",
+            "/home/me/build/repo",
+            "/build",
+            "/ci/build/x/build/y",
+            "C:/build/target-dir",
+        ] {
+            let root = Path::new(root);
+            for target in [
+                "target/debug",
+                "target/release",
+                "target/aarch64-apple-darwin/debug",
+            ] {
+                let profile = root.join(target);
+                let deps = profile.join("deps/hitsounds_rs-1a2b");
+                assert_eq!(profile_dir(&deps), Some(profile.as_path()), "{deps:?}");
+                let build = profile.join("build/hitsounds-rs/1a2b/out/hitsounds_rs-1a2b");
+                assert_eq!(profile_dir(&build), Some(profile.as_path()), "{build:?}");
+            }
+        }
+        // Neither layout: nothing to guess from.
+        assert_eq!(profile_dir(Path::new("/opt/tools/hitsounds_rs")), None);
+    }
+
     #[test]
     fn onnx_runtime_loads_from_the_bundled_path() {
         // D-132, D-168. build.rs copies the OS runtime into target/<profile>/, one folder
@@ -83,11 +128,8 @@ mod runtime_tests {
         crate::platform::harden_dll_search();
         let exe = std::env::current_exe().unwrap();
         let lib_name = crate::worker::runtime_lib_name(std::env::consts::OS);
-        let profile = exe
-            .ancestors()
-            .find(|path| path.ends_with("build"))
-            .and_then(std::path::Path::parent)
-            .unwrap_or_else(|| exe.parent().unwrap().parent().unwrap());
+        let profile = profile_dir(&exe)
+            .unwrap_or_else(|| panic!("no profile folder above the test binary {}", exe.display()));
         let lib = profile.join(lib_name);
         if !lib.is_file() {
             assert!(

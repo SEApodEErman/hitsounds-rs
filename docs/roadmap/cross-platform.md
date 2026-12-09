@@ -322,11 +322,15 @@ Edge cases that don't block a phase (see *How a phase closes*). Each needs a rea
 setup, or is safe as it is.
 
 From the Phase 6 review, round 1 (2026-12-08), none of them blocking:
-- **Test runtime lookup under a `build/` ancestor** (`main.rs`
+- ~~**Test runtime lookup under a `build/` ancestor** (`main.rs`
   `onnx_runtime_loads_from_the_bundled_path`): looks for an ancestor ending in `build`
   (logic meant for `build.rs`'s `OUT_DIR`) before falling back to `deps`'s grandparent.
   A checkout or `CARGO_TARGET_DIR` inside any parent directory named `build` resolves
-  the wrong folder.
+  the wrong folder.~~ Fixed in the backlog cleanup (2026-12-09): `profile_dir` takes the
+  grandparent of a binary in `deps/` without searching, and otherwise (Cargo 1.100's
+  `<profile>/build/<package>/<hash>/out/` layout, which WSL's toolchain uses) the
+  nearest `build` above the binary. A test covers both layouts under paths with
+  `build` in them.
 - **Symlinked macOS binary path in `runtime_path_for`** (`worker.rs`):
   `std::env::current_exe()` on macOS uses `_NSGetExecutablePath` without resolving
   symlinks, so launching via a symlink outside `*.app/Contents/MacOS/` looks beside the
