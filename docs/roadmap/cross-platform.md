@@ -331,10 +331,14 @@ From the Phase 6 review, round 1 (2026-12-08), none of them blocking:
   `std::env::current_exe()` on macOS uses `_NSGetExecutablePath` without resolving
   symlinks, so launching via a symlink outside `*.app/Contents/MacOS/` looks beside the
   symlink instead of `Contents/Frameworks/`. Normal `.app` launches are unaffected.
-- **`make-test-app.sh` license copy errors and `mktemp` cleanup** (`tools/make-test-app.sh`):
+- ~~**`make-test-app.sh` license copy errors and `mktemp` cleanup** (`tools/make-test-app.sh`):
   `cp ... 2>/dev/null || true` could hide a copy error on the ONNX license files
   (existence is checked beforehand), and `mktemp -d` dirs (`iconset`, `stage`) have no
-  `EXIT` cleanup trap (pre-existing from 3a).
+  `EXIT` cleanup trap (pre-existing from 3a).~~ Fixed in the backlog cleanup
+  (2026-12-09): the `cp` calls no longer hide errors, and one scratch folder from
+  `mktemp -d` is removed by an `EXIT` trap. Checked by hand under WSL (normal run,
+  missing license, temp folder empty after both, and the old script fails the same
+  checks); the macOS branch is the same code and is **unverified** until CI runs it.
 - **Empty `--out=` value in `make-drums-model.sh`**: `--out=` sets `out=""` instead
   of rejecting an empty path (unlike bare `--out` with no argument).
 

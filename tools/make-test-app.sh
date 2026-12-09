@@ -12,6 +12,11 @@
 # `cargo build --release -p hitsounds-rs`.
 set -euo pipefail
 
+# One scratch folder for the icon set and the Linux staging folder, removed however the
+# script ends, so a failed run leaves nothing in the temp folder.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 binary=target/release/hitsounds-rs
 runtime_dir=crates/hitsounds-rs/runtime
@@ -36,13 +41,15 @@ Darwin)
     cp "$binary" "$app/Contents/MacOS/hitsounds-rs"
     cp "$runtime_dir/libonnxruntime.dylib" "$app/Contents/Frameworks/libonnxruntime.dylib"
     chmod 0755 "$app/Contents/Frameworks/libonnxruntime.dylib"
+    # No `|| true` here: a license that fails to copy must stop the build, not ship a
+    # bundle without it (the ONNX files were checked above, the others are in the repo).
     cp LICENSE* THIRD_PARTY_NOTICES.md \
         "$runtime_dir/onnxruntime-LICENSE.txt" \
         "$runtime_dir/onnxruntime-ThirdPartyNotices.txt" \
-        "$app/Contents/Resources/" 2>/dev/null || true
+        "$app/Contents/Resources/"
 
     # The icon: every size iconutil takes up to the 256 px source.
-    iconset=$(mktemp -d)/hitsounds-rs.iconset
+    iconset="$scratch/hitsounds-rs.iconset"
     mkdir -p "$iconset"
     source=crates/hitsounds-rs/assets/icon.png
     for size in 16 32 128 256; do
@@ -94,7 +101,7 @@ Linux)
         fi
     done
 
-    stage=$(mktemp -d)/hitsounds-rs-${version}
+    stage="$scratch/hitsounds-rs-${version}"
     mkdir -p "$stage"
     cp "$binary" "$stage/"
     cp "$runtime_dir/libonnxruntime.so" "$stage/"
@@ -102,8 +109,8 @@ Linux)
     cp LICENSE* THIRD_PARTY_NOTICES.md \
         "$runtime_dir/onnxruntime-LICENSE.txt" \
         "$runtime_dir/onnxruntime-ThirdPartyNotices.txt" \
-        "$stage/" 2>/dev/null || true
-    tar -C "$(dirname "$stage")" -czf "dist/hitsounds-rs-${version}-linux-x86_64.tar.gz" \
+        "$stage/"
+    tar -C "$scratch" -czf "dist/hitsounds-rs-${version}-linux-x86_64.tar.gz" \
         "$(basename "$stage")"
     ;;
 *)
