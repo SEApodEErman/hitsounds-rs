@@ -2017,7 +2017,7 @@ midi-map-timing = Tiempo del mapa
 midi-map-timing-hint = Tiempo del mapa: los pulsos del MIDI sobre las líneas rojas del mapa a partir de un ancla
 midi-map-timing-smpte = El tiempo del mapa necesita pulsos, y este archivo usa fotogramas SMPTE
 midi-offset = Desfase
-midi-offset-help = Reproduce la canción y ajusta hasta que las notas encajen. Las flechas mueven 1 ms con el campo enfocado; con Shift, 10 ms.
+midi-offset-help = Reproduce la canción y ajusta hasta que las notas encajen. Las flechas mueven 1 ms con el campo enfocado; con { $shift }, 10 ms.
 midi-align-first-note = Alinear primera nota al cabezal
 midi-anchor = Ancla
 # Antes de los números de compás y tiempo del ancla.

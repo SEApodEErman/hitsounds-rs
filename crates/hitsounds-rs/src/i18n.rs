@@ -1164,6 +1164,7 @@ mod tests {
                         crate::keys::t_for("settings-click-change-and-press-the", macos, os);
                     let browser = crate::keys::t_for("browser-help", macos, os);
                     let shift_drag = crate::keys::t_for("key-shift-drag", macos, os);
+                    let midi_help = crate::keys::t_for("midi-offset-help", macos, os);
                     let follow = t("settings-follow-the-windows-setting");
                     let following = t("settings-following-the-windows-animation-setting");
 
@@ -1184,6 +1185,11 @@ mod tests {
                             "{tag}"
                         );
                         assert!(shift_drag.contains('⇧'), "{tag}");
+                        // The Shift of the offset field's arrow keys is named as the Mac does.
+                        assert!(
+                            midi_help.contains('⇧') && !midi_help.contains("Shift"),
+                            "{tag}: {midi_help}"
+                        );
                         assert!(browser.contains("⌘V"), "{tag}");
                         assert!(
                             browser.contains("Finder") || browser.contains("访达"),
@@ -1197,6 +1203,10 @@ mod tests {
                             "{tag}"
                         );
                         assert!(shift_drag.contains("Shift+"), "{tag}");
+                        assert!(
+                            midi_help.contains("Shift") && !midi_help.contains('⇧'),
+                            "{tag}: {midi_help}"
+                        );
                         assert!(browser.contains("Ctrl+V"), "{tag}");
                         if os == "linux" {
                             assert!(!browser.contains("Windows"), "{tag}: {browser}");

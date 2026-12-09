@@ -362,8 +362,11 @@ From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
   dedicated `Home` key (`GoToStart`) and default `F1`/`F6`–`F10` to media keys. Phase
   5 adds `Backspace` to `DeleteSelection` and leaves `Home`/F-keys rebindable; revisit
   if Mac testers want secondary defaults.
-- **Minor prose consistency in `midi-offset-help`** (`locales/*.ftl`): says `Shift`
-  in prose rather than `{ $shift }`. Still accurate on macOS keyboards.
+- ~~**Minor prose consistency in `midi-offset-help`** (`locales/*.ftl`): says `Shift`
+  in prose rather than `{ $shift }`. Still accurate on macOS keyboards.~~ Fixed in the
+  backlog cleanup (2026-12-09): all six files use `{ $shift }` and `editor/midi.rs`
+  formats the string through `keys::t`, which passes `$shift` (`⇧` on macOS); the
+  platform copy test in `i18n.rs` checks the string on each OS.
 
 From the Phase 3a review, round 2 (2026-12-08), none of them blocking:
 - ~~**Unflushed recent edit on unapproved exit** (`worker.rs` `State::autosave` /

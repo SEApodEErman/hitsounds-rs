@@ -1979,7 +1979,7 @@ midi-map-timing = Map timing
 midi-map-timing-hint = Map timing: the MIDI's beats laid onto the map's red lines from an anchor
 midi-map-timing-smpte = Map timing needs beats, and this file is timed in SMPTE frames
 midi-offset = Offset
-midi-offset-help = Play the song and nudge until the notes line up. The arrow keys nudge by 1 ms while the field has focus, with Shift by 10.
+midi-offset-help = Play the song and nudge until the notes line up. The arrow keys nudge by 1 ms while the field has focus, with { $shift } by 10.
 midi-align-first-note = Align first note to playhead
 midi-anchor = Anchor
 # Before the anchor's bar and beat numbers.
