@@ -47,6 +47,11 @@ struct Clock {
 /// Latency reports above this are treated as bogus and clamped.
 const MAX_LATENCY: Duration = Duration::from_millis(250);
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
+/// A stream that failed sooner than this after it opened counts against its device
+/// (see [`Backoff`]); one that played this long was a good one that ended.
+const STABLE: Duration = Duration::from_secs(2);
+/// The longest wait before a device that keeps failing is opened again.
+const BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 struct RenderState {
     rx: Receiver<Command>,
@@ -60,8 +65,129 @@ struct RenderState {
 struct Output {
     render: Arc<Mutex<RenderState>>,
     clock: Arc<Mutex<Clock>>,
-    restart: Arc<AtomicBool>,
     worker: std::thread::Thread,
+}
+
+/// How long to wait before opening the next stream after one failed (§17.6).
+///
+/// A stream that played for a while and then failed, such as headphones pulled out,
+/// is replaced at once. A device that fails right after it opens would otherwise be
+/// opened and dropped again as fast as the thread can go, so each such failure in a
+/// row doubles the wait: 0.2 s, 0.4 s, and so on up to [`BACKOFF_MAX`]. A stream that
+/// plays for [`STABLE`] starts the count again.
+#[derive(Default)]
+struct Backoff {
+    /// When the stream that is open now was opened.
+    opened: Option<Instant>,
+    /// Streams in a row that failed sooner than [`STABLE`] after they opened.
+    quick: u32,
+    /// The earliest time the next stream may open.
+    not_before: Option<Instant>,
+}
+
+impl Backoff {
+    fn opened(&mut self, now: Instant) {
+        self.opened = Some(now);
+    }
+
+    fn failed(&mut self, now: Instant) {
+        let quick = self
+            .opened
+            .take()
+            .is_some_and(|at| now.saturating_duration_since(at) < STABLE);
+        self.quick = if quick {
+            self.quick.saturating_add(1)
+        } else {
+            0
+        };
+        let wait = match self.quick {
+            0 => Duration::ZERO,
+            n => RETRY_INTERVAL
+                .saturating_mul(1 << (n - 1).min(5))
+                .min(BACKOFF_MAX),
+        };
+        self.not_before = Some(now + wait);
+    }
+
+    fn ready(&self, now: Instant) -> bool {
+        self.not_before.is_none_or(|at| now >= at)
+    }
+}
+
+/// An open stream and the flag only its own error callback raises. The callback of a
+/// stream that was already dropped can still arrive late, from the audio host's own
+/// thread. It raises that old stream's flag, which nothing reads any more, so it can't
+/// make the worker drop and reopen the stream that replaced it.
+struct Live<S> {
+    /// Held to keep it playing: dropping the stream stops it. Only the tests read it.
+    #[allow(dead_code)]
+    stream: S,
+    failed: Arc<AtomicBool>,
+}
+
+/// The one open stream and when to replace it (§17.6). Generic over the stream so the
+/// replacing can be tested without a device.
+struct Keeper<S> {
+    live: Option<Live<S>>,
+    backoff: Backoff,
+}
+
+impl<S> Keeper<S> {
+    fn new(first: Live<S>, now: Instant) -> Self {
+        let mut backoff = Backoff::default();
+        backoff.opened(now);
+        Self {
+            live: Some(first),
+            backoff,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Drops the stream if its own error callback raised its flag. `true` when it did.
+    fn reap(&mut self, now: Instant) -> bool {
+        let failed = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.failed.load(Ordering::Acquire));
+        if failed {
+            self.live = None;
+            self.backoff.failed(now);
+        }
+        failed
+    }
+
+    /// Opens the next stream with `open` if none is open and the wait is over. `open`
+    /// returns `None` when the device can't be opened, which is tried again at the next
+    /// call.
+    fn reopen(&mut self, now: Instant, open: impl FnOnce() -> Option<Live<S>>) {
+        if self.live.is_none() && self.backoff.ready(now) {
+            self.live = open();
+            if self.live.is_some() {
+                self.backoff.opened(now);
+            }
+        }
+    }
+}
+
+/// Whether an error from the stream means it must be opened again (§17.6), such as
+/// headphones unplugged or PipeWire restarting.
+fn is_device_loss(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable
+    )
+}
+
+/// What a stream's error callback does: raises `failed`, the flag of that stream only,
+/// and wakes `worker` to look.
+fn report(failed: &AtomicBool, worker: &std::thread::Thread, kind: ErrorKind) {
+    if is_device_loss(kind) {
+        failed.store(true, Ordering::Release);
+        worker.unpark();
+    }
 }
 
 pub struct Engine {
@@ -353,7 +479,6 @@ fn run_output(
                 seeks: 0,
             })),
             clock,
-            restart: Arc::new(AtomicBool::new(false)),
             worker: std::thread::current(),
         };
         let stream = open_stream(&device, supported, rate, &output)?;
@@ -368,14 +493,13 @@ fn run_output(
     };
     let _ = ready.send(Ok(rate));
 
-    let mut stream = Some(stream);
+    let mut keeper = Keeper::new(stream, Instant::now());
     while !stop.load(Ordering::Acquire) {
         // Free replaced song/schedule buffers off the real-time audio callback thread.
         while let Ok(item) = retire_rx.try_recv() {
             item.discard();
         }
-        if output.restart.swap(false, Ordering::AcqRel) {
-            drop(stream.take());
+        if keeper.reap(Instant::now()) {
             // The old endpoint can keep rendering after invalidation, but its
             // timestamps can no longer drive the playhead. Freeze it until the
             // replacement publishes its own clock. The mixer keeps its state.
@@ -386,7 +510,7 @@ fn run_output(
             }
             clock.playing = false;
         }
-        if stream.is_none() {
+        if !keeper.is_open() {
             // Drain queued commands while disconnected so replaced audio buffers don't
             // pile up in the channel waiting for a device to return.
             {
@@ -403,14 +527,17 @@ fn run_output(
                 item.discard();
             }
             // The mixer keeps its rate so the already-conformed project buffers stay
-            // valid; a device that can't run at it gets a converted stream.
-            stream = default_output(Some(rate))
-                .and_then(|(device, config)| open_stream(&device, config, rate, &output))
-                .ok();
+            // valid; a device that can't run at it gets a converted stream. A device
+            // that keeps failing right after it opens is tried less and less often.
+            keeper.reopen(Instant::now(), || {
+                default_output(Some(rate))
+                    .and_then(|(device, config)| open_stream(&device, config, rate, &output))
+                    .ok()
+            });
         }
         std::thread::park_timeout(RETRY_INTERVAL);
     }
-    drop(stream.take());
+    drop(keeper.live.take());
     while let Ok(item) = retire_rx.try_recv() {
         item.discard();
     }
@@ -422,27 +549,30 @@ fn open_stream(
     supported: SupportedStreamConfig,
     rate: u32,
     output: &Output,
-) -> Result<cpal::Stream, EngineError> {
+) -> Result<Live<cpal::Stream>, EngineError> {
     let format = supported.sample_format();
     let config: StreamConfig = supported.into();
+    // This stream's own flag, raised only by its own error callback (see [`Live`]).
+    let failed = Arc::new(AtomicBool::new(false));
+    let flag = failed.clone();
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(device, config, rate, output),
-        SampleFormat::F64 => build::<f64>(device, config, rate, output),
-        SampleFormat::I8 => build::<i8>(device, config, rate, output),
-        SampleFormat::I16 => build::<i16>(device, config, rate, output),
-        SampleFormat::I24 => build::<I24>(device, config, rate, output),
-        SampleFormat::I32 => build::<i32>(device, config, rate, output),
-        SampleFormat::I64 => build::<i64>(device, config, rate, output),
-        SampleFormat::U8 => build::<u8>(device, config, rate, output),
-        SampleFormat::U16 => build::<u16>(device, config, rate, output),
-        SampleFormat::U24 => build::<U24>(device, config, rate, output),
-        SampleFormat::U32 => build::<u32>(device, config, rate, output),
-        SampleFormat::U64 => build::<u64>(device, config, rate, output),
+        SampleFormat::F32 => build::<f32>(device, config, rate, output, flag),
+        SampleFormat::F64 => build::<f64>(device, config, rate, output, flag),
+        SampleFormat::I8 => build::<i8>(device, config, rate, output, flag),
+        SampleFormat::I16 => build::<i16>(device, config, rate, output, flag),
+        SampleFormat::I24 => build::<I24>(device, config, rate, output, flag),
+        SampleFormat::I32 => build::<i32>(device, config, rate, output, flag),
+        SampleFormat::I64 => build::<i64>(device, config, rate, output, flag),
+        SampleFormat::U8 => build::<u8>(device, config, rate, output, flag),
+        SampleFormat::U16 => build::<u16>(device, config, rate, output, flag),
+        SampleFormat::U24 => build::<U24>(device, config, rate, output, flag),
+        SampleFormat::U32 => build::<u32>(device, config, rate, output, flag),
+        SampleFormat::U64 => build::<u64>(device, config, rate, output, flag),
         // DSD, or a format a later cpal adds.
         other => return Err(EngineError::Format(other.to_string())),
     }?;
     stream.play().map_err(|e| EngineError::Device(e.to_string()))?;
-    Ok(stream)
+    Ok(Live { stream, failed })
 }
 
 fn build<T>(
@@ -450,6 +580,7 @@ fn build<T>(
     config: StreamConfig,
     mixer_rate: u32,
     output: &Output,
+    failed: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, EngineError>
 where
     T: SizedSample + FromSample<f32>,
@@ -460,7 +591,6 @@ where
     let Output {
         render,
         clock,
-        restart,
         worker,
     } = output.clone();
     device
@@ -516,17 +646,8 @@ where
                     }
                 }
             },
-            move |err| {
-                // §17.6: on every OS, such as headphones unplugged or PipeWire
-                // restarting.
-                if matches!(
-                    err.kind(),
-                    ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable
-                ) {
-                    restart.store(true, Ordering::Release);
-                    worker.unpark();
-                }
-            },
+            // §17.6: on every OS, such as headphones unplugged or PipeWire restarting.
+            move |err| report(&failed, &worker, err.kind()),
             None,
         )
         .map_err(|e| EngineError::Device(e.to_string()))
@@ -683,5 +804,132 @@ mod tests {
         converter.render(&mut block, |frames| frames.fill(0.5));
         assert_eq!(block[4], 0.0);
         assert!(block[..4].iter().all(|v| (v - 0.5).abs() < 1e-6));
+    }
+
+    fn live(id: u32) -> Live<u32> {
+        Live {
+            stream: id,
+            failed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// What the stream's error callback does to its own flag.
+    fn fail<S>(live: &Live<S>) {
+        live.failed.store(true, Ordering::Release);
+    }
+
+    const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    #[test]
+    fn the_wait_doubles_with_each_quick_failure_and_a_stable_stream_resets_it() {
+        let mut backoff = Backoff::default();
+        let mut now = Instant::now();
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            backoff.opened(now);
+            now += MS(10);
+            backoff.failed(now);
+            let reopen_at = backoff.not_before.unwrap();
+            waits.push(reopen_at - now);
+            assert!(!backoff.ready(reopen_at - MS(1)));
+            assert!(backoff.ready(reopen_at));
+            now = reopen_at;
+        }
+        assert_eq!(waits, [200, 400, 800, 1600, 3200, 5000, 5000, 5000].map(MS));
+
+        // A stream that played for a while and then failed is replaced at once.
+        backoff.opened(now);
+        now += STABLE;
+        backoff.failed(now);
+        assert!(backoff.ready(now));
+        // And the next quick failure starts from the short wait again.
+        backoff.opened(now);
+        now += MS(10);
+        backoff.failed(now);
+        assert_eq!(backoff.not_before.unwrap() - now, RETRY_INTERVAL);
+    }
+
+    #[test]
+    fn a_device_that_fails_right_after_it_opens_is_not_reopened_in_a_loop() {
+        let t0 = Instant::now();
+        let mut keeper = Keeper::new(live(0), t0);
+        let mut opened = vec![t0];
+        // Every stream fails the moment it opens, and the worker looks every
+        // millisecond for a minute: without a back-off that is tens of thousands of opens.
+        for ms in 0..60_000 {
+            let now = t0 + MS(ms);
+            if let Some(stream) = &keeper.live {
+                fail(stream);
+            }
+            keeper.reap(now);
+            keeper.reopen(now, || {
+                opened.push(now);
+                Some(live(opened.len() as u32))
+            });
+        }
+        let gaps: Vec<_> = opened.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(opened.len() < 20, "{} opens in a minute", opened.len());
+        assert!(gaps[0] >= RETRY_INTERVAL, "{gaps:?}");
+        assert!(gaps.windows(2).all(|pair| pair[0] <= pair[1]), "{gaps:?}");
+        assert!(
+            gaps.last().is_some_and(|gap| *gap >= BACKOFF_MAX),
+            "{gaps:?}"
+        );
+    }
+
+    #[test]
+    fn a_late_error_from_a_replaced_stream_does_not_reopen_the_new_one() {
+        let t0 = Instant::now();
+        let first = live(1);
+        let first_flag = first.failed.clone();
+        let mut keeper = Keeper::new(first, t0);
+        let later = t0 + Duration::from_secs(10);
+
+        // The first stream plays, then fails, and is replaced.
+        first_flag.store(true, Ordering::Release);
+        assert!(keeper.reap(later));
+        assert!(!keeper.is_open());
+        keeper.reopen(later, || Some(live(2)));
+        assert_eq!(keeper.live.as_ref().map(|l| l.stream), Some(2));
+
+        // The audio host reports the old stream's failure again, late.
+        first_flag.store(true, Ordering::Release);
+        assert!(!keeper.reap(later + MS(1)), "the new stream was dropped");
+        assert_eq!(keeper.live.as_ref().map(|l| l.stream), Some(2));
+        // Its own failure still counts.
+        fail(keeper.live.as_ref().unwrap());
+        assert!(keeper.reap(later + MS(2)));
+    }
+
+    #[test]
+    fn a_stream_that_could_not_be_opened_is_tried_again_at_the_next_look() {
+        let t0 = Instant::now();
+        let mut keeper = Keeper::new(live(1), t0);
+        fail(keeper.live.as_ref().unwrap());
+        assert!(keeper.reap(t0 + Duration::from_secs(10)));
+        let now = t0 + Duration::from_secs(10);
+        keeper.reopen(now, || None);
+        assert!(!keeper.is_open());
+        keeper.reopen(now + RETRY_INTERVAL, || Some(live(2)));
+        assert!(keeper.is_open());
+    }
+
+    #[test]
+    fn only_a_lost_device_raises_the_flag() {
+        let worker = std::thread::current();
+        let flag = AtomicBool::new(false);
+        for kind in [
+            ErrorKind::DeviceChanged,
+            ErrorKind::DeviceBusy,
+            ErrorKind::RealtimeDenied,
+        ] {
+            report(&flag, &worker, kind);
+            assert!(!flag.load(Ordering::Acquire), "{kind:?}");
+        }
+        for kind in [ErrorKind::StreamInvalidated, ErrorKind::DeviceNotAvailable] {
+            flag.store(false, Ordering::Release);
+            report(&flag, &worker, kind);
+            assert!(flag.load(Ordering::Acquire), "{kind:?}");
+        }
     }
 }

@@ -429,9 +429,13 @@ From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
   it repeats, run with `--test-threads=1` and a timeout to find the call.
 
 From the Phase 2 review (2026-12-06), none of them blocking:
-- **Audio reopen loop:** `hs-audio` `run_output` has no back-off when a device fails
+- ~~**Audio reopen loop:** `hs-audio` `run_output` has no back-off when a device fails
   right after it opens. A late callback from the stream being dropped can also
-  trigger one extra reopen of the new stream.
+  trigger one extra reopen of the new stream.~~ Fixed in the backlog cleanup
+  (2026-12-09): `Keeper` waits 0.2 s doubling to 5 s after each stream that fails
+  within 2 s of opening, and each stream has its own failure flag, so a late callback
+  from a dropped stream can't restart its replacement (tests with fake streams and
+  time).
 - ~~**Reveal and open folder off Windows** pass the path straight to `open`/`xdg-open`.~~
   Fixed in 3a: paths are made absolute first.
 - **`zip` is an unconditional dependency** of `hitsounds-rs`. Off Windows only the

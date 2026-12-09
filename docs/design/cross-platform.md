@@ -226,6 +226,16 @@ even when the window works.
   `i64`, `u8` to `u64`, 24-bit, `f32`, `f64`) is written; a DSD-only device is
   refused with `EngineError::Format`. Hotplug on real hardware is still by hand
   (17.12).
+- *Backlog cleanup (2026-12-09), on every OS:*
+  - **Back-off.** `Keeper` (`engine.rs`) holds the one open stream. A stream that fails
+    within 2 s of opening makes the next open wait 0.2 s, then 0.4 s and so on up to 5 s
+    (`Backoff`), so a device that fails right after it opens is not opened and dropped in
+    a loop. A stream that played longer than that and then failed (headphones pulled
+    out) is still replaced at once.
+  - **Late errors.** Each stream has its own failure flag (`Live`), raised only by its
+    own error callback. An error from a stream that was already dropped, arriving late
+    from the host's thread, raises a flag nothing reads, so it can't restart the stream
+    that replaced it.
 - Linux builds need `libasound2-dev`. `vorbis_rs` builds C code, so CI needs a C
   compiler.
 
