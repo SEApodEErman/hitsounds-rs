@@ -369,11 +369,14 @@ From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
 - ~~**Command palette offers drum separation off Windows** (`palette.rs`, the
   `palette-separate` entry).~~ Fixed in Phase 6: drum separation is enabled on macOS
   and Linux.
-- **Cmd+V in a text field with files on the clipboard** (`platform/unix.rs`
+- ~~**Cmd+V in a text field with files on the clipboard** (`platform/unix.rs`
   `watch_paste`): Finder puts both file URLs and the file name text on the
   pasteboard. `watch_paste` strips `Event::Paste` whenever there are files, and
   `take_files` (`app.rs`) then ignores them because a text field has focus, so the
-  text never arrives. The text should stay when the files won't be used.
+  text never arrives. The text should stay when the files won't be used.~~ Fixed in
+  the backlog cleanup (2026-12-09): `watch_paste` takes `text_focus`; with a text
+  field focused it neither reads the clipboard nor strips the text paste, and without
+  one it takes the files and drops the names as before.
 - **`LANGUAGE` fallback lists on Linux** (`platform/linux.rs` `locale_from`): only the
   first entry is used, so `LANGUAGE=fr:ja` gives English instead of Japanese.
 

@@ -115,13 +115,22 @@ thread_local! {
 /// release of V still arrives, so a release with no press before it is the shortcut.
 /// Files copied in Finder also carry their names as text: when files are found, that
 /// text paste is dropped, so it doesn't paste hits (D-88) as Explorer's files don't.
-pub fn watch_paste(ctx: &Context) {
+///
+/// `text_focus` is whether a text field has focus. The app ignores pasted files then
+/// (`Studio::take_files`), so the clipboard is left alone and the text paste stays: it
+/// is the only thing the user asked for.
+pub fn watch_paste(ctx: &Context, text_focus: bool) {
+    watch_paste_with(ctx, text_focus, clipboard_files);
+}
+
+/// [`watch_paste`] with the clipboard read injected, so a test needs no clipboard.
+fn watch_paste_with(ctx: &Context, text_focus: bool, read: impl FnOnce() -> Vec<PathBuf>) {
     let (text, bare_release) =
         ctx.input(|input| PASTE.with_borrow_mut(|paste| paste.scan(&input.events)));
-    if !(text || bare_release) {
+    if !(text || bare_release) || text_focus {
         return;
     }
-    let files = clipboard_files();
+    let files = read();
     if files.is_empty() {
         return;
     }
@@ -343,5 +352,80 @@ mod tests {
             paste.scan(&[Event::Paste("a".into()), Event::Paste("a".into())]),
             (true, false)
         );
+    }
+
+    /// One frame whose input holds `events`, run through [`watch_paste_with`] with
+    /// `clipboard` as the files on the clipboard. Returns the events the rest of the
+    /// frame sees, whether the clipboard was read, and the files taken.
+    fn paste_frame(
+        events: Vec<Event>,
+        text_focus: bool,
+        clipboard: &[&str],
+    ) -> (Vec<Event>, bool, Vec<PathBuf>) {
+        // Each frame is its own paste press, so the shortcut's state starts afresh.
+        PASTE.with_borrow_mut(|paste| *paste = Paste::default());
+        let ctx = Context::default();
+        let (mut seen, mut read) = (Vec::new(), false);
+        let _ = ctx.run(
+            eframe::egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                watch_paste_with(ctx, text_focus, || {
+                    read = true;
+                    clipboard.iter().map(PathBuf::from).collect()
+                });
+                seen = ctx.input(|input| input.events.clone());
+            },
+        );
+        (seen, read, take_pasted_files())
+    }
+
+    fn pastes(events: &[Event]) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Paste(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_pasted_into_a_focused_field_survives_files_on_the_clipboard() {
+        // Finder puts the files and their names on the pasteboard together. A text field
+        // ignores the files, so the names are the paste.
+        let (seen, read, files) =
+            paste_frame(vec![Event::Paste("a.wav".into())], true, &["/music/a.wav"]);
+        assert_eq!(pastes(&seen), ["a.wav"]);
+        assert!(!read, "files nobody will use are not read");
+        assert!(files.is_empty());
+        // Files alone: no text to keep, and the shortcut is still left alone.
+        let (_, read, files) = paste_frame(vec![key(Key::V, false)], true, &["/music/a.wav"]);
+        assert!(!read);
+        assert!(files.is_empty());
+    }
+
+    #[test]
+    fn files_are_taken_and_their_names_dropped_when_no_field_has_focus() {
+        let (seen, read, files) =
+            paste_frame(vec![Event::Paste("a.wav".into())], false, &["/music/a.wav"]);
+        assert!(pastes(&seen).is_empty(), "the names must not paste as text");
+        assert!(read);
+        assert_eq!(files, [PathBuf::from("/music/a.wav")]);
+        // Files alone arrive as V's release.
+        let (_, read, files) = paste_frame(vec![key(Key::V, false)], false, &["/music/a.wav"]);
+        assert!(read);
+        assert_eq!(files, [PathBuf::from("/music/a.wav")]);
+    }
+
+    #[test]
+    fn plain_text_is_pasted_whether_or_not_a_field_has_focus() {
+        for text_focus in [false, true] {
+            let (seen, _, files) = paste_frame(vec![Event::Paste("hello".into())], text_focus, &[]);
+            assert_eq!(pastes(&seen), ["hello"], "text_focus {text_focus}");
+            assert!(files.is_empty());
+        }
     }
 }

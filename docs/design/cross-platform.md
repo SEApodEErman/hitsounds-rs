@@ -68,8 +68,11 @@ is marked `TODO(port 3a)`, `TODO(port 3b)` or `TODO(port 4)` in `other.rs`.
   sends V's release but not its press, and `Event::Paste` only when there is text) and
   reads the clipboard's files through `arboard`: NSPasteboard file URLs on macOS,
   `text/uri-list` on X11. When files are found, the text paste of their names is
-  dropped, so it doesn't paste hits (D-88). Wayland reads go through XWayland's
-  clipboard (best effort, see the roadmap Backlog).
+  dropped, so it doesn't paste hits (D-88). While a text field has focus the app
+  would ignore the files (`Studio::take_files`), so `watch_paste` is told so
+  (`text_focus`), leaves the clipboard unread and keeps the text paste: Finder puts
+  the names on the pasteboard too, and they are what the field should get. Wayland
+  reads go through XWayland's clipboard (best effort, see the roadmap Backlog).
 - **Drop position (D-124):** AppKit's mouse location converted into the view (macOS),
   `QueryPointer` on the window (X11), else egui's pointer. A drop with no position at
   all lands outside every target, so the editor asks where to drop instead of losing

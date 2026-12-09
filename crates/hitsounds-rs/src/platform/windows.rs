@@ -295,7 +295,7 @@ pub fn take_alt_space() -> bool {
 }
 
 /// The window procedure already watches Ctrl+V (D-124), so there is nothing to do.
-pub fn watch_paste(_ctx: &Context) {}
+pub fn watch_paste(_ctx: &Context, _text_focus: bool) {}
 
 /// Quit always comes as a window close on Windows (Alt+F4, the close button).
 pub fn take_quit_request() -> bool {

@@ -1316,7 +1316,9 @@ impl eframe::App for Studio {
             };
             self.start(job, now);
         }
-        platform::watch_paste(ctx);
+        // Pasted files are used only when no text field has focus (`take_files`); in a
+        // field the platform leaves the text paste alone.
+        platform::watch_paste(ctx, text_has_focus(ctx));
         self.take_files(ctx, hovering, others, now);
         if let Some(path) = midi.into_iter().next() {
             if self.active().is_some() && self.ready() && self.export.is_none() {
