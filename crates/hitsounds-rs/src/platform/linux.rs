@@ -99,9 +99,15 @@ fn read_reduce_motion() {
 }
 
 /// The user's language as a locale name such as `ja-JP` (D-150), from the POSIX
-/// locale variables, then `LANGUAGE`'s first choice, as gettext reads them.
+/// locale variables, then `LANGUAGE`'s first choice the app has a translation for, as
+/// gettext reads them.
 pub fn locale_name() -> Option<String> {
-    let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    locale_name_from(|name| std::env::var(name).ok())
+}
+
+/// [`locale_name`] with the environment injected, so a test needs no real variables.
+fn locale_name_from(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let var = |name: &str| get(name).filter(|v| !v.is_empty());
     locale_from(
         var("LANGUAGE").as_deref(),
         var("LC_ALL")
@@ -111,15 +117,22 @@ pub fn locale_name() -> Option<String> {
     )
 }
 
-/// gettext's rule: `LANGUAGE` is a list of choices, used only when the locale is not
-/// `C`.
+/// gettext's rule: `LANGUAGE` is a list of choices in order of preference, used only
+/// when the locale is not `C`. The first choice the app has a translation for wins, so
+/// `fr:ja` shows Japanese. When it has none, the first choice stands and the app falls
+/// back to English, as gettext does.
 fn locale_from(language: Option<&str>, locale: Option<&str>) -> Option<String> {
     let base = super::unix::posix_locale_name(locale)?;
-    language
-        .and_then(|list| {
-            list.split(':')
-                .find_map(|choice| super::unix::posix_locale_name(Some(choice)))
-        })
+    let choices: Vec<String> = language
+        .into_iter()
+        .flat_map(|list| list.split(':'))
+        .filter_map(|choice| super::unix::posix_locale_name(Some(choice)))
+        .collect();
+    choices
+        .iter()
+        .find(|choice| crate::i18n::Locale::from_language_tag(choice).is_some())
+        .or(choices.first())
+        .cloned()
         .or(Some(base))
 }
 
@@ -214,6 +227,82 @@ mod tests {
             locale_from(Some(""), Some("ru_RU")).as_deref(),
             Some("ru-RU")
         );
+    }
+
+    #[test]
+    fn language_picks_the_first_choice_the_app_has_a_translation_for() {
+        for (language, expected) in [
+            // The first supported entry wins, not the first entry.
+            ("fr:ja", "ja"),
+            ("fr:de:ko_KR.UTF-8:ja", "ko-KR"),
+            // Traditional Chinese has no translation, Simplified does.
+            ("zh_TW:zh_CN", "zh-CN"),
+            ("zh_TW:ru", "ru"),
+            // English is a translation too, and ends the search.
+            ("de:en:ja", "en"),
+            ("ja:fr", "ja"),
+            // Empty and `C` entries name nothing.
+            (":C::es", "es"),
+            // None supported: the first choice stands, which shows English.
+            ("fr:de", "fr"),
+            ("fr_CA.UTF-8:de", "fr-CA"),
+        ] {
+            assert_eq!(
+                locale_from(Some(language), Some("en_US.UTF-8")).as_deref(),
+                Some(expected),
+                "LANGUAGE={language}"
+            );
+        }
+        // Nothing usable in the list: the locale itself.
+        for language in ["", ":", "C:POSIX"] {
+            assert_eq!(
+                locale_from(Some(language), Some("ko_KR.UTF-8")).as_deref(),
+                Some("ko-KR"),
+                "LANGUAGE={language}"
+            );
+        }
+        // A `C` locale ignores the list.
+        assert_eq!(locale_from(Some("fr:ja"), Some("C")), None);
+        assert_eq!(locale_from(Some("fr:ja"), Some("POSIX")), None);
+    }
+
+    /// The names the app asks the environment for, with these values.
+    fn locale_in(environment: &[(&str, &str)]) -> Option<String> {
+        locale_name_from(|name| {
+            environment
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn the_locale_variables_keep_their_precedence() {
+        // LC_ALL beats LC_MESSAGES, which beats LANG.
+        let all = [
+            ("LC_ALL", "ja_JP.UTF-8"),
+            ("LC_MESSAGES", "ko_KR.UTF-8"),
+            ("LANG", "ru_RU.UTF-8"),
+        ];
+        assert_eq!(locale_in(&all).as_deref(), Some("ja-JP"));
+        assert_eq!(locale_in(&all[1..]).as_deref(), Some("ko-KR"));
+        assert_eq!(locale_in(&all[2..]).as_deref(), Some("ru-RU"));
+        // An empty variable is as good as unset.
+        assert_eq!(
+            locale_in(&[("LC_ALL", ""), ("LANG", "es_ES.UTF-8")]).as_deref(),
+            Some("es-ES")
+        );
+        // LANGUAGE leads only when the locale is a real one.
+        assert_eq!(
+            locale_in(&[("LANGUAGE", "fr:ja"), ("LANG", "en_US.UTF-8")]).as_deref(),
+            Some("ja")
+        );
+        assert_eq!(
+            locale_in(&[("LANGUAGE", "fr:ja"), ("LC_ALL", "C"), ("LANG", "ko_KR")]),
+            None
+        );
+        assert_eq!(locale_in(&[("LANGUAGE", "fr:ja")]), None);
+        assert_eq!(locale_in(&[]), None);
     }
 
     #[test]

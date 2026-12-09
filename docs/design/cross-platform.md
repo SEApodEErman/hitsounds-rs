@@ -80,8 +80,10 @@ is marked `TODO(port 3a)`, `TODO(port 3b)` or `TODO(port 4)` in `other.rs`.
 - **Reduce motion:** `NSWorkspace.accessibilityDisplayShouldReduceMotion` (macOS);
   GNOME's `enable-animations`, read once at start on a thread (Linux), else off.
 - **Locale (D-150):** `NSLocale.preferredLanguages` (then `LANG`) on macOS;
-  `LC_ALL`/`LC_MESSAGES`/`LANG`, then `LANGUAGE`'s first choice as gettext does, on
-  Linux. `i18n::from_windows_tag` maps both to the six locales.
+  `LC_ALL`/`LC_MESSAGES`/`LANG`, then `LANGUAGE`'s first choice that the app has a
+  translation for (`LANGUAGE=fr:ja` shows Japanese; with none, the first choice stands
+  and the app shows English), on Linux. `i18n::from_windows_tag` maps both to the six
+  locales.
 - **Reveal:** `open -R` (macOS); D-Bus `FileManager1.ShowItems` through `dbus-send` with
   a percent-encoded `file://` URI, falling back to `xdg-open` on the folder (Linux).
   Paths passed to an opener are made absolute, so a name starting with `-` is never

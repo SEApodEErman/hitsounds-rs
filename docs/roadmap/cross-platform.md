@@ -385,8 +385,12 @@ From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
   the backlog cleanup (2026-12-09): `watch_paste` takes `text_focus`; with a text
   field focused it neither reads the clipboard nor strips the text paste, and without
   one it takes the files and drops the names as before.
-- **`LANGUAGE` fallback lists on Linux** (`platform/linux.rs` `locale_from`): only the
-  first entry is used, so `LANGUAGE=fr:ja` gives English instead of Japanese.
+- ~~**`LANGUAGE` fallback lists on Linux** (`platform/linux.rs` `locale_from`): only the
+  first entry is used, so `LANGUAGE=fr:ja` gives English instead of Japanese.~~ Fixed
+  in the backlog cleanup (2026-12-09): `locale_from` takes the first entry that
+  `Locale::from_language_tag` knows (English counts, Traditional Chinese doesn't), and
+  falls back to the first entry as before; the `LC_ALL`/`LC_MESSAGES`/`LANG`
+  precedence has a test of its own.
 
 - **File IDs on exFAT, FAT32, SMB and FUSE:** untested. `disk::FileId` holds its
   Windows handle while comparing and treats a file number of 0 as unknown (foreign),

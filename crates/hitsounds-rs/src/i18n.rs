@@ -96,22 +96,31 @@ impl Locale {
     /// Traditional Chinese has no translation yet, so it reads as English rather than
     /// showing Simplified characters to someone who didn't choose them.
     pub fn from_windows_tag(tag: &str) -> Self {
+        Self::from_language_tag(tag).unwrap_or(Self::En)
+    }
+
+    /// The shipped locale a locale name stands for, or `None` for a language that has
+    /// no translation (Traditional Chinese included). English is a locale of its own,
+    /// so `en` is `Some`. A list of preferred languages, such as Linux's `LANGUAGE`,
+    /// uses this to skip an entry the app can't show and take the next one.
+    pub fn from_language_tag(tag: &str) -> Option<Self> {
         let lower = tag.trim().to_ascii_lowercase().replace('_', "-");
         let mut parts = lower.split('-');
         let language = parts.next().unwrap_or_default();
         let rest: Vec<&str> = parts.collect();
         match language {
-            "ja" => Self::Ja,
-            "ko" => Self::Ko,
-            "ru" => Self::Ru,
-            "es" => Self::Es,
+            "en" => Some(Self::En),
+            "ja" => Some(Self::Ja),
+            "ko" => Some(Self::Ko),
+            "ru" => Some(Self::Ru),
+            "es" => Some(Self::Es),
             "zh" => {
                 let simplified = rest.contains(&"hans")
                     || (!rest.contains(&"hant")
                         && (rest.is_empty() || rest.contains(&"cn") || rest.contains(&"sg")));
-                if simplified { Self::ZhCn } else { Self::En }
+                simplified.then_some(Self::ZhCn)
             }
-            _ => Self::En,
+            _ => None,
         }
     }
 
@@ -976,6 +985,20 @@ mod tests {
             ("", Locale::En),
         ] {
             assert_eq!(Locale::from_windows_tag(windows), expected, "{windows}");
+        }
+        // A list of preferred languages (Linux's LANGUAGE) skips what has no translation,
+        // English being one that does.
+        for (tag, expected) in [
+            ("ja", Some(Locale::Ja)),
+            ("en", Some(Locale::En)),
+            ("en-US", Some(Locale::En)),
+            ("zh-CN", Some(Locale::ZhCn)),
+            ("zh-TW", None),
+            ("zh-Hant", None),
+            ("fr-FR", None),
+            ("", None),
+        ] {
+            assert_eq!(Locale::from_language_tag(tag), expected, "{tag}");
         }
     }
 
