@@ -1914,6 +1914,7 @@ app-separation-writing = 正在写入并校验 stems/drums.ogg
 app-worker-lost = 项目后台进程已停止。请重启 hitsounds-rs 以打开或保存项目。
 app-update-ready = hitsounds-rs { $version } 已就绪，将在关闭应用时安装。
 app-recovery-offer = hitsounds-rs 上次关闭时“{ $project }”有未保存的更改，是否恢复？
+app-crash-notice = hitsounds-rs 上次意外关闭。详细信息已写入 { $path }。反馈此问题时请附上该文件。
 app-export-written = 导出已写入
 app-folder-gone = 该文件夹已不存在。
 app-separation-running = 鼓组分离已在运行中。

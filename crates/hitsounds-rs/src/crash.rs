@@ -1,7 +1,8 @@
 //! Crash reports (D-75). Release builds abort on a panic and have no console, so a
 //! panic on any thread used to close the app without a word. The hook appends the
 //! panic to `crash.log` in the config folder, then says so before the process ends:
-//! in a dialog on Windows, on stderr elsewhere (§17.9).
+//! in a dialog on Windows, on stderr elsewhere, where the next start also tells the
+//! user once where the log is (§17.9).
 
 use std::{
     backtrace::Backtrace,
@@ -9,7 +10,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write as _,
     panic::PanicHookInfo,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
@@ -44,6 +45,50 @@ pub fn install() {
 
 /// Release builds close on an unexpected panic; dev builds keep running (D-75).
 const ENDS_APP: bool = !cfg!(debug_assertions);
+
+/// Off Windows nobody sees stderr when the app starts from Finder or a launcher, so a
+/// crash that ends the app leaves this marker in the config folder. Its text is the
+/// path of `crash.log`. The next start reads it, tells the user once where the log is
+/// (`app.rs`), and removes it (§17.9). Windows shows a dialog at the crash instead.
+pub(crate) const NOTICE: &str = "crash.notice";
+
+/// A crash that ended an earlier run, which the user has not been told about yet.
+pub struct Pending {
+    /// Where `crash.log` is.
+    pub log: PathBuf,
+    marker: PathBuf,
+}
+
+impl Pending {
+    /// The user has been told, so the next start stays quiet.
+    pub fn told(self) {
+        let _ = fs::remove_file(self.marker);
+    }
+}
+
+/// The crash that ended the last run, if the user has not been told about it. Only a
+/// crash off Windows leaves one (see [`NOTICE`]).
+pub fn pending() -> Option<Pending> {
+    pending_in(&crate::worker::config_folder()?)
+}
+
+/// [`pending`] for the config folder `dir`.
+pub(crate) fn pending_in(dir: &Path) -> Option<Pending> {
+    let marker = dir.join(NOTICE);
+    let text = fs::read_to_string(&marker).ok()?;
+    let log = match text.trim() {
+        "" => dir.join(LOG),
+        path => PathBuf::from(path),
+    };
+    Some(Pending { log, marker })
+}
+
+/// Leaves the marker in the config folder `dir` for the next start, for a log written
+/// at `log`.
+#[cfg(not(windows))]
+fn leave_notice(dir: &Path, log: &Path) {
+    let _ = fs::write(dir.join(NOTICE), log.to_string_lossy().as_bytes());
+}
 
 fn message(info: &PanicHookInfo<'_>) -> String {
     let payload = info.payload();
@@ -118,7 +163,7 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
     } else {
         say("crash-ending-dev", &[])
     };
-    let log = match saved {
+    let log = match &saved {
         Some(path) => {
             let shown = path.display().to_string();
             say("crash-details", &[("path", shown.as_str().into())])
@@ -132,6 +177,12 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
 {message}
 {log}"
     );
+    // Stderr is gone once the app ends, so the next start says where the log is. A dev
+    // build keeps running and has the console.
+    if ENDS_APP && let (Some(dir), Some(path)) = (crate::worker::config_folder(), saved.as_deref())
+    {
+        leave_notice(&dir, path);
+    }
 }
 
 #[cfg(windows)]
@@ -278,5 +329,53 @@ mod tests {
         assert!(log.contains("Panic: boom on the worker"), "{log}");
         assert!(log.contains("Thread: hitsounds-rs-worker"), "{log}");
         assert!(stderr.contains("crash.log"), "{stderr}");
+        // A dev build keeps running, so there is nothing to tell the next start.
+        assert!(!dir.path().join(super::NOTICE).exists());
+    }
+
+    #[test]
+    fn a_crash_that_ends_the_app_leaves_a_notice_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join(super::LOG);
+        assert!(super::pending_in(dir.path()).is_none());
+        super::leave_notice(dir.path(), &log);
+        let pending = super::pending_in(dir.path()).expect("a notice");
+        assert_eq!(pending.log, log);
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn no_marker_means_nothing_to_tell() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(pending_in(dir.path()).is_none());
+        // A log alone is not a crash that ended the app (it also holds caught decoder
+        // panics, D-130).
+        fs::write(dir.path().join(LOG), "=== caught a decoder panic ===").unwrap();
+        assert!(pending_in(dir.path()).is_none());
+    }
+
+    #[test]
+    fn the_marker_names_the_log_and_goes_once_the_user_was_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("elsewhere").join(LOG);
+        fs::write(dir.path().join(NOTICE), log.to_string_lossy().as_bytes()).unwrap();
+        let pending = pending_in(dir.path()).expect("a marker");
+        assert_eq!(pending.log, log);
+        // Reading it does not use it up: the app removes it once it has shown it.
+        assert!(pending_in(dir.path()).is_some());
+        pending.told();
+        assert!(pending_in(dir.path()).is_none());
+        assert!(!dir.path().join(NOTICE).exists());
+    }
+
+    #[test]
+    fn a_marker_with_no_path_points_at_the_log_in_the_config_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(NOTICE), " \n").unwrap();
+        assert_eq!(pending_in(dir.path()).unwrap().log, dir.path().join(LOG));
     }
 }

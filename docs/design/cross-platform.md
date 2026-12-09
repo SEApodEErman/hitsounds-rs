@@ -390,6 +390,16 @@ even when the window works.
   Normal editing keeps the D-131 cadence.
 - **Crashes.** Off Windows `crash::tell_user` writes to stderr only, after
   `crash.log`: no dialog, so the hook can't hang on the main thread or need zenity.
+  Stderr is invisible when the app starts from Finder or a launcher, so a crash that
+  ends the app (release builds) also leaves `crash.notice` in the config folder, with
+  the path of the log. On the next start `Studio` reads it (`crash::pending`) and, once
+  the startup state is loaded and no other toast or dialog is up, shows a toast that
+  stays until dismissed (`app-crash-notice`): "closed unexpectedly last time, the
+  details are in `<path>`". The offer to restore the unsaved project, which usually
+  follows a crash, is shown first and is not pushed aside. The marker is removed when
+  the toast is shown, so the user is told once. A caught decoder panic (D-130) and a
+  dev build, which keeps running, leave no marker. Windows keeps its dialog and reads
+  no marker.
 
 
 ### 17.10 Copy

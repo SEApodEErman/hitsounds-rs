@@ -1879,6 +1879,7 @@ app-separation-writing = stems/drums.ogg 작성 및 검증 중
 app-worker-lost = 프로젝트 워커가 중단되었습니다. 프로젝트를 열거나 저장하려면 hitsounds-rs를 다시 시작하세요.
 app-update-ready = hitsounds-rs { $version }이(가) 준비되었습니다. 앱을 닫을 때 설치됩니다.
 app-recovery-offer = hitsounds-rs가 { $project }의 변경 사항을 저장하지 못한 채 종료되었습니다. 복구할까요?
+app-crash-notice = hitsounds-rs가 지난번에 예기치 않게 종료되었습니다. 자세한 내용은 { $path }에 저장되었습니다. 오류를 제보할 때 이 파일을 함께 첨부하세요.
 app-export-written = 내보내기가 완료되었습니다
 app-folder-gone = 해당 폴더가 더 이상 존재하지 않습니다.
 app-separation-running = 드럼 분리가 이미 실행 중입니다.

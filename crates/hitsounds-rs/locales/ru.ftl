@@ -2381,6 +2381,7 @@ app-separation-writing = Запись и проверка stems/drums.ogg
 app-worker-lost = Фоновый процесс проекта остановился. Перезапустите hitsounds-rs, чтобы открывать и сохранять проекты.
 app-update-ready = Версия hitsounds-rs { $version } готова. Она установится при закрытии приложения.
 app-recovery-offer = hitsounds-rs закрылся с несохранёнными изменениями в «{ $project }». Восстановить их?
+app-crash-notice = В прошлый раз hitsounds-rs неожиданно закрылся. Подробности записаны в { $path }. Приложите этот файл к сообщению об ошибке.
 app-export-written = Экспорт записан
 app-folder-gone = Эта папка больше не существует.
 app-separation-running = Отделение ударных уже запущено.

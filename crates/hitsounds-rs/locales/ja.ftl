@@ -1885,6 +1885,7 @@ app-separation-writing = stems/drums.ogg を書き出して検証中
 app-worker-lost = プロジェクトワーカーが停止しました。プロジェクトを開閉・保存するには hitsounds-rs を再起動してください。
 app-update-ready = hitsounds-rs { $version } の準備ができました。アプリ終了時にインストールされます。
 app-recovery-offer = 「{ $project }」に未保存の変更を残したまま hitsounds-rs が終了しました。復元しますか？
+app-crash-notice = 前回、hitsounds-rs が予期せず終了しました。詳細は { $path } に記録されています。報告時はこのファイルを添付してください。
 app-export-written = エクスポートを書き込みました
 app-folder-gone = そのフォルダーはすでに存在しません。
 app-separation-running = ドラム分離はすでに実行中です。

@@ -467,9 +467,12 @@ From Phase 3a (2026-12-07), none of them blocking:
   session with no XWayland gets no file paste. Text paste is unaffected.
 - **Linux paste key:** the shortcut is seen through egui's input, so a clipboard
   read waits for V's release when the clipboard holds only files.
-- **No crash dialog off Windows:** a crash writes `crash.log` and stderr, which an
+- ~~**No crash dialog off Windows:** a crash writes `crash.log` and stderr, which an
   app started from Finder or a launcher doesn't show. Telling the user on the next
-  start would close that gap.
+  start would close that gap.~~ Fixed in the backlog cleanup (2026-12-09): a crash that
+  ends the app leaves `crash.notice` beside `crash.log`; the next start shows an error
+  toast once (`app-crash-notice`, in all six `.ftl` files) with the log's path, after
+  any restore offer, and removes the marker (design §17.9).
 - ~~**macOS logout with the app open:** `applicationShouldTerminate:` always cancels,
   so a logout or restart stops at hitsounds-rs even with nothing unsaved (the app
   then closes). Replying `NSTerminateLater` would let the logout go on.~~ Fixed in the

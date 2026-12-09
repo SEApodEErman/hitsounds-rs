@@ -1,6 +1,7 @@
 //! The app shell's presentation state. Project behavior lives in hs-session (D-48).
 
 use crate::{
+    crash,
     editor::{Act, Editor, Panel, Tool},
     export_view::{ExportPage, Included},
     i18n,
@@ -173,6 +174,9 @@ pub struct Studio {
     update_started: bool,
     /// The "update ready" toast has been shown.
     update_announced: bool,
+    /// A crash that ended the last run and that the user has not been told about, off
+    /// Windows, where nobody sees stderr (§17.9). Shown once as a toast.
+    crash_notice: Option<crash::Pending>,
 }
 
 /// Where a drop lands when the OS tells nothing about the pointer: off Windows,
@@ -207,7 +211,14 @@ impl Studio {
                 }
             });
         }
-        Ok(Self::build(ctx, cc.storage, icon, custom_frame, worker))
+        let mut studio = Self::build(ctx, cc.storage, icon, custom_frame, worker);
+        // Windows already showed a dialog when it crashed; elsewhere the user is told now.
+        studio.crash_notice = if cfg!(windows) {
+            None
+        } else {
+            crash::pending()
+        };
+        Ok(studio)
     }
 
     #[cfg(test)]
@@ -275,6 +286,7 @@ impl Studio {
             picker: None,
             update_started: false,
             update_announced: false,
+            crash_notice: None,
         }
     }
 
@@ -561,6 +573,29 @@ impl Studio {
         } else {
             self.request_departure(Departure::Exit, ctx, now);
         }
+    }
+
+    /// Tells the user once, after a crash ended the last run, where `crash.log` is. It
+    /// stays up until dismissed, like an error. It waits for a quiet moment, so the
+    /// offer to restore the unsaved project that usually follows a crash is not pushed
+    /// aside, and it is gone from disk only once it has been shown.
+    fn watch_crash_notice(&mut self, now: f64) {
+        if self.state.is_none() || self.toast.is_some() || self.dialog.is_some() {
+            return;
+        }
+        let Some(pending) = self.crash_notice.take() else {
+            return;
+        };
+        self.toast = Some(Toast {
+            message: i18n::tf(
+                "app-crash-notice",
+                &[("path", pending.log.display().to_string().into())],
+            ),
+            error: true,
+            since: now,
+            action: None,
+        });
+        pending.told();
     }
 
     /// D-84: one check after startup, and a toast once an update is downloaded. The
@@ -1300,6 +1335,7 @@ impl eframe::App for Studio {
         if let Some(state) = &self.state {
             keys::install(&state.settings.keybinds);
         }
+        self.watch_crash_notice(now);
         self.watch_updates(ctx, now);
         self.handle_exit_requests(ctx, now);
         self.apply_language(ctx);
@@ -1889,6 +1925,49 @@ mod tests {
         studio.dispatch(Intent::Exit, &ctx, 1.0);
         studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
         assert!(!studio.quit_blocked(), "the exit is decided");
+    }
+
+    #[test]
+    fn a_crash_on_the_last_run_is_announced_once_when_nothing_else_is_showing() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut studio = Studio::new_for_test(&ctx, root.path().join("recovery"));
+        let log = root.path().join("config").join("crash.log");
+        let marker = root.path().join(crash::NOTICE);
+        std::fs::write(&marker, log.to_string_lossy().as_bytes()).unwrap();
+        studio.crash_notice = crash::pending_in(root.path());
+        assert!(studio.crash_notice.is_some());
+
+        // Not before the app has loaded, and not over another toast or a dialog: the
+        // offer to restore the unsaved project that follows a crash comes first.
+        studio.watch_crash_notice(1.0);
+        assert!(studio.toast.is_none() && studio.crash_notice.is_some());
+        poll_until(&mut studio, &ctx, |s| s.state.is_some() && s.ready());
+        studio.announce("restore?", false, 1.0);
+        studio.watch_crash_notice(1.0);
+        assert!(studio.crash_notice.is_some());
+        studio.toast = None;
+        studio.dialog = Some(Dialog::Settings);
+        studio.watch_crash_notice(2.0);
+        assert!(studio.crash_notice.is_some());
+        assert!(marker.is_file(), "not used up before it is shown");
+
+        studio.dialog = None;
+        studio.watch_crash_notice(3.0);
+        let toast = studio.toast.as_ref().expect("the crash notice");
+        assert!(toast.error, "it stays until dismissed");
+        assert!(
+            toast.message.contains(&log.display().to_string()),
+            "{}",
+            toast.message
+        );
+        assert!(studio.crash_notice.is_none());
+        assert!(!marker.exists(), "told once: the next start stays quiet");
+        assert!(crash::pending_in(root.path()).is_none());
+
+        studio.toast = None;
+        studio.watch_crash_notice(4.0);
+        assert!(studio.toast.is_none());
     }
 
     #[test]

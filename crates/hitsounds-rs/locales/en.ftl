@@ -2449,6 +2449,9 @@ app-separation-writing = Writing and checking stems/drums.ogg
 app-worker-lost = The project worker stopped. Restart hitsounds-rs to open or save projects.
 app-update-ready = hitsounds-rs { $version } is ready. It installs when you close the app.
 app-recovery-offer = hitsounds-rs closed with unsaved changes to { $project }. Restore them?
+# Shown once at the next start after a crash, on macOS and Linux, where nobody sees the
+# crash dialog Windows shows. $path is the full path of crash.log.
+app-crash-notice = hitsounds-rs closed unexpectedly last time. The details are in { $path }. Include that file when you report this.
 app-export-written = Export written
 app-folder-gone = That folder no longer exists.
 app-separation-running = A drum separation is already running.
