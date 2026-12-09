@@ -306,11 +306,9 @@ pub fn take_quit_request() -> bool {
 pub fn set_quit_blocked(_blocked: bool) {}
 
 /// Nothing waits for an answer on Windows.
-pub fn answer_quit(allow: bool) {
+pub fn refuse_quit() {
     #[cfg(test)]
-    super::quit_answers::note(allow);
-    #[cfg(not(test))]
-    let _ = allow;
+    super::quit_answers::note();
 }
 
 /// Files pasted with Ctrl+V since the last call (D-124).

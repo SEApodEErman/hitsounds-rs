@@ -496,11 +496,18 @@ From Phase 3a (2026-12-07), none of them blocking:
   then closes). Replying `NSTerminateLater` would let the logout go on.~~ Fixed in the
   backlog cleanup (2026-12-09): the app publishes each frame whether a quit has to
   wait (`set_quit_blocked`). With nothing to wait for the method answers
-  `NSTerminateNow`; otherwise `NSTerminateLater`, and `answer_quit` calls
-  `replyToApplicationShouldTerminate:` with the user's decision (design §17.9). The
-  app's side is tested on every OS; the AppKit calls are **unverified until a real
-  Mac** (they compile on CI): a logout with nothing unsaved, and one with unsaved
-  changes answered by Save, Discard and Cancel.
+  `NSTerminateNow`; otherwise `NSTerminateLater`. An approved exit (Discard, or a
+  successful save) then leaves through the app's normal close, never through
+  `replyToApplicationShouldTerminate:YES`: a yes makes AppKit terminate from inside an
+  egui frame, and winit 0.30's `applicationWillTerminate:` handler would re-enter its
+  borrowed event handler and abort (found in review; `platform` has no call for yes).
+  Only a refusal (`refuse_quit`: Cancel, a failed save, a lost worker) is sent, so a
+  logout stops (design §17.9). The app's side is tested on every OS, including that an
+  approved quit closes the window and sends no reply. The AppKit calls are
+  **unverified until a real Mac** (they compile on CI): a logout with nothing unsaved,
+  one with unsaved changes answered by Save, Discard and Cancel, whether the UI keeps
+  drawing while AppKit waits on `NSTerminateLater`, and whether closing the window
+  ends the process while a quit is still waiting.
 - **Reduce motion on Linux** reads GNOME's `enable-animations` once at start; other
   desktops and a change while running aren't seen.
 - **Reveal on Linux** needs `dbus-send` (the `dbus` package, almost always

@@ -370,15 +370,37 @@ even when the window works.
   `Studio::quit_blocked`). With nothing to wait for the method answers
   `NSTerminateNow`, so a logout or restart goes on. Otherwise it answers
   `NSTerminateLater` and asks the app to close, and `app.rs` calls `request_exit`, so
-  the save prompt (D-131) comes first; the app then tells AppKit what the user decided
-  with `platform::answer_quit`, which calls `replyToApplicationShouldTerminate:`:
-  `true` once the exit is approved (saved or discarded), `false` when the user cancels
-  the prompt, the save fails or the worker is lost. Answering "cancel" from the method
-  itself, as the first version did, stopped a logout even after the user discarded
-  their work. An approved close ends the event loop without asking the delegate again.
+  the save prompt (D-131) comes first.
+  - *Leaving.* An approved exit (Discard, or a save that succeeded) goes the normal
+    way: `depart` sends `ViewportCommand::Close`, eframe ends its loop, `Worker::drop`
+    runs with `approved: true` and `window.ron` is saved. The process ends with the
+    quit still waiting, and a logout that was waiting goes on because the app is gone.
+  - *Never a yes from a frame.* The app does **not** call
+    `replyToApplicationShouldTerminate:YES`: it makes AppKit terminate, and its
+    `applicationWillTerminate:` runs winit 0.30's `will_terminate` -> `internal_exit` ->
+    `EventHandler::handle`, which panics ("tried to handle event while another event is
+    currently being handled") when the handler is already borrowed. `approve_exit` runs
+    inside an egui frame, which winit runs inside that handler, and a panic in an
+    Objective-C callback aborts, so `Worker::drop` and eframe's saving would never run
+    and the discarded project's recovery copy would be offered back. `platform` has no
+    call for yes at all.
+  - *Refusing.* `platform::refuse_quit` replies `replyToApplicationShouldTerminate:NO`
+    when the user cancels the prompt, the save fails or the worker is lost, so a logout
+    stops. A NO doesn't terminate, so no `applicationWillTerminate:` follows and nothing
+    reaches winit's handler.
+  - *Why `NSTerminateNow` is safe.* AppKit calls the delegate method from `terminate:`,
+    which the menu's Quit, the Dock's Quit and a logout's quit event reach from AppKit's
+    own event dispatch, outside winit's handler (which is borrowed only while it runs the
+    app's callbacks). The `applicationWillTerminate:` that follows finds it free.
+  - Answering "cancel" from the method itself, as the first version did, stopped a
+    logout even after the user discarded their work.
+
   **Unverified until a real Mac:** that the UI keeps drawing while AppKit waits on
   `NSTerminateLater` (it runs the run loop in the modal-panel mode, which belongs to
-  the common modes winit observes), and the logout itself.
+  the common modes winit observes); that closing the window ends the process while a
+  quit is still waiting; that a NO reply is safe inside the frame (the header says only
+  that the reply must be YES or NO); and the logout itself.
+
   An exit the user didn't approve (such as
   `Event::LoopExiting` from `applicationWillTerminate:`, a display server
   disconnect, or an eframe error exit) still drops `Studio` and runs `Worker::drop`,

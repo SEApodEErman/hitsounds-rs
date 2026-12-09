@@ -9,7 +9,7 @@
 //! - window frame: [`Owner`], [`install`], [`layout`], [`set_min_size`],
 //!   [`restore_rect`], [`scale_factor`], [`maximize_hovered`], [`take_alt_space`]
 //! - input: [`watch_paste`], [`take_pasted_files`], [`cursor_point`],
-//!   [`take_quit_request`], [`set_quit_blocked`], [`answer_quit`],
+//!   [`take_quit_request`], [`set_quit_blocked`], [`refuse_quit`],
 //!   `paste_clipboard_files` (QA hook)
 //! - settings: [`reduce_motion`], [`locale_name`], [`local_time`]
 //! - shell: [`reveal`], [`open_folder`], [`open_url`]
@@ -37,24 +37,25 @@ mod linux;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use linux::*;
 
-/// What the app answered a quit that was told to wait, recorded on the calling thread
-/// for the app's tests. Every OS's `answer_quit` notes its argument here in test
-/// builds, so the tests can check the app's side of the exchange on any OS.
+/// How often the app refused a quit the OS was waiting on, recorded on the calling
+/// thread for the app's tests. Every OS's `refuse_quit` notes a call here in test
+/// builds, so the tests can check the app's side of the exchange on any OS. There is
+/// no call for letting a quit go on: the app closes itself for that.
 #[cfg(test)]
 pub(crate) mod quit_answers {
-    use std::cell::RefCell;
+    use std::cell::Cell;
 
     thread_local! {
-        static ANSWERS: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+        static REFUSALS: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub fn note(allow: bool) {
-        ANSWERS.with_borrow_mut(|answers| answers.push(allow));
+    pub fn note() {
+        REFUSALS.set(REFUSALS.get() + 1);
     }
 
-    /// The answers given on this thread since the last call.
-    pub fn take() -> Vec<bool> {
-        ANSWERS.with_borrow_mut(std::mem::take)
+    /// The refusals on this thread since the last call.
+    pub fn take() -> usize {
+        REFUSALS.replace(0)
     }
 }
 

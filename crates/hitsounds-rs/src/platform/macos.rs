@@ -27,8 +27,9 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// running. The app publishes it every frame ([`set_quit_blocked`]). It starts `true`,
 /// so a quit before the first frame still goes through the save prompt.
 static QUIT_BLOCKED: AtomicBool = AtomicBool::new(true);
-/// A quit was answered with `NSTerminateLater`, so AppKit is still owed
-/// [`answer_quit`]'s reply.
+/// A quit was answered with `NSTerminateLater`, so AppKit is still waiting for a
+/// reply. The app only ever sends the refusal ([`refuse_quit`]); to let the quit go on
+/// it closes itself instead.
 static REPLY_OWED: AtomicBool = AtomicBool::new(false);
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 
@@ -57,9 +58,11 @@ const TERMINATE_LATER: usize = 2;
 
 /// What `applicationShouldTerminate:` answers. With nothing to ask the user, quit at
 /// once: that is what lets a logout or restart go on. Otherwise `NSTerminateLater`,
-/// which holds the quit while the app asks to save (D-131); [`answer_quit`] then tells
-/// AppKit what the user decided. Answering "cancel" here instead would stop a logout
-/// for good, even after the user chose to discard.
+/// which holds the quit while the app asks to save (D-131). When the user decides to
+/// leave, the app closes itself (the normal close path) and the process ends with the
+/// quit still waiting; when the user cancels, [`refuse_quit`] tells AppKit. Answering
+/// "cancel" here instead would stop a logout for good, even after the user chose to
+/// discard.
 fn terminate_reply(blocked: bool) -> usize {
     if blocked {
         TERMINATE_LATER
@@ -74,6 +77,14 @@ fn terminate_reply(blocked: bool) -> usize {
 /// the quit has to wait it asks the app to close, which then asks to save, as closing
 /// the window does (D-131). The same method receives a logout or restart. An approved
 /// close ends the event loop without asking the delegate again.
+///
+/// AppKit calls this method from `terminate:`, which the menu's Quit, the Dock's Quit
+/// and a logout's quit event reach from AppKit's own event dispatch. That is outside
+/// winit's event handler, which is borrowed only while it runs the app's callbacks (the
+/// egui frame among them). So answering `NSTerminateNow` here is safe: the
+/// `applicationWillTerminate:` that follows gets to winit's handler while it is free.
+/// Nothing in the app may make AppKit terminate from inside a frame (see
+/// [`refuse_quit`]).
 fn install_quit_hook() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -129,18 +140,32 @@ pub fn take_quit_request() -> bool {
     QUIT.swap(false, Ordering::SeqCst)
 }
 
-/// Tells AppKit what the user decided about a quit that was told to wait: `true` lets
-/// it go on (the work was saved or discarded), `false` cancels it, and with it a
-/// logout. Does nothing when no quit is waiting, so the app may call it each time an
-/// exit is decided. AppKit wants the reply on the main thread, where the UI runs.
-pub fn answer_quit(allow: bool) {
+/// Tells AppKit that a quit it was told to wait for is off, and with it a logout: the
+/// user cancelled the save prompt, the save failed, or the worker is lost. Does nothing
+/// when no quit is waiting, so the app may call it whenever it gives up an exit. AppKit
+/// wants the reply on the main thread, where the UI runs.
+///
+/// There is deliberately no way to answer yes. `replyToApplicationShouldTerminate:YES`
+/// makes AppKit terminate, and its `applicationWillTerminate:` runs winit's
+/// `will_terminate` -> `internal_exit` -> `EventHandler::handle`. The app calls this
+/// from inside an egui frame, which winit runs inside that same handler, so winit 0.30
+/// panics ("tried to handle event while another event is currently being handled") in
+/// an Objective-C callback, which aborts: `Worker::drop` never runs and eframe saves
+/// nothing. An approved exit goes the normal way instead: `ViewportCommand::Close`
+/// ends eframe's loop, the `Worker` drops with `approved: true`, `window.ron` is saved
+/// and the process ends, and a logout that was waiting goes on because the app is gone.
+///
+/// A refusal ends the wait without terminating. AppKit's header says only that the reply
+/// must be YES or NO once the app has decided; a NO doesn't terminate, so no
+/// `applicationWillTerminate:` follows and nothing reaches winit's handler.
+pub fn refuse_quit() {
     #[cfg(test)]
-    super::quit_answers::note(allow);
+    super::quit_answers::note();
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     if REPLY_OWED.swap(false, Ordering::SeqCst) {
-        NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(allow);
+        NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(false);
     }
 }
 

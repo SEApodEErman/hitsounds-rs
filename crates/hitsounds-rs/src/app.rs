@@ -486,7 +486,7 @@ impl Studio {
         // An exit that waited on a save can't finish it now: a quit the OS is waiting
         // on is off.
         if matches!(self.after_save.take(), Some(Departure::Exit)) {
-            platform::answer_quit(false);
+            platform::refuse_quit();
         }
         self.announce(i18n::t("app-worker-lost"), true, now);
     }
@@ -530,11 +530,17 @@ impl Studio {
 
     /// Records that the user approved closing the app so shutdown may remove the
     /// recovery copy (D-131).
+    ///
+    /// This runs inside an egui frame, so it must not reply to a macOS quit that is
+    /// waiting (Quit, logout, restart): a yes makes AppKit terminate, and its
+    /// `applicationWillTerminate:` would re-enter winit's event handler, which is
+    /// borrowed by this frame, and abort. The close that follows (`depart`, or the
+    /// window's own) ends the event loop normally, the worker shuts down with the exit
+    /// approved, and the waiting quit goes on because the process is gone. Only a refusal
+    /// is ever sent ([`platform::refuse_quit`]).
     fn approve_exit(&mut self) {
         self.exit_approved = true;
         self.worker.approve_exit();
-        // A quit the OS is waiting on (macOS Quit, logout, restart) may go on now.
-        platform::answer_quit(true);
     }
 
     /// Whether leaving has to wait for the app: unsaved changes to ask about, or a job
@@ -797,7 +803,7 @@ impl Studio {
                 // The save an exit waited on failed, so the app stays open: tell a quit
                 // the OS is waiting on that it is off.
                 if matches!(next, Some(Departure::Exit)) {
-                    platform::answer_quit(false);
+                    platform::refuse_quit();
                 }
             }
         }
@@ -878,7 +884,7 @@ impl Studio {
                     // Staying open also cancels "Restart to update", and a quit the OS
                     // is waiting on (macOS Quit, logout, restart).
                     update::set_relaunch(false);
-                    platform::answer_quit(false);
+                    platform::refuse_quit();
                 }
             }
             Intent::CheckUpdates => update::check(ctx, Duration::ZERO),
@@ -1844,68 +1850,101 @@ mod tests {
         assert!(!copy.exists());
     }
 
-    /// What the app told a quit the OS was waiting on (macOS Quit, logout, restart)
-    /// since the last call. Each OS notes its `answer_quit` calls in test builds.
-    fn quit_answers() -> Vec<bool> {
+    /// How often the app refused a quit the OS was waiting on (macOS Quit, logout,
+    /// restart) since the last call. Each OS notes its `refuse_quit` calls in test
+    /// builds. Letting a quit go on has no platform call at all: the app closes itself.
+    fn quit_refusals() -> usize {
         crate::platform::quit_answers::take()
     }
 
+    /// Runs `step` as one egui frame, as the real app's `update` runs inside winit's
+    /// event handler, and says whether the frame asked the window to close.
+    fn closes_in_frame(ctx: &Context, mut step: impl FnMut(&Context)) -> bool {
+        let output = ctx.run(egui::RawInput::default(), |ctx| step(ctx));
+        output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.commands.contains(&ViewportCommand::Close))
+    }
+
+    /// Runs frames that poll the worker until one asks the window to close.
+    fn polls_until_close(studio: &mut Studio, ctx: &Context) -> bool {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(10) {
+            if closes_in_frame(ctx, |ctx| studio.poll(ctx, 1.0)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
     #[test]
-    fn a_quit_the_os_waits_on_goes_on_when_the_user_discards() {
+    fn an_approved_quit_closes_the_window_and_never_replies_to_the_os_from_a_frame() {
         let root = tempfile::tempdir().unwrap();
         let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
-        quit_answers();
+        quit_refusals();
         studio.dispatch(Intent::Exit, &ctx, 1.0);
         assert!(studio.dialog == Some(Dialog::Confirm));
-        assert!(
-            quit_answers().is_empty(),
+        assert_eq!(
+            quit_refusals(),
+            0,
             "nothing is decided while the prompt is up"
         );
-        studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
+        // Discard: the app leaves by its normal close, which ends winit's loop. A reply
+        // that made AppKit terminate from here would re-enter winit's handler and abort.
+        let closed = closes_in_frame(&ctx, |ctx| {
+            studio.dispatch(Intent::Confirm(Decision::Discard), ctx, 1.0)
+        });
         assert!(studio.exit_approved);
-        assert_eq!(quit_answers(), [true]);
+        assert!(closed, "the app closes itself");
+        assert_eq!(quit_refusals(), 0);
     }
 
     #[test]
-    fn a_quit_the_os_waits_on_is_cancelled_when_the_user_cancels() {
+    fn a_quit_the_os_waits_on_is_refused_when_the_user_cancels() {
         let root = tempfile::tempdir().unwrap();
         let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
-        quit_answers();
+        quit_refusals();
         studio.dispatch(Intent::Exit, &ctx, 1.0);
-        studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
-        assert!(!studio.exit_approved);
-        assert_eq!(quit_answers(), [false]);
+        let closed = closes_in_frame(&ctx, |ctx| studio.dispatch(Intent::DismissDialog, ctx, 1.0));
+        assert!(!studio.exit_approved && !closed);
+        assert_eq!(quit_refusals(), 1);
         assert!(copy.is_file(), "the unsaved work is still protected");
-        // Dismissing some other dialog is not an answer.
+        // Dismissing some other dialog is not a refusal.
         studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
-        assert!(quit_answers().is_empty());
+        assert_eq!(quit_refusals(), 0);
     }
 
     #[test]
-    fn a_quit_the_os_waits_on_goes_on_once_the_save_it_asked_for_is_done() {
+    fn a_saved_quit_closes_the_window_once_the_save_it_asked_for_is_done() {
         let root = tempfile::tempdir().unwrap();
         let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
-        quit_answers();
+        quit_refusals();
         studio.dispatch(Intent::Exit, &ctx, 1.0);
         studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
-        assert!(quit_answers().is_empty(), "the save is still running");
-        poll_until(&mut studio, &ctx, |s| s.exit_approved);
-        assert_eq!(quit_answers(), [true]);
+        assert!(!studio.exit_approved, "the save is still running");
+        assert!(
+            polls_until_close(&mut studio, &ctx),
+            "the app closes itself"
+        );
+        assert!(studio.exit_approved);
+        assert_eq!(quit_refusals(), 0);
     }
 
     #[test]
-    fn a_quit_the_os_waits_on_is_cancelled_when_the_save_it_asked_for_fails() {
+    fn a_quit_the_os_waits_on_is_refused_when_the_save_it_asked_for_fails() {
         let root = tempfile::tempdir().unwrap();
         let (mut studio, ctx, file, copy) = open_dirty_studio(root.path());
         // A folder where the project file goes, so saving can't work.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        quit_answers();
+        quit_refusals();
         studio.dispatch(Intent::Exit, &ctx, 1.0);
         studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
         poll_until(&mut studio, &ctx, |s| s.ready());
         assert!(!studio.exit_approved);
-        assert_eq!(quit_answers(), [false]);
+        assert_eq!(quit_refusals(), 1);
         assert!(studio.toast.as_ref().is_some_and(|toast| toast.error));
         assert!(copy.is_file(), "the unsaved work is still protected");
     }
