@@ -443,10 +443,14 @@ From the Phase 2 review (2026-12-06), none of them blocking:
   dependency plus a dev-dependency elsewhere.
 - **`update::tidy()` scans the exe folder** at startup off Windows, where nothing is
   ever staged. Harmless.
-- **`default_output` (`engine.rs`) lists the device's configs** even when the default
-  one already plays at the right rate.
-- **Unclear audio error:** with a default format the app can't play, such as DSD,
-  and no configs listed, the error says "none listed" instead of naming the format.
+- ~~**`default_output` (`engine.rs`) lists the device's configs** even when the default
+  one already plays at the right rate.~~ Fixed in the backlog cleanup (2026-12-09):
+  `config_for` takes the configs through a closure that runs only when the default
+  doesn't fit (a test panics if it is called).
+- ~~**Unclear audio error:** with a default format the app can't play, such as DSD,
+  and no configs listed, the error says "none listed" instead of naming the format.~~
+  Fixed in the backlog cleanup (2026-12-09): `choose_config` names the default's
+  format first, then the listed ones.
 - ~~**Replaced binary on Linux:** `/proc/<pid>/exe` reads `<path> (deleted)`.~~ Fixed
   in 3a: the suffix is removed.
 - **`rfd` portal dependencies:** its async feature pulls `async-io`/`async-fs`, not

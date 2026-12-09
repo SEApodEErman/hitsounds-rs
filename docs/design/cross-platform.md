@@ -236,6 +236,10 @@ even when the window works.
     own error callback. An error from a stream that was already dropped, arriving late
     from the host's thread, raises a flag nothing reads, so it can't restart the stream
     that replaced it.
+  - **Opening a device.** `config_for` uses the device's default when it plays at the
+    mixer's rate in a format we write, and asks the device for its list of configs only
+    when it doesn't. A default the stream can't write (DSD) with no configs listed is
+    refused with the format named (`dsdu8`), not "none listed".
 - Linux builds need `libasound2-dev`. `vorbis_rs` builds C code, so CI needs a C
   compiler.
 

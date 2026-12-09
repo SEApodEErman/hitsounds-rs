@@ -301,17 +301,47 @@ fn default_output(rate: Option<u32>) -> Result<(cpal::Device, SupportedStreamCon
             return Ok((device, config));
         }
     }
-    let ranges: Vec<_> = device
-        .supported_output_configs()
-        .map(Iterator::collect)
-        .unwrap_or_default();
+    let config = config_for(
+        default.map_err(|e| e.to_string()),
+        || {
+            device
+                .supported_output_configs()
+                .map(Iterator::collect)
+                .unwrap_or_default()
+        },
+        rate,
+    )?;
+    Ok((device, config))
+}
+
+/// The config to open a device with (§17.6): its default when that fits, else the pick
+/// of `choose_config` among the configs it lists. `ranges` lists them, and is called
+/// only when the default doesn't fit, because asking a device for every config it has
+/// is slow on some hosts and needless when the default plays at the right rate.
+/// `default` is the device's default config, or why it has none.
+fn config_for(
+    default: Result<SupportedStreamConfig, String>,
+    ranges: impl FnOnce() -> Vec<SupportedStreamConfigRange>,
+    rate: Option<u32>,
+) -> Result<SupportedStreamConfig, EngineError> {
+    if let Ok(default) = &default
+        && fits(default, rate)
+    {
+        return Ok(*default);
+    }
+    let ranges = ranges();
     let default = match default {
         Ok(default) => Some(default),
-        Err(e) if ranges.is_empty() => return Err(EngineError::Device(e.to_string())),
+        Err(e) if ranges.is_empty() => return Err(EngineError::Device(e)),
         Err(_) => None,
     };
-    let config = choose_config(default, &ranges, rate)?;
-    Ok((device, config))
+    choose_config(default, &ranges, rate)
+}
+
+/// Whether `config` can be opened as it is: the stream writes its format, and it runs
+/// at the mixer's `rate` (any rate when the mixer has none yet).
+fn fits(config: &SupportedStreamConfig, rate: Option<u32>) -> bool {
+    playable(config.sample_format()) && rate.is_none_or(|rate| config.sample_rate() == rate)
 }
 
 /// The sample formats the stream can write, best first (§17.6). DSD is not PCM.
@@ -346,15 +376,16 @@ fn playable(format: SampleFormat) -> bool {
 ///    else the highest the device lists.
 ///
 /// A device with no format the stream can write is refused with
-/// [`EngineError::Format`].
+/// [`EngineError::Format`], which names the formats it has, the default's included.
 fn choose_config(
     default: Option<SupportedStreamConfig>,
     ranges: &[SupportedStreamConfigRange],
     rate: Option<u32>,
 ) -> Result<SupportedStreamConfig, EngineError> {
+    let default_format = default.as_ref().map(SupportedStreamConfig::sample_format);
     let default = default.filter(|d| playable(d.sample_format()));
     if let Some(d) = &default
-        && rate.is_none_or(|rate| d.sample_rate() == rate)
+        && fits(d, rate)
     {
         return Ok(*d);
     }
@@ -392,10 +423,16 @@ fn choose_config(
                 .unwrap_or_else(|| r.with_max_sample_rate())
         })
         .ok_or_else(|| {
-            let listed: Vec<_> = ranges
-                .iter()
-                .map(|r| r.sample_format().to_string())
-                .collect();
+            // The default's format first: a device such as a DSD-only one may list
+            // nothing else, and "none listed" would say nothing about what it has.
+            let mut listed: Vec<String> =
+                default_format.map(|f| f.to_string()).into_iter().collect();
+            for range in ranges {
+                let format = range.sample_format().to_string();
+                if !listed.contains(&format) {
+                    listed.push(format);
+                }
+            }
             EngineError::Format(if listed.is_empty() {
                 "none listed".into()
             } else {
@@ -734,6 +771,87 @@ mod tests {
             choose_config(None, &[], None),
             Err(EngineError::Format(_))
         ));
+    }
+
+    #[test]
+    fn the_devices_configs_are_listed_only_when_the_default_does_not_fit() {
+        let default = config(2, 48_000, SampleFormat::F32);
+        // A default at the right rate plays as it is, with no listing.
+        for rate in [None, Some(48_000)] {
+            let chosen = config_for(
+                Ok(default),
+                || panic!("the device's configs were listed"),
+                rate,
+            )
+            .unwrap();
+            assert_eq!(summary(&chosen), (2, 48_000, SampleFormat::F32));
+        }
+        // At another rate, the device is asked once.
+        let mut asked = 0;
+        let chosen = config_for(
+            Ok(default),
+            || {
+                asked += 1;
+                vec![range(2, 44_100, 48_000, SampleFormat::I16)]
+            },
+            Some(44_100),
+        )
+        .unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(summary(&chosen), (2, 44_100, SampleFormat::I16));
+        // A default the stream can't write needs the listing too.
+        let mut asked = 0;
+        let dsd = config(2, 2_822_400, SampleFormat::DsdU8);
+        let chosen = config_for(
+            Ok(dsd),
+            || {
+                asked += 1;
+                vec![range(2, 44_100, 192_000, SampleFormat::I32)]
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(summary(&chosen), (2, 48_000, SampleFormat::I32));
+        // No default at all: the listing is all there is, and with none the error is
+        // the device's own.
+        let chosen = config_for(
+            Err("no default".into()),
+            || vec![range(2, 44_100, 48_000, SampleFormat::I16)],
+            None,
+        )
+        .unwrap();
+        assert_eq!(summary(&chosen), (2, 48_000, SampleFormat::I16));
+        let error = config_for(Err("no default".into()), Vec::new, None).unwrap_err();
+        assert!(
+            matches!(error, EngineError::Device(ref why) if why == "no default"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_default_the_stream_cannot_write_is_named_when_nothing_else_is_listed() {
+        let dsd = config(2, 2_822_400, SampleFormat::DsdU8);
+        let check = |error: EngineError| match error {
+            EngineError::Format(formats) => assert_eq!(formats, "dsdu8"),
+            other => panic!("{other}"),
+        };
+        check(choose_config(Some(dsd), &[], None).unwrap_err());
+        check(config_for(Ok(dsd), Vec::new, None).unwrap_err());
+        // The default's format and the listed ones, each named once.
+        let ranges = [
+            range(2, 2_822_400, 2_822_400, SampleFormat::DsdU8),
+            range(2, 5_644_800, 5_644_800, SampleFormat::DsdU16),
+        ];
+        match choose_config(Some(dsd), &ranges, None).unwrap_err() {
+            EngineError::Format(formats) => assert_eq!(formats, "dsdu8, dsdu16"),
+            other => panic!("{other}"),
+        }
+        // With no default and no listing there is nothing to name.
+        match choose_config(None, &[], None).unwrap_err() {
+            EngineError::Format(formats) => assert_eq!(formats, "none listed"),
+            other => panic!("{other}"),
+        }
     }
 
     #[test]
