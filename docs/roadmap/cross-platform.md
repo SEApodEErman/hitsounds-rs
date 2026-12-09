@@ -339,11 +339,14 @@ From the Phase 6 review, round 1 (2026-12-08), none of them blocking:
   of rejecting an empty path (unlike bare `--out` with no argument).
 
 From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
-- **Shortcut search by modifier name on macOS** (`views.rs` `keybinds_section`):
+- ~~**Shortcut search by modifier name on macOS** (`views.rs` `keybinds_section`):
   search matches `binding.display().to_lowercase()`, which renders `⌘S` / `⇧⌘Z` on
   macOS, so typing `cmd`, `command`, `opt`, or `shift` doesn't match by modifier name
   (key letters and action names still match). Matching `binding.text()` or modifier
-  aliases as well would cover that.
+  aliases as well would cover that.~~ Fixed in the backlog cleanup (2026-12-09):
+  `Binding::matches_search` matches the rendered text, the stored text and the
+  modifier names (`cmd`, `command`, `ctrl`, `control`, `opt`, `option`, `alt`,
+  `shift`, from two letters on) on every OS; `keybinds_section` calls it.
 - **MacBook `Home` and function-key defaults** (`keys.rs`): MacBooks have no
   dedicated `Home` key (`GoToStart`) and default `F1`/`F6`–`F10` to media keys. Phase
   5 adds `Backspace` to `DeleteSelection` and leaves `Home`/F-keys rebindable; revisit

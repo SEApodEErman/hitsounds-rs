@@ -259,6 +259,10 @@ even when the window works.
   `⌘M` and `⌘Q`.
 - `app.rs` uses `keys::encore_binding().pressed(i)`, matching both `Ctrl` and `Command`
   on `Ctrl/Cmd+Shift+Alt+H`.
+- The shortcut search in App settings (D-161) uses `Binding::matches_search`: the text
+  on screen, the stored form (`Ctrl+Shift+Z`) and, from two letters on, the modifier
+  names `cmd`, `command`, `ctrl`, `control`, `opt`, `option`, `alt` and `shift` on
+  every OS. Without that, macOS (which shows only `⌘ ⌥ ⇧`) found no binding by `cmd`.
 
 ### 17.8 Drum separation (D-168)
 

@@ -421,6 +421,31 @@ impl Binding {
         }
     }
 
+    /// Whether the shortcut search (D-161) finds this binding for `needle`, which is
+    /// already lower case. It matches the text shown on screen, the stored form
+    /// (`Ctrl+Shift+Z`) and the names of the modifiers it uses, on every OS: `cmd`,
+    /// `command`, `ctrl` and `control` for [`Binding::ctrl`], `opt`, `option` and `alt`
+    /// for Alt, `shift` for Shift. macOS shows only `⌘`, `⌥` and `⇧`, which nobody types.
+    pub fn matches_search(self, needle: &str) -> bool {
+        self.matches_search_for(needle, cfg!(target_os = "macos"))
+    }
+
+    fn matches_search_for(self, needle: &str, macos: bool) -> bool {
+        // A modifier name is matched from its second letter on, so a single letter
+        // still finds only what it did before (the key and the action).
+        let named = needle.chars().count() >= 2
+            && [
+                (self.ctrl, &["ctrl", "control", "cmd", "command"][..]),
+                (self.alt, &["alt", "opt", "option"]),
+                (self.shift, &["shift"]),
+            ]
+            .iter()
+            .any(|(on, names)| *on && names.iter().any(|name| name.starts_with(needle)));
+        named
+            || self.display_for(macos).to_lowercase().contains(needle)
+            || self.text().to_lowercase().contains(needle)
+    }
+
     fn join(self, key: &str) -> String {
         let mut text = String::new();
         for (on, name) in [
@@ -1007,5 +1032,38 @@ mod tests {
         let map = Keymap::from_overrides(&overrides);
         assert_eq!(map.get(Action::Save), [Binding::plain(Key::F2)]);
         assert!(map.is_default(Action::Undo));
+    }
+
+    #[test]
+    fn shortcut_search_finds_a_binding_by_the_names_of_its_modifiers_on_every_os() {
+        let save_as = Binding::ctrl(Key::S).with_shift();
+        let encore = encore_binding();
+        let space = Binding::plain(Key::Space);
+        for macos in [false, true] {
+            let found = |binding: Binding, needle: &str| binding.matches_search_for(needle, macos);
+            for needle in [
+                "cmd", "command", "comm", "ctrl", "control", "ctr", "shift", "sh",
+            ] {
+                assert!(found(save_as, needle), "macos {macos}: {needle}");
+                assert!(found(encore, needle), "macos {macos}: {needle}");
+                assert!(!found(space, needle), "macos {macos}: {needle}");
+            }
+            for needle in ["opt", "option", "alt", "al", "op"] {
+                assert!(found(encore, needle), "macos {macos}: {needle}");
+                assert!(!found(save_as, needle), "macos {macos}: {needle}");
+                assert!(!found(space, needle), "macos {macos}: {needle}");
+            }
+            // The text on screen, the stored form and the key still match.
+            assert!(found(save_as, &save_as.display_for(macos).to_lowercase()));
+            assert!(found(save_as, "ctrl+shift+s"));
+            assert!(found(space, "space"));
+            // One letter finds the key, not every binding that has a modifier.
+            assert!(!found(save_as, "o") && !found(save_as, "n") && !found(save_as, "m"));
+            assert!(found(save_as, "s"));
+        }
+        // What macOS shows is still searchable.
+        assert!(save_as.matches_search_for("⇧⌘s", true));
+        assert!(save_as.matches_search_for("⌘", true));
+        assert!(!save_as.matches_search_for("⌥", true));
     }
 }

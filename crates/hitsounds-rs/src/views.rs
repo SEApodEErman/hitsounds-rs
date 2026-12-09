@@ -2553,10 +2553,11 @@ fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
                 ]
                 .iter()
                 .any(|text| text.to_lowercase().contains(&needle))
+                // Also the modifier names, which macOS doesn't show in words.
                 || map
                     .get(action)
                     .iter()
-                    .any(|binding| binding.display().to_lowercase().contains(&needle))
+                    .any(|binding| binding.matches_search(&needle))
         };
         ui.add_space(t::SMALL);
         widgets::help(ui, &keys::t("settings-click-change-and-press-the"));
