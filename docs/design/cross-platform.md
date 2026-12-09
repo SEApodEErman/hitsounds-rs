@@ -466,6 +466,11 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
     the release page (`update-status-available`, and the *What's new* button opens
     it). `apply_on_exit` does nothing. The `.dmg` and `.AppImage` asset and the
     startup toast are Phase 7 (`TODO(port 7)`).
+  - *Backlog cleanup (2026-12-09):* `zip`, which unpacks the portable archive, is a
+    Windows-only dependency of `hitsounds-rs` and a dev-dependency elsewhere, where
+    only the tests use it. `update::tidy` scans the exe folder for `.old` files and the
+    staging folder only on Windows; it never touches a folder such as `/usr/bin` off
+    Windows.
 
 ### 17.12 Tests and verification
 

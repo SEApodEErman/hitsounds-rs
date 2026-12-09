@@ -438,11 +438,15 @@ From the Phase 2 review (2026-12-06), none of them blocking:
   time).
 - ~~**Reveal and open folder off Windows** pass the path straight to `open`/`xdg-open`.~~
   Fixed in 3a: paths are made absolute first.
-- **`zip` is an unconditional dependency** of `hitsounds-rs`. Off Windows only the
+- ~~**`zip` is an unconditional dependency** of `hitsounds-rs`. Off Windows only the
   tests use it, so Linux and macOS builds warn "unused dependency". Make it a Windows
-  dependency plus a dev-dependency elsewhere.
-- **`update::tidy()` scans the exe folder** at startup off Windows, where nothing is
-  ever staged. Harmless.
+  dependency plus a dev-dependency elsewhere.~~ Fixed in the backlog cleanup
+  (2026-12-09): `zip` is under `[target.'cfg(windows)'.dependencies]` plus
+  `[dev-dependencies]`; `cargo tree` shows it in the normal tree only for Windows
+  (`Cargo.lock` is unchanged).
+- ~~**`update::tidy()` scans the exe folder** at startup off Windows, where nothing is
+  ever staged. Harmless.~~ Fixed in the backlog cleanup (2026-12-09): `tidy_in` skips
+  the exe-folder scan unless `windows` (a test covers both).
 - ~~**`default_output` (`engine.rs`) lists the device's configs** even when the default
   one already plays at the right rate.~~ Fixed in the backlog cleanup (2026-12-09):
   `config_for` takes the configs through a closure that runs only when the default

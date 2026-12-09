@@ -594,13 +594,33 @@ const RELEASE_OLD_FILES: [&str; 11] = [
 /// Removes what a portable update left behind: the old files it renamed and its
 /// staging folder. Runs at startup, when the old exe is no longer running.
 pub fn tidy() {
+    tidy_in(
+        crate::worker::config_folder(),
+        cache_folder(),
+        exe_dir(),
+        cfg!(windows),
+    );
+}
+
+/// [`tidy`] with the folders and the OS passed in. `windows` is whether the portable
+/// updater can have left files in `exe_dir`; elsewhere it only notifies (D-170), so the
+/// folder the exe is in, which can be a shared one such as `/usr/bin`, is not scanned.
+fn tidy_in(
+    config: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    windows: bool,
+) {
     // Before D-128 downloads went to the roaming config folder.
-    if let Some(old) = crate::worker::config_folder().map(|d| d.join("updates"))
-        && Some(&old) != cache_folder().as_ref()
+    if let Some(old) = config.map(|d| d.join("updates"))
+        && Some(&old) != cache.as_ref()
     {
         let _ = fs::remove_dir_all(old);
     }
-    let Some(dir) = exe_dir() else { return };
+    if !windows {
+        return;
+    }
+    let Some(dir) = exe_dir else { return };
     let _ = fs::remove_dir_all(dir.join(STAGING));
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
@@ -914,6 +934,44 @@ mod tests {
                     digest: None,
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn tidy_cleans_the_exe_folder_only_where_the_portable_updater_works() {
+        for windows in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (exe, config, cache) = (
+                root.path().join("app"),
+                root.path().join("config"),
+                root.path().join("cache"),
+            );
+            for dir in [&exe, &config.join("updates"), &cache] {
+                fs::create_dir_all(dir).unwrap();
+            }
+            fs::create_dir_all(exe.join(STAGING)).unwrap();
+            fs::write(exe.join("onnxruntime.dll.old"), b"old").unwrap();
+            fs::write(exe.join("hitsounds-rs.exe"), b"exe").unwrap();
+            fs::write(exe.join("unrelated.old"), b"mine").unwrap();
+            tidy_in(
+                Some(config.clone()),
+                Some(cache.clone()),
+                Some(exe.clone()),
+                windows,
+            );
+            // What an update left behind goes only on Windows; nothing else ever does.
+            assert_eq!(exe.join(STAGING).exists(), !windows, "windows {windows}");
+            assert_eq!(
+                exe.join("onnxruntime.dll.old").exists(),
+                !windows,
+                "windows {windows}"
+            );
+            assert!(exe.join("hitsounds-rs.exe").is_file());
+            assert!(exe.join("unrelated.old").is_file());
+            // The old download folder in the config folder goes everywhere, and the
+            // current one is not touched.
+            assert!(!config.join("updates").exists(), "windows {windows}");
+            assert!(cache.is_dir());
         }
     }
 
