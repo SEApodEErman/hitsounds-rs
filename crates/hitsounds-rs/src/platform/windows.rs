@@ -302,6 +302,17 @@ pub fn take_quit_request() -> bool {
     false
 }
 
+/// Nothing to publish: a close is asked of the app, never of the OS.
+pub fn set_quit_blocked(_blocked: bool) {}
+
+/// Nothing waits for an answer on Windows.
+pub fn answer_quit(allow: bool) {
+    #[cfg(test)]
+    super::quit_answers::note(allow);
+    #[cfg(not(test))]
+    let _ = allow;
+}
+
 /// Files pasted with Ctrl+V since the last call (D-124).
 pub fn take_pasted_files() -> Vec<PathBuf> {
     STATE.with_borrow_mut(|s| {

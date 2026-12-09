@@ -470,9 +470,16 @@ From Phase 3a (2026-12-07), none of them blocking:
 - **No crash dialog off Windows:** a crash writes `crash.log` and stderr, which an
   app started from Finder or a launcher doesn't show. Telling the user on the next
   start would close that gap.
-- **macOS logout with the app open:** `applicationShouldTerminate:` always cancels,
+- ~~**macOS logout with the app open:** `applicationShouldTerminate:` always cancels,
   so a logout or restart stops at hitsounds-rs even with nothing unsaved (the app
-  then closes). Replying `NSTerminateLater` would let the logout go on.
+  then closes). Replying `NSTerminateLater` would let the logout go on.~~ Fixed in the
+  backlog cleanup (2026-12-09): the app publishes each frame whether a quit has to
+  wait (`set_quit_blocked`). With nothing to wait for the method answers
+  `NSTerminateNow`; otherwise `NSTerminateLater`, and `answer_quit` calls
+  `replyToApplicationShouldTerminate:` with the user's decision (design §17.9). The
+  app's side is tested on every OS; the AppKit calls are **unverified until a real
+  Mac** (they compile on CI): a logout with nothing unsaved, and one with unsaved
+  changes answered by Save, Discard and Cancel.
 - **Reduce motion on Linux** reads GNOME's `enable-animations` once at start; other
   desktops and a change while running aren't seen.
 - **Reveal on Linux** needs `dbus-send` (the `dbus` package, almost always

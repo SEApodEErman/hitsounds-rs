@@ -36,6 +36,17 @@ pub fn take_quit_request() -> bool {
     false
 }
 
+/// Nothing to publish: a close is asked of the app, never of the OS.
+pub fn set_quit_blocked(_blocked: bool) {}
+
+/// Nothing waits for an answer on Linux.
+pub fn answer_quit(allow: bool) {
+    #[cfg(test)]
+    super::quit_answers::note(allow);
+    #[cfg(not(test))]
+    let _ = allow;
+}
+
 /// Where the mouse is over the window, in points (D-124). On X11 the window gets no
 /// mouse moves while files are dragged over it, so ask the X server. Wayland has no
 /// global pointer, and winit 0.30 takes no drops there, so egui's own pointer is the

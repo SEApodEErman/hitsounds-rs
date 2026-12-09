@@ -471,7 +471,11 @@ impl Studio {
     fn worker_lost(&mut self, now: f64) {
         self.offline = true;
         self.busy = None;
-        self.after_save = None;
+        // An exit that waited on a save can't finish it now: a quit the OS is waiting
+        // on is off.
+        if matches!(self.after_save.take(), Some(Departure::Exit)) {
+            platform::answer_quit(false);
+        }
         self.announce(i18n::t("app-worker-lost"), true, now);
     }
 
@@ -517,19 +521,32 @@ impl Studio {
     fn approve_exit(&mut self) {
         self.exit_approved = true;
         self.worker.approve_exit();
+        // A quit the OS is waiting on (macOS Quit, logout, restart) may go on now.
+        platform::answer_quit(true);
+    }
+
+    /// Whether leaving has to wait for the app: unsaved changes to ask about, or a job
+    /// to let finish (D-131). Closing the window and a macOS quit both go through the
+    /// prompt then; otherwise they just proceed.
+    fn quit_blocked(&self) -> bool {
+        !self.exit_approved && (self.busy.is_some() || self.active().is_some_and(|p| p.dirty))
     }
 
     fn handle_exit_requests(&mut self, ctx: &Context, now: f64) {
+        // So macOS can answer a logout without asking the UI thread: with nothing to
+        // wait for, the logout goes on; otherwise the quit comes back as a request here.
+        platform::set_quit_blocked(self.quit_blocked());
         if self.exit_when_ready && self.busy.is_none() {
             self.exit_when_ready = false;
             self.request_exit(ctx, now);
         }
-        // D-131: Cmd+Q and the macOS app menu's Quit ask like closing the window.
+        // D-131: Cmd+Q, the macOS app menu's Quit and a logout ask like closing the
+        // window.
         if platform::take_quit_request() {
             self.request_exit(ctx, now);
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.exit_approved {
-            if self.busy.is_some() || self.active().is_some_and(|p| p.dirty) {
+            if self.quit_blocked() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.request_exit(ctx, now);
             } else {
@@ -742,6 +759,11 @@ impl Studio {
                     export.fail(error.clone());
                 }
                 self.announce(error, true, now);
+                // The save an exit waited on failed, so the app stays open: tell a quit
+                // the OS is waiting on that it is off.
+                if matches!(next, Some(Departure::Exit)) {
+                    platform::answer_quit(false);
+                }
             }
         }
     }
@@ -818,8 +840,10 @@ impl Studio {
                 self.dialog = None;
                 self.picker = None;
                 if matches!(self.pending_departure.take(), Some(Departure::Exit)) {
-                    // Staying open also cancels "Restart to update".
+                    // Staying open also cancels "Restart to update", and a quit the OS
+                    // is waiting on (macOS Quit, logout, restart).
                     update::set_relaunch(false);
+                    platform::answer_quit(false);
                 }
             }
             Intent::CheckUpdates => update::check(ctx, Duration::ZERO),
@@ -1782,6 +1806,89 @@ mod tests {
         poll_until(&mut studio, &ctx, |s| s.exit_approved);
         drop(studio);
         assert!(!copy.exists());
+    }
+
+    /// What the app told a quit the OS was waiting on (macOS Quit, logout, restart)
+    /// since the last call. Each OS notes its `answer_quit` calls in test builds.
+    fn quit_answers() -> Vec<bool> {
+        crate::platform::quit_answers::take()
+    }
+
+    #[test]
+    fn a_quit_the_os_waits_on_goes_on_when_the_user_discards() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        quit_answers();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        assert!(studio.dialog == Some(Dialog::Confirm));
+        assert!(
+            quit_answers().is_empty(),
+            "nothing is decided while the prompt is up"
+        );
+        studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
+        assert!(studio.exit_approved);
+        assert_eq!(quit_answers(), [true]);
+    }
+
+    #[test]
+    fn a_quit_the_os_waits_on_is_cancelled_when_the_user_cancels() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        quit_answers();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
+        assert!(!studio.exit_approved);
+        assert_eq!(quit_answers(), [false]);
+        assert!(copy.is_file(), "the unsaved work is still protected");
+        // Dismissing some other dialog is not an answer.
+        studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
+        assert!(quit_answers().is_empty());
+    }
+
+    #[test]
+    fn a_quit_the_os_waits_on_goes_on_once_the_save_it_asked_for_is_done() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        quit_answers();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
+        assert!(quit_answers().is_empty(), "the save is still running");
+        poll_until(&mut studio, &ctx, |s| s.exit_approved);
+        assert_eq!(quit_answers(), [true]);
+    }
+
+    #[test]
+    fn a_quit_the_os_waits_on_is_cancelled_when_the_save_it_asked_for_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, file, copy) = open_dirty_studio(root.path());
+        // A folder where the project file goes, so saving can't work.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        quit_answers();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(!studio.exit_approved);
+        assert_eq!(quit_answers(), [false]);
+        assert!(studio.toast.as_ref().is_some_and(|toast| toast.error));
+        assert!(copy.is_file(), "the unsaved work is still protected");
+    }
+
+    #[test]
+    fn a_quit_waits_for_unsaved_changes_and_running_jobs_only() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        assert!(studio.quit_blocked(), "unsaved changes");
+        studio.start(Job::Save, 1.0);
+        assert!(studio.quit_blocked(), "a job is running");
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(!studio.quit_blocked(), "saved and idle: a logout may go on");
+        studio.dispatch(Intent::Job(Job::AddChannel), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(studio.quit_blocked());
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
+        assert!(!studio.quit_blocked(), "the exit is decided");
     }
 
     #[test]

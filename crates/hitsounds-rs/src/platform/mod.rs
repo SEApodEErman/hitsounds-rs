@@ -9,7 +9,8 @@
 //! - window frame: [`Owner`], [`install`], [`layout`], [`set_min_size`],
 //!   [`restore_rect`], [`scale_factor`], [`maximize_hovered`], [`take_alt_space`]
 //! - input: [`watch_paste`], [`take_pasted_files`], [`cursor_point`],
-//!   [`take_quit_request`], `paste_clipboard_files` (QA hook)
+//!   [`take_quit_request`], [`set_quit_blocked`], [`answer_quit`],
+//!   `paste_clipboard_files` (QA hook)
 //! - settings: [`reduce_motion`], [`locale_name`], [`local_time`]
 //! - shell: [`reveal`], [`open_folder`], [`open_url`]
 //! - processes: [`process_image`]
@@ -35,6 +36,27 @@ pub use macos::*;
 mod linux;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use linux::*;
+
+/// What the app answered a quit that was told to wait, recorded on the calling thread
+/// for the app's tests. Every OS's `answer_quit` notes its argument here in test
+/// builds, so the tests can check the app's side of the exchange on any OS.
+#[cfg(test)]
+pub(crate) mod quit_answers {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ANSWERS: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn note(allow: bool) {
+        ANSWERS.with_borrow_mut(|answers| answers.push(allow));
+    }
+
+    /// The answers given on this thread since the last call.
+    pub fn take() -> Vec<bool> {
+        ANSWERS.with_borrow_mut(std::mem::take)
+    }
+}
 
 /// A wall-clock time in the user's time zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

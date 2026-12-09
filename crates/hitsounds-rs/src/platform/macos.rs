@@ -20,8 +20,16 @@ thread_local! {
     static VIEW: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
 }
 
-/// Set by Cmd+Q, the app menu's Quit or the Dock's Quit, until the app takes it.
+/// Set by Cmd+Q, the app menu's Quit, the Dock's Quit, or a logout or restart, until
+/// the app takes it.
 static QUIT: AtomicBool = AtomicBool::new(false);
+/// Whether a quit must wait for the app: a project has unsaved changes or a job is
+/// running. The app publishes it every frame ([`set_quit_blocked`]). It starts `true`,
+/// so a quit before the first frame still goes through the save prompt.
+static QUIT_BLOCKED: AtomicBool = AtomicBool::new(true);
+/// A quit was answered with `NSTerminateLater`, so AppKit is still owed
+/// [`answer_quit`]'s reply.
+static REPLY_OWED: AtomicBool = AtomicBool::new(false);
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 
 /// Keeps the window for [`cursor_point`] and routes Quit through the save prompt
@@ -41,11 +49,31 @@ pub fn install(owner: Owner, ctx: Context) -> bool {
     false
 }
 
+/// `NSApplicationTerminateReply`: quit now.
+const TERMINATE_NOW: usize = 1;
+/// `NSApplicationTerminateReply`: wait; the app calls
+/// `replyToApplicationShouldTerminate:` when it has decided.
+const TERMINATE_LATER: usize = 2;
+
+/// What `applicationShouldTerminate:` answers. With nothing to ask the user, quit at
+/// once: that is what lets a logout or restart go on. Otherwise `NSTerminateLater`,
+/// which holds the quit while the app asks to save (D-131); [`answer_quit`] then tells
+/// AppKit what the user decided. Answering "cancel" here instead would stop a logout
+/// for good, even after the user chose to discard.
+fn terminate_reply(blocked: bool) -> usize {
+    if blocked {
+        TERMINATE_LATER
+    } else {
+        TERMINATE_NOW
+    }
+}
+
 /// winit's app delegate doesn't answer `applicationShouldTerminate:`, so Cmd+Q and
 /// the menus' Quit end the process at once, without the save prompt (§17.9). This adds
-/// the method to the delegate's class: it cancels the quit and asks the app to close,
-/// which then asks to save, as closing the window does (D-131). An approved close ends
-/// the event loop without asking the delegate again.
+/// the method to the delegate's class. It answers as [`terminate_reply`] says, and when
+/// the quit has to wait it asks the app to close, which then asks to save, as closing
+/// the window does (D-131). The same method receives a logout or restart. An approved
+/// close ends the event loop without asking the delegate again.
 fn install_quit_hook() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -56,18 +84,20 @@ fn install_quit_hook() {
     };
     let object: &AnyObject = delegate.as_ref();
     let class: &AnyClass = object.class();
-    /// `NSTerminateCancel`.
-    const CANCEL: usize = 0;
     unsafe extern "C-unwind" fn should_terminate(
         _this: *mut AnyObject,
         _cmd: Sel,
         _sender: *mut AnyObject,
     ) -> usize {
-        QUIT.store(true, Ordering::SeqCst);
-        if let Some(ctx) = CONTEXT.get() {
-            ctx.request_repaint();
+        let reply = terminate_reply(QUIT_BLOCKED.load(Ordering::SeqCst));
+        if reply == TERMINATE_LATER {
+            REPLY_OWED.store(true, Ordering::SeqCst);
+            QUIT.store(true, Ordering::SeqCst);
+            if let Some(ctx) = CONTEXT.get() {
+                ctx.request_repaint();
+            }
         }
-        CANCEL
+        reply
     }
     let imp: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize =
         should_terminate;
@@ -87,9 +117,31 @@ fn install_quit_hook() {
     }
 }
 
-/// Whether the user asked to quit from the menu or with Cmd+Q since the last call.
+/// Whether a quit has to wait for the user (unsaved changes) or a job. The app calls it
+/// every frame, so `applicationShouldTerminate:` can answer without asking the UI.
+pub fn set_quit_blocked(blocked: bool) {
+    QUIT_BLOCKED.store(blocked, Ordering::SeqCst);
+}
+
+/// Whether a quit that has to wait was asked for, from the menu, with Cmd+Q, or by a
+/// logout or restart, since the last call. The app takes it as a close request.
 pub fn take_quit_request() -> bool {
     QUIT.swap(false, Ordering::SeqCst)
+}
+
+/// Tells AppKit what the user decided about a quit that was told to wait: `true` lets
+/// it go on (the work was saved or discarded), `false` cancels it, and with it a
+/// logout. Does nothing when no quit is waiting, so the app may call it each time an
+/// exit is decided. AppKit wants the reply on the main thread, where the UI runs.
+pub fn answer_quit(allow: bool) {
+    #[cfg(test)]
+    super::quit_answers::note(allow);
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if REPLY_OWED.swap(false, Ordering::SeqCst) {
+        NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(allow);
+    }
 }
 
 /// Where the mouse is over the window, in points (D-124). AppKit sends the view no
@@ -165,6 +217,18 @@ mod tests {
     #[test]
     fn a_process_that_is_not_there_has_no_image() {
         assert_eq!(process_image(u32::MAX), None);
+    }
+
+    #[test]
+    fn a_quit_with_nothing_to_ask_goes_on_and_one_with_work_to_save_waits() {
+        // A logout or restart proceeds only if the app answers "terminate" (or later).
+        assert_eq!(terminate_reply(false), TERMINATE_NOW);
+        assert_eq!(terminate_reply(true), TERMINATE_LATER);
+        assert_ne!(
+            TERMINATE_NOW, 0,
+            "0 is NSTerminateCancel, which stops a logout"
+        );
+        assert_ne!(TERMINATE_LATER, 0);
     }
 
     #[test]

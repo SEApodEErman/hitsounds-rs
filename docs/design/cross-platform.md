@@ -362,10 +362,22 @@ even when the window works.
   runs off the main thread. `Worker::drop` drops the host before it joins, which
   answers a waiting dialog with "cancelled", so quitting with one open never hangs.
 - **Quit.** winit's app delegate has no `applicationShouldTerminate:`, so Cmd+Q ended
-  the process at once. `platform::install` adds the method to the delegate's class:
-  it cancels the quit and asks the app to close, and `app.rs` calls `request_exit`,
-  so the save prompt (D-131) comes first. An approved close ends the event loop
-  without asking the delegate again. An exit the user didn't approve (such as
+  the process at once. `platform::install` adds the method to the delegate's class.
+  The same method receives a logout or restart. The app publishes every frame whether
+  a quit has to wait (`platform::set_quit_blocked`: unsaved changes or a running job,
+  `Studio::quit_blocked`). With nothing to wait for the method answers
+  `NSTerminateNow`, so a logout or restart goes on. Otherwise it answers
+  `NSTerminateLater` and asks the app to close, and `app.rs` calls `request_exit`, so
+  the save prompt (D-131) comes first; the app then tells AppKit what the user decided
+  with `platform::answer_quit`, which calls `replyToApplicationShouldTerminate:`:
+  `true` once the exit is approved (saved or discarded), `false` when the user cancels
+  the prompt, the save fails or the worker is lost. Answering "cancel" from the method
+  itself, as the first version did, stopped a logout even after the user discarded
+  their work. An approved close ends the event loop without asking the delegate again.
+  **Unverified until a real Mac:** that the UI keeps drawing while AppKit waits on
+  `NSTerminateLater` (it runs the run loop in the modal-panel mode, which belongs to
+  the common modes winit observes), and the logout itself.
+  An exit the user didn't approve (such as
   `Event::LoopExiting` from `applicationWillTerminate:`, a display server
   disconnect, or an eframe error exit) still drops `Studio` and runs `Worker::drop`,
   so `Worker::drop` passes `Studio::exit_approved` to `State::shut_down`, which
