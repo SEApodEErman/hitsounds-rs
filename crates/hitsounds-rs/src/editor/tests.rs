@@ -547,6 +547,66 @@ fn arrow_steps_move_the_playhead_one_snap() {
     assert_eq!(seeks, [1125.0, 1250.0, 875.0]);
 }
 
+/// D-178: a dropped hit is dimmed over its whole pad, at any zoom, and a mixed hit's
+/// cap runs along the pad's top in the colour of the channel it rides in.
+#[test]
+fn shared_hit_marks_cover_the_pad_as_drawn() {
+    let mut fixture = Fixture::new(2);
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    fixture.view.project.channels[0].color = "#3060c0".into();
+    fixture
+        .view
+        .layer
+        .stacked
+        .insert((ids[1], 500), (hs_core::Stacked::Drop, ids[0]));
+    fixture
+        .view
+        .layer
+        .stacked
+        .insert((ids[1], 1125), (hs_core::Stacked::Mix, ids[0]));
+    let mut h = harness(fixture);
+    h.step();
+    let rects = |h: &Harness<'_, Fixture>, color: egui::Color32| -> Vec<Rect> {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == color => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    };
+    let veil = theme::BASE.gamma_multiply(0.6);
+    let cap = theme::channel_color("#3060c0");
+    for scale in [0.5, 0.08] {
+        h.state_mut().timeline.viewport.scale = scale;
+        h.step();
+        h.step();
+        let pad = h.state().timeline.pad_width(&h.state().view, 500.0);
+        let veils = rects(&h, veil);
+        let x = h.state().x(500.0);
+        let dropped = veils
+            .iter()
+            .find(|r| (r.center().x - x).abs() < 0.5)
+            .expect("the dropped hit is veiled");
+        let want = pad.unwrap_or(super::paint::MARK_WIDTH);
+        assert!(
+            (dropped.width() - want).abs() < 0.5,
+            "the veil is the pad's width at scale {scale}: {} vs {want}",
+            dropped.width()
+        );
+        let mixed = rects(&h, cap);
+        let x = h.state().x(1125.0);
+        let row = h.state().geometry().row(1, 0.0);
+        assert!(
+            mixed
+                .iter()
+                .any(|r| (r.center().x - x).abs() < 0.5 && r.top() < row.center().y),
+            "the mixed hit has a cap on its top half at scale {scale}"
+        );
+    }
+}
+
 #[test]
 fn ruler_draws_stable_subdivisions_and_bar_labels() {
     let h = harness(Fixture::new(2));

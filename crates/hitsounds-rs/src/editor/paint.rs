@@ -1209,7 +1209,8 @@ fn hit_row(
             merge_mark(painter, pos2(x, y + pad_height / 2.0 + 1.5));
         }
         if let Some(&(rule, under)) = view.layer.stacked.get(&key) {
-            stacked_mark(painter, view, pos2(x, y), pad_height, rule, under);
+            let pad = Rect::from_center_size(pos2(x, y), vec2(width(time), pad_height));
+            stacked_mark(painter, view, pad, rule, under);
         }
         // A pending MIDI or hitsound import's hits (§12.9, §13.5).
         if let Some(grouped) = view.ghost(&key) {
@@ -1223,42 +1224,45 @@ fn hit_row(
     }
 }
 
-/// What a *when stacked* rule did to a hit (D-178). Dropped: a dark veil over the pad,
-/// so it reads as not sounding there. Mixed: a short bar under it in the colour of the
-/// channel whose sample it rides in.
+/// What an *on shared hits* rule did to a hit (D-178), over the pad or note as drawn,
+/// so it fits at every zoom and never reaches a neighbour. Dropped: a dark veil over the
+/// whole pad, so it reads as not sounding there. Mixed: a cap along the pad's top in
+/// the colour of the channel whose sample it rides in, apart from the merge warning's
+/// bar under the pad (D-134).
 fn stacked_mark(
     painter: &Painter,
     view: &ProjectView,
-    center: Pos2,
-    pad_height: f32,
+    pad: Rect,
     rule: hs_core::Stacked,
     under: hs_core::ChannelId,
 ) {
     match rule {
         hs_core::Stacked::Keep => {}
         hs_core::Stacked::Drop => {
-            painter.rect_filled(
-                Rect::from_center_size(center, vec2(7.0, pad_height)),
-                2,
-                t::BASE.gamma_multiply(0.6),
-            );
+            painter.rect_filled(pad, 2, t::BASE.gamma_multiply(0.6));
         }
         hs_core::Stacked::Mix => {
             let color = view
                 .project
                 .channel(under)
                 .map_or(t::MUTED, |c| t::channel_color(&c.color));
-            painter.rect_filled(
-                Rect::from_center_size(
-                    pos2(center.x, center.y + pad_height / 2.0 + 1.5),
-                    vec2(7.0, 2.0),
-                ),
-                1,
-                color,
+            let cap = Rect::from_min_max(
+                pad.min,
+                pos2(pad.right(), pad.top() + STACKED_CAP.min(pad.height() / 2.0)),
             );
+            // A dark seam under the cap keeps it apart from a pad of a like colour.
+            painter.rect_filled(
+                cap.expand2(vec2(0.0, 0.5)).translate(vec2(0.0, 0.5)),
+                1,
+                t::BASE,
+            );
+            painter.rect_filled(cap, 1, color);
         }
     }
 }
+
+/// The height of the *Mix in* cap along a pad's top, in points (D-178).
+const STACKED_CAP: f32 = 3.0;
 
 /// The mark under a hit whose sample set is merged into a higher channel's (D-134): a
 /// short amber bar, where an orphan's dot sits above.
@@ -1414,15 +1418,7 @@ fn note_row(
             merge_mark(painter, pos2(bounds.left(), area.bottom() - 2.5));
         }
         if let Some(&(rule, under)) = view.layer.stacked.get(&key) {
-            let at = pos2(bounds.left(), area.center().y);
-            stacked_mark(
-                painter,
-                view,
-                at,
-                area.height() - t::PAD_INSET * 2.0,
-                rule,
-                under,
-            );
+            stacked_mark(painter, view, bounds, rule, under);
         }
         if let Some(grouped) = view.ghost(&key) {
             ghost(painter, frame, color, grouped);
@@ -1447,7 +1443,7 @@ fn compact_outline(mesh: &mut Mesh, rect: Rect, color: Color32) {
 }
 
 /// The width of a hit marker when the view is too far out for step pads.
-const MARK_WIDTH: f32 = 5.0;
+pub(super) const MARK_WIDTH: f32 = 5.0;
 
 fn compact_hit(mesh: &mut Mesh, at: Pos2, color: Color32, outline: bool) {
     let width = if outline { 3.0 } else { 1.4 };

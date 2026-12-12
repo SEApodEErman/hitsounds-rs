@@ -48,8 +48,9 @@ Each channel has **When stacked**, in Channel settings under *Hitsound in osu!*:
 
 - Channel settings: a three-way switch (*Keep* / *Drop* / *Mix in*) with a line of help
   for the current choice that names the slot it plays alone (`drum-hitwhistle`).
-- Lanes: a **dropped** hit gets a dark veil over its pad; a **mixed** hit gets a short
-  bar under it in the colour of the channel it rides in. Hovering either says so
+- Lanes: a **dropped** hit gets a dark veil over its whole pad or note, as drawn at the
+  current zoom; a **mixed** hit gets a cap along its pad's top in the colour of the
+  channel it rides in, apart from the merge warning's amber bar under the pad (D-134). Hovering either says so
   (*Hat at 00:12.345 · mixed into Kick*). The marks show on Base and in difficulties.
 - Undo: the rule is part of the channel's settings (`ChannelProps`), so a change is one
   undo step.
@@ -64,4 +65,4 @@ Each channel has **When stacked**, in Channel settings under *Hitsound in osu!*:
 | Which higher channel does *Mix in* go into? | *Claude's call:* the **highest sounding** channel of the moment: its sound always plays, so the mix is heard by every player, and rules never chain. |
 | Does a channel that makes no sound at the moment count as higher? | *Claude's call:* **no** (a note on a key the kit lacks). |
 | Does it change custom index cost? | Yes, as any mix does; *Claude's call:* no separate warning, the index count already shows it. |
-| Marks in the lanes? | *Claude's call:* **yes**, a veil for dropped hits and a bar in the host channel's colour for mixed ones, with a hover line. |
+| Marks in the lanes? | *Claude's call:* **yes**, a veil for dropped hits and a cap in the host channel's colour for mixed ones, with a hover line. |
