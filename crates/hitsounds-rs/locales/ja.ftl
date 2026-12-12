@@ -1171,6 +1171,7 @@ review-on-base = ベースレイヤーを表示中
 review-on-base-detail = ベースレイヤーのヒットは、オブジェクトがあるすべての難易度で再生されます。各難易度タブを開くと適用状況の確認や不足の補完、難易度ごとの個別調整が行えます。
 review-no-difficulties = このマップセットにはまだ難易度がありません。
 review-badge-missing = 不明
+review-remove-difficulty = この難易度をプロジェクトから削除します。ルールと変更も削除されます。元に戻すで復元できます。
 review-badge-clear = 問題なし
 review-badge-issues = 問題 { $count } 件
 review-badge-not-checked = 未確認

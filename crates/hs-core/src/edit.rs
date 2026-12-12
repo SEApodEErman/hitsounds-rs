@@ -163,6 +163,11 @@ pub enum Edit {
         file: String,
         props: DiffProps,
     },
+    /// Drops a difficulty and its rules from the project, for a `.osu` file that left
+    /// the mapset (D-173). A file still in the mapset comes back on the next refresh.
+    RemoveDiff {
+        file: String,
+    },
     AddOverride {
         file: String,
         value: Override,
@@ -534,6 +539,12 @@ impl Project {
                 d.fallback = props.fallback;
                 d.tick_policy = props.tick_policy;
                 d.slider_end_mute = props.slider_end_mute.clone();
+            }
+            Edit::RemoveDiff { file } => {
+                if self.diff(file).is_none() {
+                    return Err(EditError::NoDiff(file.clone()));
+                }
+                self.diffs.retain(|d| d.file != *file);
             }
             Edit::AddOverride { file, value } => {
                 // §12.13: no pitchless moments into or out of an instrument channel.
@@ -993,6 +1004,19 @@ mod tests {
         assert!(h.redo(&mut p));
         assert_eq!(p, edited);
         assert!(!h.redo(&mut p));
+    }
+
+    #[test]
+    fn remove_diff_drops_the_profile_and_undo_restores_it() {
+        let mut p = project();
+        let mut h = History::default();
+        let original = p.clone();
+        h.record(p.clone());
+        p.apply(&Edit::RemoveDiff { file: "hard.osu".into() }).unwrap();
+        assert!(p.diff("hard.osu").is_none());
+        assert_eq!(p.apply(&Edit::RemoveDiff { file: "hard.osu".into() }), Err(EditError::NoDiff("hard.osu".into())));
+        assert!(h.undo(&mut p));
+        assert_eq!(p, original);
     }
 
     #[test]

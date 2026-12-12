@@ -1476,6 +1476,7 @@ review-on-base-detail = Los golpes de la capa base suenan en todas las dificulta
 review-no-difficulties = Este mapset aún no tiene dificultades.
 # Insignias junto a cada dificultad en la pestaña Dificultad de la capa base.
 review-badge-missing = Falta
+review-remove-difficulty = Quitar esta dificultad del proyecto. Sus reglas y cambios se van con ella; deshacer los recupera.
 review-badge-clear = Lista
 review-badge-issues =
     { $count ->

@@ -1445,6 +1445,7 @@ review-on-base-detail = Hits on the base layer play in every difficulty, whereve
 review-no-difficulties = This mapset has no difficulties yet.
 # Badges beside each difficulty on the base layer's Difficulty tab.
 review-badge-missing = Missing
+review-remove-difficulty = Remove this difficulty from the project. Its rules and changes go with it; undo brings them back.
 review-badge-clear = Clear
 review-badge-issues =
     { $count ->

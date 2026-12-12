@@ -747,6 +747,14 @@ impl Session {
                 self.history.record(before);
                 self.pending_export = None;
             }
+            // A removed difficulty can't stay open (D-173).
+            if self
+                .active
+                .as_deref()
+                .is_some_and(|f| self.project.diff(f).is_none())
+            {
+                self.active = None;
+            }
             self.sync_playback();
         }
         Ok(())

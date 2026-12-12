@@ -1,0 +1,14 @@
+# Decisions: Tester feedback after v1.2.0 (D-173 onward)
+
+Index: [decisions.md](../decisions.md) · Checklist: [roadmap/tester-feedback-1-2.md](../roadmap/tester-feedback-1-2.md)
+
+## Deleted difficulties (2026-12-12)
+
+A tester deleted a difficulty's `.osu` and could no longer export. The export page
+greyed out the missing difficulty's include switch, so a difficulty that was still
+included could not be left out, and the export stopped on it. The project also had no
+way to drop the difficulty.
+
+| ID | Decision |
+|---|---|
+| D-173 | **A missing difficulty can be left out of the export and removed from the project** (user, 2026-12-12, from tester feedback; refines D-94). (1) On the export page, the include switch of a missing difficulty works while it is on, so it can be switched off; once off it can't be switched back on until the file returns. (2) On the base layer's Difficulty tab, a missing difficulty has a trash button that removes it and its rules and changes from the project (`Edit::RemoveDiff`, one undo step). A `.osu` that is still in the mapset can't be removed this way, since the next refresh would add it back. A removed difficulty that was open closes to the base layer. |

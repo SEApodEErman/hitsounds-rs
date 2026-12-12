@@ -140,6 +140,12 @@ impl Included {
             })
             .collect()
     }
+
+    /// D-173: a missing difficulty can be switched off, so it no longer blocks the
+    /// export, but never back on.
+    pub fn can_toggle(&self) -> bool {
+        self.exists || self.enabled
+    }
 }
 
 /// What a preview is built from: the export options and which difficulties to write.
@@ -587,8 +593,10 @@ fn options(
                     &[("difficulty", diff.label.as_str().into())],
                 )
             };
-            let response =
-                ui.add_enabled(diff.exists, egui::Checkbox::new(&mut diff.enabled, label));
+            let response = ui.add_enabled(
+                diff.can_toggle(),
+                egui::Checkbox::new(&mut diff.enabled, label),
+            );
             widgets::describe(response, &diff.file, "");
         }
         widgets::help(ui, &i18n::t("export-what-help"));
@@ -1396,6 +1404,25 @@ mod tests {
             Some(Job::BuildExport(request))
                 if request.included == [("easy.osu".to_owned(), true), ("hard.osu".to_owned(), false)]
         ));
+    }
+
+    #[test]
+    fn a_missing_difficulty_can_be_left_out_but_not_put_back() {
+        let diff = |exists, enabled| Included {
+            file: "hard.osu".into(),
+            label: "Hard".into(),
+            exists,
+            enabled,
+        };
+        assert!(
+            diff(false, true).can_toggle(),
+            "an included missing file can be left out"
+        );
+        assert!(
+            !diff(false, false).can_toggle(),
+            "a missing file can't be included"
+        );
+        assert!(diff(true, false).can_toggle() && diff(true, true).can_toggle());
     }
 
     #[test]

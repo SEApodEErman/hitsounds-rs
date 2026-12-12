@@ -680,12 +680,31 @@ fn pick_difficulty(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>)
                 ready && exists,
                 Button::new(RichText::new(&diff.label).color(t::DIFFICULTY))
                     .truncate()
-                    .min_size(vec2(ui.available_width() - 76.0, t::CONTROL_HEIGHT)),
+                    .min_size(vec2(
+                        ui.available_width() - if exists { 76.0 } else { 104.0 },
+                        t::CONTROL_HEIGHT,
+                    )),
             );
             if response.clicked() {
                 emit(Intent::Job(Job::SelectLayer(Some(diff.file.clone()))));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // D-173: a difficulty whose .osu left the mapset can leave the project.
+                if !exists
+                    && ui
+                        .add_enabled_ui(ready, |ui| {
+                            t::icon_button(ui, icons::TRASH, &i18n::t("review-remove-difficulty"))
+                        })
+                        .inner
+                        .clicked()
+                {
+                    edit(
+                        emit,
+                        Edit::RemoveDiff {
+                            file: diff.file.clone(),
+                        },
+                    );
+                }
                 match view.layer.badges.get(&diff.file).copied() {
                     _ if !exists => widgets::tag(ui, i18n::t("review-badge-missing"), t::WARNING),
                     Some(0) => widgets::tag(ui, i18n::t("review-badge-clear"), t::MATCHED),

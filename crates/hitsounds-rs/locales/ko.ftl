@@ -1165,6 +1165,7 @@ review-on-base = 현재 베이스 레이어에 있습니다
 review-on-base-detail = 베이스 레이어의 히트는 각 난이도에 오브젝트가 있는 위치마다 재생됩니다. 난이도를 열어 히트가 어떻게 맞물리는지 확인하고, 빠진 부분을 보완하거나 해당 난이도 전용 변경 사항을 만드세요.
 review-no-difficulties = 이 맵셋에는 아직 난이도가 없습니다.
 review-badge-missing = 없음
+review-remove-difficulty = 이 난이도를 프로젝트에서 제거합니다. 규칙과 변경 사항도 함께 제거되며, 실행 취소로 되돌릴 수 있습니다.
 review-badge-clear = 완료
 review-badge-issues = 문제 { $count }개
 review-badge-not-checked = 미확인

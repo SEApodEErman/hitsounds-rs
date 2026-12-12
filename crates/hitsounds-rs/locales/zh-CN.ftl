@@ -1198,6 +1198,7 @@ review-on-base = 当前位于基础层
 review-on-base-detail = 基础层上的音效点会在所有难度中有物件的位置播放。切换到具体难度可查看落点、补全遗漏，并做出仅针对该难度的调整。
 review-no-difficulties = 此谱面集尚无任何难度。
 review-badge-missing = 缺失
+review-remove-difficulty = 从项目中移除此难度，其规则和更改也会一并移除；撤销可恢复。
 review-badge-clear = 无问题
 review-badge-issues = { $count } 个问题
 review-badge-not-checked = 未检查
