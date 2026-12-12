@@ -1723,6 +1723,62 @@ fn overview_drag_past_the_ends_stops_at_the_song_ends() {
     assert!(playhead_in_view(&h));
 }
 
+/// D-172: a click on a bookmark tick that jitters by under the drag threshold keeps the
+/// bookmark's exact time; a real drag from it seeks under the pointer.
+#[test]
+fn overview_bookmark_click_survives_a_jitter() {
+    let mut fixture = Fixture::new(1);
+    fixture.view.bookmarks = Arc::new(vec![61_234]);
+    let mut h = harness(fixture);
+    h.step();
+    let bar = h.state().geometry().overview_track();
+    let x = bar.left() + (61_234.0 / h.state().view.length_ms) as f32 * bar.width();
+    let (press, jitter) = (pos2(x + 1.0, bar.center().y), pos2(x + 3.0, bar.center().y));
+    h.hover_at(press);
+    pointer(&h, press, PointerButton::Primary, true, Modifiers::NONE);
+    h.step();
+    h.hover_at(jitter);
+    h.step();
+    assert_eq!(h.state().clock.position_ms, 61_234.0);
+    let (away, time, pixel) = overview_point(&h, 0.8);
+    h.hover_at(away);
+    pointer(&h, away, PointerButton::Primary, false, Modifiers::NONE);
+    h.step();
+    assert!((h.state().clock.position_ms - time).abs() <= pixel);
+}
+
+/// D-172: holding a still pointer on the overview while playing seeks once, like the
+/// ruler, even as the clock runs on for a frame or two.
+#[test]
+fn overview_hold_while_playing_seeks_once() {
+    let mut h = harness(Fixture::new(1));
+    h.state_mut().clock.playing = true;
+    let (at, _, _) = overview_point(&h, 0.3);
+    h.hover_at(at);
+    pointer(&h, at, PointerButton::Primary, true, Modifiers::NONE);
+    h.step();
+    for _ in 0..5 {
+        h.state_mut().clock.position_ms += 8.0;
+        h.step();
+    }
+    assert_eq!(seeks(&h), 1);
+    pointer(&h, at, PointerButton::Primary, false, Modifiers::NONE);
+    h.step();
+    assert!(matches!(h.state().transport.last(), Some(Transport::Play)));
+}
+
+/// D-172: the overview's top edge is also the lanes' foot. A right-click there belongs
+/// to the overview, so the hit in the lane behind it stays.
+#[test]
+fn right_click_on_the_overview_edge_leaves_the_lanes_alone() {
+    let mut h = harness(Fixture::new(30));
+    let g = h.state().geometry();
+    let edge = pos2(h.state().x(500.0), g.hscroll.top());
+    assert!(g.lanes.contains(edge) && g.hscroll.contains(edge));
+    click(&mut h, edge, PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.state().edits.is_empty());
+}
+
 /// D-172, D-159: a bookmark's overview tick names itself and seeks to its exact time.
 #[test]
 fn overview_bookmark_tick_seeks_to_it_exactly() {

@@ -20,7 +20,11 @@ It now works like the progress bar at the bottom of the osu!stable editor.
   seeking as the pointer moves, at least 1 ms apart. While playing, the press pauses
   playback and the release resumes it, like scrubbing the ruler. Past either end the
   playhead stays at 0 or at the song's end.
-- **A bookmark tick is a target.** A press within 4 pt of one seeks to its exact time.
+- **A bookmark tick is a target.** A press within 4 pt of one seeks to its exact time,
+  and keeps it while the pointer stays within the drag threshold (4 pt), so a click
+  that jitters still lands on the bookmark.
+- **The bar's top edge is the bar's.** It is also the lanes' foot; a click, right-click
+  or double-click there never reaches the lane behind it.
 - **The lanes follow.** Every seek puts the playhead at the follow anchor (35 % across
   the plot, `PLAYHEAD_ANCHOR`), whether Follow is on or off. Nothing jumps back on play.
 - The wheel over the bar does what it does over the rest of the timeline (D-42).
@@ -39,10 +43,12 @@ strip (`OVERVIEW_HEIGHT`):
 2. **Kiai** (D-159 cues): a warm `WARNING` tint over the bar's height with a firmer
    strip along its foot, the same treatment as the ruler. An open Kiai runs to the end.
 3. **The view outline**: a faint fill and a 1 pt outline over the part of the song on
-   screen, at least 3 pt wide. Orientation only; it can't be grabbed.
+   screen, at least 3 pt wide and kept inside the track. Orientation only; it can't be
+   grabbed.
 4. **Bookmarks**: blue (`BOOKMARK`) ticks over the bar's full height.
 5. **The playhead**: a 2 pt accent line.
-6. On hover, a dim line under the pointer.
+6. On hover, a dim line under the pointer, only when a click would seek (the timeline
+   is ready and no other gesture is under way).
 
 The cues come from `Timeline::cues`, so the bar shows exactly what the ruler shows: the
 shown difficulty's, or on Base the Guide difficulty's (D-154).
