@@ -507,6 +507,15 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             }
         }
         ui.separator();
+        // D-183: patterns are found by name, not only by a right-click on empty lane.
+        let base = editing && project.is_some_and(|p| p.layer.file.is_none());
+        if item(ui, &i18n::t("menu-make-pattern"), "", base && selected) {
+            emit(Intent::Editor(Act::MakePattern));
+        }
+        if item(ui, &i18n::t("menu-new-pattern"), "", base) {
+            emit(Intent::Editor(Act::NewPattern));
+        }
+        ui.separator();
         if item(ui, &i18n::t("menu-add-channel"), "", editing) {
             emit(Intent::Job(Job::AddChannel));
         }
@@ -522,6 +531,16 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) && let Some(id) = channel
         {
             emit(Intent::Editor(Act::Rename(id)));
+        }
+        // D-179, D-185: the channel's volume curve on the Hit volume lane.
+        if item(
+            ui,
+            &i18n::t("menu-edit-volume-curve"),
+            "",
+            channel.is_some(),
+        ) && let Some(id) = channel
+        {
+            emit(Intent::Editor(Act::EditLevel(Some(id))));
         }
     });
 
@@ -579,6 +598,35 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             editing,
         ) {
             emit(Intent::Editor(Act::Waveform));
+        }
+        ui.separator();
+        // D-185: layout for every row at once.
+        let groups = project.map_or(&[][..], |p| p.project.groups.as_slice());
+        if item(
+            ui,
+            &i18n::t("menu-collapse-all-groups"),
+            "",
+            editing && groups.iter().any(|g| !g.folded),
+        ) {
+            emit(Intent::Editor(Act::FoldGroups(true)));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-expand-all-groups"),
+            "",
+            editing && groups.iter().any(|g| g.folded),
+        ) {
+            emit(Intent::Editor(Act::FoldGroups(false)));
+        }
+        let resized =
+            project.is_some_and(|p| p.project.channels.iter().any(|c| c.row_height.is_some()));
+        if item(
+            ui,
+            &i18n::t("menu-reset-all-row-heights"),
+            "",
+            editing && resized,
+        ) {
+            emit(Intent::Editor(Act::ResetRowHeights));
         }
         ui.separator();
         ui.add_enabled_ui(editing, |ui| {
@@ -2992,6 +3040,63 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-scroll-channels"),
                     text(i18n::t("help-sheet-wheel-over-the-rack")),
                 ),
+                // D-176
+                (
+                    i18n::t("help-sheet-resize-a-row"),
+                    text(i18n::t("help-sheet-drag-its-bottom-edge")),
+                ),
+                (
+                    i18n::t("help-sheet-reset-a-row"),
+                    text(i18n::t("help-sheet-double-click-its-bottom-edge")),
+                ),
+            ],
+        ),
+        // D-177, D-185
+        (
+            i18n::t("help-sheet-groups"),
+            vec![
+                (
+                    i18n::t("help-sheet-new-group"),
+                    text(i18n::t("help-sheet-right-click-its-name")),
+                ),
+                (
+                    i18n::t("help-sheet-collapse-expand-group"),
+                    text(i18n::t("help-sheet-click-its-header")),
+                ),
+                (
+                    i18n::t("help-sheet-join-group"),
+                    text(i18n::t("help-sheet-drag-it-onto-the-header")),
+                ),
+                (
+                    i18n::t("help-sheet-group-menu"),
+                    text(i18n::t("help-sheet-right-click-the-header")),
+                ),
+            ],
+        ),
+        // D-181, D-183
+        (
+            i18n::t("help-sheet-patterns"),
+            vec![
+                (
+                    i18n::t("help-sheet-make-pattern"),
+                    text(i18n::t("help-sheet-select-then-right-click")),
+                ),
+                (
+                    i18n::t("help-sheet-new-pattern"),
+                    text(i18n::t("help-sheet-in-the-edit-menu")),
+                ),
+                (
+                    i18n::t("help-sheet-edit-pattern"),
+                    text(i18n::t("help-sheet-double-click-its-clip")),
+                ),
+                (
+                    i18n::t("help-sheet-move-clip"),
+                    text(i18n::t("help-sheet-drag-it-or-its-end")),
+                ),
+                (
+                    i18n::t("help-sheet-place-pattern"),
+                    text(i18n::t("help-sheet-right-click-the-clips-strip")),
+                ),
             ],
         ),
         (
@@ -3012,6 +3117,11 @@ fn shortcut_sheet(ui: &mut Ui) {
                 (
                     i18n::t("help-sheet-delete-a-point"),
                     text(i18n::t("help-sheet-right-click-it")),
+                ),
+                // D-179
+                (
+                    i18n::t("help-sheet-volume-curve"),
+                    text(i18n::t("help-sheet-channel-settings-volume-curve")),
                 ),
             ],
         ),

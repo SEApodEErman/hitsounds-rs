@@ -43,6 +43,7 @@ menu-minimize = Minimizar
 menu-file = Archivo
 menu-new-project-from-mapset = Nuevo proyecto desde mapset…
 menu-new-project-from-a-hitsounded = Nuevo proyecto desde dificultad con hitsounds…
+menu-new-pattern = Nuevo patrón…
 menu-open-project = Abrir proyecto…
 menu-open-recent = Abrir reciente
 menu-the-project-file-could-not = No se encontró el archivo del proyecto
@@ -56,6 +57,7 @@ menu-reload-midi = Recargar MIDI
 menu-linked-midi = MIDI vinculado
 menu-reload = Recargar
 menu-edit-link-settings = Editar ajustes del vínculo…
+menu-edit-volume-curve = Editar la curva de volumen del canal seleccionado
 menu-unlink = Desvincular
 menu-project-settings = Ajustes del proyecto…
 menu-change-mapset = Cambiar mapset…
@@ -117,6 +119,10 @@ menu-gestures-and-shortcuts = Gestos y atajos
 menu-about-hitsounds-rs = Acerca de hitsounds-rs
 # Dos espacios antes del contador, como insignia de menú.
 menu-warnings = Avisos  { $count }
+menu-make-pattern = Crear patrón con la selección
+menu-collapse-all-groups = Contraer todos los grupos
+menu-expand-all-groups = Expandir todos los grupos
+menu-reset-all-row-heights = Restablecer la altura de todas las filas
 
 ## Barra de estado (D-57)
 
@@ -440,6 +446,7 @@ help-sheet-select-hits = Seleccionar golpes
 help-sheet-drag-a-box = Arrastrar un recuadro
 help-sheet-add-to-the-selection = Añadir a la selección
 help-sheet-place-at-the-playhead = Colocar en el cabezal
+help-sheet-place-pattern = Colocar un patrón
 help-sheet-delete-the-selection = Eliminar la selección
 help-sheet-select-all = Seleccionar todo
 help-sheet-clear-the-selection = Limpiar la selección
@@ -447,6 +454,7 @@ help-sheet-copy-cut-the-selection = Copiar / cortar la selección
 help-sheet-paste-at-the-playhead = Pegar en el cabezal
 help-sheet-tools = Herramientas
 help-sheet-select-box-select-only = Seleccionar: solo selección por recuadro
+help-sheet-select-then-right-click = Seleccionarlos y hacer clic derecho en un hueco del carril
 help-sheet-draw-place-and-move = Dibujar: colocar y mover
 help-sheet-paint-drag-to-fill-every = Pintar: arrastrar para llenar cada paso de snap
 help-sheet-delete-click-or-drag-over = Eliminar: clic o arrastrar sobre golpes
@@ -476,6 +484,8 @@ help-sheet-volume = Volumen
 help-sheet-drag-the-knob = Arrastrar la perilla
 help-sheet-rename = Renombrar
 help-sheet-double-click-the-name = Doble clic en el nombre
+help-sheet-double-click-its-bottom-edge = Doble clic en su borde inferior
+help-sheet-double-click-its-clip = Doble clic en uno de sus clips
 help-sheet-change-priority = Cambiar prioridad
 help-sheet-drag-the-row-handle = Arrastrar el tirador de la fila
 help-sheet-channel-menu = Menú del canal
@@ -485,18 +495,26 @@ help-sheet-wheel-over-the-rack = Rueda sobre el rack
 help-sheet-hit-volume = Volumen de golpes
 help-sheet-add-a-point = Añadir un punto
 help-sheet-move-a-point = Mover un punto
+help-sheet-move-clip = Mover / estirar un clip
 help-sheet-drag-it = Arrastrarlo
+help-sheet-drag-its-bottom-edge = Arrastrar su borde inferior en el rack
+help-sheet-drag-it-onto-the-header = Arrastrarlo a la cabecera del grupo
+help-sheet-drag-it-or-its-end = Arrastrarlo / arrastrar su final
 help-sheet-switch-ramp-and-step = Alternar rampa y escalón
 help-sheet-click-a-point = Clic en un punto
+help-sheet-click-its-header = Clic en su cabecera
 help-sheet-delete-a-point = Eliminar un punto
 help-sheet-difficulties = Dificultades
 help-sheet-next-previous-issue = Problema siguiente / anterior
 help-sheet-add-a-hit-on-an = Añadir golpe en un objeto
 help-sheet-right-click-the-objects-lane = Clic derecho en el carril Objetos
+help-sheet-right-click-the-header = Clic derecho en la cabecera
+help-sheet-right-click-the-clips-strip = Clic derecho en la franja de Clips
 help-sheet-mute-or-replace-a-channel = Silenciar o reemplazar un canal
 help-sheet-right-click-its-name = Clic derecho en su nombre
 help-sheet-panels-and-files = Paneles y archivos
 help-sheet-channel-settings = Ajustes del canal
+help-sheet-channel-settings-volume-curve = Ajustes del canal › Curva de volumen
 help-sheet-difficulty-review = Revisión de dificultad
 help-sheet-browser = Explorador
 help-sheet-mixer = Mezclador
@@ -505,6 +523,8 @@ help-sheet-show-or-hide-the-waveform = Mostrar u ocultar la forma de onda
 help-sheet-export = Exportar
 help-sheet-command-palette = Paleta de comandos
 help-sheet-new-open-project = Nuevo / abrir proyecto
+help-sheet-new-group = Poner un canal en un grupo nuevo
+help-sheet-new-pattern = Nuevo patrón vacío
 help-sheet-save-close-project = Guardar / cerrar proyecto
 help-sheet-undo-redo = Deshacer / rehacer
 help-sheet-app-settings = Ajustes de la app
@@ -513,6 +533,17 @@ help-sheet-interface-scale-100 = Escala de interfaz al 100 %
 help-sheet-this-sheet = Esta hoja
 help-sheet-no-key = Sin tecla
 help-sheet-change-any-key-in-app = Cambia cualquier tecla en Ajustes de la app, en Atajos de teclado.
+help-sheet-resize-a-row = Cambiar la altura de una fila
+help-sheet-reset-a-row = Restablecer la altura de una fila
+help-sheet-groups = Grupos
+help-sheet-collapse-expand-group = Contraer o expandir un grupo
+help-sheet-join-group = Mover un canal a un grupo
+help-sheet-group-menu = Renombrar o desagrupar
+help-sheet-patterns = Patrones
+help-sheet-make-pattern = Crear un patrón con golpes
+help-sheet-in-the-edit-menu = Menú Edición o paleta de comandos
+help-sheet-edit-pattern = Editar un patrón
+help-sheet-volume-curve = Curva de volumen de un canal
 
 ## Acerca de y su bis (D-56)
 
@@ -655,6 +686,7 @@ palette-scale-reset = Escala de interfaz: 100 %
 palette-new-project = Nuevo proyecto desde mapset
 palette-open-project = Abrir proyecto
 palette-new-from-hitsounds = Nuevo proyecto desde dificultad con hitsounds
+palette-new-pattern = Nuevo patrón
 palette-choose-skin = Elegir carpeta de skin
 palette-add-library = Añadir carpeta a la biblioteca de samples
 palette-back-to-editor = Volver al editor
@@ -663,6 +695,7 @@ palette-go-to-start = Ir al inicio
 palette-next-issue = Siguiente problema
 palette-previous-issue = Problema anterior
 palette-edit-base-layer = Editar la capa base
+palette-edit-volume-curve = Editar la curva de volumen: { $channel }
 palette-add-channel = Añadir canal
 palette-add-starter-kit = Añadir kit de batería inicial
 palette-next-bookmark = Siguiente marcador
@@ -683,6 +716,10 @@ palette-import-stem = Importar stem de batería
 palette-remove-stem = Quitar stem de batería
 palette-warnings = Mostrar avisos del proyecto
 palette-close-project = Cerrar proyecto
+palette-make-pattern = Crear patrón con la selección
+palette-collapse-groups = Contraer todos los grupos
+palette-expand-groups = Expandir todos los grupos
+palette-reset-row-heights = Restablecer la altura de todas las filas
 
 ## Selector de mapsets (D-87): Nuevo proyecto, Cambiar mapset y Buscar el mapset
 
@@ -1186,6 +1223,8 @@ notice-source-skin = skin { $file }
 # Una fuente mezclada a volumen reducido, como "kick.wav 50%".
 notice-source-gain = { $source } { $gain }%
 notice-source-copied = { $content } (archivo original copiado tal cual)
+notice-pattern-needs-hits = Primero selecciona golpes de canales de sample en la capa Base
+notice-pattern-needs-base = Los patrones están en la capa Base. Cambia primero a Base
 
 ## Espacio del editor: paneles acoplados (D-61) y herramientas de puntero (D-62, D-86)
 

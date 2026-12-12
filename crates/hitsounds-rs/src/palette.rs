@@ -128,6 +128,18 @@ fn languages(list: &mut Vec<Command>) {
     }
 }
 
+/// The palette's commands as label and editor act, for the editor's tests.
+#[cfg(test)]
+pub(crate) fn editor_acts(cx: &Offer<'_>) -> Vec<(String, Act)> {
+    commands(cx)
+        .into_iter()
+        .filter_map(|c| match c.intent {
+            Intent::Editor(act) => Some((c.label, act)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct Palette {
     query: String,
@@ -148,6 +160,8 @@ pub struct Offer<'a> {
     pub smaller: Option<f32>,
     /// Listening levels, for the mute commands (D-77).
     pub levels: hs_session::Levels,
+    /// The workspace's selection and channel, while the editor is on screen.
+    pub editor: Option<crate::editor::Status>,
 }
 
 /// A command per pointer tool and per panel. Their names are translated too, so the
@@ -384,6 +398,68 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             "",
             icons::MUSIC_NOTES,
             Intent::SelectChannel(channel.id),
+        ));
+    }
+    // D-179, D-185: the selected channel's volume curve.
+    if let Some(channel) = cx
+        .editor
+        .and_then(|status| status.channel)
+        .and_then(|id| project.project.channel(id))
+    {
+        list.push(Command::args(
+            "palette-edit-volume-curve",
+            &[("channel", channel.name.as_str().into())],
+            "",
+            icons::CHART_LINE,
+            Intent::Editor(Act::EditLevel(Some(channel.id))),
+        ));
+    }
+    // D-183: patterns, on Base.
+    if layer.is_none() {
+        if cx.editor.is_some_and(|status| status.selected > 0) {
+            list.push(Command::text(
+                "palette-make-pattern",
+                "",
+                icons::REPEAT,
+                Intent::Editor(Act::MakePattern),
+            ));
+        }
+        list.push(Command::text(
+            "palette-new-pattern",
+            "",
+            icons::REPEAT,
+            Intent::Editor(Act::NewPattern),
+        ));
+    }
+    // D-185: layout for every row at once.
+    let groups = &project.project.groups;
+    if groups.iter().any(|g| !g.folded) {
+        list.push(Command::text(
+            "palette-collapse-groups",
+            "",
+            icons::CARET_UP,
+            Intent::Editor(Act::FoldGroups(true)),
+        ));
+    }
+    if groups.iter().any(|g| g.folded) {
+        list.push(Command::text(
+            "palette-expand-groups",
+            "",
+            icons::CARET_DOWN,
+            Intent::Editor(Act::FoldGroups(false)),
+        ));
+    }
+    if project
+        .project
+        .channels
+        .iter()
+        .any(|c| c.row_height.is_some())
+    {
+        list.push(Command::text(
+            "palette-reset-row-heights",
+            "",
+            icons::ARROWS_VERTICAL,
+            Intent::Editor(Act::ResetRowHeights),
         ));
     }
     list.push(Command::text(
@@ -754,6 +830,7 @@ mod tests {
             larger: Some(1.1),
             smaller: None,
             levels: hs_session::Levels::default(),
+            editor: None,
         };
         let labels: Vec<_> = commands(&cx).into_iter().map(|c| c.label).collect();
         assert!(labels.contains(&"New project from mapset".to_owned()));
@@ -777,6 +854,7 @@ mod tests {
             larger: None,
             smaller: None,
             levels: hs_session::Levels::default(),
+            editor: None,
         };
         let list = commands(&cx);
         let tagged = |tag: Option<&str>| {
@@ -815,6 +893,7 @@ mod tests {
             larger: Some(1.1),
             smaller: None,
             levels: hs_session::Levels::default(),
+            editor: None,
         };
         // A synthetic catalog, so the test doesn't depend on the shipped translations.
         let source = "palette-open-project = Ouvrir un projet\n\
@@ -899,6 +978,7 @@ mod tests {
             larger: Some(1.1),
             smaller: None,
             levels: hs_session::Levels::default(),
+            editor: None,
         };
         let list = commands(&cx);
         assert!(list.iter().all(|c| matches!(c.intent, Intent::Show(_))));
@@ -922,6 +1002,7 @@ mod tests {
                         larger: Some(1.1),
                         smaller: None,
                         levels: hs_session::Levels::default(),
+                        editor: None,
                     };
                     let mut intents = Vec::new();
                     palette.show(ctx, &offer, true, &mut |intent| intents.push(intent));

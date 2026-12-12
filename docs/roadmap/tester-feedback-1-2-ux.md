@@ -65,7 +65,7 @@ bugs, fixed without asking once each is confirmed.
   them to normal height. Widen the resize edge from 4 pt to 6 to 8 pt, centred on the
   seam, and show the height in the hint bar while dragging. Add *Reset row height* to
   the channel menu and *Reset all row heights* to View and the palette.
-- [ ] **B3. New features are missing from the `?` sheet, menus and palette**, against
+- [x] **B3. New features are missing from the `?` sheet, menus and palette**, against
   workspace.md §4 and §10.1 (every action in the menus by name, every gesture in the
   sheet). Add row resize, groups and patterns to the sheet, and *Collapse/Expand all
   groups*, *Reset all row heights* and *Edit volume curve* to the menus and

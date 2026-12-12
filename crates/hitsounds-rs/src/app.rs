@@ -1609,6 +1609,8 @@ impl eframe::App for Studio {
                     .as_ref()
                     .map(|s| s.settings.levels)
                     .unwrap_or_default(),
+                editor: (self.export.is_none() && self.active().is_some())
+                    .then(|| self.editor.status()),
             };
             self.palette.show(ctx, &offer, reduced, emit);
         } else if self.dialog == Some(Dialog::Mapsets)

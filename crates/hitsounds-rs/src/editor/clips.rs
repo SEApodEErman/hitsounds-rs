@@ -132,6 +132,43 @@ pub(crate) fn from_selection(view: &ProjectView, hits: &[(ChannelId, Ms)]) -> Op
     })
 }
 
+/// The beats a new empty pattern has (D-183).
+const NEW_PATTERN_BEATS: u32 = 4;
+
+/// A new, empty pattern of four beats with a clip from the beat at or before `at`, and
+/// the id it will have (D-183). On Base only; the editor opens on it once it exists.
+pub(crate) fn new_pattern(view: &ProjectView, at: f64) -> Option<(Edit, PatternId)> {
+    if view.layer.file.is_some() {
+        return None;
+    }
+    let grid = &view.layer.grid;
+    let origin = beat_before(grid, at.max(0.0));
+    let length = NEW_PATTERN_BEATS * TICKS_PER_BEAT;
+    let start = origin.max(0.0).floor() as Ms;
+    let end = grid
+        .advance(origin, TICKS_PER_BEAT, u64::from(length))
+        .floor() as Ms;
+    // hs-core gives a new pattern the next id (D-181), so the editor knows what to open.
+    let id = view.project.next_pattern_id.max(1);
+    let pattern = Pattern {
+        id: 0,
+        name: i18n::tf("pattern-default-name", &[("number", id.into())]),
+        length,
+        steps: Vec::new(),
+    };
+    let edit = Edit::PutPattern {
+        pattern,
+        clips: vec![Clip {
+            id: 0,
+            pattern: 0,
+            start,
+            end,
+            hits: Vec::new(),
+        }],
+    };
+    Some((edit, id))
+}
+
 /// A drag on a clip: moving it, or stretching its end.
 #[derive(Clone, Copy)]
 struct Drag {
@@ -156,6 +193,8 @@ pub(crate) struct Clips {
     menu: Option<Menu>,
     /// The pattern open in the pattern editor, and the snap its grid shows.
     pub editing: Option<(PatternId, u32)>,
+    /// A pattern just asked for, opened in the editor once the project has it (D-183).
+    pub opening: Option<PatternId>,
 }
 
 impl Clips {
@@ -178,6 +217,16 @@ impl Clips {
 
     /// Forgets clips and patterns that are gone.
     pub fn adopt(&mut self, view: &ProjectView) {
+        if let Some(id) = self.opening {
+            if let Some(pattern) = view.project.pattern(id) {
+                let pattern = pattern.clone();
+                self.open(&pattern);
+                self.opening = None;
+            } else if view.project.next_pattern_id > id {
+                // Made and gone again before it showed.
+                self.opening = None;
+            }
+        }
         if self
             .selected
             .is_some_and(|id| view.project.clip(id).is_none())

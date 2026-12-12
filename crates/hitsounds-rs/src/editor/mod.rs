@@ -168,6 +168,14 @@ pub enum Act {
     StepSnap(i32),
     /// Show a channel's level curve on the Volume lane, or the hit volume again (D-179).
     EditLevel(Option<ChannelId>),
+    /// Turn the selected hits into a pattern with a clip where they are (D-181, D-183).
+    MakePattern,
+    /// A new empty pattern with a clip at the playhead, opened in the editor (D-183).
+    NewPattern,
+    /// Collapse (`true`) or expand every channel group (D-177, D-185).
+    FoldGroups(bool),
+    /// Put every row back to the default height (D-176, D-184).
+    ResetRowHeights,
     /// Open the preset picker on the SoundFont at this place in App settings' list
     /// (D-116).
     PickPreset(usize, presets::PresetFor),
@@ -608,7 +616,56 @@ impl Editor {
                     .place_at_playhead(view, ch, clock, &self.timeline, emit),
                 None => self.timeline.place_at_playhead(view, clock, emit),
             },
-            Act::EditLevel(channel) => self.timeline.show_level(channel),
+            Act::EditLevel(channel) => {
+                if let Some(id) = channel {
+                    self.select_channel(id);
+                }
+                self.timeline.show_level(channel);
+            }
+            Act::MakePattern => {
+                let selected: Vec<model::Hit> = self.timeline.selection.iter().copied().collect();
+                match clips::from_selection(view, &selected) {
+                    Some(change) => {
+                        canvas::edit(emit, change);
+                        self.timeline.selection.clear();
+                    }
+                    None => emit(Intent::Notice(i18n::t("notice-pattern-needs-hits"))),
+                }
+            }
+            Act::NewPattern => match clips::new_pattern(view, clock.position_ms) {
+                Some((change, id)) => {
+                    canvas::edit(emit, change);
+                    self.timeline.clips.opening = Some(id);
+                }
+                None => emit(Intent::Notice(i18n::t("notice-pattern-needs-base"))),
+            },
+            Act::FoldGroups(folded) => {
+                let edits: Vec<hs_core::Edit> = view
+                    .project
+                    .groups
+                    .iter()
+                    .filter(|g| g.folded != folded)
+                    .map(|g| hs_core::Edit::FoldGroup { id: g.id, folded })
+                    .collect();
+                if !edits.is_empty() {
+                    canvas::edit(emit, hs_core::Edit::Batch { edits });
+                }
+            }
+            Act::ResetRowHeights => {
+                let edits: Vec<hs_core::Edit> = view
+                    .project
+                    .channels
+                    .iter()
+                    .filter(|c| c.row_height.is_some())
+                    .map(|c| hs_core::Edit::SetRowHeight {
+                        id: c.id,
+                        height: None,
+                    })
+                    .collect();
+                if !edits.is_empty() {
+                    canvas::edit(emit, hs_core::Edit::Batch { edits });
+                }
+            }
             Act::Rename(id) => {
                 if let Some(channel) = view.project.channel(id) {
                     self.timeline.channel = Some(id);

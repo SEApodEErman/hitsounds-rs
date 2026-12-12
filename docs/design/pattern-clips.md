@@ -45,7 +45,11 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
 - **Make a pattern**: select hits on Base, right-click empty lane space, *Make pattern
   from selection*. The pattern starts on the beat at or before the first hit and is as
   many whole beats long as the hits need; a clip lays it where the hits were, so
-  nothing moves (one undo step).
+  nothing moves (one undo step). It is also in the Edit menu and the command palette
+  (D-183).
+- **New pattern…** (Edit menu, palette) makes an empty 4-beat pattern with a clip from
+  the beat at or before the playhead, and opens the pattern editor on it once the
+  project has it (D-183).
 - **The Clips strip** (26 pt, labelled *Clips* in the rack) sits between the Objects
   strip and the lanes on Base once the project has a pattern. Each clip is a block
   with the pattern's name and a faint line at each repeat.

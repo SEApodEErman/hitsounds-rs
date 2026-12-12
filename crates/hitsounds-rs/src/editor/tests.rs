@@ -5222,3 +5222,149 @@ fn project_settings_fit_in_every_language() {
         problems.into_report()
     });
 }
+
+/// Runs one editor act on `fixture`'s view, applying the edits it sends.
+fn act(fixture: &mut Fixture, editor: &mut super::Editor, act: Act) -> Vec<Intent> {
+    let mut intents = Vec::new();
+    editor.act(act, &fixture.view, &fixture.clock, 0.0, true, &mut |i| {
+        intents.push(i)
+    });
+    for intent in &intents {
+        if let Intent::Job(Job::Edit(edit)) = intent {
+            fixture.apply(edit);
+            editor.timeline.adopt(&fixture.view);
+        }
+    }
+    intents
+}
+
+/// D-183: New pattern lays an empty four-beat pattern from the playhead's beat and opens
+/// the pattern editor once the project has it.
+#[test]
+fn a_new_pattern_starts_at_the_playhead_and_opens_its_editor() {
+    let mut fixture = Fixture::new(2);
+    fixture.clock.position_ms = 1_100.0;
+    let mut editor = super::Editor::new(None);
+    act(&mut fixture, &mut editor, Act::NewPattern);
+    let project = &fixture.view.project;
+    assert_eq!(project.patterns.len(), 1);
+    let pattern = &project.patterns[0];
+    assert_eq!(pattern.length, 4 * hs_core::pattern::TICKS_PER_BEAT);
+    assert!(pattern.steps.is_empty());
+    assert_eq!(pattern.name, "Pattern 1");
+    // 120 BPM: the beat at or before 1100 ms is 1000 ms, and four beats end at 3000.
+    assert_eq!((project.clips[0].start, project.clips[0].end), (1000, 3000));
+    assert_eq!(editor.timeline.clips.editing.map(|e| e.0), Some(pattern.id));
+    // A difficulty layer has no patterns: nothing is made.
+    let mut diff = Fixture::new(2).diff();
+    let intents = act(&mut diff, &mut super::Editor::new(None), Act::NewPattern);
+    assert!(diff.view.project.patterns.is_empty());
+    assert!(matches!(intents.as_slice(), [Intent::Notice(_)]));
+}
+
+#[test]
+fn make_pattern_from_the_menu_takes_the_selection() {
+    let mut fixture = Fixture::new(2);
+    let mut editor = super::Editor::new(None);
+    editor.timeline.selection = [(1, 500), (2, 1125)].into();
+    act(&mut fixture, &mut editor, Act::MakePattern);
+    assert_eq!(fixture.view.project.patterns.len(), 1);
+    assert!(editor.timeline.selection.is_empty());
+    // Nothing selected: a notice says what to do.
+    let intents = act(&mut fixture, &mut editor, Act::MakePattern);
+    assert!(matches!(intents.as_slice(), [Intent::Notice(_)]));
+}
+
+/// D-185: every group collapses or expands at once, and every row height resets, each
+/// in one edit that never reaches undo.
+#[test]
+fn groups_collapse_and_rows_reset_all_at_once() {
+    let mut fixture = Fixture::new(3);
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    for edit in [
+        Edit::AddGroup {
+            name: "A".into(),
+            channels: vec![ids[0]],
+        },
+        Edit::AddGroup {
+            name: "B".into(),
+            channels: vec![ids[2]],
+        },
+        Edit::SetRowHeight {
+            id: ids[1],
+            height: Some(80),
+        },
+    ] {
+        fixture.apply(&edit);
+    }
+    let mut editor = super::Editor::new(None);
+    let intents = act(&mut fixture, &mut editor, Act::FoldGroups(true));
+    assert_eq!(intents.len(), 1, "one edit");
+    assert!(fixture.view.project.groups.iter().all(|g| g.folded));
+    act(&mut fixture, &mut editor, Act::FoldGroups(false));
+    assert!(fixture.view.project.groups.iter().all(|g| !g.folded));
+    act(&mut fixture, &mut editor, Act::ResetRowHeights);
+    assert!(
+        fixture
+            .view
+            .project
+            .channels
+            .iter()
+            .all(|c| c.row_height.is_none())
+    );
+    // Nothing left to change sends nothing.
+    assert!(act(&mut fixture, &mut editor, Act::ResetRowHeights).is_empty());
+}
+
+/// D-183, D-185: the palette offers the new actions where they make sense.
+#[test]
+fn the_palette_offers_patterns_groups_rows_and_the_volume_curve() {
+    let mut fixture = Fixture::new(2);
+    let first = fixture.view.project.channels[0].id;
+    fixture.apply(&Edit::AddGroup {
+        name: "Drums".into(),
+        channels: vec![first],
+    });
+    fixture.apply(&Edit::SetRowHeight {
+        id: first,
+        height: Some(60),
+    });
+    let mut editor = super::Editor::new(None);
+    editor.select_channel(first);
+    editor.timeline.selection.insert((first, 500));
+    let offer = |view, editor: &super::Editor| crate::palette::Offer {
+        project: Some(view),
+        ready: true,
+        exporting: false,
+        playing: false,
+        separating: false,
+        larger: None,
+        smaller: None,
+        levels: Default::default(),
+        editor: Some(editor.status()),
+    };
+    let acts: Vec<Act> = crate::palette::editor_acts(&offer(&fixture.view, &editor))
+        .into_iter()
+        .map(|(_, act)| act)
+        .collect();
+    for wanted in [
+        Act::MakePattern,
+        Act::NewPattern,
+        Act::FoldGroups(true),
+        Act::ResetRowHeights,
+        Act::EditLevel(Some(first)),
+    ] {
+        assert!(acts.contains(&wanted), "{wanted:?} in {acts:?}");
+    }
+    assert!(
+        !acts.contains(&Act::FoldGroups(false)),
+        "nothing is collapsed"
+    );
+    // On a difficulty layer there are no patterns.
+    let diff = Fixture::new(2).diff();
+    let acts: Vec<Act> = crate::palette::editor_acts(&offer(&diff.view, &editor))
+        .into_iter()
+        .map(|(_, act)| act)
+        .collect();
+    assert!(!acts.contains(&Act::NewPattern));
+}

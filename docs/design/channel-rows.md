@@ -99,6 +99,12 @@ issue on a folded channel unfolds its group. Folding is layout, like a row's hei
 *Group N*), *Move to group* (any other group) and *Remove from group*. More channels go
 in by dropping them on the header.
 
+## 19.3a In the menus (D-185)
+
+View has *Collapse all groups*, *Expand all groups* and *Reset all row heights*, each
+one non-undoable edit; the palette offers each while there is something to change, and
+the `?` sheet lists row resize and the group gestures.
+
 ## 19.4 Settled in planning
 
 | Question | Answer |
