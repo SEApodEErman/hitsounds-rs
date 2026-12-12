@@ -1046,7 +1046,11 @@ impl Timeline {
                 .map(Some)
         });
         match pressed {
-            Some(None) => self.reset_layer(),
+            Some(None) => {
+                self.reset_layer();
+                // Escape also leaves a channel's volume curve for the hit volume (D-179).
+                self.show_level(None);
+            }
             Some(Some(Action::SelectAll)) => self.select_all(view),
             Some(Some(Action::DeleteSelection)) => self.delete_selection(view, emit),
             Some(Some(Action::PlaceHit)) => self.place_at_playhead(view, clock, emit),

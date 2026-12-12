@@ -456,6 +456,11 @@ impl Editor {
 
     pub fn select_channel(&mut self, id: ChannelId) {
         self.timeline.channel = Some(id);
+        // The Volume lane shows the selected channel's curve only while it is the one
+        // opened: another channel goes back to the hit volume (D-179).
+        if self.timeline.level.is_some_and(|level| level != id) {
+            self.timeline.show_level(None);
+        }
         // While reviewing a difficulty, placing hits must not flip the panel away.
         if !self.difficulty {
             self.inspector.tab = Tab::Channel;

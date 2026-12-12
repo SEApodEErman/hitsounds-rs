@@ -1197,6 +1197,27 @@ fn picking_a_folded_channel_opens_its_group() {
     assert!(intents.is_empty());
 }
 
+/// D-179: the Volume lane leaves a channel's curve when another channel is picked, and
+/// on Escape.
+#[test]
+fn the_volume_curve_closes_on_another_channel_and_on_escape() {
+    let fixture = Fixture::new(2);
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    let mut editor = super::Editor::new(None);
+    editor.timeline.show_level(Some(ids[0]));
+    editor.select_channel(ids[0]);
+    assert_eq!(editor.timeline.level, Some(ids[0]), "the same channel keeps it");
+    editor.select_channel(ids[1]);
+    assert_eq!(editor.timeline.level, None);
+
+    let mut fixture = Fixture::new(2);
+    fixture.timeline.show_level(Some(ids[1]));
+    let mut h = harness(fixture);
+    h.key_press(Key::Escape);
+    h.step();
+    assert_eq!(h.state().timeline.level, None);
+}
+
 #[test]
 fn dropping_a_channel_on_a_group_header_moves_it_into_the_group() {
     let mut fixture = Fixture::new(3);
