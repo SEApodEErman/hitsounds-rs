@@ -1248,7 +1248,10 @@ fn picking_a_folded_channel_opens_its_group() {
     assert_eq!(editor.timeline.channel, Some(second));
     assert!(intents.iter().any(|i| matches!(
         i,
-        Intent::Job(Job::Edit(Edit::FoldGroup { id: 1, folded: false }))
+        Intent::Job(Job::Edit(Edit::FoldGroup {
+            id: 1,
+            folded: false
+        }))
     )));
     // A channel already in view needs nothing.
     let mut intents = Vec::new();
@@ -1266,7 +1269,11 @@ fn the_volume_curve_closes_on_another_channel_and_on_escape() {
     let mut editor = super::Editor::new(None);
     editor.timeline.show_level(Some(ids[0]));
     editor.select_channel(ids[0]);
-    assert_eq!(editor.timeline.level, Some(ids[0]), "the same channel keeps it");
+    assert_eq!(
+        editor.timeline.level,
+        Some(ids[0]),
+        "the same channel keeps it"
+    );
     editor.select_channel(ids[1]);
     assert_eq!(editor.timeline.level, None);
 
