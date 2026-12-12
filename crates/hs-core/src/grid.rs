@@ -8,6 +8,10 @@ use crate::projection::Redline;
 /// The snap divisors the editor offers, coarse to fine.
 pub const DIVISORS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 
+/// How far before its tick a whole-ms time can sit: stable truncates a snapped time, so
+/// the tick is less than 1 ms after it (D-171).
+const TRUNCATED_SLACK_MS: f64 = 1.0 - 1e-6;
+
 const DEFAULT_LINE: Redline = Redline {
     time: 0.0,
     beat_length: 500.0,
@@ -80,10 +84,13 @@ impl BeatGrid {
         self.lines[self.active(time)].beat_length / f64::from(divisor.max(1))
     }
 
+    /// The bar and beat (from 1) at `time`. A whole-ms time counts as the beat it was
+    /// truncated from, which lies up to 1 ms later (D-171): 4406 is beat 16 of a grid
+    /// whose beat 16 falls at 4406.64.
     pub fn bar_beat(&self, time: f64) -> (i64, u32) {
         let i = self.active(time);
         let line = self.lines[i];
-        let beat = ((time - line.time + 0.000001) / line.beat_length).floor() as i64;
+        let beat = ((time - line.time + TRUNCATED_SLACK_MS) / line.beat_length).floor() as i64;
         let meter = i64::from(line.meter);
         (
             self.bars[i].saturating_add(beat.div_euclid(meter)),
@@ -104,9 +111,12 @@ impl BeatGrid {
             .map_or(rounded, |next| next.time)
     }
 
-    /// `time` snapped to `divisor` and rounded to whole ms, never before 0 (D-32).
+    /// `time` snapped to `divisor` and cut to whole ms, never before 0 (D-32). The tick
+    /// is truncated, not rounded, because stable stores a snapped object that way: a
+    /// tick at 4406.64 ms is an object at 4406, and a hit or volume point rounded to
+    /// 4407 would land after it (D-171, findings §15).
     pub fn snap(&self, time: f64, divisor: u32) -> Ms {
-        self.nearest_tick(time, divisor).max(0.0).round() as Ms
+        self.nearest_tick(time, divisor).max(0.0).floor() as Ms
     }
 
     /// The nearest tick over every divisor in `divisors` that lies within `tolerance`
@@ -259,6 +269,43 @@ mod tests {
         assert_eq!(g.snap(2080.0, 1), 2100, "the red line is nearer than 2000");
         assert_eq!(g.snap(2290.0, 2), 2300);
         assert_eq!(g.snap(-40.0, 4), 0);
+    }
+
+    #[test]
+    fn snapped_times_truncate_like_stable() {
+        // 220 BPM from 43 ms: beat 16 falls at 4406.64 ms, which stable stores as 4406.
+        // Rounding put a volume point at 4407, after the object (D-171).
+        let g = BeatGrid::new(vec![Redline {
+            time: 43.0,
+            beat_length: 272.727272727273,
+            meter: 4,
+        }]);
+        assert_eq!(g.snap(4406.0, 1), 4406);
+        assert_eq!(g.snap(4407.0, 1), 4406);
+        assert_eq!(g.snap(3316.0, 4), 3315, "3315.73 truncates");
+        assert_eq!(g.snap(3452.0, 2), 3452, "3452.09 truncates");
+        // A tick a hair under a whole ms in f64 truncates too, as stable stores it.
+        let g = BeatGrid::new(vec![Redline {
+            time: 442.0,
+            beat_length: 487.80487804878,
+            meter: 4,
+        }]);
+        assert_eq!(g.snap(30442.0, 2), 30441);
+    }
+
+    #[test]
+    fn a_truncated_time_keeps_its_beat() {
+        // Beat 16 at 4406.64 is stored as 4406 and beat 18 at 4952.09 as 4952; both still
+        // read as their own beat, while a time a whole ms before a beat does not.
+        let g = BeatGrid::new(vec![Redline {
+            time: 43.0,
+            beat_length: 272.727272727273,
+            meter: 4,
+        }]);
+        assert_eq!(g.bar_beat(4406.0), (5, 1));
+        assert_eq!(g.bar_beat(4952.0), (5, 3));
+        assert_eq!(grid().bar_beat(999.0), (1, 2));
+        assert_eq!(grid().bar_beat(1000.0), (1, 3));
     }
 
     #[test]

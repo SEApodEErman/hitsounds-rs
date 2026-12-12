@@ -2102,7 +2102,8 @@ impl Timeline {
                     if tick > until {
                         break;
                     }
-                    times.insert(tick.round() as Ms);
+                    // Whole ms as a click there gives, truncated like stable (D-171).
+                    times.insert(view.layer.grid.snap(tick, self.divisor));
                     tick = view.layer.grid.step(tick, self.divisor, 1);
                 }
                 times.insert(self.snap(view, time));

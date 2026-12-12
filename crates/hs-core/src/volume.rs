@@ -3,6 +3,7 @@
 //! sample is untouched, only the greenline that plays it changes.
 
 use crate::Ms;
+use osu_format::timing::HITSOUND_LOOKAHEAD_MS;
 use serde::{Deserialize, Serialize};
 
 /// osu! clamps greenline volume to 5..=100 (the editor won't go below 5).
@@ -87,13 +88,20 @@ impl VolumeEnvelope {
         }
     }
 
-    /// Scales a greenline volume by the envelope at `time`, staying in 5..=100.
-    pub fn scale(&self, volume: u32, time: Ms) -> u32 {
+    /// Scales a greenline volume by the envelope read at `at` ms, staying in 5..=100.
+    pub fn scale(&self, volume: u32, at: f64) -> u32 {
         if self.is_empty() {
             return volume.clamp(MIN_VOLUME, MAX_VOLUME);
         }
-        let scaled = f64::from(volume) * self.at(f64::from(time)) / 100.0;
+        let scaled = f64::from(volume) * self.at(at) / 100.0;
         (scaled.round() as u32).clamp(MIN_VOLUME, MAX_VOLUME)
+    }
+
+    /// Scales the greenline volume of a hit at `time`. The envelope is read at
+    /// `time + 5 ms`, where stable reads the hit's greenline (findings §1), so a point up
+    /// to 5 ms after an object sets its volume, as a greenline there would (D-171).
+    pub fn scale_hit(&self, volume: u32, time: Ms) -> u32 {
+        self.scale(volume, f64::from(time) + HITSOUND_LOOKAHEAD_MS)
     }
 }
 
@@ -109,7 +117,7 @@ mod tests {
     fn empty_envelope_changes_nothing() {
         let e = VolumeEnvelope::default();
         assert_eq!(e.at(1234.0), 100.0);
-        assert_eq!(e.scale(73, 1234), 73);
+        assert_eq!(e.scale(73, 1234.0), 73);
     }
 
     #[test]
@@ -130,8 +138,17 @@ mod tests {
     #[test]
     fn scale_multiplies_and_clamps() {
         let e = VolumeEnvelope::new(vec![pt(0, 50, Curve::Step)]);
-        assert_eq!(e.scale(80, 100), 40);
-        assert_eq!(e.scale(8, 100), MIN_VOLUME, "never below osu!'s 5 %");
+        assert_eq!(e.scale(80, 100.0), 40);
+        assert_eq!(e.scale(8, 100.0), MIN_VOLUME, "never below osu!'s 5 %");
+    }
+
+    #[test]
+    fn a_hit_hears_a_point_up_to_5_ms_after_it() {
+        // Read like a greenline, at hit + 5 ms (D-171).
+        let e = VolumeEnvelope::new(vec![pt(0, 40, Curve::Step), pt(4407, 70, Curve::Step)]);
+        assert_eq!(e.scale_hit(100, 4401), 40);
+        assert_eq!(e.scale_hit(100, 4402), 70, "4402 + 5 reaches the point");
+        assert_eq!(e.scale_hit(100, 4406), 70);
     }
 
     #[test]

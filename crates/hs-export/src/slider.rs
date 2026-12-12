@@ -26,7 +26,8 @@ impl BodyOverride {
 }
 
 pub(crate) type Bodies = BTreeMap<usize, BodyOverride>;
-const TICK_LOOKAHEAD_MS: f64 = 2.0;
+/// How far past a slider tick stable looks for its greenline (findings §1).
+pub(crate) const TICK_LOOKAHEAD_MS: f64 = 2.0;
 const TICK_REVERT_MS: f64 = 5.0;
 const MID_SLIDER_TAIL_GUARD_MS: f64 = 2.0;
 

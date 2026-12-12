@@ -206,7 +206,9 @@ pub fn import(
             .flatten()
             .map(|(tick, _)| tick);
         let shift = snapped.map_or(0.0, |tick| tick - time);
-        let start = (time + shift).round();
+        // A snapped note is truncated as stable stores an object on that tick, so it
+        // lands on the object, not 1 ms after it; an off-grid note rounds (D-171).
+        let start = snapped.map_or_else(|| time.round(), f64::floor);
         if !start.is_finite() || start < 0.0 || start > song_ms || start > f64::from(Ms::MAX) {
             summary.outside_song += members.len();
             continue;

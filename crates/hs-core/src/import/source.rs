@@ -209,11 +209,10 @@ pub fn read(doc: &OsuDocument, folder: &Folder) -> Result<SourceDiff, SourceErro
             })
             .collect();
         edges.sort_by_key(|e| (e.time, e.column_x));
-        let times: Vec<Ms> = edges.iter().map(|e| e.time).collect();
         return Ok(SourceDiff {
             mode,
             label,
-            volume: mania::volume_envelope(&points, &times),
+            volume: mania::volume_envelope(&points),
             edges,
             bodies: SliderBodies::default(),
             timeline: None,
@@ -326,22 +325,16 @@ fn timing_envelope(points: &[TimingPoint], timeline: &DiffTimeline) -> VolumeEnv
     if changes.iter().all(|&(_, v)| v >= 100) {
         return VolumeEnvelope::default();
     }
-    let edge_times: Vec<Ms> = timeline.edges.iter().map(|e| e.time).collect();
     let mut out: Vec<VolumePoint> = Vec::with_capacity(changes.len());
     for (time, volume) in changes {
-        let mut at = time.floor() as Ms;
-        let first_hearing =
-            edge_times.partition_point(|&e| f64::from(e) + HITSOUND_LOOKAHEAD_MS < time);
-        if let Some(&edge_time) = edge_times.get(first_hearing)
-            && f64::from(edge_time) < time
-        {
-            at = edge_time;
-        }
+        // A hit reads the envelope at `hit + 5 ms`, as stable reads the greenline
+        // (D-171), and `n + 5 >= time` holds for a whole `n` exactly when
+        // `n + 5 >= ceil(time)`: the point is heard by the edges that heard the line.
+        let at = time.ceil() as Ms;
         if let Some(previous) = out.last_mut()
             && at <= previous.time
         {
-            // Two points pulled back to the same note: the later point wins for that
-            // note (matching osu!'s +5 ms lookahead), rather than pushing it to `at + 1`.
+            // Two lines within one ms share a point; the later one wins, as in osu!.
             previous.volume = volume;
             continue;
         }
@@ -680,8 +673,8 @@ mod tests {
         );
         assert_eq!(s.edges[0].point_set, SampleSet::Soft);
         assert_eq!(s.edges[1].volume, 60);
-        assert_eq!(s.volume.scale(100, 1000), 100);
-        assert_eq!(s.volume.scale(100, 1600), 60);
+        assert_eq!(s.volume.scale_hit(100, 1000), 100);
+        assert_eq!(s.volume.scale_hit(100, 1600), 60);
         assert!(s.bodies.mute_slides && !s.bodies.mute_ticks);
         assert_eq!(s.bodies.not_imported, 0);
         assert!(s.timeline.is_some());
@@ -723,9 +716,9 @@ mod tests {
         let text = "osu file format v14\n\n[General]\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,1,80,1,0\n1250,-100,4,2,1,5,0,0\n2000,-100,4,2,1,80,0,0\n3250,-100,4,2,1,5,0,0\n\n[HitObjects]\n0,0,1000,2,0,L|50:0,1,50\n256,192,2000,1,0,0:0:0:0:\n0,0,3000,2,0,L|50:0,1,50\n";
         let s = read(&OsuDocument::parse(text), &Folder::default()).unwrap();
         // Neither muted tail drops the base envelope to 5 % in the gaps or at the end.
-        assert_eq!(s.volume.scale(100, 1000), 80);
-        assert_eq!(s.volume.scale(100, 1500), 80);
-        assert_eq!(s.volume.scale(100, 3500), 80);
+        assert_eq!(s.volume.scale_hit(100, 1000), 80);
+        assert_eq!(s.volume.scale_hit(100, 1500), 80);
+        assert_eq!(s.volume.scale_hit(100, 3500), 80);
     }
 
     #[test]

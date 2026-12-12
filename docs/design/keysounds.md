@@ -391,7 +391,8 @@ each at its own anchor, each as its own link.
 ### 12.10 Timing (D-102)
 
 The pipeline, in order: **parse → convert to ms → offset → group (§12.11) → snap →
-round to integer ms (D-32) → merge duplicates.** Times are `f64` until rounding.
+whole ms (D-32: a snapped note is truncated as stable stores an object on that tick, an
+off-grid note rounds; D-171) → merge duplicates.** Times are `f64` until then.
 
 - **Parsing** (`midly`; check its licence when adding):
   - Formats 0 and 1. Format 2 is refused with a clear error.

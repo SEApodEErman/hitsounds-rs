@@ -72,7 +72,14 @@ impl DiffPlan {
                 }
             })
             .map(|mut r| {
-                r.volume = envelope.scale(r.volume, r.time);
+                // Read where stable reads the hit's greenline: edges at +5 ms, ticks at
+                // +2 ms, so a point just after an object still sets it (D-171).
+                r.volume = match r.target {
+                    Target::Edge(_) => envelope.scale_hit(r.volume, r.time),
+                    Target::Tick(_) => {
+                        envelope.scale(r.volume, f64::from(r.time) + slider::TICK_LOOKAHEAD_MS)
+                    }
+                };
                 r
             })
             .collect();
@@ -972,6 +979,38 @@ mod tests {
         // Preview hears the same scaling: the 2000 ms kick plays at 75 % x 0.8.
         let hits = preview(&ramped, None).unwrap();
         assert!((hits[1].sounds[0].gain - 0.75 * 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_volume_point_up_to_5_ms_after_a_hit_sets_its_greenline() {
+        use hs_core::{Curve, VolumePoint};
+        // A tester's map: the object sits at 4406 (beat 16 at 4406.64 ms, truncated)
+        // and the 70 % point at 4407. Stable reads the greenline at hit + 5 ms, so the
+        // envelope is read there too and the hit gets 70 %, not the 40 % before it
+        // (D-171).
+        let mut p = Project::new("t", ".");
+        let mut kick = Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal);
+        kick.sample = SampleSource::File {
+            path: "samples/kick.wav".into(),
+        };
+        kick.events = vec![4380, 4406, 4440, 4480];
+        p.add_channel(kick);
+        let step = |time, volume| VolumePoint {
+            time,
+            volume,
+            curve: Curve::Step,
+        };
+        p.volume = hs_core::VolumeEnvelope::new(vec![
+            step(3452, 40),
+            step(4407, 70),
+            step(4445, 30),
+            step(4486, 80),
+        ]);
+        let plan = DiffPlan::for_base(&p, None);
+        let volumes = plan.resolved.iter().map(|r| r.volume).collect::<Vec<_>>();
+        // 4380 + 5 is before the 70 % point, 4440 + 5 reaches the 30 % point exactly,
+        // and 4480 + 5 stops 1 ms short of the 80 % one.
+        assert_eq!(volumes, vec![40, 70, 30, 30]);
     }
 
     #[test]

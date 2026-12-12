@@ -1521,7 +1521,7 @@ mod tests {
         assert!(pending.plan.check.is_none());
         s.commit_hitsound_import().unwrap();
         assert_eq!(s.project.channels[0].events, vec![1000, 2000]);
-        assert_eq!(s.project.volume.scale(100, 1500), 60);
+        assert_eq!(s.project.volume.scale_hit(100, 1500), 60);
     }
 
     /// Plans the import of a real difficulty and prints it. The `.osu` comes from

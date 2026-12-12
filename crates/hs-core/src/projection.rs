@@ -191,8 +191,9 @@ impl DiffTimeline {
                             e if e == slides => EdgeKind::SliderTail,
                             _ => EdgeKind::SliderRepeat,
                         };
+                        // Stable truncates edge and tick times to whole ms, toward 0 (D-171).
                         tl.edges.push(Edge {
-                            time: (t + span * e as f64).round() as Ms,
+                            time: (t + span * e as f64).trunc() as Ms,
                             kind,
                             object: i,
                             edge: e,
@@ -221,7 +222,7 @@ impl DiffTimeline {
                             for &off in &offsets {
                                 let off = if mirror { span - off } else { off };
                                 tl.ticks.push(Tick {
-                                    time: (start + off).round() as Ms,
+                                    time: (start + off).trunc() as Ms,
                                     object: i,
                                 });
                             }
@@ -804,6 +805,18 @@ SampleSet: Normal
             vec![500, 1000]
         );
         assert_eq!(tl.edges.last().unwrap().time, 1500);
+    }
+
+    #[test]
+    fn slider_edge_and_tick_times_truncate_like_stable() {
+        // 101.3 px = 506.5 ms: stable ends the slider at 506 (D-171). Tick rate 3 puts
+        // ticks at 166.67 and 333.33 ms.
+        let tl = DiffTimeline::from_document(&doc("0,0,0,2,0,L|102:0,1,101.3", 3)).unwrap();
+        assert_eq!(tl.edges.last().unwrap().time, 506);
+        assert_eq!(
+            tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(),
+            vec![166, 333]
+        );
     }
 
     #[test]

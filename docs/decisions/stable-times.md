@@ -1,0 +1,9 @@
+# Decisions: Integer times as stable keeps them (D-171)
+
+Index: [decisions.md](../decisions.md)
+
+## Tester report (2026-12-12)
+
+| ID | Decision |
+|---|---|
+| D-171 | **Times are truncated to whole ms as stable truncates them, and a hit reads the volume envelope at `+5 ms` as stable reads its greenline** (refines D-32, D-44 and D-102). A tester's volume point sat at 4407 ms over an object osu! stores at 4406 (beat 16 at 4406.64 ms), so the object kept the old volume and the new one began at the next object. Every snapped time was rounded, while stable truncates (findings §15): in that one project 72 objects across six difficulties had a volume point 1 to 5 ms after them and kept the old volume. Now (1) **snapping truncates** (`BeatGrid::snap`), so a hit, a volume point, a painted run or a snapped MIDI note lands on the object's ms. An off-grid MIDI note still rounds to the nearest ms. (2) **Slider repeats, tails and ticks truncate** in the projection, as stable and Mapping Tools time them, so per-edge greenlines are written at the edge's own ms. (3) **A hit reads the envelope at `hit + 5 ms`** (slider ticks at `+2 ms`), the lookups stable uses for greenlines (findings §1). A point up to 5 ms after an object therefore sets its volume, as a greenline there would. This also fixes projects saved with rounded points, with nothing to migrate. Importers place a greenline's volume point at its time rounded up to whole ms instead of pulling it back onto the first note that hears it, which gives the same notes the same volume. (4) **Bar and beat readouts allow just under 1 ms**, so a truncated time names its own beat. Moves and pastes still shift hits by whole ms, as stable moves objects, so a shifted pattern can sit 1 ms off a tick. Matching (`match_leniency_ms`) and the `+5 ms` read absorb that. |

@@ -6,7 +6,7 @@ This is the ground truth hitsounds-rs's model is built on. Each fact has a sourc
 own playback behaviour. See [references.md](references.md). Anything marked **unverified** still needs an
 in-game test before code relies on it.
 
-**Contents:** §1 The sample model · §2 Filenames and lookup · §3 What each object type can carry · §4 Timing point merge semantics · §5 Mapping Tools Hitsound Studio pipeline · §6 Mapping Tools Hitsound Copier · §7 Ranking Criteria rules · §8 What this means for hitsounds-rs · §9 Editor conventions · §10 Mania hitsound layer diffs (D-66) · §11 Song decode timing · §12 Songs folder & `osu!.db` (D-82) · §13 MIDI files, kits & keysounds (D-96–D-110) · §14 Merged hitsound files (D-135–D-139)
+**Contents:** §1 The sample model · §2 Filenames and lookup · §3 What each object type can carry · §4 Timing point merge semantics · §5 Mapping Tools Hitsound Studio pipeline · §6 Mapping Tools Hitsound Copier · §7 Ranking Criteria rules · §8 What this means for hitsounds-rs · §9 Editor conventions · §10 Mania hitsound layer diffs (D-66) · §11 Song decode timing · §12 Songs folder & `osu!.db` (D-82) · §13 MIDI files, kits & keysounds (D-96–D-110) · §14 Merged hitsound files (D-135–D-139) · §15 Integer times (D-171)
 
 ---
 
@@ -290,9 +290,10 @@ turns a Hitsound Preview Helper style difficulty into channels. Verified unless 
 
 **What the importer keeps.** Each distinct sound (slot, mapset file or skin, note
 volume) becomes one channel, in column order. Greenline volume becomes step points of
-the master envelope (D-44), moved back to the first note that already hears them
-through the `+5 ms` lookup. A note's own volume becomes its channel's volume, which the
-envelope then scales. That matches what the layer map *means*: the Preview Helper sets
+the master envelope (D-44) at the greenline's time, rounded up to whole ms. A hit
+reads the envelope at `+5 ms` just as stable reads the greenline (D-171, §15), so each
+point is heard by exactly the notes that heard the line. A note's own volume becomes
+its channel's volume, which the envelope then scales. That matches what the layer map *means*: the Preview Helper sets
 every note to 100 and puts the intended hit volume on greenlines. In the mania preview
 itself those notes ignore the greenlines.
 
@@ -467,3 +468,30 @@ stable plays them; stable's rules are §1 and §2.
   `soft-hitnormal` (no file for their index), the sound every object makes. Five played
   the skin's `drum-hitnormal`, a deliberate choice.
 - **Muted slides** were 44-byte blank `soft-sliderslide` files on every index (D-39).
+
+## 15. Integer times (D-171)
+
+Stable keeps object times in whole milliseconds, and it gets there by **truncating**.
+hitsounds-rs used to round, which put a snapped hit or volume point 1 ms after the
+object about half the time.
+
+- **A snapped object's time is the tick truncated.** At 220 BPM from 43 ms, beat 16
+  falls at 4406.64 ms and the object is stored at 4406, never 4407. **Measured** on a
+  sample of 400 local mapsets: over 821,720 snapped objects in v14 difficulties,
+  `floor(offset + k × beatLength / divisor)` in f64 gave the stored time for 96.8 %,
+  rounding for 58.9 %. Ticks with a fraction of .5 or more were stored truncated 94 % of
+  the time. The f64 value is cut even when it sits a hair under a whole ms (such as
+  30441.99999999997 → 30441): adding an epsilon matched worse (94.1 %). The rest are
+  presumably objects moved by hand or saved by other tools. Mapping Tools'
+  `Timing.Resnap` floors by default too. **[MT]**
+- **Slider repeats and tails are truncated** the same way: Mapping Tools floors them in
+  `HitObject.GetEndTime` and `UpdateTimelineObjectTimes`. **[MT]** hitsounds-rs
+  truncates slider tick times as well. **Unverified** in game for ticks, but a 1 ms
+  difference stays inside the `+2 ms` tick lookup (§1) either way.
+- **Why 1 ms matters.** Greenlines are read at `+5 ms` (`+2 ms` for ticks, §1), so a
+  greenline 1 ms late still controls its object. A rule that reads at the exact time
+  does not: the volume envelope (D-44) did, so a point 1 ms after an object reached only
+  the next object. It is now read at `+5 ms` like a greenline (D-171).
+- **A whole-ms time is up to 1 ms before its tick.** Anything that asks which beat or
+  tick an integer time is on needs that much slack: bar and beat readouts allow just
+  under 1 ms, wheel steps 1 ms (D-42), and the slider-end mute 1.5 ms (D-33).

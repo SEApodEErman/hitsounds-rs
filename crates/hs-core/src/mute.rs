@@ -64,7 +64,7 @@ impl Default for SliderEndMute {
     }
 }
 
-/// Snap tolerance in ms after resnapping (object times are integer-rounded).
+/// Snap tolerance in ms after resnapping (object times are truncated to whole ms, D-171).
 const SNAP_EPSILON_MS: f64 = 1.5;
 
 impl SliderEndMute {

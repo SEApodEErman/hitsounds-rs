@@ -186,17 +186,15 @@ pub fn import_hitsound_diff(
     }
     out.sort_by_key(|l| (l.column_x, l.events.first().copied().unwrap_or(0)));
 
-    let mut times: Vec<Ms> = objects.iter().map(|o| o.time).collect();
-    times.sort_unstable();
-    Ok(ImportedDiff { layers: out, volume: volume_envelope(&points, &times) })
+    Ok(ImportedDiff { layers: out, volume: volume_envelope(&points) })
 }
 
 /// Turns timing point volume into step points of the master envelope (D-44).
 ///
-/// osu! reads the greenline at `note + 5 ms`, while the envelope applies from a point's
-/// own time. A point is therefore moved back to the first note that already hears it,
-/// so every note gets the volume it had in the mania map.
-pub(crate) fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnvelope {
+/// A hit reads the envelope at `hit + 5 ms`, as osu! reads the greenline (D-171), so a
+/// point at the greenline's time, rounded up to whole ms, is heard by exactly the notes
+/// that heard the greenline.
+pub(crate) fn volume_envelope(points: &[TimingPoint]) -> VolumeEnvelope {
     let mut sorted: Vec<&TimingPoint> = points.iter().collect();
     sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
     // At one instant the last point in file order wins (`active_point`).
@@ -218,13 +216,8 @@ pub(crate) fn volume_envelope(points: &[TimingPoint], notes: &[Ms]) -> VolumeEnv
     }
     let mut out: Vec<VolumePoint> = Vec::with_capacity(changes.len());
     for (time, volume) in changes {
-        let mut at = time.floor() as Ms;
-        let first_hearing = notes.partition_point(|&n| f64::from(n) + HITSOUND_LOOKAHEAD_MS < time);
-        if let Some(&note) = notes.get(first_hearing)
-            && f64::from(note) < time
-        {
-            at = note;
-        }
+        // `n + 5 >= time` holds for a whole `n` exactly when `n + 5 >= ceil(time)`.
+        let at = time.ceil() as Ms;
         if let Some(previous) = out.last_mut()
             && at <= previous.time
         {
@@ -325,11 +318,12 @@ mod tests {
         let import = import_hitsound_diff(&OsuDocument::parse(LAYERS), mapset).unwrap();
         let points: Vec<_> = import.volume.points.iter().map(|p| (p.time, p.volume, p.curve)).collect();
         // The redline and greenline at 0 collapse to the later one (80). The greenline at
-        // 2002 already controls the note at 2000 (+5 ms lookup), so it moves to 2000.
-        // The one at 3000 only changes the index, so it adds no point.
-        assert_eq!(points, vec![(0, 80, Curve::Step), (2000, 50, Curve::Step)]);
-        assert_eq!(import.volume.scale(100, 1999), 80);
-        assert_eq!(import.volume.scale(100, 2000), 50);
+        // 2002 stays at 2002: hits read the envelope at +5 ms as osu! reads the line, so
+        // the note at 2000 still hears it (D-171). The one at 3000 only changes the
+        // index, so it adds no point.
+        assert_eq!(points, vec![(0, 80, Curve::Step), (2002, 50, Curve::Step)]);
+        assert_eq!(import.volume.scale_hit(100, 1996), 80);
+        assert_eq!(import.volume.scale_hit(100, 1997), 50);
     }
 
     #[test]

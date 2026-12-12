@@ -383,6 +383,21 @@ fn snap_takes_the_nearest_tick_within_the_tolerance_and_ties_go_coarse() {
     );
 }
 
+#[test]
+fn a_snapped_note_truncates_like_an_object_on_that_tick() {
+    // 1167 ms snaps to the 1/3 tick at 1166.67, where stable keeps an object at 1166
+    // (D-171). Off the grid, a note still rounds to the nearest ms.
+    let notes = vec![(1167, on(1, 60, 100)), (10, off(1, 60))];
+    let midi = Midi::parse(&ppq500(vec![notes])).unwrap();
+    assert_eq!(
+        run(&midi, &ImportSettings::new(0.0), &[]).items[0].time,
+        1166
+    );
+    let mut free = ImportSettings::new(0.0);
+    free.snap.enabled = false;
+    assert_eq!(run(&midi, &free, &[]).items[0].time, 1167);
+}
+
 /// A kick on channel 10 at 12 ms; a piano chord rolled over 0, 6 and 12 ms ending at
 /// 512; a flam on key 72 at 988 and 992; and a note at 1008, 20 ms after the flam.
 fn rolled() -> Midi {
