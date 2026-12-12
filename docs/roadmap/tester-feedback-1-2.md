@@ -41,15 +41,18 @@ fields and patterns need project format 4 (D-181).
 - A code review of the seven feature commits found 13 problems, all fixed in
   `e5ed0cd`, `231c2bd` and `a6cad56` (trim on load, pattern clips, groups and id
   counters).
-- A UX review came next. Its findings, not yet confirmed or applied, and what is
-  waiting on the user are in
-  [roadmap/tester-feedback-1-2-ux.md](tester-feedback-1-2-ux.md): start at its
-  *Resume here*.
+- A UX review came next. Its bugs are fixed and every change the user took is built
+  (D-182 to D-191): see
+  [roadmap/tester-feedback-1-2-ux.md](tester-feedback-1-2-ux.md).
 
 ## Before release
 - [ ] Hand checks in the running app on a real mapset copy: row tints and heights,
   groups, the *when stacked* switch and lane marks, a level curve on the Hit volume
   lane, trimmed loads, and making, moving, stretching and editing pattern clips.
+- [ ] Hand checks of the UX pass (D-182 to D-191): the pattern editor (ruler, pinned
+  names, drag painting, resize), clip colours and overlap bars, the Drop veil and
+  Mix in cap at several zooms, tall rows, state icons on the rack and mixer, the
+  mixer tint with a light custom colour, the group drop hint, and the trim toast.
 - [ ] In osu!stable: an export with a *Mix in* hat (D-178) and a level curve (D-179),
   with beatmap hitsounds on and off.
 - [ ] Screenshots for the wiki sections these changed (First project, Keysounds).

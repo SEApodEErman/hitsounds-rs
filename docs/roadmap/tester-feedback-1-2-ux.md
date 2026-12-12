@@ -5,19 +5,26 @@ Parent: [roadmap/tester-feedback-1-2.md](tester-feedback-1-2.md) · Decisions:
 `docs/design/` §19 to §23
 
 A UX review of everything in `git log 72264c4..a6cad56` (2026-12-12), from the code,
-specs and strings, not from the running app. **No finding has been checked against the
-code yet**, and none are applied. File and line references are from the review at
-`a6cad56` and may have moved. Before fixing one, read the code and confirm it.
+specs and strings, not from the running app. File and line references below are from
+the review at `a6cad56` and may have moved.
 
 Decisions: [decisions/tester-feedback-1-2-ux.md](../decisions/tester-feedback-1-2-ux.md)
 (D-182 to D-191). **The user took all of part B and the smaller suggestions**
-(2026-12-12), and kept the implementer's three open calls as built (D-182). Part A is
-bugs, fixed without asking once each is confirmed.
+(2026-12-12), and kept the implementer's three open calls as built (D-182).
 
-## Resume here
-1. Confirm and fix part A, one commit per fix, with a test each.
-2. Build part B (D-183 to D-190) and the smaller suggestions (D-191), one commit per
-   item, updating the specs in `docs/design/` §19 to §23 and all six locales.
+## Resume here (2026-12-12)
+**Everything below is built** on `main` (not pushed), one commit per item, each with
+tests, in all six languages: part A in `94ae80d` to `fabd74a`, part B and D-191 in
+`08344e1` to `7fd24ca`. One change from the review's wording: *Reload without
+trimming* became *Choose again without trimming…*, since a channel keeps only its
+project copy (D-189, design §22.1a).
+
+Nothing here has been seen in the running app yet. Before the release that ships it,
+add to the hand checks in [tester-feedback-1-2.md](tester-feedback-1-2.md) *Before
+release*: the pattern editor (ruler, pinned names, drag painting, resize), clip colours
+and overlap bars, the Drop veil and Mix in cap at several zooms, tall rows, state icons
+on the rack and mixer, the mixer tint with a light custom colour, the group drop hint,
+and the trim toast.
 
 ## A. Bugs: fix without asking (after confirming)
 - [x] **Pattern Length field deletes steps while you type** (blocker). `clips.rs` about
