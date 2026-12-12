@@ -38,13 +38,20 @@ A row's height is the channel's, stored in the project (`Channel::row_height`, p
 `None` for the default row). Taller rows give an instrument lane more room for its
 notes by pitch and make a busy channel easier to hit; they never change export.
 
-- **The handle** is the bottom 4 pt of the channel's rack row. Hovering it shows the
+- **The handle** is a 7 pt band centred on the seam under the channel's rack row
+  (D-184; it was the bottom 4 pt), taking the pointer after every row so the next row
+  never covers its lower half. Hovering it shows the
   vertical-resize cursor, a firmer bottom line and a hint (*Row height*: drag to
   resize, double-click to reset). The lanes' own bottom edges don't resize: a drag
   there selects hits, as it always has.
 - **Dragging** shows the new height live in the rack and the lanes, then sends one
   `Edit::SetRowHeight` on release. A height equal to the default row is stored as
-  `None`. **Double-click** resets the row to the default.
+  `None`. **Double-click** resets the row to the default. While dragging, the hint bar
+  reads *Row height: 64 pt*. *Reset row height* in the channel menu and *Reset all row
+  heights* (View, palette) do the same (D-184).
+- **A tall row keeps its controls at the default height** at its top: the grip, the
+  mute and solo lights, the knob, the name plate with its merge badge and the slot chip
+  never stretch (D-184). The lane's pads still sit in the row's middle.
 - **Range**: 30 to 120 pt (`hs_core::channel::ROW_HEIGHTS`). The low end is the
   default row: the rack's controls (grip, mute light, solo, knob, name, slot) need
   it. The high end is four default rows.

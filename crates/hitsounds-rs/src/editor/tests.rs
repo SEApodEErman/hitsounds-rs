@@ -1102,6 +1102,42 @@ fn follow_fit_priority_and_sample_drop() {
     assert_eq!(h.state().imported, [(Some(1), path)]);
 }
 
+/// D-184: the resize edge reaches past the seam into the next row's top, a tall row
+/// keeps its controls at the default height, and its menu resets the height.
+#[test]
+fn a_tall_row_keeps_its_controls_and_its_menu_resets_it() {
+    let mut fixture = Fixture::new(2);
+    let id = fixture.view.project.channels[0].id;
+    fixture.apply(&Edit::SetRowHeight {
+        id,
+        height: Some(90),
+    });
+    let mut h = harness(fixture);
+    h.step();
+    let name = h.get_by_label("Track 1").rect();
+    let slot = h.get_by_label("Hitsound slot of Track 1").rect();
+    let row = h.state().geometry().row(0, 0.0);
+    assert!(name.height() < theme::ROW_HEIGHT, "{name:?}");
+    assert!(slot.height() < theme::ROW_HEIGHT, "{slot:?}");
+    assert!(name.bottom() <= row.top() + theme::ROW_HEIGHT);
+    // A drag from just below the seam still resizes the upper row.
+    let x = h.state().geometry().rail.center().x;
+    let edge = row.bottom() + 2.0;
+    drag_with(&mut h, pos2(x, edge), pos2(x, edge + 10.0));
+    assert_eq!(h.state().view.project.channels[0].row_height, Some(100));
+    h.step();
+    click(
+        &mut h,
+        name.center(),
+        PointerButton::Secondary,
+        Modifiers::NONE,
+    );
+    h.run_steps(2);
+    h.get_by_label("Reset row height").click();
+    h.run_steps(2);
+    assert_eq!(h.state().view.project.channels[0].row_height, None);
+}
+
 #[test]
 fn a_rows_bottom_edge_drags_its_height_and_a_double_click_resets_it() {
     // D-176: the rack row's bottom edge resizes the row; rows below follow, and the

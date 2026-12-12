@@ -94,8 +94,9 @@ impl Resize {
     }
 }
 
-/// How much of a row's bottom edge grabs to resize it, in points (D-176).
-const RESIZE_EDGE: f32 = 4.0;
+/// How much of a row's bottom edge grabs to resize it, in points, centred on the seam
+/// with the next row (D-176, D-184).
+const RESIZE_EDGE: f32 = 7.0;
 /// How long a released resize waits for the project to catch up before letting go.
 const RESIZE_SETTLE_SECONDS: f64 = 1.0;
 
@@ -159,7 +160,10 @@ impl Rail {
         bounds: Rect,
         emit: Emit<'_>,
     ) {
-        let edge = Rect::from_min_max(pos2(rect.left(), rect.bottom() - RESIZE_EDGE), rect.max);
+        let edge = Rect::from_min_max(
+            pos2(rect.left(), rect.bottom() - RESIZE_EDGE / 2.0),
+            pos2(rect.right(), rect.bottom() + RESIZE_EDGE / 2.0),
+        );
         let response = ui.interact(
             edge.intersect(bounds),
             Id::new(("rail-row-height", channel.id)),
@@ -183,6 +187,16 @@ impl Rail {
                 Hint::new(i18n::t("rail-row-height"))
                     .key(i18n::t("key-drag"), i18n::t("rail-do-resize"))
                     .key(i18n::t("key-double-click"), i18n::t("rail-do-reset-height")),
+            );
+        }
+        // D-184: the height being dragged to, in the hint bar.
+        if active && let Some(resize) = &self.resize {
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(i18n::tf(
+                    "rail-row-height-value",
+                    &[("height", (resize.height() as u32).into())],
+                )),
             );
         }
         if response.drag_started() {
@@ -481,6 +495,9 @@ impl Rail {
         let guide_pick = self.header(ui, canvas, state, emit);
         let bounds = Rect::from_min_max(pos2(g.rail.left(), g.lanes.top()), g.rail.max);
         let any_solo = view.project.channels.iter().any(|channel| channel.solo);
+        // Resize edges straddle the seam with the next row, so they take the pointer
+        // after every row is laid out (D-184).
+        let mut edges: Vec<(&Channel, Rect)> = Vec::new();
         for slot in g.slots(state.scroll) {
             let rect = g.place(*slot, state.scroll);
             let rect = Rect::from_min_max(
@@ -609,7 +626,7 @@ impl Rail {
                     });
                 });
                 if row_ready {
-                    self.resize_edge(ui, channel, rect, bounds, emit);
+                    edges.push((channel, rect));
                 }
             } else {
                 ui.scope_builder(
@@ -700,6 +717,9 @@ impl Rail {
                     },
                 );
             }
+        }
+        for (channel, rect) in edges {
+            self.resize_edge(ui, channel, rect, bounds, emit);
         }
         // §12.9, §13.5: channels a pending import would create are dimmed and marked new.
         if view.import.is_some() || view.hs_import.is_some() {
@@ -1212,6 +1232,11 @@ impl Rail {
         let view = canvas.view;
         let channel = &view.project.channels[row];
         let color = t::channel_color(&channel.color);
+        // D-184: a tall row keeps its controls at the default height, at its top.
+        let rect = Rect::from_min_size(
+            rect.min,
+            vec2(rect.width(), rect.height().min(t::ROW_HEIGHT)),
+        );
         let y = rect.center().y;
         let mut x = rect.left() + t::SMALL;
         let mut take = |width: f32, height: f32| {
@@ -2258,6 +2283,17 @@ fn group_items(ui: &mut Ui, project: &Project, channel: &Channel, emit: Emit<'_>
             Edit::SetChannelGroup {
                 channel: channel.id,
                 group: None,
+            },
+        );
+        ui.close();
+    }
+    // D-184: a resized row goes back to the default height.
+    if channel.row_height.is_some() && ui.button(i18n::t("rail-reset-row-height")).clicked() {
+        edit(
+            emit,
+            Edit::SetRowHeight {
+                id: channel.id,
+                height: None,
             },
         );
         ui.close();

@@ -1832,6 +1832,7 @@ rail-legend-matched = Emparejado: un golpe cae en este objeto
 rail-reorder = Reordenar { $channel }
 rail-reorder-hint = Arrastra para cambiar la prioridad. Las filas superiores ganan cuando varios canales comparten un golpe
 rail-row-height = Altura de la fila
+rail-row-height-value = Altura de la fila: { $height } pt
 rail-do-resize = Cambiar el tamaño de la fila
 rail-do-reset-height = Volver a la altura predeterminada
 rail-group-fold = Contraer { $group }
@@ -1947,6 +1948,7 @@ rail-custom-whistle = Sample whistle personalizado…
 rail-silent-slide = Slide silencioso
 rail-audio-only = Aquí solo se pueden soltar archivos de audio (WAV, OGG, MP3, FLAC)
 rail-one-sample = Un canal reproduce un solo sample, así que { $channel } tomó el primero. Suelta varios en Añadir canal para crear un canal por cada uno
+rail-reset-row-height = Restablecer la altura de la fila
 
 ## Panel Explorador (D-61, D-99, D-114, D-124)
 

@@ -1707,6 +1707,7 @@ rail-legend-matched = Совпало: на объект попал удар
 rail-reorder = Переместить «{ $channel }»
 rail-reorder-hint = Перетащите, чтобы изменить приоритет. Верхние строки побеждают при совпадении ударов
 rail-row-height = Высота строки
+rail-row-height-value = Высота строки: { $height } pt
 rail-do-resize = Изменить высоту строки
 rail-do-reset-height = Вернуть высоту по умолчанию
 rail-group-fold = Свернуть «{ $group }»
@@ -1814,6 +1815,7 @@ rail-custom-whistle = Свой сэмпл whistle…
 rail-silent-slide = Тихий slide
 rail-audio-only = Сюда можно перетаскивать только аудиофайлы (WAV, OGG, MP3, FLAC)
 rail-one-sample = Канал играет один сэмпл, поэтому «{ $channel }» получил первый. Перетащите несколько файлов на «Добавить канал», чтобы создать канал для каждого
+rail-reset-row-height = Сбросить высоту строки
 
 ## Панель «Браузер» (D-61, D-99, D-114, D-124)
 

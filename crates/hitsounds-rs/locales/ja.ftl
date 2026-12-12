@@ -1477,6 +1477,7 @@ rail-legend-matched = 一致: ヒットが配置されています
 rail-reorder = { $channel } を並び替え
 rail-reorder-hint = ドラッグして優先度を変更します。同じヒットで重なると上の行が優先されます
 rail-row-height = 行の高さ
+rail-row-height-value = 行の高さ: { $height } pt
 rail-do-resize = 行の高さを変更
 rail-do-reset-height = 既定の高さに戻す
 rail-group-fold = { $group } を折りたたむ
@@ -1559,6 +1560,7 @@ rail-custom-whistle = カスタム whistle サンプル…
 rail-silent-slide = 無音 slide
 rail-audio-only = ここにドロップできるのは音声ファイル (WAV・OGG・MP3・FLAC) のみです
 rail-one-sample = 1 チャンネルに読み込めるサンプルは 1 つだけのため、最初のファイルを { $channel } に読み込みました。複数をまとめて作成するには「チャンネルを追加」にドロップしてください
+rail-reset-row-height = 行の高さをリセット
 
 ## Browser dock (D-61, D-99, D-114, D-124)
 

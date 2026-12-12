@@ -60,7 +60,7 @@ bugs, fixed without asking once each is confirmed.
   editor and then deselects, and overlapping clips are marked. *Make unique* is hidden
   when a pattern has one clip; unused patterns can be edited or deleted from the empty
   strip; `pattern-used-by` gets a `[0]` branch.
-- [ ] **B2. Tall rows stretch the controls.** `rail.rs` about 1389 and 1618: the name
+- [x] **B2. Tall rows stretch the controls.** `rail.rs` about 1389 and 1618: the name
   button, merge badge and slot chip fill up to 120 pt while the knobs stay 22 pt. Pin
   them to normal height. Widen the resize edge from 4 pt to 6 to 8 pt, centred on the
   seam, and show the height in the hint bar while dragging. Add *Reset row height* to

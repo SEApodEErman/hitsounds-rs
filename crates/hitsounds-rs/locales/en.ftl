@@ -1798,6 +1798,7 @@ rail-legend-matched = Matched: a hit lands on this object
 rail-reorder = Reorder { $channel }
 rail-reorder-hint = Drag to change priority. Higher rows win when channels share a hit
 rail-row-height = Row height
+rail-row-height-value = Row height: { $height } pt
 rail-do-resize = Resize the row
 rail-do-reset-height = Reset to the default height
 rail-group-fold = Collapse { $group }
@@ -1909,6 +1910,7 @@ rail-custom-whistle = Custom whistle sample…
 rail-silent-slide = Silent slide
 rail-audio-only = Only audio files (WAV, OGG, MP3, FLAC) can be dropped here
 rail-one-sample = A channel plays one sample, so { $channel } got the first. Drop several on Add channel for a channel each
+rail-reset-row-height = Reset row height
 
 ## Browser dock (D-61, D-99, D-114, D-124)
 

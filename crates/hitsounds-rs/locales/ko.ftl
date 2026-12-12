@@ -1471,6 +1471,7 @@ rail-legend-matched = 일치함: 이 오브젝트에 히트가 놓임
 rail-reorder = { $channel } 순서 변경
 rail-reorder-hint = 드래그해 우선순위를 바꿉니다. 같은 히트를 공유할 때 위쪽 행이 우선합니다
 rail-row-height = 행 높이
+rail-row-height-value = 행 높이: { $height } pt
 rail-do-resize = 행 높이 조절
 rail-do-reset-height = 기본 높이로 되돌리기
 rail-group-fold = { $group } 접기
@@ -1553,6 +1554,7 @@ rail-custom-whistle = 커스텀 휘슬 샘플…
 rail-silent-slide = 무음 슬라이드
 rail-audio-only = 오디오 파일(WAV, OGG, MP3, FLAC)만 여기에 놓을 수 있습니다
 rail-one-sample = 채널은 샘플 하나만 재생하므로 { $channel }에 첫 번째 파일만 적용했습니다. 파일마다 채널을 만들려면 '채널 추가'에 여러 개를 놓으세요
+rail-reset-row-height = 행 높이 초기화
 
 ## Browser dock (D-61, D-99, D-114, D-124)
 
