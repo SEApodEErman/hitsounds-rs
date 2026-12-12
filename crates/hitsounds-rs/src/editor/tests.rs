@@ -5686,3 +5686,22 @@ fn mix_in_shows_its_cost_and_the_top_channel_has_no_rule() {
         "the top channel's rule doesn't change"
     );
 }
+
+/// D-190: a difficulty whose .osu is gone can leave the project from its own panel.
+#[test]
+fn a_missing_difficultys_panel_removes_it() {
+    use super::Panel;
+    let mut fixture = Fixture::new(2).diff();
+    fixture.view.available_diffs.clear();
+    let mut editor = super::Editor::new(None);
+    editor.layer_changed(true);
+    editor.set_panel(Panel::Review, true);
+    let mut h = workspace(fixture, editor);
+    h.run_steps(3);
+    h.get_by_label_contains("Remove from project").click();
+    h.run_steps(3);
+    assert!(h.state().intents.iter().any(|i| matches!(
+        i,
+        Intent::Job(Job::Edit(Edit::RemoveDiff { file })) if file == "hard.osu"
+    )));
+}

@@ -1113,7 +1113,7 @@ notice-length-differs = The song and stem differ in length by { $ms } ms. Check 
 notice-live-sync = Live sync unavailable: { $detail }. Use Refresh mapset to rescan.
 notice-stem-song-changed = The song changed since the drum stem was separated from it. Separate it again in Project settings.
 notice-stem-drifted = The drum stem is not the song's length: an older build decoded the song with frames missing, so the stem drifts from it. Separate it again in Project settings.
-notice-missing-diff = { $difficulty } is missing or unreadable. Refresh after restoring it, or disable its export.
+notice-missing-diff = { $difficulty } is missing or unreadable. Refresh after restoring it, or remove it from the project on its Difficulty panel or the Export page.
 notice-unavailable-keys =
     { $count ->
         [one] { $channel }: { $count } note needs keys the kit folder no longer has. Choose the kit again from the channel menu.
@@ -1492,6 +1492,7 @@ review-no-difficulties = This mapset has no difficulties yet.
 # Badges beside each difficulty on the base layer's Difficulty tab.
 review-badge-missing = Missing
 review-remove-difficulty = Remove from project. Its rules and settings go with it; undo brings them back.
+review-remove-this-difficulty = Remove from project
 review-badge-clear = Clear
 review-badge-issues =
     { $count ->

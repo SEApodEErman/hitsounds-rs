@@ -1144,7 +1144,7 @@ notice-length-differs = La canción y el stem difieren en duración por { $ms } 
 notice-live-sync = Sincronización en vivo no disponible: { $detail }. Usa Actualizar desde el mapset para volver a escanear.
 notice-stem-song-changed = La canción cambió desde que se separó el stem de batería. Sepáralo de nuevo en Ajustes del proyecto.
 notice-stem-drifted = El stem de batería no tiene la misma duración que la canción: una versión anterior decodificó la canción con fotogramas faltantes, por lo que el stem se desincroniza. Sepáralo de nuevo en Ajustes del proyecto.
-notice-missing-diff = Falta { $difficulty } o no se puede leer. Actualiza tras restaurarlo o desactiva su exportación.
+notice-missing-diff = Falta { $difficulty } o no se puede leer. Actualiza después de recuperarla, o quítala del proyecto en su panel de Dificultad o en la página de Exportar.
 notice-unavailable-keys =
     { $count ->
         [one] { $channel }: { $count } nota necesita teclas que la carpeta del kit ya no tiene. Elige el kit de nuevo en el menú del canal.
@@ -1523,6 +1523,7 @@ review-no-difficulties = Este mapset aún no tiene dificultades.
 # Insignias junto a cada dificultad en la pestaña Dificultad de la capa base.
 review-badge-missing = Falta
 review-remove-difficulty = Quitar del proyecto. Sus reglas y ajustes se van con ella; deshacer los recupera.
+review-remove-this-difficulty = Quitar del proyecto
 review-badge-clear = Lista
 review-badge-issues =
     { $count ->

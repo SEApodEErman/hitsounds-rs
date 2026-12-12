@@ -547,7 +547,7 @@ impl ExportPage {
 fn options(
     ui: &mut Ui,
     options: &mut ExportSettings,
-    included: &mut [Included],
+    included: &mut Vec<Included>,
     emit: views::Emit<'_>,
 ) {
     widgets::section(ui, &i18n::t("export-where"), |ui| {
@@ -584,6 +584,7 @@ fn options(
         if included.is_empty() {
             widgets::help(ui, &i18n::t("export-no-difficulties"));
         }
+        let mut removed = None;
         for diff in included.iter_mut() {
             let label = if diff.exists {
                 diff.label.clone()
@@ -593,11 +594,26 @@ fn options(
                     &[("difficulty", diff.label.as_str().into())],
                 )
             };
-            let response = ui.add_enabled(
-                diff.can_toggle(),
-                egui::Checkbox::new(&mut diff.enabled, label),
-            );
-            widgets::describe(response, &diff.file, "");
+            ui.horizontal(|ui| {
+                let response = ui.add_enabled(
+                    diff.can_toggle(),
+                    egui::Checkbox::new(&mut diff.enabled, label),
+                );
+                widgets::describe(response, &diff.file, "");
+                // D-190: a missing difficulty can leave the project from here too.
+                if !diff.exists
+                    && t::icon_button(ui, icons::TRASH, &i18n::t("review-remove-difficulty"))
+                        .clicked()
+                {
+                    emit(Intent::Job(Job::Edit(hs_core::Edit::RemoveDiff {
+                        file: diff.file.clone(),
+                    })));
+                    removed = Some(diff.file.clone());
+                }
+            });
+        }
+        if let Some(file) = removed {
+            included.retain(|d| d.file != file);
         }
         widgets::help(ui, &i18n::t("export-what-help"));
     });
@@ -1404,6 +1420,68 @@ mod tests {
             Some(Job::BuildExport(request))
                 if request.included == [("easy.osu".to_owned(), true), ("hard.osu".to_owned(), false)]
         ));
+    }
+
+    /// D-190: a missing difficulty can leave the project from the export page.
+    #[test]
+    fn a_missing_difficulty_is_removed_from_the_export_page() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        struct State {
+            options: ExportSettings,
+            included: Vec<Included>,
+            intents: Vec<Intent>,
+            themed: bool,
+        }
+        let diff = |file: &str, exists| Included {
+            file: file.into(),
+            label: file.into(),
+            exists,
+            enabled: true,
+        };
+        let state = State {
+            options: ExportSettings::default(),
+            included: vec![diff("easy.osu", true), diff("hard.osu", false)],
+            intents: Vec::new(),
+            themed: false,
+        };
+        let mut harness = Harness::builder()
+            .with_size(vec2(600.0, 900.0))
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    if !state.themed {
+                        t::install(ui.ctx());
+                        state.themed = true;
+                        return;
+                    }
+                    let mut intents = Vec::new();
+                    options(ui, &mut state.options, &mut state.included, &mut |i| {
+                        intents.push(i)
+                    });
+                    state.intents.extend(intents);
+                },
+                state,
+            );
+        harness.run();
+        let removes = harness.query_all_by_label(
+            "Remove from project. Its rules and settings go with it; undo brings them back.",
+        );
+        assert_eq!(
+            removes.count(),
+            1,
+            "only the missing difficulty has the button"
+        );
+        harness
+            .get_by_label(
+                "Remove from project. Its rules and settings go with it; undo brings them back.",
+            )
+            .click();
+        harness.run();
+        let state = harness.state();
+        assert!(state.intents.iter().any(|i| matches!(
+            i,
+            Intent::Job(Job::Edit(hs_core::Edit::RemoveDiff { file })) if file == "hard.osu"
+        )));
+        assert_eq!(state.included.len(), 1);
     }
 
     #[test]

@@ -124,7 +124,7 @@ impl fmt::Display for Notice {
             ),
             Self::MissingDiff { diff } => write!(
                 f,
-                "{diff} is missing or unreadable. Refresh after restoring it, or disable its export."
+                "{diff} is missing or unreadable. Refresh after restoring it, or remove it from the project on its Difficulty panel or the Export page."
             ),
             Self::UnavailableKeys { channel, count } => write!(
                 f,

@@ -85,7 +85,7 @@ bugs, fixed without asking once each is confirmed.
   (`Loaded kick.wav (trimmed 14 ms start, 120 ms tail)`), *Reload without trimming* in
   the channel's sample menu, no OGG re-encode when almost nothing is cut, and a notice
   for MP3 or FLAC kit keys left untrimmed.
-- [ ] **B8. Missing difficulties**: the remove button only exists on Base's Difficulty
+- [x] **B8. Missing difficulties**: the remove button only exists on Base's Difficulty
   tab. Add it to the export page beside the missing difficulty and to that
   difficulty's own panel, or keep the missing tab in the layer strip from opening into
   an empty layer. Make `notice-missing-diff` say where to remove it.

@@ -242,6 +242,22 @@ impl Inspector {
         });
         if !view.available_diffs.contains(&profile.file) {
             ui.colored_label(t::WARNING, i18n::t("review-osu-missing"));
+            // D-190: the difficulty can leave the project from its own panel too.
+            let remove = ui.add_enabled(
+                ready,
+                Button::new((
+                    t::icon(icons::TRASH).size(13.0).color(t::ERROR),
+                    RichText::new(i18n::t("review-remove-this-difficulty")).color(t::ERROR),
+                )),
+            );
+            if widgets::describe(remove, &i18n::t("review-remove-difficulty"), "").clicked() {
+                edit(
+                    emit,
+                    Edit::RemoveDiff {
+                        file: profile.file.clone(),
+                    },
+                );
+            }
         }
 
         widgets::section(ui, &i18n::t("review-how-base-lands"), |ui| {
