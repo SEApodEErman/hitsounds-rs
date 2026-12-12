@@ -220,6 +220,54 @@ pub fn row_tint(under: Color32, channel: Color32, selected: bool, muted: bool) -
     tint(under, channel, if muted { amount / 2.0 } else { amount })
 }
 
+/// WCAG relative luminance of an sRGB colour.
+fn luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// The WCAG contrast ratio of two colours, 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (hi, lo) = {
+        let (x, y) = (luminance(a), luminance(b));
+        if x > y { (x, y) } else { (y, x) }
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// How far a mixer strip leans toward its channel's colour (D-191), a step stronger
+/// than a rack row since a strip is mostly its own background.
+pub const STRIP_TINT: f32 = 0.09;
+/// The tint of the selected channel's strip.
+pub const STRIP_TINT_SELECTED: f32 = 0.15;
+
+/// A mixer strip's surface (D-191): tinted like the rack row (D-175), half as much
+/// while muted, and softened for a very light colour so muted text keeps 4.5:1.
+pub fn strip_tint(under: Color32, channel: Color32, selected: bool, muted: bool) -> Color32 {
+    let mut amount = if selected {
+        STRIP_TINT_SELECTED
+    } else {
+        STRIP_TINT
+    };
+    if muted {
+        amount /= 2.0;
+    }
+    loop {
+        let surface = tint(under, channel, amount);
+        if amount <= 0.0 || contrast(MUTED, surface) >= 4.5 {
+            return surface;
+        }
+        amount = (amount - 0.01).max(0.0);
+    }
+}
+
 pub fn display_family() -> FontFamily {
     FontFamily::Name("Display".into())
 }
@@ -563,25 +611,29 @@ mod tests {
         assert!(keycap_parts("").is_empty());
     }
 
-    /// WCAG relative luminance of an sRGB colour.
-    fn luminance(c: Color32) -> f32 {
-        let lin = |v: u8| {
-            let v = f32::from(v) / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
+    /// D-191: a mixer strip is tinted like its rack row, and muted text on it keeps
+    /// 4.5:1 for every colour, a custom white or yellow too.
+    #[test]
+    fn strip_tints_keep_muted_text_readable() {
+        let colours = CHANNEL_COLORS
+            .iter()
+            .map(|hex| channel_color(hex))
+            .chain([Color32::WHITE, Color32::from_rgb(255, 255, 0)]);
+        for colour in colours {
+            for under in [SURFACE, RAISED] {
+                for selected in [false, true] {
+                    let strip = strip_tint(under, colour, selected, false);
+                    assert!(contrast(MUTED, strip) >= 4.5, "{colour:?} over {under:?}");
+                    assert!(contrast(TEXT, strip) >= 7.0, "{colour:?} over {under:?}");
+                }
             }
-        };
-        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
-    }
-
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let (hi, lo) = {
-            let (x, y) = (luminance(a), luminance(b));
-            if x > y { (x, y) } else { (y, x) }
-        };
-        (hi + 0.05) / (lo + 0.05)
+        }
+        let kick = channel_color(CHANNEL_COLORS[0]);
+        assert_ne!(strip_tint(SURFACE, kick, false, false), SURFACE);
+        assert_ne!(
+            strip_tint(SURFACE, kick, true, false),
+            strip_tint(SURFACE, kick, false, false)
+        );
     }
 
     #[test]

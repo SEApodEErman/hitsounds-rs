@@ -32,6 +32,11 @@ checks every palette colour: primary text keeps 7:1 on a tinted row, muted text 
 (4:1 for the brightest custom colours, white and pure yellow), and a lit pad 3:1 against
 its tinted row.
 
+- **Mixer strips** are tinted too (D-191): 9 % toward the colour, 15 % when selected,
+  half as much when muted, and a very light custom colour is softened until muted text
+  on the strip keeps 4.5:1 (`theme::strip_tint`, tested for every palette colour and
+  for white and yellow).
+
 ## 19.2 Resizable rows (D-176)
 
 A row's height is the channel's, stored in the project (`Channel::row_height`, points,

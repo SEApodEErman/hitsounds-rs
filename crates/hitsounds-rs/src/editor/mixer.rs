@@ -79,10 +79,16 @@ pub fn show(
                             let color = t::channel_color(&channel.color);
                             let active = selected == Some(channel.id);
                             let p = ui.painter().with_clip_rect(rect);
+                            // D-191: tinted in the channel's colour, as its rack row is.
                             p.rect(
                                 rect,
                                 t::CONTROL_RADIUS,
-                                if active { t::RAISED } else { t::SURFACE },
+                                t::strip_tint(
+                                    if active { t::RAISED } else { t::SURFACE },
+                                    color,
+                                    active,
+                                    channel.muted,
+                                ),
                                 t::stroke(if active { color } else { t::EDGE }),
                                 StrokeKind::Inside,
                             );
