@@ -95,8 +95,8 @@ menu-rename-selected-channel = 重命名所选通道
 menu-view = 视图
 menu-zoom-in = 放大
 menu-zoom-out = 缩小
-menu-zoom-in-gesture = Alt+滚轮向上
-menu-zoom-out-gesture = Alt+滚轮向下
+menu-zoom-in-gesture = { $alt }+滚轮向上
+menu-zoom-out-gesture = { $alt }+滚轮向下
 menu-fit-the-whole-song = 适配整首歌曲
 menu-follow-the-playhead = 跟随播放头
 menu-keep-the-playhead-in-place = 固定播放头位置
@@ -252,7 +252,11 @@ project-a-drum-only-track-with = 与原曲长度和偏移完全一致的纯鼓�
 project-separating = 正在分离…
 project-separate-again = 重新分离
 project-separate-from-song = 从原曲分离
-project-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），请重新安装以启用分离功能。
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），请重新安装以启用分离功能。
+    [macos] hitsounds-rs 内缺少 ONNX Runtime（libonnxruntime.dylib），请重新安装以启用分离功能。
+   *[other] hitsounds-rs 同目录下缺少 ONNX Runtime（libonnxruntime.so），请重新安装以启用分离功能。
+}
 project-choose-the-drums-model-in = 请先在“应用设置”中选择鼓组模型
 project-replace-with-file = 用文件替换…
 project-import-file = 导入文件…
@@ -299,13 +303,27 @@ settings-add-soundfont = 添加 SoundFont…
 settings-drum-separation-model = 鼓组分离模型
 settings-the-ht-demucs-ft-drums = ONNX 格式的 HT-Demucs FT 鼓组模型，供“项目设置”中的“从原曲分离”使用。由于 Demucs 权重的许可证尚不明确，hitsounds-rs 无法直接附带，需要你在本机生成一次。
 settings-this-file-is-not-available = 此文件不可用
-settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），因此无法使用分离功能。
-settings-make-drums-model-ps1-made = make-drums-model.ps1 已生成模型：
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll），因此无法使用分离功能。
+    [macos] hitsounds-rs 内缺少 ONNX Runtime（libonnxruntime.dylib），因此无法使用分离功能。
+   *[other] hitsounds-rs 同目录下缺少 ONNX Runtime（libonnxruntime.so），因此无法使用分离功能。
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 已生成模型：
+   *[other] make-drums-model.sh 已生成模型：
+}
 settings-use-this-model = 使用此模型
 settings-hitsounds-rs-loads-the-file = hitsounds-rs 会加载一次该文件以确认它是鼓组模型
-settings-1-write-the-script-explorer = 1. 生成脚本，资源管理器会自动定位到该文件。
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. 生成脚本，资源管理器会自动定位到该文件。
+    [macos] 1. 生成脚本，访达会自动定位到该文件。
+   *[other] 1. 生成脚本，文件管理器会自动定位到该文件。
+}
 settings-make-the-model-script = 生成模型脚本…
-settings-2-right-click-make-drums = 2. 右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”。
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. 右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”。
+   *[other] 2. 在该文件夹中打开终端并运行 ./make-drums-model.sh。
+}
 settings-it-downloads-the-official-weights = 脚本会下载官方权重（80 MB）以及转换所需的 Python 工具（约 1 GB），转换完成后自动清理工具。预计需要几分钟。
 settings-3-when-it-says-done = 3. 提示完成后，“使用此模型”按钮会出现在这里。
 settings-already-have-the-onnx-file = 已经有 .onnx 文件了？直接选择即可。
@@ -318,19 +336,19 @@ settings-sample-set-merges = 采样组合并
 settings-when-channels-of-different-sample = 当不同采样组的通道同时播放同类音效时，排序靠上的通道的采样组胜出，其余通道会混入其中（与 Mapping Tools 一致）。谱面听起来与你制作的一样，但关闭谱面音效的玩家在该处只会听到胜出组的皮肤音效。开启此项可在难度中显示合并标记：合并通道的行头与对应音效点下方会出现琥珀色标记，并在“难度审查”中显示“采样组已合并”问题。
 settings-show-where-sample-sets-merge = 显示采样组合并位置
 settings-hit-volume-lane = 音效音量轨
-settings-adding-a-volume-point-takes = 默认需要 Ctrl+点击 才能添加音量点，以防误触改变曲线。开启后单击即可直接添加；误添时按 Ctrl+Z 撤销即可。
+settings-adding-a-volume-point-takes = 默认需要 { $ctrl }+点击 才能添加音量点，以防误触改变曲线。开启后单击即可直接添加；误添时按 { $undo } 撤销即可。
 settings-add-volume-points-with-a = 单击直接添加音量点
 settings-interface-scale = 界面缩放
-settings-makes-text-and-controls-larger = 在 Windows 显示缩放的基础上放大或缩小文字与控件。界面缩放快捷键（默认为 Ctrl+= 和 Ctrl+-）可逐级切换。
+settings-makes-text-and-controls-larger = 在系统显示缩放的基础上放大或缩小文字与控件。界面缩放快捷键（默认为 { $larger } 和 { $smaller }）可逐级切换。
 settings-the-window-would-not-fit = 此缩放比例下窗口会超出当前屏幕
 settings-motion = 动效
 settings-reduce-motion = 减弱动态效果
-settings-follow-the-windows-setting = 跟随 Windows 设置
-settings-following-the-windows-animation-setting = 当前跟随 Windows 动画设置。
+settings-follow-the-windows-setting = 跟随系统设置
+settings-following-the-windows-animation-setting = 当前跟随系统动画设置。
 settings-keyboard-shortcuts = 键盘快捷键
 settings-search-shortcuts = 搜索快捷键
 settings-clear-the-search = 清除搜索
-settings-click-change-and-press-the = 点击“修改”并按下新按键，可搭配 Ctrl、Shift 或 Alt。若该按键已被其他操作占用，会自动转移过来。Esc、Ctrl+C、Ctrl+X 和 Ctrl+V 不可修改。
+settings-click-change-and-press-the = 点击“修改”并按下新按键，可搭配 { $ctrl }、{ $shift } 或 { $alt }。若该按键已被其他操作占用，会自动转移过来。Esc、{ $copy }、{ $cut } 和 { $paste } 不可修改。
 settings-no-shortcut-matches-that-search = 没有匹配的快捷键。
 settings-reset-every-shortcut = 重置所有快捷键
 settings-press-a-key-esc-cancels = 请按键（Esc 取消）
@@ -401,10 +419,10 @@ help-sheet-song-or-drum-stem = 切换原曲 / 鼓组分轨
 help-sheet-seek = 跳转播放位置
 help-sheet-click-the-ruler-or-waveform = 点击时间标尺或波形
 help-sheet-step-by-snap-four-steps = 按吸附步进 / 四步移动
-help-sheet-wheel-shift-wheel = 滚轮 / Shift+滚轮
-help-sheet-ctrl-click = Ctrl+点击
-help-sheet-alt-wheel = Alt+滚轮
-help-sheet-ctrl-wheel = Ctrl+滚轮
+help-sheet-wheel-shift-wheel = 滚轮 / { $shift }+滚轮
+help-sheet-ctrl-click = { $ctrl }+点击
+help-sheet-alt-wheel = { $alt }+滚轮
+help-sheet-ctrl-wheel = { $ctrl }+滚轮
 help-sheet-zoom-at-the-pointer = 以指针为中心缩放
 help-sheet-change-the-snap-divisor = 更改吸附分度
 help-sheet-channels = 通道
@@ -528,10 +546,11 @@ keys-group-piano-roll = 钢琴卷帘
 keys-group-view = 视图
 keys-group-app = 应用
 
-keys-reserved-clipboard = Ctrl+C、Ctrl+X 和 Ctrl+V 固定用于复制、剪切和粘贴。
+keys-reserved-clipboard = { $copy }、{ $cut } 和 { $paste } 固定用于复制、剪切和粘贴。
 keys-reserved-escape = Esc 始终用于取消和关闭。
 keys-reserved-tab = Tab 用于在控件间切换焦点。
 keys-reserved-encore = 这个快捷键已经被占用了。
+keys-reserved-macos = 此快捷键为 macOS 系统保留。
 
 ## 命令面板，Ctrl+K（D-59）。英文搜索也能匹配所有命令（D-153）。
 
@@ -805,6 +824,7 @@ update-status-checking = 正在检查更新…
 update-status-up-to-date = hitsounds-rs { $version } 已是最新版本。
 update-status-downloading = 正在下载 hitsounds-rs { $version }… { $percent }%
 update-status-ready = hitsounds-rs { $version } 已下载完成，将在关闭应用时安装。
+update-status-available = hitsounds-rs { $version } 已发布，请从发布页面获取。
 update-status-failed = 上次检查失败。{ $error }
 update-unavailable-source = 从源码构建的版本不支持自动更新。
 update-unavailable-folder = hitsounds-rs 无法确定自身所在目录。
@@ -952,10 +972,10 @@ key-double-click = 双击
 key-right-click = 右键
 key-drag = 拖动
 key-wheel = 滚轮
-key-alt-wheel = Alt+滚轮
-key-ctrl-wheel = Ctrl+滚轮
-key-ctrl-click = Ctrl+点击
-key-shift-drag = Shift+拖动
+key-alt-wheel = { $alt }+滚轮
+key-ctrl-wheel = { $ctrl }+滚轮
+key-ctrl-click = { $ctrl }+点击
+key-shift-drag = { $shift }+拖动
 key-click-or-drag = 点击或拖动
 key-drag-across = 划过
 key-release = 松开
@@ -1340,7 +1360,11 @@ rail-drum-stem = 鼓组分轨
 rail-separating = 正在分离鼓组…
 rail-cancel = 取消
 rail-separate = 从原曲分离鼓组
-rail-no-runtime = hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll）。
+rail-no-runtime = { $os ->
+    [windows] hitsounds-rs 同目录下缺少 ONNX Runtime（onnxruntime.dll）。
+    [macos] hitsounds-rs 内缺少 ONNX Runtime（libonnxruntime.dylib）。
+   *[other] hitsounds-rs 同目录下缺少 ONNX Runtime（libonnxruntime.so）。
+}
 rail-set-up-model = 配置鼓组模型…
 rail-set-up-model-hint = 打开“应用设置 › 配置与库”以生成鼓组模型
 rail-import-stem = 导入鼓组分轨…
@@ -1438,7 +1462,11 @@ browser-no-folders = 尚无采样文件夹
 browser-no-folders-help = 添加存放个人音效采样的文件夹，即可在此试听并将其拖放到通道上。
 browser-add-folder = 添加文件夹…
 browser-search = 搜索采样
-browser-help = 点击采样即可试听；双击或拖放到通道上即可使用。将套件拖放到“添加通道”可作为乐器演奏。从资源管理器拖放或粘贴（Ctrl+V）文件到文件夹上即可复制进去。
+browser-help = 点击采样即可试听；双击或拖放到通道上即可使用。将套件拖放到“添加通道”可作为乐器演奏。从{ $os ->
+    [windows] 资源管理器
+    [macos] 访达
+   *[other] 文件管理器
+}拖放或粘贴（{ $paste }）文件到文件夹上即可复制进去。
 browser-preview-selected = 试听所选采样
 browser-load-into = 载入到 { $channel }
 browser-load-into-hint = 用此文件替换所选通道的采样
@@ -1496,7 +1524,7 @@ lane-waveform-hidden = 波形已隐藏
 lane-no-hits = 尚无音效点。点击步进格放置，或先按空格键试听。
 lane-no-waveform = 无可用波形
 lane-volume-empty-click = 所有音效点均为满音量。点击此处添加音量点
-lane-volume-empty-ctrl-click = 所有音效点均为满音量。Ctrl+点击此处添加音量点
+lane-volume-empty-ctrl-click = 所有音效点均为满音量。{ $ctrl }+点击此处添加音量点
 lane-guide-off = 参考轨已关闭
 
 ## SoundFont 预设选择器（D-116）
@@ -1586,7 +1614,7 @@ midi-map-timing = 谱面时间轴
 midi-map-timing-hint = 谱面时间轴：从锚点开始，将 MIDI 的节拍映射到谱面的红线上
 midi-map-timing-smpte = 谱面时间轴需要基于节拍的计时，但此文件使用 SMPTE 帧计时
 midi-offset = 偏移
-midi-offset-help = 播放歌曲并微调偏移，直到音符对齐。输入框获得焦点时，方向键微调 1 ms，按住 Shift 微调 10 ms。
+midi-offset-help = 播放歌曲并微调偏移，直到音符对齐。输入框获得焦点时，方向键微调 1 ms，按住 { $shift } 微调 10 ms。
 midi-align-first-note = 将首个音符对齐到播放头
 midi-anchor = 锚点
 midi-bar = 小节
@@ -1814,7 +1842,10 @@ worker-recent-removed = 已从最近项目中移除
 worker-stem-imported = 鼓组分轨已导入
 worker-stem-cleared = 鼓组分轨已清除
 worker-model-ready = 鼓组模型已就绪
-worker-model-script = 请右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”
+worker-model-script = { $os ->
+    [windows] 请右键点击 make-drums-model.ps1，选择“使用 PowerShell 运行”
+   *[other] 请在该文件夹中打开终端并运行 ./make-drums-model.sh
+}
 worker-model-cleared = 鼓组模型已清除
 worker-soundfont-added = SoundFont 已添加
 worker-soundfont-removed = SoundFont 已移除
@@ -1883,6 +1914,7 @@ app-separation-writing = 正在写入并校验 stems/drums.ogg
 app-worker-lost = 项目后台进程已停止。请重启 hitsounds-rs 以打开或保存项目。
 app-update-ready = hitsounds-rs { $version } 已就绪，将在关闭应用时安装。
 app-recovery-offer = hitsounds-rs 上次关闭时“{ $project }”有未保存的更改，是否恢复？
+app-crash-notice = hitsounds-rs 上次意外关闭。详细信息已写入 { $path }。反馈此问题时请附上该文件。
 app-export-written = 导出已写入
 app-folder-gone = 该文件夹已不存在。
 app-separation-running = 鼓组分离已在运行中。

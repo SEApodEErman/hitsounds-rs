@@ -359,17 +359,8 @@ pub fn unique_kit_name(project: &Project, base: &str, library_path: &Path) -> St
     } else {
         base
     };
-    let path_key = |p: &Path| {
-        let text = p.to_string_lossy();
-        let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{rest}")
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            rest.to_owned()
-        } else {
-            text.into_owned()
-        };
-        plain.replace('/', "\\").to_lowercase()
-    };
+    // D-165: Windows ignores case here, other OSes don't.
+    let path_key = hs_core::paths::host_key;
     let target_key = path_key(library_path);
     let taken = |name: &str| {
         project.channels.iter().any(|c| match &c.instrument {

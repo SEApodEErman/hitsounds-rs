@@ -183,7 +183,7 @@ pub fn scan(
     let entries = std::fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let mut folders: Vec<(String, PathBuf)> = entries
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(crate::mapset::is_dir_entry)
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
         .collect();
     folders.sort_by_key(|(name, _)| name.to_lowercase());
@@ -270,7 +270,7 @@ fn subfolders(name: &str, path: &Path) -> Vec<(String, PathBuf)> {
     };
     let mut inner: Vec<(String, PathBuf)> = children
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(crate::mapset::is_dir_entry)
         .map(|e| (format!("{name}/{}", e.file_name().to_string_lossy()), e.path()))
         .collect();
     inner.sort_by_key(|(name, _)| name.to_lowercase());
@@ -350,7 +350,10 @@ fn osu_files(dir: &Path) -> Vec<(String, u64, u64)> {
             if hs_export::export::is_base_file(&name) {
                 return None;
             }
-            let meta = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            // `fs::metadata` follows a symlinked `.osu`; `DirEntry::metadata` would not.
+            let meta = std::fs::metadata(e.path())
+                .ok()
+                .filter(std::fs::Metadata::is_file)?;
             let modified = meta
                 .modified()
                 .ok()
@@ -363,16 +366,10 @@ fn osu_files(dir: &Path) -> Vec<(String, u64, u64)> {
     files
 }
 
+/// Equal keys are one folder, with case ignored on Windows only (D-165). The keys of
+/// `osu!.db` are not made here: osu! writes them lowercase with `\` on every OS.
 fn path_key(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        text.into_owned()
-    };
-    plain.replace('/', "\\").to_lowercase()
+    hs_core::paths::host_key(path)
 }
 
 /// FNV-1a over the file list, so the cache stays valid across builds of the app.
@@ -660,6 +657,45 @@ mod tests {
         std::fs::write(pack.join("p.osu"), osu(2, "Packed", "Map", "Salad", 300)).unwrap();
         std::fs::create_dir(dir.path().join("empty")).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_mapset_folders_and_difficulties_are_scanned() {
+        // D-165: Wine setups link mapsets, packs and `.osu` files into Songs. The scan
+        // follows them, and goes only two folders deep, so a link cannot make it loop.
+        use std::os::unix::fs::symlink;
+        let elsewhere = tempfile::tempdir().unwrap();
+        let real = elsewhere.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("a.osu"), osu(0, "Linked", "Folder", "Hard", 1)).unwrap();
+        std::fs::write(real.join("b.osu"), osu(0, "Linked", "File", "Easy", 2)).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        symlink(&real, dir.path().join("1 Linked - Folder")).unwrap();
+        let by_file = dir.path().join("2 Linked - File");
+        std::fs::create_dir(&by_file).unwrap();
+        symlink(real.join("b.osu"), by_file.join("b.osu")).unwrap();
+        let pack = dir.path().join("Pack");
+        std::fs::create_dir(&pack).unwrap();
+        symlink(&real, pack.join("3 Linked - Pack")).unwrap();
+        // A link back up the tree is one more folder to read, not a loop.
+        symlink(dir.path(), real.join("loop")).unwrap();
+
+        let index = scan(dir.path(), None, &ScanProgress::default()).unwrap();
+        let found: Vec<_> = index
+            .mapsets
+            .iter()
+            .map(|m| (m.folder.as_str(), m.title.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("1 Linked - Folder", "Folder"),
+                ("2 Linked - File", "File"),
+                ("Pack/3 Linked - Pack", "Folder"),
+            ]
+        );
     }
 
     #[test]

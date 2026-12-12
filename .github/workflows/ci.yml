@@ -1,7 +1,8 @@
 # Checks every push to main and every pull request, and builds a release from a
 # version tag (D-85). One workflow, so a release always passes the same checks.
 #
-#   check    clippy and the tests, on every run.
+#   check    clippy and the tests, on every run, on Windows, Linux and macOS.
+#   test-build  a macOS .app and a Linux tarball to test by hand, on every run (port 3a).
 #   audit    cargo audit against the RustSec advisories, on every run (D-129).
 #   release  only for a tag `v<version>` or a run by hand, and only once check and
 #            audit have passed. Builds the release, packages the installer and portable zip,
@@ -18,7 +19,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The port runs on its own branch (D-163). Remove `cross-platform` here when it merges.
+    branches: [main, cross-platform]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -33,7 +35,12 @@ permissions:
 
 jobs:
   check:
-    runs-on: windows-latest
+    # D-163: Windows, Linux and macOS. The oldest Linux runner gives the glibc floor.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -42,13 +49,56 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libxkbcommon-dev libwayland-dev
       - name: Fetch ONNX Runtime (D-74)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/fetch-onnxruntime.ps1
+      - name: Fetch ONNX Runtime (D-74, D-168)
+        if: runner.os != 'Windows'
+        run: bash tools/fetch-onnxruntime.sh
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+
+  # Port Phase 3a: a test download for macOS (Apple Silicon) and Linux on every run,
+  # kept as a workflow artifact. Not a release (Phase 7). tools/make-test-app.sh
+  # packs it; the roadmap has the tester's checklist.
+  test-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libxkbcommon-dev libwayland-dev
+      - name: Fetch ONNX Runtime (D-74, D-168)
+        run: bash tools/fetch-onnxruntime.sh
+      - name: Build
+        run: cargo build --release -p hitsounds-rs --locked
+      - name: Pack
+        run: bash tools/make-test-app.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hitsounds-rs-test-${{ runner.os == 'macOS' && 'macos-arm64' || 'linux-x86_64' }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
 
   audit:
     runs-on: ubuntu-latest

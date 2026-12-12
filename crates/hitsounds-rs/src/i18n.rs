@@ -96,22 +96,31 @@ impl Locale {
     /// Traditional Chinese has no translation yet, so it reads as English rather than
     /// showing Simplified characters to someone who didn't choose them.
     pub fn from_windows_tag(tag: &str) -> Self {
+        Self::from_language_tag(tag).unwrap_or(Self::En)
+    }
+
+    /// The shipped locale a locale name stands for, or `None` for a language that has
+    /// no translation (Traditional Chinese included). English is a locale of its own,
+    /// so `en` is `Some`. A list of preferred languages, such as Linux's `LANGUAGE`,
+    /// uses this to skip an entry the app can't show and take the next one.
+    pub fn from_language_tag(tag: &str) -> Option<Self> {
         let lower = tag.trim().to_ascii_lowercase().replace('_', "-");
         let mut parts = lower.split('-');
         let language = parts.next().unwrap_or_default();
         let rest: Vec<&str> = parts.collect();
         match language {
-            "ja" => Self::Ja,
-            "ko" => Self::Ko,
-            "ru" => Self::Ru,
-            "es" => Self::Es,
+            "en" => Some(Self::En),
+            "ja" => Some(Self::Ja),
+            "ko" => Some(Self::Ko),
+            "ru" => Some(Self::Ru),
+            "es" => Some(Self::Es),
             "zh" => {
                 let simplified = rest.contains(&"hans")
                     || (!rest.contains(&"hant")
                         && (rest.is_empty() || rest.contains(&"cn") || rest.contains(&"sg")));
-                if simplified { Self::ZhCn } else { Self::En }
+                simplified.then_some(Self::ZhCn)
             }
-            _ => Self::En,
+            _ => None,
         }
     }
 
@@ -131,40 +140,12 @@ impl Locale {
     }
 }
 
-/// The locale the Windows display language asks for (D-150), detected once per run.
+/// The locale the OS display language asks for (D-150), detected once per run.
 pub fn system_locale() -> Locale {
     static SYSTEM: OnceLock<Locale> = OnceLock::new();
-    *SYSTEM
-        .get_or_init(|| windows_locale_name().map_or(Locale::En, |n| Locale::from_windows_tag(&n)))
-}
-
-/// The user's Windows display language as a locale name, such as `ja-JP`: the UI
-/// language first, then the user locale.
-fn windows_locale_name() -> Option<String> {
-    use windows_sys::Win32::Globalization::{
-        GetUserDefaultLocaleName, GetUserDefaultUILanguage, LCIDToLocaleName,
-    };
-    // LOCALE_NAME_MAX_LENGTH.
-    const MAX: usize = 85;
-    let read = |buffer: &[u16], written: i32| -> Option<String> {
-        // `written` counts the terminating null.
-        let len = usize::try_from(written).ok()?.checked_sub(1)?;
-        let name = String::from_utf16(buffer.get(..len)?).ok()?;
-        (!name.is_empty()).then_some(name)
-    };
-    let mut buffer = [0u16; MAX];
-    // SAFETY: takes no arguments and only reads the user's language setting.
-    let language = unsafe { GetUserDefaultUILanguage() };
-    // MAKELCID(language, SORT_DEFAULT) is the language id itself.
-    // SAFETY: the buffer is valid for MAX UTF-16 units, as its length says.
-    let written =
-        unsafe { LCIDToLocaleName(u32::from(language), buffer.as_mut_ptr(), MAX as i32, 0) };
-    if let Some(name) = read(&buffer, written) {
-        return Some(name);
-    }
-    // SAFETY: as above.
-    let written = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), MAX as i32) };
-    read(&buffer, written)
+    *SYSTEM.get_or_init(|| {
+        crate::platform::locale_name().map_or(Locale::En, |n| Locale::from_windows_tag(&n))
+    })
 }
 
 /// The locale to show for the stored `AppSettings.language` (D-150): the stored tag
@@ -1005,6 +986,20 @@ mod tests {
         ] {
             assert_eq!(Locale::from_windows_tag(windows), expected, "{windows}");
         }
+        // A list of preferred languages (Linux's LANGUAGE) skips what has no translation,
+        // English being one that does.
+        for (tag, expected) in [
+            ("ja", Some(Locale::Ja)),
+            ("en", Some(Locale::En)),
+            ("en-US", Some(Locale::En)),
+            ("zh-CN", Some(Locale::ZhCn)),
+            ("zh-TW", None),
+            ("zh-Hant", None),
+            ("fr-FR", None),
+            ("", None),
+        ] {
+            assert_eq!(Locale::from_language_tag(tag), expected, "{tag}");
+        }
     }
 
     // D-152: the bundled fonts, read as egui reads them.
@@ -1122,6 +1117,156 @@ mod tests {
                 "{}.ftl would draw tofu for {missing:?}",
                 locale.tag()
             );
+        }
+    }
+
+    #[test]
+    fn macos_shortcut_symbols_have_glyphs_in_proportional_and_monospace() {
+        let inter = ttf_parser::Face::parse(INTER, 0).unwrap();
+        let inter_display = ttf_parser::Face::parse(INTER_DISPLAY, 0).unwrap();
+        let plex = ttf_parser::Face::parse(PLEX_MONO, 0).unwrap();
+        let symbols = "⌘⌥⇧⌃+=-";
+        for locale in Locale::ALL {
+            let cjk = ttf_parser::Face::parse(NOTO_CJK, locale.cjk_face()).unwrap();
+            for ch in symbols.chars() {
+                assert!(
+                    covers(&inter, ch) || covers(&cjk, ch),
+                    "Proportional lacks {ch:?} for {}",
+                    locale.tag()
+                );
+                assert!(
+                    covers(&plex, ch) || covers(&inter, ch) || covers(&cjk, ch),
+                    "Monospace lacks {ch:?} for {}",
+                    locale.tag()
+                );
+                assert!(
+                    covers(&inter_display, ch) || covers(&inter, ch) || covers(&cjk, ch),
+                    "Display lacks {ch:?} for {}",
+                    locale.tag()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn platform_aware_copy_formats_for_windows_linux_and_macos() {
+        for locale in Locale::ALL {
+            with_test_locale(locale, || {
+                let tag = locale.tag();
+                for (macos, os) in [(false, "windows"), (false, "linux"), (true, "macos")] {
+                    let zoom_in = crate::keys::t_for("menu-zoom-in-gesture", macos, os);
+                    let zoom_out = crate::keys::t_for("menu-zoom-out-gesture", macos, os);
+                    let add_point =
+                        crate::keys::t_for("settings-adding-a-volume-point-takes", macos, os);
+                    let ui_scale =
+                        crate::keys::t_for("settings-makes-text-and-controls-larger", macos, os);
+                    let bind_help =
+                        crate::keys::t_for("settings-click-change-and-press-the", macos, os);
+                    let browser = crate::keys::t_for("browser-help", macos, os);
+                    let shift_drag = crate::keys::t_for("key-shift-drag", macos, os);
+                    let midi_help = crate::keys::t_for("midi-offset-help", macos, os);
+                    let follow = t("settings-follow-the-windows-setting");
+                    let following = t("settings-following-the-windows-animation-setting");
+
+                    for neutral in [&ui_scale, &follow, &following] {
+                        assert!(
+                            !neutral.contains("Windows"),
+                            "{tag} ({os}) still mentions Windows: {neutral}"
+                        );
+                    }
+                    if macos {
+                        assert!(zoom_in.contains('⌥') && zoom_out.contains('⌥'), "{tag}");
+                        assert!(add_point.contains('⌘') && add_point.contains("⌘Z"), "{tag}");
+                        assert!(ui_scale.contains("⌘=") && ui_scale.contains("⌘-"), "{tag}");
+                        assert!(
+                            bind_help.contains('⌘')
+                                && bind_help.contains('⇧')
+                                && bind_help.contains('⌥'),
+                            "{tag}"
+                        );
+                        assert!(shift_drag.contains('⇧'), "{tag}");
+                        // The Shift of the offset field's arrow keys is named as the Mac does.
+                        assert!(
+                            midi_help.contains('⇧') && !midi_help.contains("Shift"),
+                            "{tag}: {midi_help}"
+                        );
+                        assert!(browser.contains("⌘V"), "{tag}");
+                        assert!(
+                            browser.contains("Finder") || browser.contains("访达"),
+                            "{tag}: {browser}"
+                        );
+                    } else {
+                        assert!(!zoom_in.contains('⌥') && zoom_in.contains("Alt"), "{tag}");
+                        assert!(add_point.contains("Ctrl+"), "{tag}");
+                        assert!(
+                            ui_scale.contains("Ctrl+=") && ui_scale.contains("Ctrl+-"),
+                            "{tag}"
+                        );
+                        assert!(shift_drag.contains("Shift+"), "{tag}");
+                        assert!(
+                            midi_help.contains("Shift") && !midi_help.contains('⇧'),
+                            "{tag}: {midi_help}"
+                        );
+                        assert!(browser.contains("Ctrl+V"), "{tag}");
+                        if os == "linux" {
+                            assert!(!browser.contains("Windows"), "{tag}: {browser}");
+                            assert!(!browser.contains("Finder"), "{tag}: {browser}");
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn drum_separation_copy_formats_for_windows_linux_and_macos() {
+        for locale in Locale::ALL {
+            with_test_locale(locale, || {
+                let tag = locale.tag();
+                for (macos, os, expected_lib, expected_script) in [
+                    (false, "windows", "onnxruntime.dll", "make-drums-model.ps1"),
+                    (false, "linux", "libonnxruntime.so", "make-drums-model.sh"),
+                    (true, "macos", "libonnxruntime.dylib", "make-drums-model.sh"),
+                ] {
+                    for key in [
+                        "project-onnx-runtime-onnxruntime-dll-is",
+                        "settings-onnx-runtime-onnxruntime-dll-is",
+                        "rail-no-runtime",
+                    ] {
+                        let text = crate::keys::t_for(key, macos, os);
+                        assert!(
+                            text.contains(expected_lib),
+                            "{tag} ({os}) `{key}` missing {expected_lib}: {text}"
+                        );
+                    }
+                    for key in [
+                        "settings-make-drums-model-ps1-made",
+                        "settings-2-right-click-make-drums",
+                        "worker-model-script",
+                    ] {
+                        let text = crate::keys::t_for(key, macos, os);
+                        assert!(
+                            text.contains(expected_script),
+                            "{tag} ({os}) `{key}` missing {expected_script}: {text}"
+                        );
+                    }
+                    let step1 =
+                        crate::keys::t_for("settings-1-write-the-script-explorer", macos, os);
+                    if os == "macos" {
+                        assert!(
+                            step1.contains("Finder") || step1.contains("访达"),
+                            "{tag} (macos): {step1}"
+                        );
+                    } else if os == "linux" {
+                        assert!(
+                            !step1.contains("Explorer")
+                                && !step1.contains("Finder")
+                                && !step1.contains("访达"),
+                            "{tag} (linux): {step1}"
+                        );
+                    }
+                }
+            });
         }
     }
 }

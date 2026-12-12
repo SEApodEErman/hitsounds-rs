@@ -104,7 +104,7 @@ pub const MIN_HEIGHT: f32 = 560.0;
 pub const INITIAL_WIDTH: f32 = 1440.0;
 pub const INITIAL_HEIGHT: f32 = 860.0;
 
-/// Interface scale choices (D-68), on top of the Windows display scale.
+/// Interface scale choices (D-68), on top of the system display scale.
 pub const UI_SCALES: [f32; 7] = [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 /// Share of the monitor the scaled minimum window may take, leaving room for the taskbar.
 const SCALE_MONITOR_SHARE: f32 = 0.92;
@@ -123,7 +123,7 @@ pub fn scale_fits(ctx: &Context, scale: f32) -> bool {
     })
 }
 
-/// The next larger (`up`) or smaller fitting scale, for Ctrl+= and Ctrl+-.
+/// The next larger (`up`) or smaller fitting scale, for Ctrl/Cmd+= and Ctrl/Cmd+-.
 pub fn step_scale(ctx: &Context, current: f32, up: bool) -> Option<f32> {
     let fits = |s: &&f32| scale_fits(ctx, **s);
     if up {
@@ -243,6 +243,11 @@ fn font_definitions(locale: Locale) -> FontDefinitions {
         }
         entry.insert(0, name.into());
     }
+    // IBM Plex Mono lacks macOS modifier glyphs such as ⌘, ⌥ and ⇧ (§17.7); put Inter
+    // right behind it so Monospace covers them before Noto CJK (which lacks ⌥).
+    let mono = fonts.families.entry(FontFamily::Monospace).or_default();
+    let after_plex = usize::from(mono.first().is_some_and(|n| n == "IBM Plex Mono"));
+    mono.insert(after_plex, "Inter".into());
     // D-152: CJK last, behind Inter / Inter Display / IBM Plex Mono and egui's own
     // fallbacks, so it only draws what nothing before it has and Latin, Cyrillic and
     // symbol rendering stay exactly as they were.
@@ -389,18 +394,67 @@ pub fn mono_time(text: impl Into<String>) -> RichText {
         .color(ACCENT)
 }
 
-/// Small keycaps for a key combination such as `Ctrl+Shift+Z`.
+/// Splits a shortcut string such as `Ctrl+Shift+Z`, `⌘S`, `⇧⌘Z`, `Ctrl++`, or `⌘+`
+/// into individual keycap labels.
+pub(crate) fn keycap_parts(shortcut: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = shortcut.trim();
+    while !rest.is_empty() {
+        if let Some(first) = rest.chars().next()
+            && matches!(first, '⌘' | '⌥' | '⇧' | '⌃')
+        {
+            let len = first.len_utf8();
+            parts.push(&rest[..len]);
+            rest = rest[len..].trim_start();
+            if let Some(after) = rest.strip_prefix('+')
+                && !after.trim_start().is_empty()
+            {
+                rest = after.trim_start();
+            }
+            continue;
+        }
+        if rest == "+" {
+            parts.push("+");
+            break;
+        }
+        match rest.find('+') {
+            Some(0) => {
+                parts.push("+");
+                rest = rest[1..].trim_start();
+                if let Some(after) = rest.strip_prefix('+')
+                    && !after.trim_start().is_empty()
+                {
+                    rest = after.trim_start();
+                }
+            }
+            Some(idx) => {
+                let part = rest[..idx].trim_end();
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                rest = rest[idx + 1..].trim_start();
+            }
+            None => {
+                parts.push(rest);
+                break;
+            }
+        }
+    }
+    parts
+}
+
+/// Small keycaps for a key combination such as `Ctrl+Shift+Z` or `⇧⌘Z`.
 pub fn keycaps(ui: &mut Ui, shortcut: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = SMALL;
-        for key in shortcut.split('+') {
+        for key in keycap_parts(shortcut) {
             Frame::new()
                 .fill(RAISED)
                 .stroke(stroke(EDGE))
                 .corner_radius(SMALL as u8)
                 .inner_margin(Margin::symmetric(5, 1))
                 .show(ui, |ui| {
-                    ui.label(meta(key.trim(), MUTED));
+                    ui.label(meta(key, MUTED));
                 });
         }
     });
@@ -450,4 +504,43 @@ pub fn primary<'a>(ui: &mut Ui, content: impl IntoAtoms<'a>) -> Response {
 
 pub fn ease_out(progress: f32) -> f32 {
     1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keycaps_split_windows_linux_and_macos_combinations() {
+        assert_eq!(keycap_parts("Ctrl+Shift+Z"), ["Ctrl", "Shift", "Z"]);
+        assert_eq!(keycap_parts("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(keycap_parts("Ctrl+Shift++"), ["Ctrl", "Shift", "+"]);
+        assert_eq!(keycap_parts("+"), ["+"]);
+        assert_eq!(keycap_parts("Ctrl+Plus"), ["Ctrl", "Plus"]);
+        assert_eq!(keycap_parts("⌘S"), ["⌘", "S"]);
+        assert_eq!(keycap_parts("⇧⌘Z"), ["⇧", "⌘", "Z"]);
+        assert_eq!(keycap_parts("⌥⇧⌘H"), ["⌥", "⇧", "⌘", "H"]);
+        assert_eq!(keycap_parts("⌘+"), ["⌘", "+"]);
+        assert_eq!(keycap_parts("⌘++"), ["⌘", "+"]);
+        assert_eq!(keycap_parts("⌘+click"), ["⌘", "click"]);
+        assert_eq!(keycap_parts("⌥+Wheel"), ["⌥", "Wheel"]);
+        assert_eq!(keycap_parts("Esc"), ["Esc"]);
+        assert!(keycap_parts("").is_empty());
+    }
+
+    #[test]
+    fn monospace_falls_back_to_inter_before_noto_cjk() {
+        for locale in Locale::ALL {
+            let defs = font_definitions(locale);
+            let mono = &defs.families[&FontFamily::Monospace];
+            let plex = mono.iter().position(|n| n == "IBM Plex Mono").unwrap();
+            let inter = mono.iter().position(|n| n == "Inter").unwrap();
+            let noto = mono.iter().position(|n| n == NOTO_CJK_NAME).unwrap();
+            assert!(
+                plex < inter && inter < noto,
+                "{:?}: expected IBM Plex Mono < Inter < Noto CJK, got {mono:?}",
+                locale
+            );
+        }
+    }
 }

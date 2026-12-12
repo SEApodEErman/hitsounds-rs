@@ -159,7 +159,7 @@ impl Request {
         let lengths = [song.frames(), song.frames() + mp3_trim.map_or(0, |t| t.start + t.end)];
         if let Some((path, _)) = self.known.iter().find(|(p, o)| {
             *o == origin
-                && decode_file(&self.root.join(p)).is_ok_and(|stem| {
+                && decode_file(&hs_core::paths::join_stored(&self.root, p)).is_ok_and(|stem| {
                     stem.sample_rate == song.sample_rate && lengths.contains(&stem.frames())
                 })
         }) {

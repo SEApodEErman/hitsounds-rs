@@ -13,9 +13,11 @@
 pub mod apply;
 pub mod backup;
 pub mod checks;
+mod disk;
 pub mod encode;
 pub mod export;
 pub mod library;
+pub mod lookup;
 pub mod names;
 pub mod notice;
 pub mod plan;

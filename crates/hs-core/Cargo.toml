@@ -13,3 +13,4 @@ serde_json.workspace = true
 thiserror.workspace = true
 midly.workspace = true
 tempfile.workspace = true
+unicode-normalization.workspace = true

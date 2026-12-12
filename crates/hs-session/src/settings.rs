@@ -100,10 +100,20 @@ impl Default for Levels {
 impl Levels {
     /// Linear gains for the song, scheduled hits and auditions.
     pub fn gains(&self) -> (f32, f32, f32) {
-        let level = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let level = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
         let master = level(self.master);
         let effects = master * level(self.effects);
-        let music = if self.music_muted { 0.0 } else { master * level(self.music) };
+        let music = if self.music_muted {
+            0.0
+        } else {
+            master * level(self.music)
+        };
         let hits = if self.hits_muted { 0.0 } else { effects };
         (music, hits, effects)
     }
@@ -278,7 +288,11 @@ impl Settings {
             .map(|s| s.clamp(0.5, 3.0))
             .filter(|s| (s - 1.0).abs() > f32::EPSILON);
         value.levels.sanitize();
-        Self { path, value, warning }
+        Self {
+            path,
+            value,
+            warning,
+        }
     }
 
     fn update(&mut self, f: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
@@ -358,7 +372,9 @@ impl Settings {
     pub fn set_levels(&mut self, mut levels: Levels) -> Result<(), String> {
         levels.sanitize();
         let saved = self.value.levels;
-        if (saved.master, saved.music, saved.effects) == (levels.master, levels.music, levels.effects) {
+        if (saved.master, saved.music, saved.effects)
+            == (levels.master, levels.music, levels.effects)
+        {
             self.value.levels = levels;
             return Ok(());
         }
@@ -403,7 +419,8 @@ impl Settings {
     /// Adds a SoundFont after checking that it reads and has a preset (D-100).
     pub fn add_soundfont(&mut self, file: &Path) -> Result<(), String> {
         let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let font = hs_audio::soundfont::Font::read(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        let font = hs_audio::soundfont::Font::read(&bytes)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         if font.presets().is_empty() {
             return Err(format!("{} has no presets.", file.display()));
         }
@@ -444,11 +461,16 @@ impl Settings {
     }
 
     /// Remembers which octave name is middle C for a kit folder (D-99).
-    pub fn set_kit_middle_c(&mut self, kit: &Path, middle_c: hs_core::instrument::MiddleC) -> Result<(), String> {
+    pub fn set_kit_middle_c(
+        &mut self,
+        kit: &Path,
+        middle_c: hs_core::instrument::MiddleC,
+    ) -> Result<(), String> {
         let kit = plain(kit);
         let key = path_key(&kit);
         self.update(|v| {
-            v.kit_middle_c.retain(|existing, _| path_key(existing) != key);
+            v.kit_middle_c
+                .retain(|existing, _| path_key(existing) != key);
             v.kit_middle_c.insert(kit, middle_c);
         })
     }
@@ -532,20 +554,18 @@ fn now_ms() -> u64 {
 /// project never appears twice under two spellings of its path.
 fn plain(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{rest}"))
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        PathBuf::from(rest)
-    } else {
+    let plain = hs_core::paths::strip_verbatim(&text);
+    if plain == text {
         path.to_path_buf()
+    } else {
+        PathBuf::from(plain)
     }
 }
 
+/// Equal keys are one file, with case ignored on Windows only (D-165). The verbatim
+/// prefix goes on every OS, since settings may hold a path from a Windows profile.
 fn path_key(path: &Path) -> String {
-    plain(path)
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_lowercase()
+    hs_core::paths::host_key(&plain(path))
 }
 
 fn touch(recent: &mut Vec<RecentProject>, file: &Path, name: &str, mapset_dir: &Path, at: u64) {
@@ -571,27 +591,71 @@ mod tests {
     fn touch_moves_to_front_and_caps_length() {
         let mut recent = Vec::new();
         for i in 0..20 {
-            touch(&mut recent, Path::new(&format!("p{i}/project.json")), "n", Path::new("m"), i);
+            touch(
+                &mut recent,
+                Path::new(&format!("p{i}/project.json")),
+                "n",
+                Path::new("m"),
+                i,
+            );
         }
         assert_eq!(recent.len(), MAX_RECENT);
         assert_eq!(recent[0].file, Path::new("p19/project.json"));
-        touch(&mut recent, Path::new("p15/project.json"), "renamed", Path::new("m"), 99);
+        touch(
+            &mut recent,
+            Path::new("p15/project.json"),
+            "renamed",
+            Path::new("m"),
+            99,
+        );
         assert_eq!(recent.len(), MAX_RECENT);
         assert_eq!(recent[0].name, "renamed");
-        assert_eq!(recent.iter().filter(|r| r.file == Path::new("p15/project.json")).count(), 1);
+        assert_eq!(
+            recent
+                .iter()
+                .filter(|r| r.file == Path::new("p15/project.json"))
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn verbatim_paths_dedupe_with_plain_ones() {
-        assert_eq!(plain(Path::new(r"\\?\C:\a\project.json")), Path::new(r"C:\a\project.json"));
-        assert_eq!(plain(Path::new(r"\\?\UNC\srv\share\p.json")), Path::new(r"\\srv\share\p.json"));
+        assert_eq!(
+            plain(Path::new(r"\\?\C:\a\project.json")),
+            Path::new(r"C:\a\project.json")
+        );
+        assert_eq!(
+            plain(Path::new(r"\\?\UNC\srv\share\p.json")),
+            Path::new(r"\\srv\share\p.json")
+        );
+        // `UNC` in any case, which a Windows API may hand back.
+        assert_eq!(
+            plain(Path::new(r"\\?\unc\srv\share\p.json")),
+            Path::new(r"\\srv\share\p.json")
+        );
+        assert_eq!(
+            plain(Path::new(r"\\?\Unc\srv\share\p.json")),
+            Path::new(r"\\srv\share\p.json")
+        );
+        assert_eq!(plain(Path::new("a/b.json")), Path::new("a/b.json"));
+        assert_eq!(
+            path_key(Path::new(r"\\?\unc\srv\share\p.json")),
+            path_key(Path::new(r"\\srv\share\p.json"))
+        );
         let dir = tempfile::tempdir().unwrap();
         let mut settings = Settings::load(Some(dir.path().join("settings.json")));
         settings.touch_recent(Path::new(r"C:\a\project.json"), "A", Path::new("m"));
-        settings.touch_recent(Path::new(r"\\?\C:\a\project.json"), "A", Path::new(r"\\?\C:\m"));
+        settings.touch_recent(
+            Path::new(r"\\?\C:\a\project.json"),
+            "A",
+            Path::new(r"\\?\C:\m"),
+        );
         assert_eq!(settings.value.recent.len(), 1);
         assert_eq!(settings.value.recent[0].mapset_dir, Path::new(r"C:\m"));
-        settings.forget_recent(Path::new(r"\\?\C:\a\project.json")).unwrap();
+        settings
+            .forget_recent(Path::new(r"\\?\C:\a\project.json"))
+            .unwrap();
         assert!(settings.value.recent.is_empty());
     }
 
@@ -601,7 +665,9 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let mut settings = Settings::load(Some(path.clone()));
         assert!(settings.warning.is_none());
-        settings.set_skin_dir(Some("C:/skins/default".into())).unwrap();
+        settings
+            .set_skin_dir(Some("C:/skins/default".into()))
+            .unwrap();
         settings.touch_recent(Path::new("a/project.json"), "A", Path::new("songs/a"));
         settings.set_ui_scale(Some(1.25)).unwrap();
         assert!(!settings.value.plain_click_adds_volume());
@@ -624,19 +690,37 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let mut settings = Settings::load(Some(path.clone()));
-        let levels = Levels { master: 0.5, music: 0.25, effects: 0.8, music_muted: true, hits_muted: true };
+        let levels = Levels {
+            master: 0.5,
+            music: 0.25,
+            effects: 0.8,
+            music_muted: true,
+            hits_muted: true,
+        };
         settings.set_levels(levels).unwrap();
         assert_eq!(settings.value.levels, levels);
         let back = Settings::load(Some(path)).value.levels;
         assert_eq!((back.master, back.music, back.effects), (0.5, 0.25, 0.8));
-        assert!(!back.music_muted && !back.hits_muted, "the app never opens muted");
+        assert!(
+            !back.music_muted && !back.hits_muted,
+            "the app never opens muted"
+        );
     }
 
     #[test]
     fn level_gains_multiply_by_master_and_hit_mute_keeps_auditions() {
-        let levels = Levels { master: 0.5, music: 0.5, effects: 0.8, ..Levels::default() };
+        let levels = Levels {
+            master: 0.5,
+            music: 0.5,
+            effects: 0.8,
+            ..Levels::default()
+        };
         assert_eq!(levels.gains(), (0.25, 0.4, 0.4));
-        let muted = Levels { hits_muted: true, music_muted: true, ..levels };
+        let muted = Levels {
+            hits_muted: true,
+            music_muted: true,
+            ..levels
+        };
         assert_eq!(muted.gains(), (0.0, 0.0, 0.4));
         let old: AppSettings = serde_json::from_str(r#"{"recent":[]}"#).unwrap();
         assert_eq!(old.levels, Levels::default());
@@ -656,7 +740,10 @@ mod tests {
     fn language_round_trips_and_is_omitted_when_following_windows() {
         let json = serde_json::to_string(&AppSettings::default()).unwrap();
         assert!(!json.contains("language"), "None is not stored: {json}");
-        let chosen = AppSettings { language: Some("ja".into()), ..AppSettings::default() };
+        let chosen = AppSettings {
+            language: Some("ja".into()),
+            ..AppSettings::default()
+        };
         let json = serde_json::to_string(&chosen).unwrap();
         assert!(json.contains(r#""language":"ja""#), "{json}");
         let back: AppSettings = serde_json::from_str(&json).unwrap();
@@ -669,18 +756,28 @@ mod tests {
         assert_eq!(peek_language(&path), None, "no file yet");
         let mut settings = Settings::load(Some(path.clone()));
         settings.set_language(Some(" zh-CN ".into())).unwrap();
-        assert_eq!(Settings::load(Some(path.clone())).value.language.as_deref(), Some("zh-CN"));
+        assert_eq!(
+            Settings::load(Some(path.clone())).value.language.as_deref(),
+            Some("zh-CN")
+        );
         assert_eq!(peek_language(&path).as_deref(), Some("zh-CN"));
         settings.set_language(Some(String::new())).unwrap();
         assert_eq!(settings.value.language, None);
         assert_eq!(peek_language(&path), None);
         std::fs::write(&path, r#"{"language":" ja "}"#).unwrap();
-        assert_eq!(peek_language(&path).as_deref(), Some("ja"), "trimmed like a save");
+        assert_eq!(
+            peek_language(&path).as_deref(),
+            Some("ja"),
+            "trimmed like a save"
+        );
         std::fs::write(&path, r#"{"language":"  "}"#).unwrap();
         assert_eq!(peek_language(&path), None);
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(peek_language(&path), None);
-        assert!(!path.with_extension("json.bak").exists(), "peeking has no side effects");
+        assert!(
+            !path.with_extension("json.bak").exists(),
+            "peeking has no side effects"
+        );
     }
 
     #[test]
@@ -691,5 +788,24 @@ mod tests {
         let settings = Settings::load(Some(path));
         assert!(settings.warning.is_some());
         assert_eq!(settings.value, AppSettings::default());
+    }
+
+    #[test]
+    fn keybinds_round_trip_through_settings_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut settings = Settings::load(Some(path.clone()));
+        let keybinds = BTreeMap::from([
+            ("save".to_owned(), vec!["Ctrl+S".to_owned()]),
+            ("open_project".to_owned(), vec!["Cmd+O".to_owned()]),
+            (
+                "delete_selection".to_owned(),
+                vec!["Backspace".to_owned(), "Delete".to_owned()],
+            ),
+            ("help".to_owned(), Vec::new()),
+        ]);
+        settings.set_keybinds(keybinds.clone()).unwrap();
+        let reloaded = Settings::load(Some(path));
+        assert_eq!(reloaded.value.keybinds, keybinds);
     }
 }

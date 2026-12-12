@@ -7,29 +7,51 @@ the model file once with these scripts, then choose it in hitsounds-rs under
 
 ## Make the model
 
-The quick way (D-121) needs only [uv](https://docs.astral.sh/uv/), and offers to
-install it with winget:
+The quick way (D-121, D-168) needs only [uv](https://docs.astral.sh/uv/):
+
+On Windows (`make-drums-model.ps1` offers to install `uv` with winget):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File make-drums-model.ps1
 ```
 
-It sets up Python 3.12, installs the packages in `requirements.txt`, exports, runs
-`reference.py verify`, and removes its environment (pass `-KeepEnvironment` to keep
-it). The app embeds these scripts and `requirements.txt`, and writes them out from
-**App settings → Drum separation model → Make the model script…**, since releases
-don't include this folder.
+On Linux (`x86_64`, `aarch64`) and macOS (`arm64`):
+
+```sh
+./make-drums-model.sh
+```
+
+It sets up Python 3.12, installs the platform's hash-locked packages, exports, runs
+`reference.py verify`, and removes its environment (pass `-KeepEnvironment` on Windows
+or `--keep-environment` on macOS/Linux to keep it). The app embeds these scripts and
+the per-platform requirements files, and writes the matching one out from **App settings →
+Drum separation model → Make the model script…**, since releases don't include this
+folder.
 
 By hand, with Python 3.12:
 
 ```sh
+# Windows:
 uv venv --python 3.12 .venv
 uv pip install --python .venv/Scripts/python.exe --require-hashes -r requirements.txt
 .venv/Scripts/python.exe export_drums_onnx.py --out htdemucs_ft_drums.onnx
+
+# Linux (x86_64 or aarch64) / macOS (arm64):
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python --require-hashes --index-strategy unsafe-best-match -r requirements-linux-x86_64.txt
+.venv/bin/python export_drums_onnx.py --out htdemucs_ft_drums.onnx
 ```
 
-`requirements.txt` pins every package to a version and its SHA-256 (D-133). To change
-a package, edit `requirements.in` and lock it again with the command at its top.
+Each requirements file pins every package to a version and its SHA-256 (D-133):
+`requirements.txt` (Windows x86_64), `requirements-linux-x86_64.txt`,
+`requirements-linux-aarch64.txt`, and `requirements-macos-arm64.txt`. Linux lock files
+use PyTorch's CPU wheel index (`--extra-index-url https://download.pytorch.org/whl/cpu`)
+so users don't download multi-GB CUDA wheels; `--index-strategy unsafe-best-match` lets
+`uv` read from both indexes while `--require-hashes` still enforces every archive hash.
+Intel macOS (`x86_64`) is not supported (ONNX Runtime 1.31.1 ships no `osx-x64` binary
+and PyTorch dropped macOS x86_64 wheels before `torch.onnx.export`'s `dynamo=False`
+flag). To change a package, edit `requirements.in` and re-lock each platform with the
+commands at its top.
 
 This downloads `f7e0c4bc.safetensors` (80 MB) from the Hugging Face repo
 `adefossez/HTDemucs-ft` at a pinned commit, checks its SHA-256, and writes a 185 MB

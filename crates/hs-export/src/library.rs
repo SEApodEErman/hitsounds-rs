@@ -1,5 +1,6 @@
 //! Loading sample sources and rendering merged sample files.
 
+use crate::lookup::Lookup;
 use hs_audio::{AudioBuffer, conform, decode_file};
 use hs_core::packing::{Source, SourceMix};
 use hs_core::paths::NetworkTrust;
@@ -28,18 +29,26 @@ pub const SAMPLE_EXTENSIONS: [&str; 3] = ["wav", "mp3", "ogg"];
 /// Rendered sample files are written at this rate.
 pub const RENDER_RATE: u32 = 44_100;
 
-/// Finds `<dir>/<stem>.<wav|ogg|mp3>`.
+/// Finds `<dir>/<stem>.<wav|mp3|ogg>`, as osu! does: the stem and the extension may be
+/// in any case, an exact name wins over one that differs in case, and the extensions are
+/// tried in osu!'s order (D-166).
 pub fn find_sample(dir: &Path, stem: &str) -> Option<PathBuf> {
+    find_sample_in(&Lookup::new(dir), stem)
+}
+
+/// [`find_sample`] in a folder that is looked at again and again, such as the skin.
+fn find_sample_in(lookup: &Lookup, stem: &str) -> Option<PathBuf> {
     SAMPLE_EXTENSIONS
         .iter()
-        .map(|ext| dir.join(format!("{stem}.{ext}")))
-        .find(|p| p.is_file())
+        .find_map(|ext| lookup.find_file(&format!("{stem}.{ext}")))
 }
 
 /// Decodes and caches the audio behind [`Source`]s for one project.
 pub struct SampleLibrary {
     project_dir: PathBuf,
     skin_dir: Option<PathBuf>,
+    /// The skin folder's lookup, which lists the folder once and not for every sample.
+    skin: Option<Lookup>,
     /// The project folder's own server is always trusted; others come from the app (D-127).
     trust: NetworkTrust,
     cache: HashMap<Source, Result<Arc<AudioBuffer>, RenderError>>,
@@ -54,6 +63,7 @@ impl SampleLibrary {
         let trust = std::iter::once(&project_dir).collect();
         Self {
             project_dir,
+            skin: skin_dir.as_deref().map(Lookup::new),
             skin_dir,
             trust,
             cache: HashMap::new(),
@@ -82,6 +92,7 @@ impl SampleLibrary {
     /// Changing the skin folder drops every cached skin sample.
     pub fn set_skin_dir(&mut self, skin_dir: Option<PathBuf>) {
         if self.skin_dir != skin_dir {
+            self.skin = skin_dir.as_deref().map(Lookup::new);
             self.skin_dir = skin_dir;
             self.cache
                 .retain(|s, _| !matches!(s, Source::Skin { .. } | Source::SkinSlider { .. }));
@@ -94,6 +105,13 @@ impl SampleLibrary {
     pub fn clear(&mut self) {
         self.cache.clear();
         self.conformed.clear();
+        self.forget_skin_listing();
+    }
+
+    fn forget_skin_listing(&mut self) {
+        if let Some(skin) = &mut self.skin {
+            skin.forget_listing();
+        }
     }
 
     /// Seeds the cache with an already-decoded buffer so a pending import can preview
@@ -108,24 +126,25 @@ impl SampleLibrary {
         if path.is_absolute() {
             path.to_path_buf()
         } else {
-            self.project_dir.join(path)
+            hs_core::paths::join_stored(&self.project_dir, path)
         }
     }
 
     /// The skin file for a default sound, if the skin folder has one (D-30).
     pub fn skin_file(&self, set: SampleSet, sound: Hitsound) -> Result<PathBuf, RenderError> {
         let stem = sample_file_stem(set, sound, 1).unwrap_or_else(|| "auto".into());
-        let dir = self
-            .skin_dir
-            .as_deref()
+        let skin = self
+            .skin
+            .as_ref()
             .ok_or_else(|| RenderError::NoSkinDir(stem.clone()))?;
-        find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem))
+        find_sample_in(skin, &stem).ok_or(RenderError::MissingSkinSample(stem))
     }
 
     /// Drops cached failures, so a file that has appeared since (a kit key just copied,
     /// a SoundFont note just rendered) loads on the next try.
     pub fn forget_failures(&mut self) {
         self.cache.retain(|_, loaded| loaded.is_ok());
+        self.forget_skin_listing();
     }
 
     /// The decoded audio of one source, at its native rate and layout.
@@ -141,11 +160,11 @@ impl SampleLibrary {
             Source::SkinSlider { set, sound } => {
                 let stem = sound.stem(*set, 1).unwrap_or_default();
                 let path = self
-                    .skin_dir
-                    .as_deref()
+                    .skin
+                    .as_ref()
                     .ok_or_else(|| RenderError::NoSkinDir(stem.clone()))
-                    .and_then(|dir| {
-                        find_sample(dir, &stem).ok_or(RenderError::MissingSkinSample(stem))
+                    .and_then(|skin| {
+                        find_sample_in(skin, &stem).ok_or(RenderError::MissingSkinSample(stem))
                     });
                 path.and_then(|p| decode_file(&p).map_err(|e| RenderError::Decode(e.to_string())))
             }
@@ -247,6 +266,87 @@ pub fn describe(mixes: &BTreeSet<SourceMix>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_saved_on_windows_loads_its_backslash_sample_paths() {
+        // D-165: `samples\kits\Piano\C4.wav` is a path on every OS, not one file name.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("samples").join("kits").join("Piano");
+        std::fs::create_dir_all(&folder).unwrap();
+        let tone = AudioBuffer::silent(44_100, 1, 4410);
+        std::fs::write(folder.join("C4.wav"), crate::wav::encode_pcm16(&tone)).unwrap();
+
+        let mut library = SampleLibrary::new(dir.path(), None);
+        let stored = PathBuf::from(r"samples\kits\Piano\C4.wav");
+        assert_eq!(library.resolve_path(&stored), folder.join("C4.wav"));
+        let source = Source::File { path: stored };
+        assert_eq!(library.load(&source).unwrap().frames(), 4410);
+        // Forward slashes, as a project made elsewhere may have them, resolve the same.
+        let slashes = PathBuf::from("samples/kits/Piano/C4.wav");
+        assert_eq!(library.resolve_path(&slashes), folder.join("C4.wav"));
+    }
+
+    #[test]
+    fn the_skin_folder_is_listed_once_and_again_only_when_asked() {
+        let skin = tempfile::tempdir().unwrap();
+        std::fs::write(skin.path().join("Normal-HitClap.WAV"), "clap").unwrap();
+        let mut library = SampleLibrary::new(skin.path(), Some(skin.path().to_path_buf()));
+        let found = |library: &SampleLibrary, sound| {
+            library
+                .skin_file(SampleSet::Normal, sound)
+                .ok()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+        };
+        assert_eq!(found(&library, Hitsound::Clap).as_deref(), Some("clap"));
+        assert_eq!(found(&library, Hitsound::Clap).as_deref(), Some("clap"));
+        // A disk that ignores case finds the file by its exact name, with no listing.
+        let listed = library.skin.as_ref().unwrap().is_listed();
+        std::fs::write(skin.path().join("Normal-HitFinish.OGG"), "finish").unwrap();
+        if listed {
+            // Listed once already, so a file that only differs in case is not seen yet.
+            assert_eq!(found(&library, Hitsound::Finish), None);
+            library.forget_failures();
+            assert_eq!(found(&library, Hitsound::Finish).as_deref(), Some("finish"));
+            library.clear();
+            assert!(!library.skin.as_ref().unwrap().is_listed());
+            assert_eq!(found(&library, Hitsound::Clap).as_deref(), Some("clap"));
+            assert!(library.skin.as_ref().unwrap().is_listed());
+        } else {
+            assert_eq!(found(&library, Hitsound::Finish).as_deref(), Some("finish"));
+        }
+        // Another skin folder starts with no listing.
+        let other = tempfile::tempdir().unwrap();
+        library.set_skin_dir(Some(other.path().to_path_buf()));
+        assert!(!library.skin.as_ref().unwrap().is_listed());
+        assert_eq!(found(&library, Hitsound::Clap), None);
+        library.set_skin_dir(None);
+        assert!(matches!(
+            library.skin_file(SampleSet::Normal, Hitsound::Clap),
+            Err(RenderError::NoSkinDir(_))
+        ));
+    }
+
+    #[test]
+    fn skin_samples_are_found_in_any_case_and_osus_extension_order() {
+        // D-166: the stem and the extension may be in any case, and `.wav` comes first.
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["Soft-HitNormal.OGG", "drum-hitclap.mp3", "DRUM-HITCLAP.Wav"] {
+            std::fs::write(dir.path().join(file), file).unwrap();
+        }
+        let name = |stem| {
+            find_sample(dir.path(), stem)
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+        };
+        assert_eq!(
+            name("soft-hitnormal").as_deref(),
+            Some("soft-hitnormal.ogg")
+        );
+        assert_eq!(name("Drum-HitClap").as_deref(), Some("drum-hitclap.wav"));
+        assert_eq!(name("normal-hitwhistle"), None);
+        // On a case-sensitive disk the file really is the one in the other case.
+        let found = find_sample(dir.path(), "drum-hitclap").unwrap();
+        assert_eq!(std::fs::read_to_string(found).unwrap(), "DRUM-HITCLAP.Wav");
+    }
 
     #[test]
     fn a_sample_on_an_untrusted_server_is_not_opened() {

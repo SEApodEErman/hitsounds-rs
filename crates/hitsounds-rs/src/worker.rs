@@ -1,10 +1,14 @@
 //! Disk, decoding, and audio schedule rebuilds run here (D-48, D-55).
 
+#[cfg(not(windows))]
+use crate::file_dialog;
 use crate::{
-    chrome::Owner,
     editor::model::{Layer, Objects, Wave},
     export_view::{ExportRequest, ExportReview, LineDiff},
-    i18n, theme,
+    file_dialog::{Kind, Spec},
+    i18n,
+    platform::Owner,
+    theme,
 };
 use eframe::egui::Context;
 use hs_core::{
@@ -22,7 +26,6 @@ use hs_session::{
     songs::SongIndex,
 };
 use osu_format::{Hitsound, SampleSet};
-use rfd::FileDialog;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
@@ -33,7 +36,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What the app is waiting on: a running job, or the settings load at startup. Control
@@ -208,8 +211,10 @@ pub enum Job {
     Recover(PathBuf),
     /// Drop this recovery copy (D-131).
     DiscardRecovery(PathBuf),
-    /// The app is closing, after the save prompt (D-131).
-    Shutdown,
+    /// The app is closing; `approved` records whether the user approved the exit (D-131).
+    Shutdown {
+        approved: bool,
+    },
     Save,
     Refresh {
         automatic: bool,
@@ -424,7 +429,7 @@ impl Job {
             Self::Close => Busy::ClosingProject,
             Self::Recover(_) => Busy::RestoringRecovery,
             Self::DiscardRecovery(_) => Busy::DiscardingRecovery,
-            Self::Shutdown => Busy::ClosingApp,
+            Self::Shutdown { .. } => Busy::ClosingApp,
             Self::Save => Busy::SavingProject,
             Self::Refresh { .. } => Busy::RefreshingMapset,
             Self::ChooseSkin | Self::ClearSkin => Busy::UpdatingSkinFolder,
@@ -493,7 +498,7 @@ impl Job {
         !matches!(
             self,
             Self::DiscardRecovery(_)
-                | Self::Shutdown
+                | Self::Shutdown { .. }
                 | Self::ReduceMotion(_)
                 | Self::UpdateChecks(_)
                 | Self::KeepPitch(_)
@@ -628,9 +633,9 @@ pub struct Snapshot {
     pub skin_ready: bool,
     /// The drums model setting points at a file (D-71).
     pub model_ready: bool,
-    /// `onnxruntime.dll` is next to the app (D-72).
+    /// `onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib` is present (D-72, D-168).
     pub runtime_ready: bool,
-    /// The model that `make-drums-model.ps1` wrote, once it exists (D-121).
+    /// The model that `make-drums-model` wrote, once it exists (D-121).
     pub made_model: Option<PathBuf>,
     pub recent_exists: Vec<bool>,
     /// The Songs folder the mapset picker lists: the setting, else the one found in
@@ -1135,20 +1140,49 @@ pub struct Worker {
     session: Arc<Mutex<Option<Session>>>,
     pub jobs: Sender<Job>,
     pub replies: Receiver<Reply>,
+    /// Whether the user approved closing the app (D-131).
+    exit_approved: bool,
     /// Joined on drop, so the last job (D-131's shutdown) finishes before the app ends.
     thread: Option<thread::JoinHandle<()>>,
+    /// The file dialogs the worker asks the UI thread for (§17.9). Dropped before the
+    /// join, which cancels a dialog still open.
+    #[cfg(not(windows))]
+    dialogs: Option<file_dialog::Host>,
 }
 
 impl Worker {
     pub fn start(ctx: Context, owner: Owner) -> std::io::Result<Self> {
+        Self::start_in(ctx, owner, settings_file(), recovery_folder())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_for_test(ctx: Context, recovery_dir: PathBuf) -> std::io::Result<Self> {
+        Self::start_in(ctx, Owner::for_test(), None, Some(recovery_dir))
+    }
+
+    fn start_in(
+        ctx: Context,
+        owner: Owner,
+        settings_path: Option<PathBuf>,
+        recovery_dir: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         let (send_job, jobs) = mpsc::channel::<Job>();
         let (replies, receive_reply) = mpsc::channel();
         let session = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&session);
+        // What the worker opens its file dialogs with: the window that owns them on
+        // Windows, the UI thread's dialog host elsewhere (§17.9).
+        #[cfg(windows)]
+        let opener = owner;
+        #[cfg(not(windows))]
+        let (opener, dialogs) = {
+            let _ = owner;
+            file_dialog::channel(&ctx)
+        };
         let thread = thread::Builder::new()
             .name("hitsounds-rs-worker".into())
             .spawn(move || {
-                let mut state = State::new(ctx, owner);
+                let mut state = State::new(ctx, opener, settings_path, recovery_dir);
                 let offer = state.recovery_offer();
                 if !state.reply(&replies, &None, Ok(offer)) {
                     return;
@@ -1166,8 +1200,8 @@ impl Worker {
                         state.autosave(&session, true);
                         continue;
                     };
-                    if matches!(job, Job::Shutdown) {
-                        state.shut_down();
+                    if let Job::Shutdown { approved } = job {
+                        state.shut_down(&session, approved);
                         continue;
                     }
                     if job.changes_project_view() {
@@ -1200,9 +1234,39 @@ impl Worker {
             session,
             jobs: send_job,
             replies: receive_reply,
+            exit_approved: false,
             thread: Some(thread),
+            #[cfg(not(windows))]
+            dialogs: Some(dialogs),
         })
     }
+
+    /// Marks this exit as approved by the user so shutdown may remove the recovery copy
+    /// (D-131).
+    pub fn approve_exit(&mut self) {
+        self.exit_approved = true;
+    }
+
+    #[cfg(all(test, not(windows)))]
+    pub(crate) fn poll_pending_dialog_for_test(&mut self) -> bool {
+        let Some(host) = &mut self.dialogs else {
+            return false;
+        };
+        host.poll(|_| Box::pin(std::future::pending()));
+        host.is_open()
+    }
+
+    /// Opens and polls the file dialogs the worker asked for, on the UI thread (§17.9).
+    /// Windows opens them on the worker itself, so there is nothing to do there.
+    #[cfg(not(windows))]
+    pub fn poll_dialogs(&mut self, window: &eframe::Frame) {
+        if let Some(host) = &mut self.dialogs {
+            host.poll(|spec| file_dialog::start_rfd(spec, window));
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn poll_dialogs(&mut self, _window: &eframe::Frame) {}
 
     pub fn clock(&self) -> Option<Clock> {
         Some(self.session.try_lock().ok()?.as_ref()?.playback.clock())
@@ -1234,14 +1298,20 @@ const AUTOSAVE_IDLE: Duration = Duration::from_secs(3);
 const AUTOSAVE_BUSY: Duration = Duration::from_secs(10);
 
 impl Drop for Worker {
-    /// The app is closing: the user has saved or discarded (D-131), so the recovery
-    /// copy goes, unless this is a panic unwinding, when it must stay.
+    /// The app is closing: tell the worker (unless unwinding from a panic) so it removes
+    /// the recovery copy only when the user approved the exit or nothing is unsaved, and
+    /// keeps it otherwise (D-131).
     fn drop(&mut self) {
         if !thread::panicking() {
-            let _ = self.jobs.send(Job::Shutdown);
+            let _ = self.jobs.send(Job::Shutdown {
+                approved: self.exit_approved,
+            });
         }
         // Closing the channel ends the worker's loop.
         self.jobs = mpsc::channel().0;
+        // A dialog still open is cancelled, so a job waiting on it ends (§17.9).
+        #[cfg(not(windows))]
+        drop(self.dialogs.take());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -1255,7 +1325,9 @@ struct Autosave {
     tracked: Option<PathBuf>,
     /// What the copy holds, so an unchanged project isn't written again.
     written: Option<Project>,
-    last: Option<std::time::Instant>,
+    /// When the copy was last written, for the busy interval. Cleared once the project
+    /// is clean, because no copy is left to protect then.
+    last: Option<Instant>,
     /// Whether this run wrote the copy. A copy left by an earlier run that the user
     /// didn't restore stays until they discard it or this run writes its own.
     ours: bool,
@@ -1263,12 +1335,99 @@ struct Autosave {
     closed: bool,
 }
 
+/// What the recovery copy needs to know of the open session.
+struct Open<'a> {
+    file: &'a Path,
+    dirty: bool,
+    project: &'a Project,
+}
+
+impl<'a> Open<'a> {
+    fn of(slot: &'a Option<Session>) -> Option<Self> {
+        slot.as_ref().map(|session| Self {
+            file: session.file(),
+            dirty: session.dirty(),
+            project: &session.project,
+        })
+    }
+}
+
+impl Autosave {
+    /// Keeps the copy of the open project current (D-131): written while it has unsaved
+    /// changes, removed once it has none or the user closed it. After a write, a busy
+    /// worker (`idle` false) waits [`AUTOSAVE_BUSY`] before the next one; an idle wake
+    /// writes at once. `now` is the time of the call.
+    fn sync(&mut self, dir: &Path, open: Option<Open<'_>>, idle: bool, now: Instant) {
+        if self.closed {
+            return;
+        }
+        let current = open.as_ref().map(|open| open.file.to_path_buf());
+        if self.tracked != current {
+            // Closed or replaced after the save prompt, so its copy is no longer needed.
+            if let Some(old) = self.tracked.take().filter(|_| self.ours) {
+                recovery::remove(dir, &old);
+            }
+            *self = Self {
+                tracked: current,
+                ..Self::default()
+            };
+        }
+        let Some(open) = open else {
+            return;
+        };
+        if !open.dirty {
+            if self.written.take().is_some() {
+                recovery::remove(dir, open.file);
+            }
+            // The copy is gone, so the next change gets one at once. Otherwise an edit
+            // right after a save would wait out the busy interval of a copy that no
+            // longer exists, and an exit in that window would leave none.
+            self.last = None;
+            return;
+        }
+        if self.written.as_ref() == Some(open.project)
+            || (!idle
+                && self
+                    .last
+                    .is_some_and(|t| now.saturating_duration_since(t) < AUTOSAVE_BUSY))
+        {
+            return;
+        }
+        // A failed write leaves the last copy; the next change tries again.
+        if recovery::write(dir, open.file, open.project).is_ok() {
+            self.written = Some(open.project.clone());
+            self.ours = true;
+        }
+        self.last = Some(now);
+    }
+
+    /// Shutdown. The copy is removed only when the user approved the exit or nothing is
+    /// unsaved. Otherwise the exit was not the user's decision and the copy stays for
+    /// the next run to offer back, so it is first brought up to date: the busy
+    /// interval may be holding back the newest edit, and a copy that lags behind loses
+    /// it (D-131).
+    fn finish(&mut self, dir: &Path, open: Option<Open<'_>>, approved: bool, now: Instant) {
+        let unsaved = open.as_ref().is_some_and(|open| open.dirty);
+        if approved || !unsaved {
+            if let Some(file) = self.tracked.as_ref().filter(|_| self.ours) {
+                recovery::remove(dir, file);
+            }
+        } else {
+            self.sync(dir, open, true, now);
+        }
+        self.closed = true;
+    }
+}
+
 /// A newly opened or created session paired with its mapset and MIDI change flags.
 type NewSession = (Session, Arc<AtomicBool>, Arc<AtomicBool>);
 
 struct State {
     ctx: Context,
+    #[cfg(windows)]
     owner: Owner,
+    #[cfg(not(windows))]
+    dialogs: file_dialog::Client,
     settings: Settings,
     mapset_changed: Arc<AtomicBool>,
     /// Set by the session when a linked MIDI file changes (D-104).
@@ -1286,50 +1445,57 @@ struct State {
     soundfonts: SoundFonts,
     /// What the file dialogs of the current job returned (D-127).
     picked: RefCell<Vec<PathBuf>>,
+    recovery_dir: Option<PathBuf>,
     autosave: Autosave,
 }
 
 /// A file dialog that remembers what the user chose, so the server of a network path
-/// they pick is trusted (D-127).
+/// they pick is trusted (D-127). Windows opens it here, owned by the main window; the
+/// other OSes open it on the UI thread (§17.9, `file_dialog`).
 struct Picker<'a> {
-    dialog: FileDialog,
+    spec: Spec,
     picked: &'a RefCell<Vec<PathBuf>>,
+    #[cfg(windows)]
+    owner: &'a Owner,
+    #[cfg(not(windows))]
+    dialogs: &'a file_dialog::Client,
 }
 
 impl Picker<'_> {
-    fn add_filter(self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
-        Self {
-            dialog: self.dialog.add_filter(name, extensions),
-            ..self
-        }
+    fn add_filter(mut self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
+        let extensions = extensions.iter().map(ToString::to_string).collect();
+        self.spec.filters.push((name.into(), extensions));
+        self
     }
 
-    fn set_directory<P: AsRef<Path>>(self, path: P) -> Self {
-        Self {
-            dialog: self.dialog.set_directory(path),
-            ..self
-        }
+    fn set_directory<P: AsRef<Path>>(mut self, path: P) -> Self {
+        self.spec.directory = Some(path.as_ref().to_path_buf());
+        self
     }
 
-    fn set_file_name(self, name: impl Into<String>) -> Self {
-        Self {
-            dialog: self.dialog.set_file_name(name),
-            ..self
-        }
+    fn set_file_name(mut self, name: impl Into<String>) -> Self {
+        self.spec.file_name = Some(name.into());
+        self
     }
 
     fn pick_file(self) -> Option<PathBuf> {
-        let picked = self.dialog.pick_file();
-        Self::keep(self.picked, picked)
+        self.run(Kind::PickFile)
     }
 
     fn pick_folder(self) -> Option<PathBuf> {
-        let picked = self.dialog.pick_folder();
-        Self::keep(self.picked, picked)
+        self.run(Kind::PickFolder)
     }
 
     fn save_file(self) -> Option<PathBuf> {
-        let picked = self.dialog.save_file();
+        self.run(Kind::SaveFile)
+    }
+
+    fn run(mut self, kind: Kind) -> Option<PathBuf> {
+        self.spec.kind = kind;
+        #[cfg(windows)]
+        let picked = self.spec.run_blocking(self.owner);
+        #[cfg(not(windows))]
+        let picked = self.dialogs.run(self.spec);
         Self::keep(self.picked, picked)
     }
 
@@ -1345,54 +1511,9 @@ impl Picker<'_> {
 /// wherever the installer registered `osu!.exe` for `.osz` files.
 fn detect_songs_dir() -> Option<PathBuf> {
     hs_session::songs::detect_songs_dir().or_else(|| {
-        let install = registered_install()?;
+        let install = crate::platform::registered_osu_install()?;
         hs_session::songs::songs_dir_of(&install)
     })
-}
-
-/// The folder of the `osu!.exe` that opens `.osz` files, from
-/// `HKEY_CLASSES_ROOT\osustable.File.osz\shell\open\command`.
-fn registered_install() -> Option<PathBuf> {
-    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
-    let key: Vec<u16> = r"osustable.File.osz\shell\open\command"
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    let mut buffer = vec![0u16; 1024];
-    let mut bytes = (buffer.len() * 2) as u32;
-    // SAFETY: the key is NUL-terminated, the buffer holds `bytes` bytes, and a null
-    // value name reads the key's default value.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CLASSES_ROOT,
-            key.as_ptr(),
-            std::ptr::null(),
-            RRF_RT_REG_SZ,
-            std::ptr::null_mut(),
-            buffer.as_mut_ptr().cast(),
-            &mut bytes,
-        )
-    };
-    if status != 0 {
-        return None;
-    }
-    let len = (bytes as usize / 2).saturating_sub(1).min(buffer.len());
-    install_from_command(&String::from_utf16_lossy(&buffer[..len]))
-}
-
-/// `"D:\Games\osu!\osu!.exe" "%1"` → `D:\Games\osu!`.
-fn install_from_command(command: &str) -> Option<PathBuf> {
-    let command = command.trim();
-    let exe = match command.strip_prefix('"') {
-        Some(rest) => rest.split('"').next()?,
-        None => command.split(" \"").next()?.trim(),
-    };
-    let exe = Path::new(exe);
-    exe.file_name()?
-        .to_string_lossy()
-        .eq_ignore_ascii_case("osu!.exe")
-        .then(|| exe.parent().map(Path::to_path_buf))
-        .flatten()
 }
 
 /// The cached list of the Songs folder (D-82).
@@ -1400,10 +1521,40 @@ pub fn songs_cache() -> Option<PathBuf> {
     config_folder().map(|dir| dir.join("songs.json"))
 }
 
-/// The ONNX Runtime the app ships next to its exe (D-72). `HS_ORT_DYLIB` overrides it
-/// in dev builds only, so an environment variable can't make a release load another
-/// DLL (D-132). Always a full path: a bare name would be searched for. With no exe
-/// folder the path is empty, and separation reports the runtime as missing.
+/// The ONNX Runtime library filename for `target_os` (`std::env::consts::OS`, D-168).
+pub fn runtime_lib_name(target_os: &str) -> &'static str {
+    match target_os {
+        "windows" => "onnxruntime.dll",
+        "macos" => "libonnxruntime.dylib",
+        _ => "libonnxruntime.so",
+    }
+}
+
+/// Resolves the ONNX Runtime library path from the running executable `exe` and
+/// `target_os` (D-132, D-168): `<app>/Contents/Frameworks/libonnxruntime.dylib` inside
+/// a macOS `.app` bundle, otherwise next to the executable.
+pub(crate) fn runtime_path_for(exe: &Path, target_os: &str) -> Option<PathBuf> {
+    let exe_dir = exe.parent()?;
+    let lib = runtime_lib_name(target_os);
+    if target_os == "macos"
+        && exe_dir.file_name() == Some(std::ffi::OsStr::new("MacOS"))
+        && let Some(contents) = exe_dir.parent()
+        && contents.file_name() == Some(std::ffi::OsStr::new("Contents"))
+        && contents
+            .parent()
+            .and_then(|app| app.extension())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return Some(contents.join("Frameworks").join(lib));
+    }
+    Some(exe_dir.join(lib))
+}
+
+/// The ONNX Runtime the app ships next to its binary (or in `Contents/Frameworks/` on
+/// macOS, D-72, D-168). `HS_ORT_DYLIB` overrides it in dev builds only, so an
+/// environment variable can't make a release load another library (D-132). Always a full
+/// path: a bare name would be searched for. With no exe folder the path is empty, and
+/// separation reports the runtime as missing.
 pub fn runtime_path() -> PathBuf {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("HS_ORT_DYLIB") {
@@ -1411,33 +1562,74 @@ pub fn runtime_path() -> PathBuf {
     }
     std::env::current_exe()
         .ok()
-        .and_then(|exe| Some(exe.parent()?.join("onnxruntime.dll")))
+        .and_then(|exe| runtime_path_for(&exe, std::env::consts::OS))
         .unwrap_or_default()
 }
 
 /// The scripts that make the drums model, embedded so a release can write them out
-/// (D-121). The portable archive must stay flat (D-84), so they don't ship as files.
-const MODEL_SCRIPTS: [(&str, &str); 4] = [
-    (
-        "make-drums-model.ps1",
-        include_str!("../../../tools/demucs-export/make-drums-model.ps1"),
-    ),
-    (
-        "export_drums_onnx.py",
-        include_str!("../../../tools/demucs-export/export_drums_onnx.py"),
-    ),
-    (
-        "reference.py",
-        include_str!("../../../tools/demucs-export/reference.py"),
-    ),
-    // D-133: the packages the script installs, each pinned with its hash.
-    (
-        "requirements.txt",
-        include_str!("../../../tools/demucs-export/requirements.txt"),
-    ),
-];
+/// (D-121, D-168). The portable archive must stay flat (D-84), so they don't ship as
+/// files.
+const EXPORT_DRUMS_PY: &str = include_str!("../../../tools/demucs-export/export_drums_onnx.py");
+const REFERENCE_PY: &str = include_str!("../../../tools/demucs-export/reference.py");
+const MAKE_DRUMS_PS1: &str = include_str!("../../../tools/demucs-export/make-drums-model.ps1");
+const MAKE_DRUMS_SH: &str = include_str!("../../../tools/demucs-export/make-drums-model.sh");
+// D-133: the packages each script installs, pinned with SHA-256 hashes per platform.
+const REQUIREMENTS_WIN_X64: &str = include_str!("../../../tools/demucs-export/requirements.txt");
+const REQUIREMENTS_LINUX_X64: &str =
+    include_str!("../../../tools/demucs-export/requirements-linux-x86_64.txt");
+const REQUIREMENTS_LINUX_ARM64: &str =
+    include_str!("../../../tools/demucs-export/requirements-linux-aarch64.txt");
+const REQUIREMENTS_MACOS_ARM64: &str =
+    include_str!("../../../tools/demucs-export/requirements-macos-arm64.txt");
 
-/// The file `make-drums-model.ps1` writes next to itself by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModelBundle {
+    pub script_name: &'static str,
+    pub script_text: &'static str,
+    pub executable: bool,
+    pub requirements_name: &'static str,
+    pub requirements_text: &'static str,
+}
+
+/// Picks the model-export script and hash-locked requirements for `(os, arch)`
+/// (D-121, D-133, D-168).
+pub(crate) fn model_bundle_for(os: &str, arch: &str) -> Result<ModelBundle, String> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(ModelBundle {
+            script_name: "make-drums-model.ps1",
+            script_text: MAKE_DRUMS_PS1,
+            executable: false,
+            requirements_name: "requirements.txt",
+            requirements_text: REQUIREMENTS_WIN_X64,
+        }),
+        ("linux", "x86_64") => Ok(ModelBundle {
+            script_name: "make-drums-model.sh",
+            script_text: MAKE_DRUMS_SH,
+            executable: true,
+            requirements_name: "requirements-linux-x86_64.txt",
+            requirements_text: REQUIREMENTS_LINUX_X64,
+        }),
+        ("linux", "aarch64") => Ok(ModelBundle {
+            script_name: "make-drums-model.sh",
+            script_text: MAKE_DRUMS_SH,
+            executable: true,
+            requirements_name: "requirements-linux-aarch64.txt",
+            requirements_text: REQUIREMENTS_LINUX_ARM64,
+        }),
+        ("macos", "aarch64") => Ok(ModelBundle {
+            script_name: "make-drums-model.sh",
+            script_text: MAKE_DRUMS_SH,
+            executable: true,
+            requirements_name: "requirements-macos-arm64.txt",
+            requirements_text: REQUIREMENTS_MACOS_ARM64,
+        }),
+        _ => Err(format!(
+            "No locked model-export requirements exist for {os} ({arch})."
+        )),
+    }
+}
+
+/// The file `make-drums-model` writes next to itself by default.
 pub const MADE_MODEL: &str = "htdemucs_ft_drums.onnx";
 
 /// Where the model scripts are written: local app data, since the model is 185 MB
@@ -1465,14 +1657,39 @@ pub fn made_model() -> Option<PathBuf> {
     Some(model_script_folder()?.join(MADE_MODEL)).filter(|path| path.is_file())
 }
 
-/// Writes the model scripts into `folder` and returns the path of the one to run.
-/// Only the scripts are replaced; the Python environment and a made model stay.
-fn write_model_scripts(folder: &Path) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
-    for (name, text) in MODEL_SCRIPTS {
-        std::fs::write(folder.join(name), text)?;
+/// Writes the model scripts for `(os, arch)` into `folder` and returns the path of the
+/// one to run. Only the scripts are replaced; the Python environment and a made model
+/// stay.
+pub(crate) fn write_model_scripts_for(
+    folder: &Path,
+    os: &str,
+    arch: &str,
+) -> Result<PathBuf, String> {
+    let bundle = model_bundle_for(os, arch)?;
+    let io = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(folder).map_err(io)?;
+    for (name, text) in [
+        (bundle.script_name, bundle.script_text),
+        ("export_drums_onnx.py", EXPORT_DRUMS_PY),
+        ("reference.py", REFERENCE_PY),
+        (bundle.requirements_name, bundle.requirements_text),
+    ] {
+        std::fs::write(folder.join(name), text).map_err(io)?;
     }
-    Ok(folder.join(MODEL_SCRIPTS[0].0))
+    #[cfg(unix)]
+    if bundle.executable {
+        use std::os::unix::fs::PermissionsExt;
+        let script = folder.join(bundle.script_name);
+        let mut perms = std::fs::metadata(&script).map_err(io)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).map_err(io)?;
+    }
+    Ok(folder.join(bundle.script_name))
+}
+
+/// Writes the model scripts for the current OS and architecture into `folder`.
+fn write_model_scripts(folder: &Path) -> Result<PathBuf, String> {
+    write_model_scripts_for(folder, std::env::consts::OS, std::env::consts::ARCH)
 }
 
 pub fn config_folder() -> Option<PathBuf> {
@@ -1488,12 +1705,21 @@ pub fn settings_file() -> Option<PathBuf> {
 }
 
 impl State {
-    fn new(ctx: Context, owner: Owner) -> Self {
+    fn new(
+        ctx: Context,
+        #[cfg(windows)] owner: Owner,
+        #[cfg(not(windows))] dialogs: file_dialog::Client,
+        settings_path: Option<PathBuf>,
+        recovery_dir: Option<PathBuf>,
+    ) -> Self {
         // App-wide settings: skin folder, recent projects, library (D-40, D-41, D-45).
-        let settings = Settings::load(settings_file());
+        let settings = Settings::load(settings_path);
         Self {
             ctx,
+            #[cfg(windows)]
             owner,
+            #[cfg(not(windows))]
+            dialogs,
             settings,
             mapset_changed: Arc::default(),
             midi_changed: Arc::default(),
@@ -1508,6 +1734,7 @@ impl State {
             detected_songs: detect_songs_dir(),
             soundfonts: Arc::default(),
             picked: RefCell::default(),
+            recovery_dir,
             autosave: Autosave::default(),
         }
     }
@@ -1620,16 +1847,20 @@ impl State {
 
     fn dialog(&self, title: &str) -> Picker<'_> {
         Picker {
-            dialog: FileDialog::new().set_title(title).set_parent(&self.owner),
+            spec: Spec::new(Kind::PickFile, title),
             picked: &self.picked,
+            #[cfg(windows)]
+            owner: &self.owner,
+            #[cfg(not(windows))]
+            dialogs: &self.dialogs,
         }
     }
 
     /// A recovery copy left by a run that ended without the user deciding (D-131),
     /// newest first. A copy a running hitsounds-rs is still writing isn't one.
     fn recovery_offer(&self) -> Option<Outcome> {
-        let dir = recovery_folder()?;
-        recovery::list_trusted(&dir, &self.settings.value.network_trust())
+        let dir = self.recovery_dir.as_deref()?;
+        recovery::list_trusted(dir, &self.settings.value.network_trust())
             .into_iter()
             .find(|copy| !crate::update::runs_this_app(copy.pid))
             .map(Outcome::Recoverable)
@@ -1638,58 +1869,23 @@ impl State {
     /// Keeps the recovery copy of the open project current (D-131): written while it
     /// has unsaved changes, removed once it has none or the user closed it.
     fn autosave(&mut self, slot: &Option<Session>, idle: bool) {
-        let Some(dir) = recovery_folder().filter(|_| !self.autosave.closed) else {
-            return;
-        };
-        let current = slot.as_ref().map(|s| s.file().to_path_buf());
-        if self.autosave.tracked != current {
-            // Closed or replaced after the save prompt, so its copy is no longer needed.
-            if let Some(old) = self.autosave.tracked.take().filter(|_| self.autosave.ours) {
-                recovery::remove(&dir, &old);
-            }
-            self.autosave = Autosave {
-                tracked: current,
-                ..Autosave::default()
-            };
+        if let Some(dir) = self.recovery_dir.as_deref() {
+            self.autosave
+                .sync(dir, Open::of(slot), idle, Instant::now());
         }
-        let Some(session) = slot else {
-            return;
-        };
-        if !session.dirty() {
-            if self.autosave.written.take().is_some() {
-                recovery::remove(&dir, session.file());
-            }
-            return;
-        }
-        if self.autosave.written.as_ref() == Some(&session.project)
-            || (!idle
-                && self
-                    .autosave
-                    .last
-                    .is_some_and(|t| t.elapsed() < AUTOSAVE_BUSY))
-        {
-            return;
-        }
-        // A failed write leaves the last copy; the next change tries again.
-        if recovery::write(&dir, session.file(), &session.project).is_ok() {
-            self.autosave.written = Some(session.project.clone());
-            self.autosave.ours = true;
-        }
-        self.autosave.last = Some(std::time::Instant::now());
     }
 
-    /// The user saved or discarded before closing, so this run's copy goes (D-131).
-    fn shut_down(&mut self) {
-        if let Some(dir) = recovery_folder()
-            && let Some(file) = self
+    /// On shutdown, removes this run's recovery copy only when the user approved the
+    /// exit or nothing is unsaved (D-131). Otherwise the copy stays so the next run
+    /// can offer it back, and it is first brought up to date with the project in
+    /// memory (`Autosave::finish`).
+    fn shut_down(&mut self, slot: &Option<Session>, approved: bool) {
+        match self.recovery_dir.as_deref() {
+            Some(dir) => self
                 .autosave
-                .tracked
-                .as_ref()
-                .filter(|_| self.autosave.ours)
-        {
-            recovery::remove(&dir, file);
+                .finish(dir, Open::of(slot), approved, Instant::now()),
+            None => self.autosave.closed = true,
         }
-        self.autosave.closed = true;
     }
 
     /// Trusts the servers of paths the user chose (D-127) and gives the open project
@@ -2038,7 +2234,7 @@ impl State {
                 active(slot)?.restore(project);
                 // Its changes are in the project now, and this run's copy replaces it
                 // when the job ends.
-                if copy.parent() == recovery_folder().as_deref() {
+                if copy.parent() == self.recovery_dir.as_deref() {
                     let _ = std::fs::remove_file(&copy);
                 }
                 // The restored changes are this run's now: kept current, and removed
@@ -2051,12 +2247,12 @@ impl State {
                 "worker-recovery-restored"
             }
             Job::DiscardRecovery(copy) => {
-                if copy.parent() == recovery_folder().as_deref() {
+                if copy.parent() == self.recovery_dir.as_deref() {
                     let _ = std::fs::remove_file(&copy);
                 }
                 "worker-recovery-discarded"
             }
-            Job::Shutdown => return Ok(None),
+            Job::Shutdown { .. } => return Ok(None),
             Job::Save => {
                 active(slot)?.save()?;
                 "worker-project-saved"
@@ -2247,14 +2443,11 @@ impl State {
             }
             Job::MakeModelScript => {
                 let folder = model_script_folder().ok_or_else(|| i18n::t("worker-no-app-data"))?;
-                let script = write_model_scripts(&folder).map_err(|e| {
-                    i18n::tf(
-                        "worker-model-script-failed",
-                        &[("detail", e.to_string().into())],
-                    )
+                let script = write_model_scripts(&folder).map_err(|detail| {
+                    i18n::tf("worker-model-script-failed", &[("detail", detail.into())])
                 })?;
-                crate::crash::reveal_in_explorer(&script);
-                "worker-model-script"
+                crate::platform::reveal(&script);
+                return Ok(Some(Outcome::Notice(crate::keys::t("worker-model-script"))));
             }
             Job::ClearModel => {
                 self.change_settings(|settings| settings.set_separation_model(None))?;
@@ -3074,22 +3267,11 @@ fn readable_dir(path: PathBuf) -> Result<PathBuf, String> {
     })
 }
 
-/// Whether `child` is `parent` or inside it, resolving symlinks/`..` and normalizing
-/// Windows case and verbatim prefixes.
+/// Whether `child` is `parent` or inside it, resolving symlinks and `..` first. The
+/// comparison itself is `hs_core::paths::is_under` (D-165).
 fn is_under(child: &Path, parent: &Path) -> bool {
-    let normalize = |p: &Path| {
-        let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let text = resolved.to_string_lossy();
-        let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{rest}")
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            rest.to_owned()
-        } else {
-            text.into_owned()
-        };
-        PathBuf::from(plain.replace('/', "\\").to_lowercase())
-    };
-    normalize(child).starts_with(normalize(parent))
+    let resolve = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    hs_core::paths::is_under(&resolve(child), &resolve(parent))
 }
 
 #[cfg(test)]
@@ -3097,32 +3279,152 @@ mod tests {
     use super::*;
 
     #[test]
-    fn install_folder_comes_from_the_osz_open_command() {
-        assert_eq!(
-            install_from_command(r#""D:\Games\osu!\osu!.exe" "%1""#),
-            Some(PathBuf::from(r"D:\Games\osu!"))
-        );
-        assert_eq!(
-            install_from_command(r#"C:\osu!\osu!.exe "%1""#),
-            Some(PathBuf::from(r"C:\osu!"))
-        );
-        assert_eq!(install_from_command(r#""C:\Other\app.exe" "%1""#), None);
+    fn model_scripts_are_written_without_touching_a_made_model() {
+        for (os, arch, expected_script, expected_req) in [
+            (
+                "windows",
+                "x86_64",
+                "make-drums-model.ps1",
+                "requirements.txt",
+            ),
+            (
+                "linux",
+                "x86_64",
+                "make-drums-model.sh",
+                "requirements-linux-x86_64.txt",
+            ),
+            (
+                "linux",
+                "aarch64",
+                "make-drums-model.sh",
+                "requirements-linux-aarch64.txt",
+            ),
+            (
+                "macos",
+                "aarch64",
+                "make-drums-model.sh",
+                "requirements-macos-arm64.txt",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("drums-model");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join(MADE_MODEL), b"model").unwrap();
+            let bundle = model_bundle_for(os, arch).unwrap();
+            let script = write_model_scripts_for(&folder, os, arch).unwrap();
+            assert_eq!(script, folder.join(expected_script));
+            assert_eq!(bundle.script_name, expected_script);
+            assert_eq!(bundle.requirements_name, expected_req);
+            assert_eq!(
+                std::fs::read_to_string(&script).unwrap(),
+                bundle.script_text
+            );
+            assert_eq!(
+                std::fs::read_to_string(folder.join("export_drums_onnx.py")).unwrap(),
+                EXPORT_DRUMS_PY
+            );
+            assert_eq!(
+                std::fs::read_to_string(folder.join("reference.py")).unwrap(),
+                REFERENCE_PY
+            );
+            let req_text = std::fs::read_to_string(folder.join(expected_req)).unwrap();
+            assert_eq!(req_text, bundle.requirements_text);
+            assert!(
+                req_text.contains("--hash=sha256:"),
+                "{expected_req} must contain SHA-256 hashes"
+            );
+            assert!(!req_text.contains('\r'), "{expected_req} must use LF");
+            assert_eq!(std::fs::read(folder.join(MADE_MODEL)).unwrap(), b"model");
+            if os == "windows" {
+                // The PowerShell script must run in Windows PowerShell 5.1, which reads it as ANSI.
+                assert!(bundle.script_text.is_ascii());
+            } else {
+                assert!(
+                    !bundle.script_text.contains('\r'),
+                    "{expected_script} must use LF"
+                );
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = std::fs::metadata(&script).unwrap().permissions().mode() & 0o777;
+                    assert_eq!(mode, 0o755, "{expected_script} must be executable");
+                }
+            }
+        }
+        // Unsupported OS/arch fails clearly without writing a broken bundle.
+        let dir = tempfile::tempdir().unwrap();
+        let err = write_model_scripts_for(dir.path(), "macos", "x86_64").unwrap_err();
+        assert!(err.contains("macos") && err.contains("x86_64"), "{err}");
+        assert!(!dir.path().join("make-drums-model.sh").exists());
+    }
+
+    /// The script checks its arguments before it does anything else, so an empty output
+    /// path is refused at once. It runs on macOS and Linux only.
+    #[cfg(unix)]
+    #[test]
+    fn the_model_script_refuses_an_empty_output_path() {
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let script = write_model_scripts_for(dir.path(), "linux", "x86_64").unwrap();
+        let run = |args: &[&str]| {
+            Command::new("bash")
+                .arg(&script)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        for args in [
+            &["--out"][..],
+            &["--out", ""],
+            &["--out="],
+            &["--no-pause", "--out="],
+        ] {
+            let output = run(args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("--out requires a path"),
+                "{args:?}"
+            );
+        }
+        // A path is accepted: `--help` then stops the script right after the arguments.
+        for args in [
+            &["--out=model.onnx", "-h"][..],
+            &["--out", "model.onnx", "-h"],
+        ] {
+            assert_eq!(run(args).status.code(), Some(0), "{args:?}");
+        }
     }
 
     #[test]
-    fn model_scripts_are_written_without_touching_a_made_model() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("drums-model");
-        std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join(MADE_MODEL), b"model").unwrap();
-        let script = write_model_scripts(&folder).unwrap();
-        assert_eq!(script, folder.join("make-drums-model.ps1"));
-        for (name, text) in MODEL_SCRIPTS {
-            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), text);
-        }
-        assert_eq!(std::fs::read(folder.join(MADE_MODEL)).unwrap(), b"model");
-        // The script must run in Windows PowerShell 5.1, which reads it as ANSI.
-        assert!(MODEL_SCRIPTS[0].1.is_ascii());
+    fn runtime_path_resolves_per_os_and_macos_bundle() {
+        let win_exe = PathBuf::from("app").join("hitsounds-rs.exe");
+        assert_eq!(
+            runtime_path_for(&win_exe, "windows"),
+            Some(PathBuf::from("app").join("onnxruntime.dll"))
+        );
+        assert_eq!(
+            runtime_path_for(Path::new("/usr/local/bin/hitsounds-rs"), "linux"),
+            Some(PathBuf::from("/usr/local/bin/libonnxruntime.so"))
+        );
+        assert_eq!(
+            runtime_path_for(Path::new("/Users/me/target/debug/hitsounds-rs"), "macos"),
+            Some(PathBuf::from("/Users/me/target/debug/libonnxruntime.dylib"))
+        );
+        assert_eq!(
+            runtime_path_for(
+                Path::new("/Applications/hitsounds-rs.app/Contents/MacOS/hitsounds-rs"),
+                "macos"
+            ),
+            Some(PathBuf::from(
+                "/Applications/hitsounds-rs.app/Contents/Frameworks/libonnxruntime.dylib"
+            ))
+        );
+        // Plain MacOS folder without a .app bundle keeps the sibling lookup.
+        assert_eq!(
+            runtime_path_for(Path::new("/tmp/Contents/MacOS/hitsounds-rs"), "macos"),
+            Some(PathBuf::from("/tmp/Contents/MacOS/libonnxruntime.dylib"))
+        );
     }
 
     #[test]
@@ -3161,6 +3463,341 @@ mod tests {
         assert_eq!(
             free_project_path(dir.path(), " . "),
             dir.path().join("New project.hsproj")
+        );
+    }
+
+    fn make_synthetic_project(root: &Path) -> PathBuf {
+        synthetic_session(root).file().to_path_buf()
+    }
+
+    /// A saved project over a one-note synthetic mapset under `root`.
+    fn synthetic_session(root: &Path) -> Session {
+        let mapset = root.join("1 A - B");
+        std::fs::create_dir_all(&mapset).unwrap();
+        std::fs::write(
+            mapset.join("A - B (me) [Hard].osu"),
+            "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mapset = mapset.canonicalize().unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &mapset, &root.join("song.hsproj"), None).unwrap();
+        session.save().unwrap();
+        session
+    }
+
+    fn start_dirty_worker(root: &Path) -> (Worker, PathBuf, PathBuf) {
+        let recovery_dir = root.join("recovery");
+        let file = make_synthetic_project(root);
+        let worker = Worker::start_for_test(Context::default(), recovery_dir.clone()).unwrap();
+        let startup = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(startup.result.is_ok());
+
+        worker.jobs.send(Job::OpenRecent(file.clone())).unwrap();
+        let opened = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(opened.result.is_ok());
+
+        worker.jobs.send(Job::AddChannel).unwrap();
+        let edited = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(edited.result.is_ok());
+        assert!(edited.snapshot.active.as_ref().is_some_and(|p| p.dirty));
+
+        let copy = recovery::path_for(&recovery_dir, &file);
+        assert!(copy.is_file(), "recovery copy should be written on edit");
+        (worker, file, copy)
+    }
+
+    #[test]
+    fn unapproved_exit_with_unsaved_changes_preserves_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, file, copy) = start_dirty_worker(root.path());
+        drop(worker);
+
+        assert!(
+            copy.is_file(),
+            "unapproved exit must leave the recovery copy on disk"
+        );
+        let (loaded_file, project) = recovery::load(&copy).unwrap();
+        assert_eq!(loaded_file, file);
+        assert_eq!(project.channels.len(), 1);
+    }
+
+    #[test]
+    fn approved_exit_with_unsaved_changes_removes_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut worker, _, copy) = start_dirty_worker(root.path());
+        worker.approve_exit();
+        drop(worker);
+
+        assert!(
+            !copy.exists(),
+            "approved exit must remove the recovery copy"
+        );
+    }
+
+    /// End to end: a save removes the copy, and the exit that follows finds nothing to
+    /// remove. The shutdown branch itself is tested by
+    /// `unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy`.
+    #[test]
+    fn unapproved_exit_after_a_save_leaves_no_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, copy) = start_dirty_worker(root.path());
+        worker.jobs.send(Job::Save).unwrap();
+        let saved = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(saved.result.is_ok());
+        assert!(!saved.snapshot.active.as_ref().is_some_and(|p| p.dirty));
+        drop(worker);
+
+        assert!(
+            !copy.exists(),
+            "clean project shutdown must leave no recovery copy"
+        );
+    }
+
+    /// A worker state with a recovery folder, and a saved project open in it.
+    fn state_with_open_project(root: &Path) -> (State, Option<Session>, PathBuf) {
+        let ctx = Context::default();
+        #[cfg(windows)]
+        let opener = Owner::for_test();
+        #[cfg(not(windows))]
+        let (opener, _host) = file_dialog::channel(&ctx);
+        let state = State::new(ctx, opener, None, Some(root.join("recovery")));
+        let session = synthetic_session(root);
+        let file = session.file().to_path_buf();
+        (state, Some(session), file)
+    }
+
+    /// Changes the open project, which makes it unsaved.
+    fn edit(slot: &mut Option<Session>, name: &str) {
+        slot.as_mut().unwrap().project.name = name.into();
+        assert!(slot.as_ref().unwrap().dirty());
+    }
+
+    #[test]
+    fn unapproved_exit_when_nothing_is_unsaved_leaves_no_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mut slot, file) = state_with_open_project(root.path());
+        let copy = recovery::path_for(&root.path().join("recovery"), &file);
+        edit(&mut slot, "edited");
+        state.autosave(&slot, false);
+        assert!(copy.is_file(), "the edit should have a recovery copy");
+        // The save happens outside the autosave, so the copy is still there when the
+        // exit arrives: `shut_down` itself must see that nothing is unsaved.
+        slot.as_mut().unwrap().save().unwrap();
+        assert!(copy.is_file());
+        state.shut_down(&slot, false);
+
+        assert!(
+            !copy.exists(),
+            "an exit with nothing unsaved must remove this run's recovery copy"
+        );
+    }
+
+    #[test]
+    fn unapproved_exit_with_unsaved_changes_writes_the_newest_project_to_the_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mut slot, file) = state_with_open_project(root.path());
+        let copy = recovery::path_for(&root.path().join("recovery"), &file);
+        edit(&mut slot, "first");
+        state.autosave(&slot, false);
+        edit(&mut slot, "second");
+        // The busy interval holds this one back; the exit must not leave it out.
+        state.autosave(&slot, false);
+        state.shut_down(&slot, false);
+
+        let (loaded, project) = recovery::load(&copy).unwrap();
+        assert_eq!(loaded, file);
+        assert_eq!(project.name, "second");
+    }
+
+    #[test]
+    fn unapproved_exit_flushes_an_edit_the_busy_interval_held_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, copy) = start_dirty_worker(root.path());
+        // A second edit right after the first lands inside the busy interval.
+        worker.jobs.send(Job::AddChannel).unwrap();
+        let edited = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(edited.result.is_ok());
+        drop(worker);
+
+        let (_, project) = recovery::load(&copy).unwrap();
+        assert_eq!(
+            project.channels.len(),
+            2,
+            "the copy must hold the project as it was at exit"
+        );
+    }
+
+    fn named(name: &str) -> Project {
+        Project::new(name, "mapset")
+    }
+
+    fn open<'a>(file: &'a Path, project: &'a Project, dirty: bool) -> Option<Open<'a>> {
+        Some(Open {
+            file,
+            dirty,
+            project,
+        })
+    }
+
+    /// The name of the project the copy for `file` holds, if there is a copy.
+    fn copy_name(dir: &Path, file: &Path) -> Option<String> {
+        let copy = recovery::path_for(dir, file);
+        copy.is_file()
+            .then(|| recovery::load(&copy).unwrap().1.name)
+    }
+
+    #[test]
+    fn busy_edits_are_written_at_most_once_per_busy_interval() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b, c) = (named("a"), named("b"), named("c"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+        let copy = || copy_name(dir.path(), &file);
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        assert_eq!(copy().as_deref(), Some("a"));
+        // Jobs keep coming: the copy waits until the interval is up.
+        let nearly = t0 + AUTOSAVE_BUSY - Duration::from_millis(1);
+        for at in [t0 + Duration::from_secs(1), nearly] {
+            autosave.sync(dir.path(), open(&file, &b, true), false, at);
+            assert_eq!(copy().as_deref(), Some("a"), "at {at:?}");
+        }
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0 + AUTOSAVE_BUSY);
+        assert_eq!(copy().as_deref(), Some("b"));
+        // An idle wake writes at once, whatever the interval says.
+        let soon = t0 + AUTOSAVE_BUSY + Duration::from_secs(1);
+        autosave.sync(dir.path(), open(&file, &c, true), true, soon);
+        assert_eq!(copy().as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn the_first_edit_after_a_save_gets_a_copy_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b) = (named("a"), named("b"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("a"));
+        // A save cleans the project, which removes the copy.
+        autosave.sync(dir.path(), open(&file, &a, false), false, t0 + second);
+        assert_eq!(copy_name(dir.path(), &file), None);
+        // The edit that follows must not wait for the interval of a copy that is gone.
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0 + 2 * second);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn an_unapproved_exit_leaves_the_copy_at_the_latest_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b, c) = (named("a"), named("b"), named("c"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0 + second);
+        assert_eq!(
+            copy_name(dir.path(), &file).as_deref(),
+            Some("a"),
+            "the busy interval is holding the newer project back"
+        );
+        autosave.finish(dir.path(), open(&file, &b, true), false, t0 + 2 * second);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("b"));
+        // After shutdown nothing is written.
+        autosave.sync(dir.path(), open(&file, &c, true), true, t0 + 3 * second);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn an_approved_exit_removes_the_copy_without_writing_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let (a, b) = (named("a"), named("b"));
+        let mut autosave = Autosave::default();
+        let t0 = Instant::now();
+
+        autosave.sync(dir.path(), open(&file, &a, true), false, t0);
+        autosave.sync(dir.path(), open(&file, &b, true), false, t0);
+        autosave.finish(dir.path(), open(&file, &b, true), true, t0);
+        assert_eq!(copy_name(dir.path(), &file), None);
+    }
+
+    #[test]
+    fn an_exit_with_nothing_unsaved_removes_only_the_copy_this_run_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("song.hsproj");
+        let a = named("a");
+        let t0 = Instant::now();
+
+        let mut ours = Autosave::default();
+        ours.sync(dir.path(), open(&file, &a, true), false, t0);
+        ours.finish(dir.path(), open(&file, &a, false), false, t0);
+        assert_eq!(copy_name(dir.path(), &file), None);
+
+        // A copy an earlier run left stays until the user decides about it (D-131).
+        recovery::write(dir.path(), &file, &named("earlier")).unwrap();
+        let mut theirs = Autosave::default();
+        theirs.sync(dir.path(), open(&file, &a, false), false, t0);
+        theirs.finish(dir.path(), open(&file, &a, false), false, t0);
+        assert_eq!(copy_name(dir.path(), &file).as_deref(), Some("earlier"));
+    }
+
+    #[test]
+    fn panic_unwinding_keeps_recovery_copy_even_when_exit_was_approved() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut worker, _, copy) = start_dirty_worker(root.path());
+        worker.approve_exit();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _worker = worker;
+            panic!("simulated UI panic");
+        }));
+        assert!(caught.is_err());
+        assert!(
+            copy.is_file(),
+            "panic unwinding must keep the recovery copy"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unapproved_exit_with_open_dialog_preserves_recovery_copy_and_joins() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut worker, _, copy) = start_dirty_worker(root.path());
+        worker.jobs.send(Job::Open).unwrap();
+        let started = std::time::Instant::now();
+        while !worker.poll_pending_dialog_for_test() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "worker did not open the file dialog"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(worker);
+
+        assert!(
+            copy.is_file(),
+            "unapproved exit with an open dialog must preserve the recovery copy"
         );
     }
 }

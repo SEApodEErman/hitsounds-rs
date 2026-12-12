@@ -1,20 +1,17 @@
 //! Crash reports (D-75). Release builds abort on a panic and have no console, so a
 //! panic on any thread used to close the app without a word. The hook appends the
-//! panic to `crash.log` in the config folder, then says so in a dialog before the
-//! process ends.
+//! panic to `crash.log` in the config folder, then says so before the process ends:
+//! in a dialog on Windows, on stderr elsewhere, where the next start also tells the
+//! user once where the log is (§17.9).
 
 use std::{
     backtrace::Backtrace,
     fmt::Write as _,
     fs::{self, OpenOptions},
     io::Write as _,
-    os::windows::process::CommandExt,
     panic::PanicHookInfo,
-    path::PathBuf,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 const LOG: &str = "crash.log";
@@ -48,6 +45,50 @@ pub fn install() {
 
 /// Release builds close on an unexpected panic; dev builds keep running (D-75).
 const ENDS_APP: bool = !cfg!(debug_assertions);
+
+/// Off Windows nobody sees stderr when the app starts from Finder or a launcher, so a
+/// crash that ends the app leaves this marker in the config folder. Its text is the
+/// path of `crash.log`. The next start reads it, tells the user once where the log is
+/// (`app.rs`), and removes it (§17.9). Windows shows a dialog at the crash instead.
+pub(crate) const NOTICE: &str = "crash.notice";
+
+/// A crash that ended an earlier run, which the user has not been told about yet.
+pub struct Pending {
+    /// Where `crash.log` is.
+    pub log: PathBuf,
+    marker: PathBuf,
+}
+
+impl Pending {
+    /// The user has been told, so the next start stays quiet.
+    pub fn told(self) {
+        let _ = fs::remove_file(self.marker);
+    }
+}
+
+/// The crash that ended the last run, if the user has not been told about it. Only a
+/// crash off Windows leaves one (see [`NOTICE`]).
+pub fn pending() -> Option<Pending> {
+    pending_in(&crate::worker::config_folder()?)
+}
+
+/// [`pending`] for the config folder `dir`.
+pub(crate) fn pending_in(dir: &Path) -> Option<Pending> {
+    let marker = dir.join(NOTICE);
+    let text = fs::read_to_string(&marker).ok()?;
+    let log = match text.trim() {
+        "" => dir.join(LOG),
+        path => PathBuf::from(path),
+    };
+    Some(Pending { log, marker })
+}
+
+/// Leaves the marker in the config folder `dir` for the next start, for a log written
+/// at `log`.
+#[cfg(not(windows))]
+fn leave_notice(dir: &Path, log: &Path) {
+    let _ = fs::write(dir.join(NOTICE), log.to_string_lossy().as_bytes());
+}
 
 fn message(info: &PanicHookInfo<'_>) -> String {
     let payload = info.payload();
@@ -110,7 +151,43 @@ fn save(report: &str) -> Option<PathBuf> {
     None
 }
 
+/// Off Windows the report goes to stderr only. A native dialog can't be shown safely
+/// from a panic: on macOS AppKit runs it on the main thread, which may be the thread
+/// that panicked or one waiting on it, so it could hang; on Linux it needs zenity
+/// (§17.9). `crash.log` is already written, and the recovery copy stays because the
+/// worker is never shut down (D-131).
+#[cfg(not(windows))]
 fn tell_user(message: &str, saved: Option<PathBuf>) {
+    let ending = if ENDS_APP {
+        say("crash-ending", &[])
+    } else {
+        say("crash-ending-dev", &[])
+    };
+    let log = match &saved {
+        Some(path) => {
+            let shown = path.display().to_string();
+            say("crash-details", &[("path", shown.as_str().into())])
+        }
+        None => say("crash-no-log", &[]),
+    };
+    // A closed stderr must not panic again, so no `eprintln!`.
+    let _ = writeln!(
+        std::io::stderr(),
+        "{ending}
+{message}
+{log}"
+    );
+    // Stderr is gone once the app ends, so the next start says where the log is. A dev
+    // build keeps running and has the console.
+    if ENDS_APP && let (Some(dir), Some(path)) = (crate::worker::config_folder(), saved.as_deref())
+    {
+        leave_notice(&dir, path);
+    }
+}
+
+#[cfg(windows)]
+fn tell_user(message: &str, saved: Option<PathBuf>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
     // Two threads panicking together would otherwise stack two dialogs, or in a release
     // build the second thread would abort while the user is still reading the first.
     static DIALOG_LOCK: Mutex<()> = Mutex::new(());
@@ -147,7 +224,7 @@ fn tell_user(message: &str, saved: Option<PathBuf>) {
             .show();
         if answer == rfd::MessageDialogResult::Yes {
             // Explorer is its own process, so it stays open after this one aborts.
-            reveal_in_explorer(&path);
+            crate::platform::reveal(&path);
         }
     } else {
         text.push_str(&say("crash-no-log", &[]));
@@ -187,45 +264,118 @@ fn say(key: &str, args: &[(&str, fluent_bundle::FluentValue<'_>)]) -> String {
     }
 }
 
-/// Opens File Explorer with `path` selected, resolving `explorer.exe` from `%SystemRoot%`
-/// and quoting the `/select,` argument safely for paths containing spaces or commas.
-pub fn reveal_in_explorer(path: &std::path::Path) {
-    let explorer = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    let escaped = path.display().to_string().replace('"', "");
-    let _ = std::process::Command::new(explorer)
-        .raw_arg(format!("/select,\"{escaped}\""))
-        .spawn();
-}
-
-/// Opens `path` as a folder in File Explorer (D-160), resolving `explorer.exe` from
-/// `%SystemRoot%` and quoting the path like [`reveal_in_explorer`] (D-75), so spaces
-/// and commas in it are safe. Returns `false` when the folder doesn't exist.
-pub fn open_folder_in_explorer(path: &std::path::Path) -> bool {
-    if !path.is_dir() {
-        return false;
-    }
-    let explorer = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    let escaped = path.display().to_string().replace('"', "");
-    std::process::Command::new(explorer)
-        .raw_arg(format!("\"{escaped}\""))
-        .spawn()
-        .is_ok()
-}
-
+/// The time now, as `crash.log` headings write it.
 fn local_time() -> String {
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-    // SAFETY: `GetLocalTime` only writes the SYSTEMTIME it is given.
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
+    let t = crate::platform::local_time();
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        t.year, t.month, t.day, t.hour, t.minute, t.second
     )
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const CHILD: &str = "HITSOUNDS_RS_CRASH_TEST_CHILD";
+
+    /// D-75, §17.9: a panic on a worker thread is written to `crash.log` and said on
+    /// stderr, and the hook returns: no dialog to wait on, no second panic. Runs in a
+    /// child process, since the hook is process-wide.
+    #[test]
+    fn a_panic_on_a_thread_is_logged_without_hanging() {
+        if std::env::var_os(CHILD).is_some() {
+            super::install();
+            let worker = std::thread::Builder::new()
+                .name("hitsounds-rs-worker".into())
+                .spawn(|| panic!("boom on the worker"))
+                .unwrap();
+            assert!(worker.join().is_err());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "crash::tests::a_panic_on_a_thread_is_logged_without_hanging",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HITSOUNDS_RS_CONFIG_DIR", dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                panic!("the panic hook hung");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+        assert!(
+            status.success(),
+            "{status:?}
+{stderr}"
+        );
+        let log = std::fs::read_to_string(dir.path().join(super::LOG)).unwrap();
+        assert!(log.contains("Panic: boom on the worker"), "{log}");
+        assert!(log.contains("Thread: hitsounds-rs-worker"), "{log}");
+        assert!(stderr.contains("crash.log"), "{stderr}");
+        // A dev build keeps running, so there is nothing to tell the next start.
+        assert!(!dir.path().join(super::NOTICE).exists());
+    }
+
+    #[test]
+    fn a_crash_that_ends_the_app_leaves_a_notice_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join(super::LOG);
+        assert!(super::pending_in(dir.path()).is_none());
+        super::leave_notice(dir.path(), &log);
+        let pending = super::pending_in(dir.path()).expect("a notice");
+        assert_eq!(pending.log, log);
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn no_marker_means_nothing_to_tell() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(pending_in(dir.path()).is_none());
+        // A log alone is not a crash that ended the app (it also holds caught decoder
+        // panics, D-130).
+        fs::write(dir.path().join(LOG), "=== caught a decoder panic ===").unwrap();
+        assert!(pending_in(dir.path()).is_none());
+    }
+
+    #[test]
+    fn the_marker_names_the_log_and_goes_once_the_user_was_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("elsewhere").join(LOG);
+        fs::write(dir.path().join(NOTICE), log.to_string_lossy().as_bytes()).unwrap();
+        let pending = pending_in(dir.path()).expect("a marker");
+        assert_eq!(pending.log, log);
+        // Reading it does not use it up: the app removes it once it has shown it.
+        assert!(pending_in(dir.path()).is_some());
+        pending.told();
+        assert!(pending_in(dir.path()).is_none());
+        assert!(!dir.path().join(NOTICE).exists());
+    }
+
+    #[test]
+    fn a_marker_with_no_path_points_at_the_log_in_the_config_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(NOTICE), " \n").unwrap();
+        assert_eq!(pending_in(dir.path()).unwrap().log, dir.path().join(LOG));
+    }
 }

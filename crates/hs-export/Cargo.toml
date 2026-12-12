@@ -15,3 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 vorbis_rs = { version = "0.5.6", default-features = false }
+
+# Reads a file's volume and index to tell whether two names are one file (D-166).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

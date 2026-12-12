@@ -8,6 +8,7 @@
 
 use super::mania::{self, LayerSample};
 use crate::Ms;
+use crate::paths::NameIndex;
 use crate::projection::{DiffTimeline, EdgeKind};
 use crate::volume::{Curve, VolumeEnvelope, VolumePoint};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
@@ -18,36 +19,31 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Files under this size load as silence (findings §2).
 pub const SILENT_BYTES: u64 = 1024;
 
-/// The mapset folder's files and sizes, looked up without case, as osu! does on
-/// Windows.
+/// The mapset folder's files and sizes, looked up as osu! does: ignoring case, with
+/// an exact match first when two files differ only in case (D-166).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Folder {
-    files: BTreeMap<String, (String, u64)>,
+    files: NameIndex<u64>,
 }
 
 impl Folder {
     pub fn new(files: impl IntoIterator<Item = (String, u64)>) -> Self {
         Self {
-            files: files
-                .into_iter()
-                .map(|(name, size)| (name.to_lowercase(), (name, size)))
-                .collect(),
+            files: NameIndex::new(files),
         }
     }
 
     /// The file's name as it is in the folder.
     pub fn find(&self, name: &str) -> Option<&str> {
-        self.files
-            .get(&name.to_lowercase())
-            .map(|(n, _)| n.as_str())
+        self.files.find(name).map(|(found, _)| found)
     }
 
     pub fn size(&self, name: &str) -> Option<u64> {
-        self.files.get(&name.to_lowercase()).map(|&(_, size)| size)
+        self.files.find(name).map(|(_, &size)| size)
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.files.values().map(|(n, _)| n.as_str())
+        self.files.names()
     }
 
     fn sample(&self, name: &str) -> SlotSample {

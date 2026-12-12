@@ -80,8 +80,8 @@ menu-rename-selected-channel = Переименовать канал
 menu-view = Вид
 menu-zoom-in = Приблизить
 menu-zoom-out = Отдалить
-menu-zoom-in-gesture = Alt+Колесо вверх
-menu-zoom-out-gesture = Alt+Колесо вниз
+menu-zoom-in-gesture = { $alt }+Колесо вверх
+menu-zoom-out-gesture = { $alt }+Колесо вниз
 menu-fit-the-whole-song = Показать всю песню
 menu-follow-the-playhead = Следовать за курсором
 menu-keep-the-playhead-in-place = Держать курсор на месте
@@ -242,7 +242,11 @@ project-a-drum-only-track-with = Дорожка только с ударными
 project-separating = Отделение…
 project-separate-again = Отделить заново
 project-separate-from-song = Отделить от песни
-project-onnx-runtime-onnxruntime-dll-is = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll). Переустановите его для отделения ударных.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll). Переустановите его для отделения ударных.
+    [macos] В hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.dylib). Переустановите его для отделения ударных.
+   *[other] Рядом с hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.so). Переустановите его для отделения ударных.
+}
 project-choose-the-drums-model-in = Сначала выберите модель ударных в настройках приложения
 project-replace-with-file = Заменить файлом…
 project-import-file = Импортировать файл…
@@ -289,13 +293,27 @@ settings-add-soundfont = Добавить SoundFont…
 settings-drum-separation-model = Модель отделения ударных
 settings-the-ht-demucs-ft-drums = Модель ударных HT-Demucs FT в формате ONNX для функции «Отделить от песни» в настройках проекта. hitsounds-rs не может включать её из-за неясной лицензии весов Demucs, поэтому вы создаёте её один раз на своём компьютере.
 settings-this-file-is-not-available = Этот файл недоступен
-settings-onnx-runtime-onnxruntime-dll-is = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll), поэтому отделение недоступно.
-settings-make-drums-model-ps1-made = make-drums-model.ps1 создал модель:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll), поэтому отделение недоступно.
+    [macos] В hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.dylib), поэтому отделение недоступно.
+   *[other] Рядом с hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.so), поэтому отделение недоступно.
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 создал модель:
+   *[other] make-drums-model.sh создал модель:
+}
 settings-use-this-model = Использовать модель
 settings-hitsounds-rs-loads-the-file = hitsounds-rs загрузит файл один раз, чтобы убедиться, что это модель ударных
-settings-1-write-the-script-explorer = 1. Создайте скрипт — Проводник откроется на нём.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. Создайте скрипт — Проводник откроется на нём.
+    [macos] 1. Создайте скрипт — Finder откроется на нём.
+   *[other] 1. Создайте скрипт — файловый менеджер откроется на нём.
+}
 settings-make-the-model-script = Создать скрипт модели…
-settings-2-right-click-make-drums = 2. Нажмите правой кнопкой на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell».
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. Нажмите правой кнопкой на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell».
+   *[other] 2. Откройте там Терминал и запустите ./make-drums-model.sh.
+}
 settings-it-downloads-the-official-weights = Скрипт скачает официальные веса (80 МБ) и инструменты Python для конвертации (около 1 ГБ), а затем удалит инструменты. Это займёт несколько минут.
 settings-3-when-it-says-done = 3. Когда появится надпись Done, здесь станет доступна кнопка «Использовать модель».
 settings-already-have-the-onnx-file = Уже есть файл .onnx? Просто выберите его.
@@ -308,19 +326,19 @@ settings-sample-set-merges = Слияние наборов сэмплов
 settings-when-channels-of-different-sample = Когда каналы из разных наборов сэмплов играют один тип звука одновременно, побеждает набор верхнего канала, а остальные смешиваются в него, как в Mapping Tools. Карта звучит так, как вы задумали, но игрок с отключёнными хитсаундами карты услышит только звук скина победившего набора. Включите эту опцию, чтобы видеть такие места в сложности: янтарную метку на строке канала и под ударом, а также проблему «Наборы слиты» в «Обзоре сложности».
 settings-show-where-sample-sets-merge = Показывать слияние наборов сэмплов
 settings-hit-volume-lane = Дорожка громкости ударов
-settings-adding-a-volume-point-takes = Добавление точки громкости требует Ctrl+клик, чтобы случайный клик не сбил кривую. Включите эту опцию, чтобы добавлять точки обычным кликом; Ctrl+Z отменит случайную точку.
+settings-adding-a-volume-point-takes = Добавление точки громкости требует { $ctrl }+клик, чтобы случайный клик не сбил кривую. Включите эту опцию, чтобы добавлять точки обычным кликом; { $undo } отменит случайную точку.
 settings-add-volume-points-with-a = Добавлять точки громкости обычным кликом
 settings-interface-scale = Масштаб интерфейса
-settings-makes-text-and-controls-larger = Увеличивает или уменьшает текст и элементы поверх системного масштаба Windows. Клавиши масштаба (Ctrl+= и Ctrl+-, если вы их не меняли) переключают размеры пошагово.
+settings-makes-text-and-controls-larger = Увеличивает или уменьшает текст и элементы поверх системного масштаба экрана. Клавиши масштаба ({ $larger } и { $smaller }, если вы их не меняли) переключают размеры пошагово.
 settings-the-window-would-not-fit = Окно не поместится на этом экране при таком масштабе
 settings-motion = Анимация
 settings-reduce-motion = Уменьшить анимацию
-settings-follow-the-windows-setting = Как в настройках Windows
-settings-following-the-windows-animation-setting = Используется системная настройка анимаций Windows.
+settings-follow-the-windows-setting = Как в настройках системы
+settings-following-the-windows-animation-setting = Используется системная настройка анимаций.
 settings-keyboard-shortcuts = Горячие клавиши
 settings-search-shortcuts = Поиск клавиш
 settings-clear-the-search = Очистить поиск
-settings-click-change-and-press-the = Нажмите «Изменить» и нажмите новую клавишу (можно с Ctrl, Shift или Alt). Если клавиша занята другим действием, она перейдёт сюда. Esc, Ctrl+C, Ctrl+X и Ctrl+V изменить нельзя.
+settings-click-change-and-press-the = Нажмите «Изменить» и нажмите новую клавишу (можно с { $ctrl }, { $shift } или { $alt }). Если клавиша занята другим действием, она перейдёт сюда. Esc, { $copy }, { $cut } и { $paste } изменить нельзя.
 settings-no-shortcut-matches-that-search = Ни одна горячая клавиша не подходит под поиск.
 settings-reset-every-shortcut = Сбросить все клавиши
 settings-press-a-key-esc-cancels = Нажмите клавишу (Esc — отмена)
@@ -396,10 +414,10 @@ help-sheet-song-or-drum-stem = Песня или дорожка ударных
 help-sheet-seek = Перемотка
 help-sheet-click-the-ruler-or-waveform = Клик по линейке или волновой форме
 help-sheet-step-by-snap-four-steps = Шаг по привязке / четыре шага
-help-sheet-wheel-shift-wheel = Колесо / Shift+колесо
-help-sheet-ctrl-click = Ctrl+клик
-help-sheet-alt-wheel = Alt+колесо
-help-sheet-ctrl-wheel = Ctrl+колесо
+help-sheet-wheel-shift-wheel = Колесо / { $shift }+колесо
+help-sheet-ctrl-click = { $ctrl }+клик
+help-sheet-alt-wheel = { $alt }+колесо
+help-sheet-ctrl-wheel = { $ctrl }+колесо
 help-sheet-zoom-at-the-pointer = Масштаб в точке курсора
 help-sheet-change-the-snap-divisor = Изменить делитель привязки
 help-sheet-channels = Каналы
@@ -523,10 +541,11 @@ keys-group-piano-roll = Пиано-ролл
 keys-group-view = Вид
 keys-group-app = Приложение
 
-keys-reserved-clipboard = Ctrl+C, Ctrl+X и Ctrl+V всегда отвечают за копирование, вырезание и вставку.
+keys-reserved-clipboard = { $copy }, { $cut } и { $paste } всегда отвечают за копирование, вырезание и вставку.
 keys-reserved-escape = Esc всегда отменяет и закрывает.
 keys-reserved-tab = Tab переключает элементы управления.
 keys-reserved-encore = Эта комбинация уже занята.
+keys-reserved-macos = Это сочетание зарезервировано macOS.
 
 ## Палитра команд, Ctrl+K (D-59)
 
@@ -928,6 +947,7 @@ update-status-checking = Проверка обновлений…
 update-status-up-to-date = У вас установлена последняя версия hitsounds-rs { $version }.
 update-status-downloading = Скачивание hitsounds-rs { $version }… { $percent } %
 update-status-ready = hitsounds-rs { $version } скачана и установится после закрытия приложения.
+update-status-available = Вышла hitsounds-rs { $version }. Скачайте её со страницы выпуска.
 update-status-failed = Последняя проверка не удалась. { $error }
 update-unavailable-source = Сборки из исходного кода не обновляются автоматически.
 update-unavailable-folder = hitsounds-rs не удалось найти собственную папку.
@@ -1105,10 +1125,10 @@ key-double-click = Двойной клик
 key-right-click = ПКМ
 key-drag = Перетащить
 key-wheel = Колесо
-key-alt-wheel = Alt+Колесо
-key-ctrl-wheel = Ctrl+Колесо
-key-ctrl-click = Ctrl+Клик
-key-shift-drag = Shift+Перетащить
+key-alt-wheel = { $alt }+Колесо
+key-ctrl-wheel = { $ctrl }+Колесо
+key-ctrl-click = { $ctrl }+Клик
+key-shift-drag = { $shift }+Перетащить
 key-click-or-drag = Клик или протяжка
 key-drag-across = Протяжка
 key-release = Отпустить
@@ -1532,7 +1552,11 @@ rail-drum-stem = Дорожка ударных
 rail-separating = Отделение ударных…
 rail-cancel = Отмена
 rail-separate = Отделить ударные от песни
-rail-no-runtime = Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll).
+rail-no-runtime = { $os ->
+    [windows] Рядом с hitsounds-rs отсутствует ONNX Runtime (onnxruntime.dll).
+    [macos] В hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.dylib).
+   *[other] Рядом с hitsounds-rs отсутствует ONNX Runtime (libonnxruntime.so).
+}
 rail-set-up-model = Настроить модель…
 rail-set-up-model-hint = Открыть вкладку «Настройка» в настройках приложения, чтобы создать модель ударных
 rail-import-stem = Импорт дорожки ударных…
@@ -1655,7 +1679,11 @@ browser-no-folders = Папки сэмплов не добавлены
 browser-no-folders-help = Добавьте папки, где хранятся ваши сэмплы хитсаундов. После этого их можно прослушивать здесь и перетаскивать на каналы.
 browser-add-folder = Добавить папку…
 browser-search = Поиск сэмплов
-browser-help = Кликните по сэмплу для прослушивания. Двойной клик или перетаскивание на канал назначит его. Перетащите набор на «Добавить канал», чтобы играть на нём как на инструменте. Перетащите или вставьте (Ctrl+V) файлы из Проводника на папку, чтобы скопировать их туда.
+browser-help = Кликните по сэмплу для прослушивания. Двойной клик или перетаскивание на канал назначит его. Перетащите набор на «Добавить канал», чтобы играть на нём как на инструменте. Перетащите или вставьте ({ $paste }) файлы из { $os ->
+    [windows] Проводника
+    [macos] Finder
+   *[other] файлового менеджера
+} на папку, чтобы скопировать их туда.
 browser-preview-selected = Прослушать выбранный сэмпл
 browser-load-into = Загрузить в «{ $channel }»
 browser-load-into-hint = Заменить сэмпл выбранного канала этим файлом
@@ -1713,7 +1741,7 @@ lane-waveform-hidden = Волновая форма скрыта
 lane-no-hits = Ударов пока нет. Кликните по шагу, чтобы поставить удар, или нажмите Пробел, чтобы сначала послушать.
 lane-no-waveform = Волновая форма недоступна
 lane-volume-empty-click = Все удары на полной громкости. Кликните здесь, чтобы добавить точку громкости
-lane-volume-empty-ctrl-click = Все удары на полной громкости. Ctrl+клик здесь, чтобы добавить точку громкости
+lane-volume-empty-ctrl-click = Все удары на полной громкости. { $ctrl }+клик здесь, чтобы добавить точку громкости
 lane-guide-off = Ориентир выключен
 
 ## Выбор пресета SoundFont (D-116)
@@ -1859,7 +1887,7 @@ midi-map-timing = Тайминг карты
 midi-map-timing-hint = Тайминг карты: доли MIDI ложатся на красные линии карты от опорной точки
 midi-map-timing-smpte = Для тайминга карты нужны доли, а этот файл размечен в кадрах SMPTE
 midi-offset = Смещение
-midi-offset-help = Включите песню и подгоняйте смещение, пока ноты не совпадут. Стрелки сдвигают на 1 ms при фокусе поля, с Shift — на 10.
+midi-offset-help = Включите песню и подгоняйте смещение, пока ноты не совпадут. Стрелки сдвигают на 1 ms при фокусе поля, с { $shift } — на 10.
 midi-align-first-note = Выровнять первую ноту по курсору
 midi-anchor = Опорная точка
 midi-bar = Такт
@@ -2261,7 +2289,10 @@ worker-recent-removed = Удалено из недавних проектов
 worker-stem-imported = Дорожка ударных импортирована
 worker-stem-cleared = Дорожка ударных удалена
 worker-model-ready = Модель ударных готова
-worker-model-script = Нажмите ПКМ на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell»
+worker-model-script = { $os ->
+    [windows] Нажмите ПКМ на make-drums-model.ps1 и выберите «Выполнить с помощью PowerShell»
+   *[other] Откройте Терминал в этой папке и запустите ./make-drums-model.sh
+}
 worker-model-cleared = Модель ударных очищена
 worker-soundfont-added = SoundFont добавлен
 worker-soundfont-removed = SoundFont удалён
@@ -2350,6 +2381,7 @@ app-separation-writing = Запись и проверка stems/drums.ogg
 app-worker-lost = Фоновый процесс проекта остановился. Перезапустите hitsounds-rs, чтобы открывать и сохранять проекты.
 app-update-ready = Версия hitsounds-rs { $version } готова. Она установится при закрытии приложения.
 app-recovery-offer = hitsounds-rs закрылся с несохранёнными изменениями в «{ $project }». Восстановить их?
+app-crash-notice = В прошлый раз hitsounds-rs неожиданно закрылся. Подробности записаны в { $path }. Приложите этот файл к сообщению об ошибке.
 app-export-written = Экспорт записан
 app-folder-gone = Эта папка больше не существует.
 app-separation-running = Отделение ударных уже запущено.

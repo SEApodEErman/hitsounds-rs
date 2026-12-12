@@ -1,63 +1,34 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
 mod app;
-#[cfg(windows)]
-mod chrome;
-#[cfg(windows)]
 mod crash;
-#[cfg(windows)]
 mod editor;
-#[cfg(windows)]
 mod export_view;
-#[cfg(windows)]
+mod file_dialog;
 mod i18n;
-#[cfg(windows)]
 mod keys;
-#[cfg(all(windows, test))]
+#[cfg(test)]
 mod layout_check;
-#[cfg(windows)]
 mod mapsets;
-#[cfg(windows)]
 mod notices;
-#[cfg(windows)]
 mod palette;
-#[cfg(windows)]
+mod platform;
 mod theme;
-#[cfg(windows)]
 mod update;
-#[cfg(windows)]
 mod views;
-#[cfg(windows)]
 mod widgets;
-#[cfg(windows)]
 mod worker;
 
-/// D-132: a DLL the app loads by name later, such as a graphics or audio driver's, is
-/// looked for in the exe's folder and System32 only, never in the current folder or
-/// on PATH. ONNX Runtime is always loaded by full path. The exe's own imports are
-/// limited to System32 when it is linked (`build.rs`).
-#[cfg(windows)]
-fn harden_dll_search() {
-    use windows_sys::Win32::System::LibraryLoader::{
-        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories,
-    };
-    // SAFETY: takes flags only and changes nothing but the process's DLL search.
-    unsafe {
-        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    }
-}
-
-#[cfg(windows)]
 fn main() {
     use eframe::egui::{ViewportBuilder, vec2};
 
-    harden_dll_search();
+    platform::harden_dll_search();
     crash::install();
     update::tidy();
     // D-150: pick the language before the window opens, so the first frame already
     // has its strings and CJK font face (theme::install reads it).
-    let stored = worker::settings_file().and_then(|file| hs_session::settings::peek_language(&file));
+    let stored =
+        worker::settings_file().and_then(|file| hs_session::settings::peek_language(&file));
     i18n::set_locale(i18n::resolve_locale(stored.as_deref()));
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
         .expect("bundled app icon is a PNG");
@@ -90,6 +61,9 @@ fn main() {
         // D-84: a downloaded update is applied once the window is gone.
         Ok(()) => update::apply_on_exit(),
         Err(error) => {
+            // A message dialog needs zenity or kdialog on Linux, so say it on stderr
+            // too (§17.11).
+            eprintln!("{}: {error}", i18n::t("startup-error-title"));
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
                 .set_title(i18n::t("startup-error-title"))
@@ -99,21 +73,76 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("hitsounds-rs requires Windows 10 or 11.");
-}
+#[cfg(test)]
+mod runtime_tests {
+    use std::path::Path;
 
-#[cfg(all(test, windows))]
-mod dll_tests {
+    /// The folder build.rs copied the runtime into, `target/<profile>/`, found from the
+    /// test binary. Cargo has two layouts: the binary is in `<profile>/deps/`, or (from
+    /// Cargo 1.100) in `<profile>/build/<package>/<hash>/out/`. In the second the
+    /// nearest folder named `build` above the binary is the profile's own. The first is
+    /// recognised by `deps` and never searched, because a checkout or `CARGO_TARGET_DIR`
+    /// below any folder named `build` would be found instead.
+    fn profile_dir(exe: &Path) -> Option<&Path> {
+        let dir = exe.parent()?;
+        if dir.file_name()? == "deps" {
+            return dir.parent();
+        }
+        exe.ancestors()
+            .skip(1)
+            .find(|path| path.file_name().is_some_and(|name| name == "build"))
+            .and_then(Path::parent)
+    }
+
     #[test]
-    fn onnx_runtime_still_loads_with_the_restricted_dll_search() {
-        // D-132. build.rs copies the runtime next to the exe, one folder above tests.
-        super::harden_dll_search();
+    fn the_profile_folder_is_found_under_any_checkout_path() {
+        for root in [
+            "/home/me/repo",
+            "/home/me/build/repo",
+            "/build",
+            "/ci/build/x/build/y",
+            "C:/build/target-dir",
+        ] {
+            let root = Path::new(root);
+            for target in [
+                "target/debug",
+                "target/release",
+                "target/aarch64-apple-darwin/debug",
+            ] {
+                let profile = root.join(target);
+                let deps = profile.join("deps/hitsounds_rs-1a2b");
+                assert_eq!(profile_dir(&deps), Some(profile.as_path()), "{deps:?}");
+                let build = profile.join("build/hitsounds-rs/1a2b/out/hitsounds_rs-1a2b");
+                assert_eq!(profile_dir(&build), Some(profile.as_path()), "{build:?}");
+            }
+        }
+        // Neither layout: nothing to guess from.
+        assert_eq!(profile_dir(Path::new("/opt/tools/hitsounds_rs")), None);
+    }
+
+    #[test]
+    fn onnx_runtime_loads_from_the_bundled_path() {
+        // D-132, D-168. build.rs copies the OS runtime into target/<profile>/, one folder
+        // above deps/. On Windows this also verifies System32-only DLL search stays
+        // intact when loading ONNX Runtime by full path.
+        crate::platform::harden_dll_search();
         let exe = std::env::current_exe().unwrap();
-        let dll = exe.parent().unwrap().parent().unwrap().join("onnxruntime.dll");
-        if !dll.is_file() {
-            eprintln!("skipped: run tools/fetch-onnxruntime.ps1 for ONNX Runtime");
+        let lib_name = crate::worker::runtime_lib_name(std::env::consts::OS);
+        let profile = profile_dir(&exe)
+            .unwrap_or_else(|| panic!("no profile folder above the test binary {}", exe.display()));
+        let lib = profile.join(lib_name);
+        if !lib.is_file() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "ONNX Runtime ({lib_name}) must be fetched in CI at {}",
+                lib.display()
+            );
+            let hint = if cfg!(windows) {
+                "tools/fetch-onnxruntime.ps1"
+            } else {
+                "tools/fetch-onnxruntime.sh"
+            };
+            eprintln!("skipped: run {hint} for ONNX Runtime");
             return;
         }
         // The runtime loads before the model is read, so a model that isn't one fails
@@ -121,7 +150,7 @@ mod dll_tests {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("not-a-model.onnx");
         std::fs::write(&model, b"not a model").unwrap();
-        let error = hs_session::separation::check_model(&model, &dll).unwrap_err();
+        let error = hs_session::separation::check_model(&model, &lib).unwrap_err();
         assert!(!error.contains("cannot load ONNX Runtime"), "{error}");
         assert!(error.contains("not a drums model"), "{error}");
     }

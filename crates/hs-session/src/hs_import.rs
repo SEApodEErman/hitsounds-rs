@@ -431,7 +431,7 @@ impl PendingHitsounds {
                         .push(channel.id);
                 }
                 SampleSource::File { path } => {
-                    let path = root.join(path);
+                    let path = hs_core::paths::join_stored(root, path);
                     if !readable(&path) {
                         continue;
                     }

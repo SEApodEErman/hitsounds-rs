@@ -5,7 +5,7 @@
 use super::{grid::timecode, rail::DragItem, rail::SETS, rail::set_name, rail::sound_name};
 use crate::{
     app::Intent,
-    i18n, theme as t,
+    i18n, keys, theme as t,
     views::Emit,
     widgets::{self, Hint, Segment},
     worker::{ImportView, Job, ProjectView, SoundFonts},
@@ -275,7 +275,8 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                 }),
             );
         }
-        widgets::help(ui, &i18n::t("midi-offset-help"));
+        // `{ $shift }` is the OS's own name for the key, `⇧` on macOS.
+        widgets::help(ui, &keys::t("midi-offset-help"));
         if ui
             .button((
                 t::icon(icons::ARROW_LINE_RIGHT),

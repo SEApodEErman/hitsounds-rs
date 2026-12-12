@@ -69,8 +69,8 @@ menu-rename-selected-channel = 選択中のチャンネル名を変更
 menu-view = 表示
 menu-zoom-in = 拡大
 menu-zoom-out = 縮小
-menu-zoom-in-gesture = Alt+ホイール上
-menu-zoom-out-gesture = Alt+ホイール下
+menu-zoom-in-gesture = { $alt }+ホイール上
+menu-zoom-out-gesture = { $alt }+ホイール下
 menu-fit-the-whole-song = 曲全体を表示
 menu-follow-the-playhead = 再生ヘッドを追従
 menu-keep-the-playhead-in-place = 再生ヘッドを固定
@@ -226,7 +226,11 @@ project-a-drum-only-track-with = 楽曲と同じ長さ・オフセットのド�
 project-separating = 分離中…
 project-separate-again = 再度分離
 project-separate-from-song = 楽曲から分離
-project-onnx-runtime-onnxruntime-dll-is = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。分離機能を使うには再インストールしてください。
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。分離機能を使うには再インストールしてください。
+    [macos] hitsounds-rs 内に ONNX Runtime (libonnxruntime.dylib) が見つかりません。分離機能を使うには再インストールしてください。
+   *[other] hitsounds-rs と同じ場所に ONNX Runtime (libonnxruntime.so) が見つかりません。分離機能を使うには再インストールしてください。
+}
 project-choose-the-drums-model-in = 先にアプリ設定でドラムモデルを選択してください
 project-replace-with-file = ファイルで置換…
 project-import-file = ファイルをインポート…
@@ -273,13 +277,27 @@ settings-add-soundfont = SoundFont を追加…
 settings-drum-separation-model = ドラム分離モデル
 settings-the-ht-demucs-ft-drums = プロジェクト設定の「楽曲から分離」で使う ONNX 形式の HT-Demucs FT ドラムモデルです。Demucs の重みデータのライセンスが不明確なため hitsounds-rs には同梱できず、この PC 上で一度作成する必要があります。
 settings-this-file-is-not-available = このファイルは利用できません
-settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つからないため、分離機能を利用できません。
-settings-make-drums-model-ps1-made = make-drums-model.ps1 がモデルを作成しました:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つからないため、分離機能を利用できません。
+    [macos] hitsounds-rs 内に ONNX Runtime (libonnxruntime.dylib) が見つからないため、分離機能を利用できません。
+   *[other] hitsounds-rs と同じ場所に ONNX Runtime (libonnxruntime.so) が見つからないため、分離機能を利用できません。
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 がモデルを作成しました:
+   *[other] make-drums-model.sh がモデルを作成しました:
+}
 settings-use-this-model = このモデルを使用
 settings-hitsounds-rs-loads-the-file = ドラムモデルであることを確認するため、一度だけファイルを読み込みます
-settings-1-write-the-script-explorer = 1. スクリプトを書き出します (エクスプローラーで開きます)。
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. スクリプトを書き出します (エクスプローラーで開きます)。
+    [macos] 1. スクリプトを書き出します (Finder で開きます)。
+   *[other] 1. スクリプトを書き出します (ファイルマネージャーで開きます)。
+}
 settings-make-the-model-script = モデル作成スクリプトを出力…
-settings-2-right-click-make-drums = 2. make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択します。
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択します。
+   *[other] 2. そのフォルダーでターミナルを開き、./make-drums-model.sh を実行します。
+}
 settings-it-downloads-the-official-weights = 公式の重みデータ (80 MB) と変換用 Python ツール (約 1 GB) をダウンロードして変換し、完了後にツールを削除します。数分かかります。
 settings-3-when-it-says-done = 3. 完了 (Done) と表示されると、ここに「このモデルを使用」が表示されます。
 settings-already-have-the-onnx-file = すでに .onnx ファイルをお持ちの場合は、直接選択してください。
@@ -292,19 +310,19 @@ settings-sample-set-merges = サンプルセットの統合
 settings-when-channels-of-different-sample = 異なるサンプルセットのチャンネルが同じ種類の音を同時に鳴らすと、Mapping Tools と同様に上位チャンネルのセットが優先され、他方はそこへミックスされます。作成した通りの音になりますが、ビートマップのヒットサウンドを無効にしたプレイヤーには優先されたセットのスキン音だけが聞こえます。オンにすると難易度上で確認できます (統合されたチャンネル行とヒット下に琥珀色の印、難易度レビューに「セット統合」の問題を表示)。
 settings-show-where-sample-sets-merge = サンプルセットが統合される箇所を表示
 settings-hit-volume-lane = ヒット音量レーン
-settings-adding-a-volume-point-takes = 誤クリックでカーブが変わらないよう、音量ポイントの追加には Ctrl+クリックが必要です。オンにすると通常クリックで追加できます (誤って追加した場合は Ctrl+Z で元に戻せます)。
+settings-adding-a-volume-point-takes = 誤クリックでカーブが変わらないよう、音量ポイントの追加には { $ctrl }+クリックが必要です。オンにすると通常クリックで追加できます (誤って追加した場合は { $undo } で元に戻せます)。
 settings-add-volume-points-with-a = 通常クリックで音量ポイントを追加
 settings-interface-scale = インターフェース倍率
-settings-makes-text-and-controls-larger = Windows の表示倍率に加えて、テキストやコントロールの大きさを調整します。拡大・縮小キー (既定では Ctrl+= と Ctrl+-) で段階的に切り替えられます。
+settings-makes-text-and-controls-larger = システムの表示倍率に加えて、テキストやコントロールの大きさを調整します。拡大・縮小キー (既定では { $larger } と { $smaller }) で段階的に切り替えられます。
 settings-the-window-would-not-fit = この倍率ではウィンドウが画面に収まりません
 settings-motion = モーション
 settings-reduce-motion = 視覚効果を減らす
-settings-follow-the-windows-setting = Windows の設定に従う
-settings-following-the-windows-animation-setting = Windows のアニメーション設定に従っています。
+settings-follow-the-windows-setting = システムの設定に従う
+settings-following-the-windows-animation-setting = システムのアニメーション設定に従っています。
 settings-keyboard-shortcuts = キーボードショートカット
 settings-search-shortcuts = ショートカットを検索
 settings-clear-the-search = 検索をクリア
-settings-click-change-and-press-the = 「変更」をクリックして新しいキーを押してください (Ctrl・Shift・Alt の併用可)。他の操作に割り当て済みのキーは新しい操作へ移動します。Esc、Ctrl+C、Ctrl+X、Ctrl+V は変更できません。
+settings-click-change-and-press-the = 「変更」をクリックして新しいキーを押してください ({ $ctrl }・{ $shift }・{ $alt } の併用可)。他の操作に割り当て済みのキーは新しい操作へ移動します。Esc、{ $copy }、{ $cut }、{ $paste } は変更できません。
 settings-no-shortcut-matches-that-search = 一致するショートカットはありません。
 settings-reset-every-shortcut = すべてのショートカットをリセット
 settings-press-a-key-esc-cancels = キーを入力 (Esc でキャンセル)
@@ -375,10 +393,10 @@ help-sheet-song-or-drum-stem = 楽曲 / ドラムステムを切り替え
 help-sheet-seek = シーク
 help-sheet-click-the-ruler-or-waveform = ルーラーまたは波形をクリック
 help-sheet-step-by-snap-four-steps = 1 スナップ / 4 スナップずつ移動
-help-sheet-wheel-shift-wheel = ホイール / Shift+ホイール
-help-sheet-ctrl-click = Ctrl+クリック
-help-sheet-alt-wheel = Alt+ホイール
-help-sheet-ctrl-wheel = Ctrl+ホイール
+help-sheet-wheel-shift-wheel = ホイール / { $shift }+ホイール
+help-sheet-ctrl-click = { $ctrl }+クリック
+help-sheet-alt-wheel = { $alt }+ホイール
+help-sheet-ctrl-wheel = { $ctrl }+ホイール
 help-sheet-zoom-at-the-pointer = ポインター位置を中心に拡大縮小
 help-sheet-change-the-snap-divisor = スナップ分割数を変更
 help-sheet-channels = チャンネル
@@ -502,10 +520,11 @@ keys-group-piano-roll = ピアノロール
 keys-group-view = 表示
 keys-group-app = アプリ
 
-keys-reserved-clipboard = Ctrl+C、Ctrl+X、Ctrl+V はコピー・切り取り・貼り付けに固定されています。
+keys-reserved-clipboard = { $copy }、{ $cut }、{ $paste } はコピー・切り取り・貼り付けに固定されています。
 keys-reserved-escape = Esc は常にキャンセルと閉じるに固定されています。
 keys-reserved-tab = Tab はコントロール間の移動に使われます。
 keys-reserved-encore = そのキーは予約済みです。
+keys-reserved-macos = このショートカットは macOS で予約されています。
 
 ## Command palette, Ctrl+K (D-59). English searches find every command (D-153).
 
@@ -779,6 +798,7 @@ update-status-checking = アップデートを確認中…
 update-status-up-to-date = hitsounds-rs { $version } は最新バージョンです。
 update-status-downloading = hitsounds-rs { $version } をダウンロード中… { $percent }%
 update-status-ready = hitsounds-rs { $version } のダウンロードが完了しました。アプリ終了時にインストールされます。
+update-status-available = hitsounds-rs { $version } が公開されています。リリースページから入手してください。
 update-status-failed = 前回の確認に失敗しました。{ $error }
 update-unavailable-source = ソースからビルドした版では自動アップデートは行われません。
 update-unavailable-folder = hitsounds-rs のインストールフォルダーを特定できませんでした。
@@ -927,10 +947,10 @@ key-double-click = ダブルクリック
 key-right-click = 右クリック
 key-drag = ドラッグ
 key-wheel = ホイール
-key-alt-wheel = Alt+ホイール
-key-ctrl-wheel = Ctrl+ホイール
-key-ctrl-click = Ctrl+クリック
-key-shift-drag = Shift+ドラッグ
+key-alt-wheel = { $alt }+ホイール
+key-ctrl-wheel = { $ctrl }+ホイール
+key-ctrl-click = { $ctrl }+クリック
+key-shift-drag = { $shift }+ドラッグ
 key-click-or-drag = クリックまたはドラッグ
 key-drag-across = ドラッグでなぞる
 key-release = 離す
@@ -1311,7 +1331,11 @@ rail-drum-stem = ドラムステム
 rail-separating = ドラムを分離中…
 rail-cancel = キャンセル
 rail-separate = 楽曲からドラムを分離
-rail-no-runtime = hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。
+rail-no-runtime = { $os ->
+    [windows] hitsounds-rs と同じ場所に ONNX Runtime (onnxruntime.dll) が見つかりません。
+    [macos] hitsounds-rs 内に ONNX Runtime (libonnxruntime.dylib) が見つかりません。
+   *[other] hitsounds-rs と同じ場所に ONNX Runtime (libonnxruntime.so) が見つかりません。
+}
 rail-set-up-model = ドラムモデルをセットアップ…
 rail-set-up-model-hint = アプリ設定の「セットアップ・ライブラリー」を開いてドラムモデルを作成
 rail-import-stem = ドラムステムをインポート…
@@ -1409,7 +1433,11 @@ browser-no-folders = サンプルフォルダーがまだありません
 browser-no-folders-help = ヒットサウンドサンプルを保存しているフォルダーを追加すると、ここで試聴してチャンネルへドラッグできます。
 browser-add-folder = フォルダーを追加…
 browser-search = サンプルを検索
-browser-help = サンプルをクリックで試聴、ダブルクリックまたはチャンネルへドラッグで適用します。キットを「チャンネルを追加」へドラッグすると楽器として鳴らせます。エクスプローラーからフォルダーへドロップまたは貼り付け (Ctrl+V) するとコピーされます。
+browser-help = サンプルをクリックで試聴、ダブルクリックまたはチャンネルへドラッグで適用します。キットを「チャンネルを追加」へドラッグすると楽器として鳴らせます。{ $os ->
+    [windows] エクスプローラー
+    [macos] Finder
+   *[other] ファイルマネージャー
+}からフォルダーへドロップまたは貼り付け ({ $paste }) するとコピーされます。
 browser-preview-selected = 選択中のサンプルを試聴
 browser-load-into = { $channel } に読み込む
 browser-load-into-hint = 選択中のチャンネルのサンプルをこのファイルに置き換えます
@@ -1467,7 +1495,7 @@ lane-waveform-hidden = 波形を非表示中
 lane-no-hits = ヒットがまだありません。ステップをクリックして配置するか、Space キーでまず試聴しましょう。
 lane-no-waveform = 波形を利用できません
 lane-volume-empty-click = すべてのヒットが最大音量です。クリックして音量ポイントを追加
-lane-volume-empty-ctrl-click = すべてのヒットが最大音量です。Ctrl+クリックして音量ポイントを追加
+lane-volume-empty-ctrl-click = すべてのヒットが最大音量です。{ $ctrl }+クリックして音量ポイントを追加
 lane-guide-off = ガイドオフ
 
 ## SoundFont preset picker (D-116)
@@ -1557,7 +1585,7 @@ midi-map-timing = マップのタイミング
 midi-map-timing-hint = マップのタイミング: アンカーを基準に MIDI の拍をマップのレッドラインへ当てはめます
 midi-map-timing-smpte = マップのタイミングには拍情報が必要ですが、このファイルは SMPTE フレーム基準です
 midi-offset = オフセット
-midi-offset-help = 楽曲を再生しながらノートが合うまで微調整してください。入力欄にフォーカス中は矢印キーで 1 ms、Shift 併用で 10 ms 動かせます。
+midi-offset-help = 楽曲を再生しながらノートが合うまで微調整してください。入力欄にフォーカス中は矢印キーで 1 ms、{ $shift } 併用で 10 ms 動かせます。
 midi-align-first-note = 最初のノートを再生ヘッドに合わせる
 midi-anchor = アンカー
 midi-bar = 小節
@@ -1785,7 +1813,10 @@ worker-recent-removed = 最近のプロジェクトから削除しました
 worker-stem-imported = ドラムステムをインポートしました
 worker-stem-cleared = ドラムステムを削除しました
 worker-model-ready = ドラムモデルの準備ができました
-worker-model-script = make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択してください
+worker-model-script = { $os ->
+    [windows] make-drums-model.ps1 を右クリックし、「PowerShell で実行」を選択してください
+   *[other] そのフォルダーでターミナルを開き、./make-drums-model.sh を実行してください
+}
 worker-model-cleared = ドラムモデルをクリアしました
 worker-soundfont-added = SoundFont を追加しました
 worker-soundfont-removed = SoundFont を削除しました
@@ -1854,6 +1885,7 @@ app-separation-writing = stems/drums.ogg を書き出して検証中
 app-worker-lost = プロジェクトワーカーが停止しました。プロジェクトを開閉・保存するには hitsounds-rs を再起動してください。
 app-update-ready = hitsounds-rs { $version } の準備ができました。アプリ終了時にインストールされます。
 app-recovery-offer = 「{ $project }」に未保存の変更を残したまま hitsounds-rs が終了しました。復元しますか？
+app-crash-notice = 前回、hitsounds-rs が予期せず終了しました。詳細は { $path } に記録されています。報告時はこのファイルを添付してください。
 app-export-written = エクスポートを書き込みました
 app-folder-gone = そのフォルダーはすでに存在しません。
 app-separation-running = ドラム分離はすでに実行中です。

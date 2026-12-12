@@ -79,8 +79,8 @@ menu-view = Ver
 menu-zoom-in = Acercar
 menu-zoom-out = Alejar
 # Columna de atajo para Acercar y Alejar: rueda del ratón con Alt pulsado.
-menu-zoom-in-gesture = Alt+Rueda arriba
-menu-zoom-out-gesture = Alt+Rueda abajo
+menu-zoom-in-gesture = { $alt }+Rueda arriba
+menu-zoom-out-gesture = { $alt }+Rueda abajo
 menu-fit-the-whole-song = Ajustar toda la canción
 menu-follow-the-playhead = Seguir el cabezal
 menu-keep-the-playhead-in-place = Mantener el cabezal fijo
@@ -260,7 +260,11 @@ project-a-drum-only-track-with = Una pista solo de batería con la misma duraci�
 project-separating = Separando…
 project-separate-again = Separar de nuevo
 project-separate-from-song = Separar de la canción
-project-onnx-runtime-onnxruntime-dll-is = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs. Reinstálalo para separar.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs. Reinstálalo para separar.
+    [macos] Falta ONNX Runtime (libonnxruntime.dylib) en hitsounds-rs. Reinstálalo para separar.
+   *[other] Falta ONNX Runtime (libonnxruntime.so) junto a hitsounds-rs. Reinstálalo para separar.
+}
 project-choose-the-drums-model-in = Elige primero el modelo de batería en Ajustes de la app
 project-replace-with-file = Reemplazar con archivo…
 project-import-file = Importar archivo…
@@ -315,14 +319,28 @@ settings-add-soundfont = Añadir SoundFont…
 settings-drum-separation-model = Modelo de separación de batería
 settings-the-ht-demucs-ft-drums = El modelo de batería HT-Demucs FT como archivo ONNX, usado por Separar de la canción en Ajustes del proyecto. hitsounds-rs no puede incluirlo porque la licencia de los pesos de Demucs no está clara, así que lo generas una vez en este equipo.
 settings-this-file-is-not-available = Este archivo no está disponible
-settings-onnx-runtime-onnxruntime-dll-is = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs, por lo que la separación no está disponible.
-# make-drums-model.ps1 es un nombre de archivo; se conserva tal cual.
-settings-make-drums-model-ps1-made = make-drums-model.ps1 creó un modelo:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs, por lo que la separación no está disponible.
+    [macos] Falta ONNX Runtime (libonnxruntime.dylib) en hitsounds-rs, por lo que la separación no está disponible.
+   *[other] Falta ONNX Runtime (libonnxruntime.so) junto a hitsounds-rs, por lo que la separación no está disponible.
+}
+# make-drums-model.ps1 / make-drums-model.sh son nombres de archivo; se conservan tal cual.
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1 creó un modelo:
+   *[other] make-drums-model.sh creó un modelo:
+}
 settings-use-this-model = Usar este modelo
 settings-hitsounds-rs-loads-the-file = hitsounds-rs carga el archivo una vez para comprobar que es el modelo de batería
-settings-1-write-the-script-explorer = 1. Crea el script. Se abrirá en el Explorador de archivos.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. Crea el script. Se abrirá en el Explorador de archivos.
+    [macos] 1. Crea el script. Se abrirá en Finder.
+   *[other] 1. Crea el script. Se abrirá en tu gestor de archivos.
+}
 settings-make-the-model-script = Crear script del modelo…
-settings-2-right-click-make-drums = 2. Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell.
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell.
+   *[other] 2. Abre la Terminal allí y ejecuta ./make-drums-model.sh.
+}
 settings-it-downloads-the-official-weights = Descarga los pesos oficiales (80 MB) y las herramientas de Python para convertirlos (aprox. 1 GB), y luego borra las herramientas. Tarda unos minutos.
 settings-3-when-it-says-done = 3. Cuando indique Done, aparecerá aquí Usar este modelo.
 settings-already-have-the-onnx-file = ¿Ya tienes el archivo .onnx? Elígelo directamente.
@@ -335,20 +353,20 @@ settings-sample-set-merges = Fusiones de sample sets
 settings-when-channels-of-different-sample = Cuando canales de distintos sample sets tocan el mismo tipo de sonido a la vez, gana el sample set del canal superior y los demás se mezclan en él, como en Mapping Tools. El mapa suena como lo armaste, pero quien ignore los hitsounds del beatmap solo oirá el sonido de skin del set ganador. Actívalo para verlo en una dificultad: una marca ámbar en la fila del rack y bajo cada golpe fusionado, y un problema Sets fusionados en Revisión de dificultad.
 settings-show-where-sample-sets-merge = Mostrar dónde se fusionan sample sets
 settings-hit-volume-lane = Carril de volumen de golpes
-settings-adding-a-volume-point-takes = Añadir un punto de volumen requiere Ctrl+clic, para evitar cambios accidentales en la curva. Actívalo para añadir puntos con un clic simple; Ctrl+Z deshace los errores.
+settings-adding-a-volume-point-takes = Añadir un punto de volumen requiere { $ctrl }+clic, para evitar cambios accidentales en la curva. Actívalo para añadir puntos con un clic simple; { $undo } deshace los errores.
 settings-add-volume-points-with-a = Añadir puntos de volumen con un clic simple
 settings-interface-scale = Escala de interfaz
-settings-makes-text-and-controls-larger = Agranda o reduce el texto y los controles sobre la escala de pantalla de Windows. Las teclas de interfaz más grande y más pequeña (Ctrl+= y Ctrl+- por defecto) recorren los tamaños.
+settings-makes-text-and-controls-larger = Agranda o reduce el texto y los controles sobre la escala de pantalla del sistema. Las teclas de interfaz más grande y más pequeña ({ $larger } y { $smaller } por defecto) recorren los tamaños.
 settings-the-window-would-not-fit = La ventana no cabría en esta pantalla a este tamaño
 # Encabezado de los ajustes de reducción de movimiento (animaciones).
 settings-motion = Movimiento
 settings-reduce-motion = Reducir movimiento
-settings-follow-the-windows-setting = Seguir el ajuste de Windows
-settings-following-the-windows-animation-setting = Siguiendo el ajuste de animaciones de Windows.
+settings-follow-the-windows-setting = Seguir el ajuste del sistema
+settings-following-the-windows-animation-setting = Siguiendo el ajuste de animaciones del sistema.
 settings-keyboard-shortcuts = Atajos de teclado
 settings-search-shortcuts = Buscar atajos
 settings-clear-the-search = Borrar búsqueda
-settings-click-change-and-press-the = Haz clic en Cambiar y pulsa la nueva tecla, con Ctrl, Shift o Alt si quieres. Si otra acción usa esa tecla, pasará a la nueva. Esc, Ctrl+C, Ctrl+X y Ctrl+V no se pueden cambiar.
+settings-click-change-and-press-the = Haz clic en Cambiar y pulsa la nueva tecla, con { $ctrl }, { $shift } o { $alt } si quieres. Si otra acción usa esa tecla, pasará a la nueva. Esc, { $copy }, { $cut } y { $paste } no se pueden cambiar.
 settings-no-shortcut-matches-that-search = Ningún atajo coincide con esa búsqueda.
 settings-reset-every-shortcut = Restablecer todos los atajos
 settings-press-a-key-esc-cancels = Pulsa una tecla (Esc cancela)
@@ -433,11 +451,11 @@ help-sheet-song-or-drum-stem = Canción o stem de batería
 help-sheet-seek = Saltar
 help-sheet-click-the-ruler-or-waveform = Clic en la regla o forma de onda
 help-sheet-step-by-snap-four-steps = Avanzar un snap / cuatro pasos
-help-sheet-wheel-shift-wheel = Rueda / Shift+rueda
+help-sheet-wheel-shift-wheel = Rueda / { $shift }+rueda
 # Gestos de ratón con tecla pulsada, mostrados como teclas.
-help-sheet-ctrl-click = Ctrl+clic
-help-sheet-alt-wheel = Alt+rueda
-help-sheet-ctrl-wheel = Ctrl+rueda
+help-sheet-ctrl-click = { $ctrl }+clic
+help-sheet-alt-wheel = { $alt }+rueda
+help-sheet-ctrl-wheel = { $ctrl }+rueda
 help-sheet-zoom-at-the-pointer = Zoom en el puntero
 help-sheet-change-the-snap-divisor = Cambiar el divisor de snap
 help-sheet-channels = Canales
@@ -570,11 +588,12 @@ keys-group-view = Ver
 keys-group-app = App
 
 # Motivos por los que una tecla no se puede asignar.
-keys-reserved-clipboard = Ctrl+C, Ctrl+X y Ctrl+V siguen siendo copiar, cortar y pegar.
+keys-reserved-clipboard = { $copy }, { $cut } y { $paste } siguen siendo copiar, cortar y pegar.
 keys-reserved-escape = Esc siempre cancela y cierra.
 keys-reserved-tab = Tab mueve el foco entre controles.
 # Ctrl+Shift+Alt+H abre un huevo de Pascua oculto; mantenerlo discreto.
 keys-reserved-encore = Esa ya está ocupada.
+keys-reserved-macos = macOS reserva ese atajo.
 
 ## Paleta de comandos, Ctrl+K (D-59). Las búsquedas en inglés encuentran cualquier comando (D-153).
 
@@ -997,6 +1016,7 @@ update-status-up-to-date = hitsounds-rs { $version } es la última versión.
 # $percent es un número entero de 0 a 100.
 update-status-downloading = Descargando hitsounds-rs { $version }… { $percent } %
 update-status-ready = hitsounds-rs { $version } está descargado y se instalará al cerrar la app.
+update-status-available = Ya está disponible hitsounds-rs { $version }. Descárgala desde su página de versiones.
 # $error es una de las frases update-error-* o update-unavailable-*.
 update-status-failed = Falló la última comprobación. { $error }
 update-unavailable-source = Las compilaciones desde código fuente no se actualizan solas.
@@ -1191,10 +1211,10 @@ key-double-click = Doble clic
 key-right-click = Clic derecho
 key-drag = Arrastrar
 key-wheel = Rueda
-key-alt-wheel = Alt+Rueda
-key-ctrl-wheel = Ctrl+Rueda
-key-ctrl-click = Ctrl+Clic
-key-shift-drag = Shift+Arrastrar
+key-alt-wheel = { $alt }+Rueda
+key-ctrl-wheel = { $ctrl }+Rueda
+key-ctrl-click = { $ctrl }+Clic
+key-shift-drag = { $shift }+Arrastrar
 key-click-or-drag = Clic o arrastrar
 key-drag-across = Arrastrar sobre
 key-release = Soltar
@@ -1658,7 +1678,11 @@ rail-drum-stem = Stem de batería
 rail-separating = Separando batería…
 rail-cancel = Cancelar
 rail-separate = Separar batería de la canción
-rail-no-runtime = Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs.
+rail-no-runtime = { $os ->
+    [windows] Falta ONNX Runtime (onnxruntime.dll) junto a hitsounds-rs.
+    [macos] Falta ONNX Runtime (libonnxruntime.dylib) en hitsounds-rs.
+   *[other] Falta ONNX Runtime (libonnxruntime.so) junto a hitsounds-rs.
+}
 rail-set-up-model = Configurar modelo de batería…
 rail-set-up-model-hint = Abre Ajustes de la app en Ajustes y rutas para crear el modelo de batería
 rail-import-stem = Importar stem de batería…
@@ -1791,7 +1815,11 @@ browser-no-folders = Sin carpetas de samples aún
 browser-no-folders-help = Añade las carpetas donde guardas tus samples de hitsounds. Luego podrás escucharlos aquí y arrastrarlos a los canales.
 browser-add-folder = Añadir carpeta…
 browser-search = Buscar samples
-browser-help = Haz clic en un sample para escucharlo. Haz doble clic o arrástralo a un canal para usarlo. Arrastra un kit a Añadir canal para tocarlo como instrumento. Suelta o pega (Ctrl+V) archivos del Explorador de Windows sobre una carpeta para copiarlos dentro.
+browser-help = Haz clic en un sample para escucharlo. Haz doble clic o arrástralo a un canal para usarlo. Arrastra un kit a Añadir canal para tocarlo como instrumento. Suelta o pega ({ $paste }) archivos { $os ->
+    [windows] del Explorador de Windows
+    [macos] de Finder
+   *[other] de tu gestor de archivos
+} sobre una carpeta para copiarlos dentro.
 browser-preview-selected = Escuchar el sample seleccionado
 browser-load-into = Cargar en { $channel }
 browser-load-into-hint = Reemplaza el sample del canal seleccionado con este archivo
@@ -1855,7 +1883,7 @@ lane-waveform-hidden = Forma de onda oculta
 lane-no-hits = Sin golpes aún. Haz clic en un paso para colocar uno, o pulsa Espacio para escuchar primero.
 lane-no-waveform = Forma de onda no disponible
 lane-volume-empty-click = Todos los golpes al volumen máximo. Haz clic aquí para añadir un punto de volumen
-lane-volume-empty-ctrl-click = Todos los golpes al volumen máximo. Ctrl+clic aquí para añadir un punto de volumen
+lane-volume-empty-ctrl-click = Todos los golpes al volumen máximo. { $ctrl }+clic aquí para añadir un punto de volumen
 lane-guide-off = Guía desactivada
 
 ## Selector de presets de SoundFont (D-116)
@@ -1989,7 +2017,7 @@ midi-map-timing = Tiempo del mapa
 midi-map-timing-hint = Tiempo del mapa: los pulsos del MIDI sobre las líneas rojas del mapa a partir de un ancla
 midi-map-timing-smpte = El tiempo del mapa necesita pulsos, y este archivo usa fotogramas SMPTE
 midi-offset = Desfase
-midi-offset-help = Reproduce la canción y ajusta hasta que las notas encajen. Las flechas mueven 1 ms con el campo enfocado; con Shift, 10 ms.
+midi-offset-help = Reproduce la canción y ajusta hasta que las notas encajen. Las flechas mueven 1 ms con el campo enfocado; con { $shift }, 10 ms.
 midi-align-first-note = Alinear primera nota al cabezal
 midi-anchor = Ancla
 # Antes de los números de compás y tiempo del ancla.
@@ -2391,7 +2419,10 @@ worker-recent-removed = Quitado de proyectos recientes
 worker-stem-imported = Stem de batería importado
 worker-stem-cleared = Stem de batería quitado
 worker-model-ready = Modelo de batería listo
-worker-model-script = Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell
+worker-model-script = { $os ->
+    [windows] Haz clic derecho en make-drums-model.ps1 y elige Ejecutar con PowerShell
+   *[other] Abre la Terminal en esa carpeta y ejecuta ./make-drums-model.sh
+}
 worker-model-cleared = Modelo de batería quitado
 worker-soundfont-added = SoundFont añadido
 worker-soundfont-removed = SoundFont quitado
@@ -2485,6 +2516,7 @@ app-separation-writing = Escribiendo y comprobando stems/drums.ogg
 app-worker-lost = El trabajador del proyecto se detuvo. Reinicia hitsounds-rs para abrir o guardar proyectos.
 app-update-ready = hitsounds-rs { $version } está listo. Se instalará al cerrar la app.
 app-recovery-offer = hitsounds-rs se cerró con cambios sin guardar en { $project }. ¿Restaurarlos?
+app-crash-notice = hitsounds-rs se cerró inesperadamente la última vez. Los detalles están en { $path }. Incluye ese archivo si informas de este error.
 app-export-written = Exportación escrita
 app-folder-gone = Esa carpeta ya no existe.
 app-separation-running = Ya hay una separación de batería en curso.

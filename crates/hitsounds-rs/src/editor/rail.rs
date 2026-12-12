@@ -411,14 +411,14 @@ impl Rail {
             (
                 icons::MAGNIFYING_GLASS_PLUS,
                 i18n::t("rail-zoom-in"),
-                i18n::t("key-alt-wheel"),
+                keys::t("key-alt-wheel"),
                 false,
                 Act::ZoomIn,
             ),
             (
                 icons::MAGNIFYING_GLASS_MINUS,
                 i18n::t("rail-zoom-out"),
-                i18n::t("key-alt-wheel"),
+                keys::t("key-alt-wheel"),
                 false,
                 Act::ZoomOut,
             ),
@@ -582,7 +582,7 @@ impl Rail {
                     }
                 } else if !state.runtime_ready {
                     ui.add_enabled(false, Button::new(i18n::t("rail-separate")));
-                    ui.label(t::meta(i18n::t("rail-no-runtime"), t::WARNING));
+                    ui.label(t::meta(crate::keys::t("rail-no-runtime"), t::WARNING));
                 } else if state.model_ready {
                     if ui.button(i18n::t("rail-separate")).clicked() {
                         emit(Intent::Job(Job::Separate));
@@ -926,7 +926,7 @@ impl Rail {
                     &[("volume", (shown * 100.0).round().into())],
                 ))
                 .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
-                .key(i18n::t("key-shift-drag"), i18n::t("rail-do-fine"))
+                .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
                 .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
             );
         }

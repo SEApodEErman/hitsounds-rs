@@ -217,6 +217,10 @@ impl Action {
     }
 
     pub fn defaults(self) -> Vec<Binding> {
+        self.defaults_for(cfg!(target_os = "macos"))
+    }
+
+    pub fn defaults_for(self, macos: bool) -> Vec<Binding> {
         let plain = Binding::plain;
         let ctrl = Binding::ctrl;
         match self {
@@ -233,7 +237,15 @@ impl Action {
             Self::ToolDelete => vec![plain(Key::Num4)],
             Self::PlaceHit => vec![plain(Key::Enter)],
             Self::SelectAll => vec![ctrl(Key::A)],
-            Self::DeleteSelection => vec![plain(Key::Delete)],
+            // §17.7: MacBooks have no Delete key, so Backspace deletes there while
+            // keeping forward Delete working on full keyboards.
+            Self::DeleteSelection => {
+                if macos {
+                    vec![plain(Key::Backspace), plain(Key::Delete)]
+                } else {
+                    vec![plain(Key::Delete)]
+                }
+            }
             Self::Undo => vec![ctrl(Key::Z)],
             Self::Redo => vec![ctrl(Key::Z).with_shift(), ctrl(Key::Y)],
             Self::NextIssue => vec![plain(Key::N)],
@@ -323,6 +335,15 @@ impl Binding {
         }
     }
 
+    pub const fn with_alt(self) -> Self {
+        Self { alt: true, ..self }
+    }
+
+    /// Consumes matching non-repeat presses of this binding from `input`.
+    pub fn pressed(self, input: &mut InputState) -> bool {
+        consume_matching(input, &[self], false)
+    }
+
     /// The binding a key press makes. Shift is dropped for symbols that need it to be
     /// typed at all, so `Ctrl+Plus` matches however the keyboard produces `+`.
     pub fn from_press(key: Key, modifiers: Modifiers) -> Self {
@@ -342,16 +363,33 @@ impl Binding {
     /// Keys that never reach the app as key presses or that it keeps for itself.
     /// Why, in the active language (D-151).
     pub fn reserved(self) -> Option<String> {
+        self.reserved_for(cfg!(target_os = "macos"))
+    }
+
+    pub fn reserved_for(self, macos: bool) -> Option<String> {
         let clipboard = (self.ctrl && matches!(self.key, Key::C | Key::X | Key::V | Key::Insert))
             || (self.shift && matches!(self.key, Key::Delete | Key::Insert));
-        let key = if clipboard {
-            "keys-reserved-clipboard"
-        } else if self.key == Key::Escape {
+        // winit's macOS app menu claims Cmd+H, Opt+Cmd+H and Cmd+Q, and macOS reserves Cmd+M.
+        let macos_menu = macos
+            && !self.shift
+            && self.ctrl
+            && ((!self.alt && matches!(self.key, Key::H | Key::M | Key::Q))
+                || (self.alt && self.key == Key::H));
+        if clipboard {
+            return Some(t_for(
+                "keys-reserved-clipboard",
+                macos,
+                if macos { "macos" } else { current_os() },
+            ));
+        }
+        let key = if self.key == Key::Escape {
             "keys-reserved-escape"
         } else if self.key == Key::Tab {
             "keys-reserved-tab"
-        } else if self.ctrl && self.shift && self.alt && self.key == Key::H {
+        } else if self == encore_binding() {
             "keys-reserved-encore"
+        } else if macos_menu {
+            "keys-reserved-macos"
         } else {
             return None;
         };
@@ -363,9 +401,49 @@ impl Binding {
         self.join(self.key.name())
     }
 
-    /// The form shown on screen, such as `Ctrl+=`.
+    /// The form shown on screen, such as `Ctrl+=` on Windows/Linux or `⌘=` on macOS.
     pub fn display(self) -> String {
-        self.join(display_key(self.key))
+        self.display_for(cfg!(target_os = "macos"))
+    }
+
+    pub fn display_for(self, macos: bool) -> String {
+        if macos {
+            let mut text = String::new();
+            for (on, name) in [(self.alt, "⌥"), (self.shift, "⇧"), (self.ctrl, "⌘")] {
+                if on {
+                    text.push_str(name);
+                }
+            }
+            text.push_str(display_key_for(self.key, true));
+            text
+        } else {
+            self.join(display_key_for(self.key, false))
+        }
+    }
+
+    /// Whether the shortcut search (D-161) finds this binding for `needle`, which is
+    /// already lower case. It matches the text shown on screen, the stored form
+    /// (`Ctrl+Shift+Z`) and the names of the modifiers it uses, on every OS: `cmd`,
+    /// `command`, `ctrl` and `control` for [`Binding::ctrl`], `opt`, `option` and `alt`
+    /// for Alt, `shift` for Shift. macOS shows only `⌘`, `⌥` and `⇧`, which nobody types.
+    pub fn matches_search(self, needle: &str) -> bool {
+        self.matches_search_for(needle, cfg!(target_os = "macos"))
+    }
+
+    fn matches_search_for(self, needle: &str, macos: bool) -> bool {
+        // A modifier name is matched from its second letter on, so a single letter
+        // still finds only what it did before (the key and the action).
+        let named = needle.chars().count() >= 2
+            && [
+                (self.ctrl, &["ctrl", "control", "cmd", "command"][..]),
+                (self.alt, &["alt", "opt", "option"]),
+                (self.shift, &["shift"]),
+            ]
+            .iter()
+            .any(|(on, names)| *on && names.iter().any(|name| name.starts_with(needle)));
+        named
+            || self.display_for(macos).to_lowercase().contains(needle)
+            || self.text().to_lowercase().contains(needle)
     }
 
     fn join(self, key: &str) -> String {
@@ -413,14 +491,105 @@ fn shifted_symbol(key: Key) -> bool {
     )
 }
 
-/// Key names as the menus have always shown them. `+` is spelled out because it joins
-/// the parts, and arrows are words because the UI fonts lack the arrow glyphs.
-fn display_key(key: Key) -> &'static str {
+/// Key names as the menus have always shown them. On Windows/Linux `+` is spelled out
+/// because it joins the parts; on macOS modifiers use glyphs without `+` so `+` renders
+/// directly. Arrows stay words because the UI fonts lack those glyph names.
+fn display_key_for(key: Key, macos: bool) -> &'static str {
     match key {
+        Key::Plus if macos => "+",
         Key::Plus | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp => key.name(),
         Key::Minus => "-",
         _ => key.symbol_or_name(),
     }
+}
+
+/// The fixed About encore shortcut (`Ctrl+Shift+Alt+H` / `⌥⇧⌘H`, D-56).
+pub const fn encore_binding() -> Binding {
+    Binding::ctrl(Key::H).with_shift().with_alt()
+}
+
+pub fn exit_label() -> &'static str {
+    exit_label_for(cfg!(target_os = "macos"))
+}
+
+pub const fn exit_label_for(macos: bool) -> &'static str {
+    if macos { "⌘Q" } else { "Alt+F4" }
+}
+
+pub const fn copy_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘C"
+    } else {
+        "Ctrl+C"
+    }
+}
+
+pub const fn cut_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘X"
+    } else {
+        "Ctrl+X"
+    }
+}
+
+pub const fn paste_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘V"
+    } else {
+        "Ctrl+V"
+    }
+}
+
+pub const fn mod_ctrl(macos: bool) -> &'static str {
+    if macos { "⌘" } else { "Ctrl" }
+}
+
+pub const fn mod_alt(macos: bool) -> &'static str {
+    if macos { "⌥" } else { "Alt" }
+}
+
+pub const fn mod_shift(macos: bool) -> &'static str {
+    if macos { "⇧" } else { "Shift" }
+}
+
+pub const fn current_os() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+/// Formats an OS-aware Fluent message using the current platform's modifier and file
+/// manager labels (§17.7, §17.10).
+pub fn t(key: &str) -> String {
+    t_for(key, cfg!(target_os = "macos"), current_os())
+}
+
+pub fn t_for(key: &str, macos: bool, os: &str) -> String {
+    let copy = Binding::ctrl(Key::C).display_for(macos);
+    let cut = Binding::ctrl(Key::X).display_for(macos);
+    let paste = Binding::ctrl(Key::V).display_for(macos);
+    let undo = Binding::ctrl(Key::Z).display_for(macos);
+    let larger = Binding::ctrl(Key::Equals).display_for(macos);
+    let smaller = Binding::ctrl(Key::Minus).display_for(macos);
+    i18n::tf(
+        key,
+        &[
+            ("ctrl", mod_ctrl(macos).into()),
+            ("alt", mod_alt(macos).into()),
+            ("shift", mod_shift(macos).into()),
+            ("copy", copy.into()),
+            ("cut", cut.into()),
+            ("paste", paste.into()),
+            ("undo", undo.into()),
+            ("larger", larger.into()),
+            ("smaller", smaller.into()),
+            ("os", os.into()),
+        ],
+    )
 }
 
 /// Every action's current bindings.
@@ -431,20 +600,28 @@ pub struct Keymap {
 
 impl Default for Keymap {
     fn default() -> Self {
-        Self {
-            bindings: Action::ALL
-                .into_iter()
-                .map(|action| (action, action.defaults()))
-                .collect(),
-        }
+        Self::default_for(cfg!(target_os = "macos"))
     }
 }
 
 impl Keymap {
+    pub fn default_for(macos: bool) -> Self {
+        Self {
+            bindings: Action::ALL
+                .into_iter()
+                .map(|action| (action, action.defaults_for(macos)))
+                .collect(),
+        }
+    }
+
     /// Defaults with the stored changes applied. Unknown ids and unreadable bindings are
     /// skipped, so a settings file from a newer version still loads.
     pub fn from_overrides(overrides: &BTreeMap<String, Vec<String>>) -> Self {
-        let mut map = Self::default();
+        Self::from_overrides_for(overrides, cfg!(target_os = "macos"))
+    }
+
+    pub fn from_overrides_for(overrides: &BTreeMap<String, Vec<String>>, macos: bool) -> Self {
+        let mut map = Self::default_for(macos);
         for (id, texts) in overrides {
             if let Some(action) = Action::from_id(id) {
                 let bindings = texts.iter().filter_map(|t| Binding::parse(t)).collect();
@@ -456,9 +633,13 @@ impl Keymap {
 
     /// Only what differs from the defaults, for `settings.json`.
     pub fn overrides(&self) -> BTreeMap<String, Vec<String>> {
+        self.overrides_for(cfg!(target_os = "macos"))
+    }
+
+    pub fn overrides_for(&self, macos: bool) -> BTreeMap<String, Vec<String>> {
         self.bindings
             .iter()
-            .filter(|(action, bindings)| **bindings != action.defaults())
+            .filter(|(action, bindings)| **bindings != action.defaults_for(macos))
             .map(|(action, bindings)| {
                 (
                     action.id().to_owned(),
@@ -520,31 +701,34 @@ impl Keymap {
     /// Whether a press of `action` is waiting in `input`. Matching presses are consumed,
     /// including key repeats of actions that fire once per press.
     pub fn pressed(&self, input: &mut InputState, action: Action) -> bool {
-        let bindings = self.get(action);
-        if bindings.is_empty() {
-            return false;
-        }
-        let mut fired = false;
-        input.events.retain(|event| match *event {
-            Event::Key {
-                key,
-                pressed: true,
-                repeat,
-                modifiers,
-                ..
-            } if bindings.iter().any(|b| b.matches(key, modifiers)) => {
-                fired |= !repeat || action.repeats();
-                false
-            }
-            _ => true,
-        });
-        fired
+        consume_matching(input, self.get(action), action.repeats())
     }
 
     /// Whether any action uses this key, ignoring modifiers.
     pub fn uses(&self, key: Key) -> bool {
         self.bindings.values().flatten().any(|b| b.key == key)
     }
+}
+
+fn consume_matching(input: &mut InputState, bindings: &[Binding], repeats: bool) -> bool {
+    if bindings.is_empty() {
+        return false;
+    }
+    let mut fired = false;
+    input.events.retain(|event| match *event {
+        Event::Key {
+            key,
+            pressed: true,
+            repeat,
+            modifiers,
+            ..
+        } if bindings.iter().any(|b| b.matches(key, modifiers)) => {
+            fired |= !repeat || repeats;
+            false
+        }
+        _ => true,
+    });
+    fired
 }
 
 thread_local! {
@@ -637,12 +821,20 @@ mod tests {
 
     #[test]
     fn defaults_have_no_shared_binding() {
-        let map = Keymap::default();
-        let mut seen = HashSet::new();
-        for action in Action::ALL {
-            for binding in map.get(action) {
-                assert!(seen.insert(*binding), "{binding:?} is bound twice");
-                assert!(binding.reserved().is_none(), "{binding:?} is reserved");
+        for macos in [false, true] {
+            let map = Keymap::default_for(macos);
+            let mut seen = HashSet::new();
+            for action in Action::ALL {
+                for binding in map.get(action) {
+                    assert!(
+                        seen.insert(*binding),
+                        "macos={macos}: {binding:?} is bound twice"
+                    );
+                    assert!(
+                        binding.reserved_for(macos).is_none(),
+                        "macos={macos}: {binding:?} is reserved"
+                    );
+                }
             }
         }
         let ids: HashSet<_> = Action::ALL.iter().map(|a| a.id()).collect();
@@ -651,20 +843,129 @@ mod tests {
 
     #[test]
     fn bindings_round_trip_through_their_stored_text() {
-        for action in Action::ALL {
-            for binding in action.defaults() {
-                assert_eq!(Binding::parse(&binding.text()), Some(binding));
+        for macos in [false, true] {
+            for action in Action::ALL {
+                for binding in action.defaults_for(macos) {
+                    assert_eq!(Binding::parse(&binding.text()), Some(binding));
+                }
             }
         }
         assert_eq!(Binding::ctrl(Key::Plus).text(), "Ctrl+Plus");
-        assert_eq!(Binding::ctrl(Key::Equals).display(), "Ctrl+=");
-        assert_eq!(Binding::ctrl(Key::Z).with_shift().display(), "Ctrl+Shift+Z");
+        assert_eq!(Binding::ctrl(Key::Equals).display_for(false), "Ctrl+=");
+        assert_eq!(Binding::ctrl(Key::Equals).display_for(true), "⌘=");
+        assert_eq!(Binding::ctrl(Key::Plus).display_for(false), "Ctrl+Plus");
+        assert_eq!(Binding::ctrl(Key::Plus).display_for(true), "⌘+");
+        assert_eq!(
+            Binding::ctrl(Key::Z).with_shift().display_for(false),
+            "Ctrl+Shift+Z"
+        );
+        assert_eq!(Binding::ctrl(Key::Z).with_shift().display_for(true), "⇧⌘Z");
+        assert_eq!(encore_binding().display_for(false), "Ctrl+Shift+Alt+H");
+        assert_eq!(encore_binding().display_for(true), "⌥⇧⌘H");
+        for action in Action::ALL {
+            for binding in action.defaults() {
+                assert_eq!(
+                    binding.display(),
+                    binding.display_for(cfg!(target_os = "macos"))
+                );
+            }
+        }
         assert_eq!(
             Binding::parse("ctrl+shift+Plus"),
             Some(Binding::ctrl(Key::Plus))
         );
+        assert_eq!(Binding::parse("Cmd+S"), Some(Binding::ctrl(Key::S)));
+        assert_eq!(
+            Binding::parse("Command+Shift+Z"),
+            Some(Binding::ctrl(Key::Z).with_shift())
+        );
         assert_eq!(Binding::parse("Hyper+A"), None);
         assert_eq!(Binding::parse(""), None);
+    }
+
+    #[test]
+    fn mac_defaults_include_backspace_and_keep_delete_without_changing_other_oses() {
+        assert_eq!(
+            Action::DeleteSelection.defaults_for(true),
+            vec![Binding::plain(Key::Backspace), Binding::plain(Key::Delete)]
+        );
+        assert_eq!(
+            Action::DeleteSelection.defaults_for(false),
+            vec![Binding::plain(Key::Delete)]
+        );
+
+        let mac = Keymap::default_for(true);
+        let mut i = input(vec![press(Key::Backspace, Modifiers::NONE, false)]);
+        assert!(mac.pressed(&mut i, Action::DeleteSelection));
+        let mut i = input(vec![press(Key::Delete, Modifiers::NONE, false)]);
+        assert!(mac.pressed(&mut i, Action::DeleteSelection));
+
+        let other = Keymap::default_for(false);
+        let mut i = input(vec![press(Key::Backspace, Modifiers::NONE, false)]);
+        assert!(!other.pressed(&mut i, Action::DeleteSelection));
+        let mut i = input(vec![press(Key::Delete, Modifiers::NONE, false)]);
+        assert!(other.pressed(&mut i, Action::DeleteSelection));
+    }
+
+    #[test]
+    fn reserved_checks_clipboard_and_macos_app_menu_per_os() {
+        assert_eq!(
+            encore_binding().reserved_for(false),
+            Some(i18n::t("keys-reserved-encore"))
+        );
+        assert_eq!(
+            encore_binding().reserved_for(true),
+            Some(i18n::t("keys-reserved-encore"))
+        );
+
+        let cmd_c_win = Binding::ctrl(Key::C).reserved_for(false).unwrap();
+        let cmd_c_mac = Binding::ctrl(Key::C).reserved_for(true).unwrap();
+        assert!(cmd_c_win.contains("Ctrl+C"), "{cmd_c_win}");
+        assert!(cmd_c_mac.contains("⌘C"), "{cmd_c_mac}");
+
+        let opt_cmd_h = Binding::ctrl(Key::H).with_alt();
+        for binding in [
+            Binding::ctrl(Key::H),
+            Binding::ctrl(Key::M),
+            Binding::ctrl(Key::Q),
+            opt_cmd_h,
+        ] {
+            assert_eq!(binding.reserved_for(false), None, "{binding:?}");
+            assert_eq!(
+                binding.reserved_for(true),
+                Some(i18n::t("keys-reserved-macos")),
+                "{binding:?}"
+            );
+        }
+        assert_eq!(exit_label_for(false), "Alt+F4");
+        assert_eq!(exit_label_for(true), "⌘Q");
+    }
+
+    #[test]
+    fn encore_binding_matches_ctrl_and_command() {
+        let mut i = input(vec![press(
+            Key::H,
+            Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+            false,
+        )]);
+        assert!(encore_binding().pressed(&mut i));
+        assert!(i.events.is_empty());
+
+        let mut i = input(vec![press(
+            Key::H,
+            Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT,
+            false,
+        )]);
+        assert!(encore_binding().pressed(&mut i));
+        assert!(i.events.is_empty());
+
+        let mut i = input(vec![press(
+            Key::H,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            false,
+        )]);
+        assert!(!encore_binding().pressed(&mut i));
+        assert_eq!(i.events.len(), 1);
     }
 
     #[test]
@@ -731,5 +1032,38 @@ mod tests {
         let map = Keymap::from_overrides(&overrides);
         assert_eq!(map.get(Action::Save), [Binding::plain(Key::F2)]);
         assert!(map.is_default(Action::Undo));
+    }
+
+    #[test]
+    fn shortcut_search_finds_a_binding_by_the_names_of_its_modifiers_on_every_os() {
+        let save_as = Binding::ctrl(Key::S).with_shift();
+        let encore = encore_binding();
+        let space = Binding::plain(Key::Space);
+        for macos in [false, true] {
+            let found = |binding: Binding, needle: &str| binding.matches_search_for(needle, macos);
+            for needle in [
+                "cmd", "command", "comm", "ctrl", "control", "ctr", "shift", "sh",
+            ] {
+                assert!(found(save_as, needle), "macos {macos}: {needle}");
+                assert!(found(encore, needle), "macos {macos}: {needle}");
+                assert!(!found(space, needle), "macos {macos}: {needle}");
+            }
+            for needle in ["opt", "option", "alt", "al", "op"] {
+                assert!(found(encore, needle), "macos {macos}: {needle}");
+                assert!(!found(save_as, needle), "macos {macos}: {needle}");
+                assert!(!found(space, needle), "macos {macos}: {needle}");
+            }
+            // The text on screen, the stored form and the key still match.
+            assert!(found(save_as, &save_as.display_for(macos).to_lowercase()));
+            assert!(found(save_as, "ctrl+shift+s"));
+            assert!(found(space, "space"));
+            // One letter finds the key, not every binding that has a modifier.
+            assert!(!found(save_as, "o") && !found(save_as, "n") && !found(save_as, "m"));
+            assert!(found(save_as, "s"));
+        }
+        // What macOS shows is still searchable.
+        assert!(save_as.matches_search_for("⇧⌘s", true));
+        assert!(save_as.matches_search_for("⌘", true));
+        assert!(!save_as.matches_search_for("⌥", true));
     }
 }

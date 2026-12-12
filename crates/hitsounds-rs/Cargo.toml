@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[target.'cfg(windows)'.dependencies]
+[dependencies]
 dirs = "6"
 eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence"] }
 egui-phosphor = "0.11"
@@ -18,6 +18,7 @@ hs-export.workspace = true
 hs-session.workspace = true
 osu-format.workspace = true
 raw-window-handle = "0.6"
+# Native dialogs. Windows and macOS need no features; Linux adds the portal below.
 rfd = { version = "0.16", default-features = false }
 semver = "1"
 serde.workspace = true
@@ -27,6 +28,12 @@ unic-langid = "0.9"
 # Checks the signature on a release's SHA256SUMS.txt before an update is used (D-128).
 minisign-verify = "0.3"
 ureq = { version = "3.5", features = ["json"] }
+
+[target.'cfg(windows)'.dependencies]
+# Unpacks portable updates (D-84); only the deflate method the release archive uses.
+# Windows only: elsewhere the updater just notifies (D-170). The tests build archives on
+# every OS, so the other OSes get it as a dev-dependency below.
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -43,15 +50,40 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# Unpacks portable updates (D-84); only the deflate method the release archive uses.
-zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[target.'cfg(windows)'.dev-dependencies]
+[target.'cfg(unix)'.dependencies]
+# Local time for crash.log and export stamps (platform layer, D-164).
+libc = "0.2"
+# Files copied in Finder or a Linux file manager, pasted with Cmd/Ctrl+V (D-124).
+arboard = { version = "3.7", default-features = false }
+
+# AppKit, on the main thread: the pointer during a drop, reduce motion, the preferred
+# language, and Quit through the save prompt (§17.3, §17.9).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSEvent", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSLocale", "NSString", "objc2-core-foundation"] }
+
+# §17.11: X11 and Wayland, with libwayland-client opened at run time so an X11-only
+# system doesn't need it. Until the window draws its own frame (D-164), the adwaita
+# decorations give it one on compositors without server-side decorations (GNOME).
+# TODO(port 3b): drop `wayland-csd-adwaita` with the frameless window.
+# rfd's dialogs go through the XDG desktop portal, which needs an async runtime.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["wayland", "x11"] }
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "wayland", "async-std"] }
+winit = { version = "0.30.13", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
+# The pointer during a drop on X11, where the window gets no mouse moves (D-124).
+x11rb = "0.13"
+
+[dev-dependencies]
 egui_kittest = "0.33.3"
 # Reads the bundled fonts in the glyph-coverage tests (D-152).
 ab_glyph = "0.2.32"
 tempfile.workspace = true
 ttf-parser = "0.25.1"
+# The updater's tests write and unpack a portable archive on every OS (D-84).
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1.34", default-features = false }

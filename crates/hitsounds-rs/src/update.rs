@@ -1,7 +1,8 @@
 //! Update checks from GitHub Releases (D-84). The check and the download run on their
 //! own thread and never block the UI. A downloaded update is applied after the window
 //! has closed (`apply_on_exit`): the installed app runs the new setup silently, the
-//! portable app swaps its files in place.
+//! portable app swaps its files in place. Off Windows it only checks and tells the
+//! user (D-170): nothing is downloaded or installed.
 
 use eframe::egui::Context;
 use semver::Version;
@@ -11,7 +12,6 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -25,12 +25,17 @@ use crate::i18n;
 /// it at build time (D-85); builds from source have none and never update themselves.
 pub const REPO: Option<&str> = option_env!("HITSOUNDS_RS_UPDATE_REPO");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const EXE: &str = "hitsounds-rs.exe";
+const EXE: &str = if cfg!(windows) {
+    "hitsounds-rs.exe"
+} else {
+    "hitsounds-rs"
+};
 /// Where a portable update is unpacked, next to the exe so the swap is a rename.
 const STAGING: &str = ".hitsounds-rs-update";
 /// A release asset larger than this is not an update of this app.
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 /// The portable archive never unpacks to more than this.
+#[cfg(any(windows, test))]
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 /// `SHA256SUMS.txt` and its signature are a few hundred bytes.
 const MAX_SUMS: u64 = 64 * 1024;
@@ -47,11 +52,15 @@ pub enum Install {
     Installed,
     /// Unzipped from the portable archive.
     Portable,
+    /// macOS and Linux: the check only tells the user about a new release (D-170).
+    Notify,
 }
 
 impl Install {
     fn detect(dir: &Path) -> Self {
-        if dir.join("unins000.exe").is_file() {
+        if !cfg!(windows) {
+            Self::Notify
+        } else if dir.join("unins000.exe").is_file() {
             Self::Installed
         } else {
             Self::Portable
@@ -63,11 +72,16 @@ impl Install {
         match self {
             Self::Installed => format!("hitsounds-rs-{version}-setup.exe"),
             Self::Portable => format!("hitsounds-rs-{version}-portable.zip"),
+            // Every release has the signed list (D-128), which is all a notice needs.
+            // TODO(port 7): the `.dmg` or `.AppImage` for this OS (D-169).
+            Self::Notify => SUMS.into(),
         }
     }
 }
 
 #[derive(Clone, Debug)]
+// Off Windows a `Ready` is never applied (D-170), so its file is never read.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Ready {
     pub version: String,
     /// The release page, for its notes.
@@ -153,6 +167,13 @@ pub enum Status {
         total: u64,
     },
     Ready(Ready),
+    /// A newer release to get from its page: off Windows nothing is downloaded
+    /// (D-170).
+    Available {
+        version: String,
+        /// The release page.
+        notes: String,
+    },
     Failed(UpdateError),
 }
 
@@ -164,6 +185,15 @@ impl Status {
     pub fn ready(&self) -> Option<&Ready> {
         match self {
             Self::Ready(ready) => Some(ready),
+            _ => None,
+        }
+    }
+
+    /// The release page of a downloaded or announced update.
+    pub fn notes(&self) -> Option<&str> {
+        match self {
+            Self::Ready(ready) => Some(&ready.notes),
+            Self::Available { notes, .. } => Some(notes),
             _ => None,
         }
     }
@@ -206,13 +236,20 @@ pub fn check(ctx: &Context, delay: Duration) {
         return;
     };
     let install = Install::detect(&dir);
+    // D-170: only an in-place update needs to write next to the exe. A notice
+    // (macOS, Linux) checks from a read-only folder too.
     if install == Install::Portable && !writable(&dir) {
         set(Status::Unavailable(Unavailable::ReadOnly));
         return;
     }
-    let Some(cache) = cache_folder() else {
-        set(Status::Unavailable(Unavailable::NoDownloadFolder));
-        return;
+    let cache = match cache_folder() {
+        Some(cache) => cache,
+        // A notice downloads nothing, so it needs no download folder.
+        None if install == Install::Notify => PathBuf::new(),
+        None => {
+            set(Status::Unavailable(Unavailable::NoDownloadFolder));
+            return;
+        }
     };
     if status().ready().is_some() || RUNNING.swap(true, Ordering::AcqRel) {
         return;
@@ -225,12 +262,7 @@ pub fn check(ctx: &Context, delay: Duration) {
             std::thread::sleep(delay);
             set(Status::Checking);
             ctx.request_repaint();
-            let result = run(repo, install, &cache, &ctx);
-            set(match result {
-                Ok(Some(ready)) => Status::Ready(ready),
-                Ok(None) => Status::UpToDate,
-                Err(error) => Status::Failed(error),
-            });
+            set(run(repo, install, &cache, &ctx).unwrap_or_else(Status::Failed));
             RUNNING.store(false, Ordering::Release);
             ctx.request_repaint();
         });
@@ -305,12 +337,7 @@ fn net(error: ureq::Error) -> UpdateError {
     }
 }
 
-fn run(
-    repo: &str,
-    install: Install,
-    cache: &Path,
-    ctx: &Context,
-) -> Result<Option<Ready>, UpdateError> {
+fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Status, UpdateError> {
     let current = Version::parse(VERSION).map_err(UpdateError::other)?;
     let agent = agent();
     let releases: Vec<Release> = agent
@@ -325,8 +352,10 @@ fn run(
         .read_json()
         .map_err(net)?;
     let Some((version, release, asset)) = newest(&releases, &current, install) else {
-        let _ = fs::remove_dir_all(cache);
-        return Ok(None);
+        if install != Install::Notify {
+            let _ = fs::remove_dir_all(cache);
+        }
+        return Ok(Status::UpToDate);
     };
     // Downloads only ever come from this repository's release files.
     let prefix = format!("https://github.com/{repo}/releases/download/");
@@ -339,6 +368,13 @@ fn run(
     // D-128: the checksum comes from the signed list, never from GitHub alone. GitHub's
     // own digest, when there is one, must agree with it.
     let sums = signed_sums(&agent, release, &prefix, &version)?;
+    if install == Install::Notify {
+        // D-170: tell, never download.
+        return Ok(Status::Available {
+            version: version.to_string(),
+            notes: release.html_url.clone(),
+        });
+    }
     let expected =
         parse_sums(&sums, &asset.name).ok_or(UpdateError::new("update-error-unlisted"))?;
     if let Some(digest) = asset
@@ -357,7 +393,7 @@ fn run(
     if !have {
         download(&agent, asset, &version, &file, &expected, ctx)?;
     }
-    Ok(Some(Ready {
+    Ok(Status::Ready(Ready {
         version: version.to_string(),
         notes: release.html_url.clone(),
         file,
@@ -558,13 +594,33 @@ const RELEASE_OLD_FILES: [&str; 11] = [
 /// Removes what a portable update left behind: the old files it renamed and its
 /// staging folder. Runs at startup, when the old exe is no longer running.
 pub fn tidy() {
+    tidy_in(
+        crate::worker::config_folder(),
+        cache_folder(),
+        exe_dir(),
+        cfg!(windows),
+    );
+}
+
+/// [`tidy`] with the folders and the OS passed in. `windows` is whether the portable
+/// updater can have left files in `exe_dir`; elsewhere it only notifies (D-170), so the
+/// folder the exe is in, which can be a shared one such as `/usr/bin`, is not scanned.
+fn tidy_in(
+    config: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    windows: bool,
+) {
     // Before D-128 downloads went to the roaming config folder.
-    if let Some(old) = crate::worker::config_folder().map(|d| d.join("updates"))
-        && Some(&old) != cache_folder().as_ref()
+    if let Some(old) = config.map(|d| d.join("updates"))
+        && Some(&old) != cache.as_ref()
     {
         let _ = fs::remove_dir_all(old);
     }
-    let Some(dir) = exe_dir() else { return };
+    if !windows {
+        return;
+    }
+    let Some(dir) = exe_dir else { return };
     let _ = fs::remove_dir_all(dir.join(STAGING));
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
@@ -582,8 +638,13 @@ pub fn tidy() {
     }
 }
 
+/// Off Windows nothing is downloaded, so there is nothing to apply (D-170).
+#[cfg(not(windows))]
+pub fn apply_on_exit() {}
+
 /// Applies a downloaded update once the window has closed. A failure is reported
 /// and the update is tried again at the next exit.
+#[cfg(windows)]
 pub fn apply_on_exit() {
     let Some(ready) = status().ready().cloned() else {
         return;
@@ -592,7 +653,7 @@ pub fn apply_on_exit() {
     if !ENABLED.load(Ordering::Relaxed) && !relaunch {
         return;
     }
-    if other_instances() > 0 {
+    if crate::platform::other_instances(EXE) > 0 {
         if relaunch {
             message(&i18n::tf(
                 "update-exit-waiting",
@@ -606,6 +667,7 @@ pub fn apply_on_exit() {
             run_installer(&ready.file, file, relaunch).map_err(UpdateError::other)
         }
         Install::Portable => swap_portable(file, relaunch),
+        Install::Notify => Ok(()),
     });
     if let Err(error) = result {
         let failed = i18n::tf(
@@ -619,6 +681,7 @@ pub fn apply_on_exit() {
     }
 }
 
+#[cfg(windows)]
 fn message(text: &str) {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Warning)
@@ -627,6 +690,7 @@ fn message(text: &str) {
         .show();
 }
 
+#[cfg(windows)]
 /// Opens the downloaded update so no other program can change, replace or delete it,
 /// and checks it is still the file whose signed checksum was verified (D-128). Hours
 /// can pass between the download and the app closing. Keep the file open until the
@@ -650,10 +714,11 @@ fn open_verified(path: &Path, sha256: &str) -> Result<fs::File, UpdateError> {
     Ok(file)
 }
 
+#[cfg(windows)]
 /// The installer is per user (no UAC prompt) and closes this process if it is still
 /// exiting (D-85). `verified` is held open until the installer has started.
 fn run_installer(setup: &Path, verified: fs::File, relaunch: bool) -> io::Result<()> {
-    let mut command = Command::new(setup);
+    let mut command = std::process::Command::new(setup);
     command.args([
         "/VERYSILENT",
         "/SUPPRESSMSGBOXES",
@@ -670,6 +735,7 @@ fn run_installer(setup: &Path, verified: fs::File, relaunch: bool) -> io::Result
     spawned
 }
 
+#[cfg(windows)]
 /// Unpacks the portable archive next to the exe and swaps each file in by renaming
 /// the current one to `.old` (Windows allows renaming a running exe or loaded DLL).
 /// Any failure puts back the files already swapped.
@@ -715,13 +781,14 @@ fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), UpdateError> {
     }
     let _ = fs::remove_dir_all(&staging);
     if relaunch {
-        Command::new(dir.join(EXE))
+        std::process::Command::new(dir.join(EXE))
             .spawn()
             .map_err(UpdateError::other)?;
     }
     Ok(())
 }
 
+#[cfg(any(windows, test))]
 /// Extracts the archive's files into `into`. The portable archive is flat, so any
 /// entry in a folder, with a name the release never uses, twice, or unpacking past
 /// [`MAX_UNPACKED`] is refused (D-128).
@@ -756,6 +823,7 @@ fn unpack(archive: impl Read + io::Seek, into: &Path) -> Result<Vec<String>, Upd
     Ok(names)
 }
 
+#[cfg(any(windows, test))]
 /// A name the release workflow could give a file (D-85): letters, digits, `.`, `_`
 /// and `-`, not starting with a dot, and not a Windows device name such as `NUL`.
 fn release_file_name(name: &str) -> bool {
@@ -777,98 +845,12 @@ fn release_file_name(name: &str) -> bool {
         && !DEVICES.contains(&stem.as_str())
 }
 
-/// Other running copies of this hitsounds-rs.exe. The installer would close them,
-/// which could lose their unsaved work, so the update waits for them. Only a process
-/// running this very file counts, so another program of the same name can't hold an
-/// update back (D-128).
-fn other_instances() -> usize {
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
-        System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
-        },
-    };
-    let Some(own) = std::env::current_exe().ok().map(|p| same_file_key(&p)) else {
-        return 0;
-    };
-    let me = std::process::id();
-    let mut count = 0;
-    // SAFETY: the snapshot handle is checked and closed, and `entry` has its size set.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return 0;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        while more {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-            if entry.th32ProcessID != me
-                && name.eq_ignore_ascii_case(EXE)
-                && image_path(entry.th32ProcessID).is_some_and(|p| same_file_key(&p) == own)
-            {
-                count += 1;
-            }
-            more = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-    }
-    count
-}
-
-/// The full path of the exe process `pid` runs, if this user may ask.
-fn image_path(pid: u32) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::{
-        Foundation::CloseHandle,
-        System::Threading::{
-            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-            QueryFullProcessImageNameW,
-        },
-    };
-    let mut buffer = vec![0u16; 32_768];
-    let mut len = buffer.len() as u32;
-    // SAFETY: the handle is checked and closed; `len` holds the buffer's length in
-    // characters and is set to the written length on success.
-    let written = unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return None;
-        }
-        let ok =
-            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len);
-        CloseHandle(process);
-        ok != 0
-    };
-    written.then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
-}
-
 /// Whether process `pid` is a running hitsounds-rs other than this one, such as the
 /// writer of a recovery copy (D-131).
 pub fn runs_this_app(pid: u32) -> bool {
     pid != std::process::id()
-        && image_path(pid)
+        && crate::platform::process_image(pid)
             .is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)))
-}
-
-/// Paths compared as Windows does: without case, slash style, or verbatim prefix.
-fn same_file_key(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        text.into_owned()
-    };
-    plain.replace('/', "\\").to_lowercase()
 }
 
 /// Opens a release page in the default browser.
@@ -880,7 +862,7 @@ pub fn open_notes(url: &str) {
     if !url.starts_with(&prefix) {
         return;
     }
-    open_url(url);
+    crate::platform::open_url(url);
 }
 
 /// The repository's wiki (D-161), or `None` for a build from source, which has no
@@ -892,25 +874,7 @@ pub fn wiki_url() -> Option<String> {
 /// Opens the wiki in the default browser.
 pub fn open_wiki() {
     if let Some(url) = wiki_url() {
-        open_url(&url);
-    }
-}
-
-/// Opens a page the caller has already checked in the default browser.
-fn open_url(url: &str) {
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (verb, file) = (wide("open"), wide(url));
-    // SAFETY: both strings are NUL-terminated and outlive the call.
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        );
+        crate::platform::open_url(&url);
     }
 }
 
@@ -939,6 +903,10 @@ pub fn describe(status: &Status) -> String {
             "update-status-ready",
             &[("version", ready.version.as_str().into())],
         ),
+        Status::Available { version, .. } => i18n::tf(
+            "update-status-available",
+            &[("version", version.as_str().into())],
+        ),
         Status::Failed(error) => {
             i18n::tf("update-status-failed", &[("error", error.text().into())])
         }
@@ -966,6 +934,44 @@ mod tests {
                     digest: None,
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn tidy_cleans_the_exe_folder_only_where_the_portable_updater_works() {
+        for windows in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (exe, config, cache) = (
+                root.path().join("app"),
+                root.path().join("config"),
+                root.path().join("cache"),
+            );
+            for dir in [&exe, &config.join("updates"), &cache] {
+                fs::create_dir_all(dir).unwrap();
+            }
+            fs::create_dir_all(exe.join(STAGING)).unwrap();
+            fs::write(exe.join("onnxruntime.dll.old"), b"old").unwrap();
+            fs::write(exe.join("hitsounds-rs.exe"), b"exe").unwrap();
+            fs::write(exe.join("unrelated.old"), b"mine").unwrap();
+            tidy_in(
+                Some(config.clone()),
+                Some(cache.clone()),
+                Some(exe.clone()),
+                windows,
+            );
+            // What an update left behind goes only on Windows; nothing else ever does.
+            assert_eq!(exe.join(STAGING).exists(), !windows, "windows {windows}");
+            assert_eq!(
+                exe.join("onnxruntime.dll.old").exists(),
+                !windows,
+                "windows {windows}"
+            );
+            assert!(exe.join("hitsounds-rs.exe").is_file());
+            assert!(exe.join("unrelated.old").is_file());
+            // The old download folder in the config folder goes everywhere, and the
+            // current one is not touched.
+            assert!(!config.join("updates").exists(), "windows {windows}");
+            assert!(cache.is_dir());
         }
     }
 
@@ -1100,6 +1106,40 @@ mod tests {
     }
 
     #[test]
+    fn the_install_kind_follows_the_os() {
+        // D-170: off Windows every copy only gets a notice, installed or not.
+        let dir = tempfile::tempdir().unwrap();
+        let (portable, installed) = if cfg!(windows) {
+            (Install::Portable, Install::Installed)
+        } else {
+            (Install::Notify, Install::Notify)
+        };
+        assert_eq!(Install::detect(dir.path()), portable);
+        fs::write(dir.path().join("unins000.exe"), b"").unwrap();
+        assert_eq!(Install::detect(dir.path()), installed);
+    }
+
+    #[test]
+    fn a_notice_needs_only_the_signed_list() {
+        // D-170. TODO(port 7): the `.dmg` or `.AppImage` asset.
+        let releases = [
+            release("v0.4.0", false, &["hitsounds-rs-0.4.0-setup.exe"]),
+            release("v0.3.0", false, &[SUMS, SUMS_SIGNATURE]),
+        ];
+        assert_eq!(
+            pick(&releases, "0.2.0", Install::Notify).as_deref(),
+            Some("0.3.0")
+        );
+        assert_eq!(pick(&releases, "0.3.0", Install::Notify), None);
+        let available = Status::Available {
+            version: "0.3.0".into(),
+            notes: releases[1].html_url.clone(),
+        };
+        assert_eq!(available.notes(), Some(releases[1].html_url.as_str()));
+        assert!(available.ready().is_none() && !available.busy());
+    }
+
+    #[test]
     fn sums_are_read_in_sha256sum_format() {
         let hex = "ab".repeat(32);
         let text = format!(
@@ -1180,6 +1220,9 @@ mod tests {
         assert!(minisign_verify::PublicKey::decode(UPDATE_KEY).is_ok());
     }
 
+    /// Only the in-place updater opens a download (D-170), and the sharing mode it
+    /// locks with is Win32's.
+    #[cfg(windows)]
     #[test]
     fn a_verified_update_is_locked_until_used_and_a_changed_one_is_dropped() {
         // D-128: a copy of a small system exe stands in for the setup.
@@ -1193,7 +1236,10 @@ mod tests {
             "nothing else may write it"
         );
         assert!(fs::remove_file(&setup).is_err(), "nor delete it");
-        let ran = Command::new(&setup).arg("/?").output().unwrap();
+        let ran = std::process::Command::new(&setup)
+            .arg("/?")
+            .output()
+            .unwrap();
         assert!(ran.status.success(), "it still runs while held");
         drop(held);
 

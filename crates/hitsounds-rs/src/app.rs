@@ -1,14 +1,14 @@
 //! The app shell's presentation state. Project behavior lives in hs-session (D-48).
 
 use crate::{
-    chrome,
+    crash,
     editor::{Act, Editor, Panel, Tool},
     export_view::{ExportPage, Included},
     i18n,
     keys::{self, Action},
     mapsets::{self, Picker, Purpose, Songs},
     palette::{Offer, Palette},
-    theme as t, update, views,
+    platform, theme as t, update, views,
     widgets::{self, Hint},
     worker::{Busy, Job, Outcome, Snapshot, Worker},
 };
@@ -174,7 +174,19 @@ pub struct Studio {
     update_started: bool,
     /// The "update ready" toast has been shown.
     update_announced: bool,
+    /// A crash that ended the last run and that the user has not been told about, off
+    /// Windows, where nobody sees stderr (§17.9). Shown once as a toast.
+    crash_notice: Option<crash::Pending>,
 }
+
+/// Where a drop lands when the OS tells nothing about the pointer: off Windows,
+/// outside every target, so the editor says where to drop instead of losing the
+/// files without a word (D-124, §17.3). Windows keeps its old behaviour.
+const DROP_ANYWHERE: Option<egui::Pos2> = if cfg!(windows) {
+    None
+} else {
+    Some(egui::pos2(-1.0, -1.0))
+};
 
 impl Studio {
     pub fn new(
@@ -183,16 +195,8 @@ impl Studio {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let ctx = &cc.egui_ctx;
         t::install(ctx);
-        let owner = chrome::Owner::new(cc)?;
-        let custom_frame = chrome::install(owner, ctx.clone());
-        let logo = ctx.load_texture(
-            "hitsounds-rs mark",
-            ColorImage::from_rgba_unmultiplied(
-                [icon.width as usize, icon.height as usize],
-                &icon.rgba,
-            ),
-            TextureOptions::LINEAR,
-        );
+        let owner = platform::Owner::new(cc)?;
+        let custom_frame = platform::install(owner, ctx.clone());
         let worker = Worker::start(ctx.clone(), owner)?;
         #[cfg(debug_assertions)]
         if std::env::var_os("HITSOUNDS_RS_QA_INPUT").is_some()
@@ -207,13 +211,49 @@ impl Studio {
                 }
             });
         }
+        let mut studio = Self::build(ctx, cc.storage, icon, custom_frame, worker);
+        // Windows already showed a dialog when it crashed; elsewhere the user is told now.
+        studio.crash_notice = if cfg!(windows) {
+            None
+        } else {
+            crash::pending()
+        };
+        Ok(studio)
+    }
+
+    #[cfg(test)]
+    fn new_for_test(ctx: &Context, recovery_dir: std::path::PathBuf) -> Self {
+        let icon = IconData {
+            rgba: vec![0; 4],
+            width: 1,
+            height: 1,
+        };
+        let worker = Worker::start_for_test(ctx.clone(), recovery_dir).expect("start test worker");
+        Self::build(ctx, None, &icon, false, worker)
+    }
+
+    fn build(
+        ctx: &Context,
+        storage: Option<&dyn eframe::Storage>,
+        icon: &IconData,
+        custom_frame: bool,
+        worker: Worker,
+    ) -> Self {
+        let logo = ctx.load_texture(
+            "hitsounds-rs mark",
+            ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            TextureOptions::LINEAR,
+        );
         // D-56: a startup line with the launch parody's tone.
         let startup_lines = [
             "app-startup-stage",
             "app-startup-front-row",
             "app-startup-audience",
         ];
-        Ok(Self {
+        Self {
             worker,
             state: None,
             busy: Some(Busy::LoadingSettings),
@@ -231,7 +271,7 @@ impl Studio {
             recovery: None,
             clock: Clock::default(),
             last_frame: 0.0,
-            editor: Editor::new(cc.storage),
+            editor: Editor::new(storage),
             export: None,
             settle_until: 0.0,
             refresh_at: None,
@@ -246,7 +286,8 @@ impl Studio {
             picker: None,
             update_started: false,
             update_announced: false,
-        })
+            crash_notice: None,
+        }
     }
 
     /// Opens the mapset picker and refreshes the Songs list behind it (D-82).
@@ -310,7 +351,7 @@ impl Studio {
     ) {
         let open = self.active().is_some() && self.export.is_none() && self.dialog.is_none();
         let at = (hovering || !dropped.is_empty())
-            .then(|| crate::chrome::cursor_point(ctx))
+            .then(|| crate::platform::cursor_point(ctx))
             .flatten();
         // QA runs drop through the input hook, whose pointer is not the system cursor.
         #[cfg(debug_assertions)]
@@ -329,14 +370,14 @@ impl Studio {
                 if self.active().is_none() {
                     self.announce(i18n::t("app-drop-samples-no-project"), true, now);
                 }
-            } else if let Some(pos) = at {
+            } else if let Some(pos) = at.or(DROP_ANYWHERE) {
                 self.editor.os_drop = Some(crate::editor::OsDrop {
                     pos,
                     files: dropped,
                 });
             }
         }
-        let pasted = crate::chrome::take_pasted_files();
+        let pasted = crate::platform::take_pasted_files();
         if !pasted.is_empty() && open && !text_has_focus(ctx) {
             let pointer = ctx.input(|i| i.pointer.latest_pos());
             let roots = self
@@ -442,7 +483,11 @@ impl Studio {
     fn worker_lost(&mut self, now: f64) {
         self.offline = true;
         self.busy = None;
-        self.after_save = None;
+        // An exit that waited on a save can't finish it now: a quit the OS is waiting
+        // on is off.
+        if matches!(self.after_save.take(), Some(Departure::Exit)) {
+            platform::refuse_quit();
+        }
         self.announce(i18n::t("app-worker-lost"), true, now);
     }
 
@@ -477,8 +522,53 @@ impl Studio {
             }
             Departure::Job(job) => self.start(*job, now),
             Departure::Exit => {
-                self.exit_approved = true;
+                self.approve_exit();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Records that the user approved closing the app so shutdown may remove the
+    /// recovery copy (D-131).
+    ///
+    /// This runs inside an egui frame, so it must not reply to a macOS quit that is
+    /// waiting (Quit, logout, restart): a yes makes AppKit terminate, and its
+    /// `applicationWillTerminate:` would re-enter winit's event handler, which is
+    /// borrowed by this frame, and abort. The close that follows (`depart`, or the
+    /// window's own) ends the event loop normally, the worker shuts down with the exit
+    /// approved, and the waiting quit goes on because the process is gone. Only a refusal
+    /// is ever sent ([`platform::refuse_quit`]).
+    fn approve_exit(&mut self) {
+        self.exit_approved = true;
+        self.worker.approve_exit();
+    }
+
+    /// Whether leaving has to wait for the app: unsaved changes to ask about, or a job
+    /// to let finish (D-131). Closing the window and a macOS quit both go through the
+    /// prompt then; otherwise they just proceed.
+    fn quit_blocked(&self) -> bool {
+        !self.exit_approved && (self.busy.is_some() || self.active().is_some_and(|p| p.dirty))
+    }
+
+    fn handle_exit_requests(&mut self, ctx: &Context, now: f64) {
+        // So macOS can answer a logout without asking the UI thread: with nothing to
+        // wait for, the logout goes on; otherwise the quit comes back as a request here.
+        platform::set_quit_blocked(self.quit_blocked());
+        if self.exit_when_ready && self.busy.is_none() {
+            self.exit_when_ready = false;
+            self.request_exit(ctx, now);
+        }
+        // D-131: Cmd+Q, the macOS app menu's Quit and a logout ask like closing the
+        // window.
+        if platform::take_quit_request() {
+            self.request_exit(ctx, now);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.exit_approved {
+            if self.quit_blocked() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.request_exit(ctx, now);
+            } else {
+                self.approve_exit();
             }
         }
     }
@@ -489,6 +579,29 @@ impl Studio {
         } else {
             self.request_departure(Departure::Exit, ctx, now);
         }
+    }
+
+    /// Tells the user once, after a crash ended the last run, where `crash.log` is. It
+    /// stays up until dismissed, like an error. It waits for a quiet moment, so the
+    /// offer to restore the unsaved project that usually follows a crash is not pushed
+    /// aside, and it is gone from disk only once it has been shown.
+    fn watch_crash_notice(&mut self, now: f64) {
+        if self.state.is_none() || self.toast.is_some() || self.dialog.is_some() {
+            return;
+        }
+        let Some(pending) = self.crash_notice.take() else {
+            return;
+        };
+        self.toast = Some(Toast {
+            message: i18n::tf(
+                "app-crash-notice",
+                &[("path", pending.log.display().to_string().into())],
+            ),
+            error: true,
+            since: now,
+            action: None,
+        });
+        pending.told();
     }
 
     /// D-84: one check after startup, and a toast once an update is downloaded. The
@@ -687,6 +800,11 @@ impl Studio {
                     export.fail(error.clone());
                 }
                 self.announce(error, true, now);
+                // The save an exit waited on failed, so the app stays open: tell a quit
+                // the OS is waiting on that it is off.
+                if matches!(next, Some(Departure::Exit)) {
+                    platform::refuse_quit();
+                }
             }
         }
     }
@@ -741,7 +859,7 @@ impl Studio {
             Intent::Exit => self.request_exit(ctx, now),
             Intent::OpenWiki => update::open_wiki(),
             Intent::OpenFolder(path) => {
-                if !crate::crash::open_folder_in_explorer(&path) {
+                if !crate::platform::open_folder(&path) {
                     self.announce(i18n::t("app-folder-gone"), false, now);
                 }
             }
@@ -763,8 +881,10 @@ impl Studio {
                 self.dialog = None;
                 self.picker = None;
                 if matches!(self.pending_departure.take(), Some(Departure::Exit)) {
-                    // Staying open also cancels "Restart to update".
+                    // Staying open also cancels "Restart to update", and a quit the OS
+                    // is waiting on (macOS Quit, logout, restart).
                     update::set_relaunch(false);
+                    platform::refuse_quit();
                 }
             }
             Intent::CheckUpdates => update::check(ctx, Duration::ZERO),
@@ -787,8 +907,8 @@ impl Studio {
                 }
             }
             Intent::UpdateNotes => {
-                if let Some(ready) = update::status().ready() {
-                    update::open_notes(&ready.notes);
+                if let Some(notes) = update::status().notes() {
+                    update::open_notes(notes);
                 }
             }
             Intent::Pick(job) => {
@@ -988,7 +1108,7 @@ impl Studio {
         if self.min_size_ppp != ppp {
             self.min_size_ppp = ppp;
             let min = t::min_window(ctx);
-            if !chrome::set_min_size(min, ppp) {
+            if !platform::set_min_size(min, ppp) {
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(min));
             }
         }
@@ -1017,8 +1137,7 @@ impl Studio {
             if pressed(i, Action::Help) || question {
                 return Some(Intent::Show(Dialog::Help));
             }
-            let ctrl_shift_alt = Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT;
-            if i.consume_key(ctrl_shift_alt, Key::H) {
+            if keys::encore_binding().pressed(i) {
                 // D-56: the encore is a visual detail in About and never edits the project.
                 return Some(Intent::Show(Dialog::Encore));
             }
@@ -1184,7 +1303,7 @@ impl eframe::App for Studio {
                     });
                 }
                 // Ctrl+V's clipboard read (D-124), without a real key press.
-                ["pastefiles"] => crate::chrome::paste_clipboard_files(),
+                ["pastefiles"] => crate::platform::paste_clipboard_files(),
                 ["wheel", x, y, lines, ..] => {
                     if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
                         let modifiers = match words.get(4).copied() {
@@ -1208,11 +1327,13 @@ impl eframe::App for Studio {
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
         qa_capture(ctx);
         let now = ctx.input(|i| i.time);
         let hovered = widgets::begin_hints(ctx);
+        // §17.9: off Windows the worker's file dialogs run on this thread.
+        self.worker.poll_dialogs(frame);
         self.poll(ctx, now);
         self.poll_separation(now);
         self.poll_made_model(ctx, now);
@@ -1220,18 +1341,9 @@ impl eframe::App for Studio {
         if let Some(state) = &self.state {
             keys::install(&state.settings.keybinds);
         }
+        self.watch_crash_notice(now);
         self.watch_updates(ctx, now);
-        if self.exit_when_ready && self.busy.is_none() {
-            self.exit_when_ready = false;
-            self.request_exit(ctx, now);
-        }
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.exit_approved
-            && (self.busy.is_some() || self.active().is_some_and(|p| p.dirty))
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.request_exit(ctx, now);
-        }
+        self.handle_exit_requests(ctx, now);
         self.apply_language(ctx);
         self.apply_scale(ctx);
         // §12.9: a .mid dropped on the window opens the import tab.
@@ -1270,6 +1382,9 @@ impl eframe::App for Studio {
             };
             self.start(job, now);
         }
+        // Pasted files are used only when no text field has focus (`take_files`); in a
+        // field the platform leaves the text paste alone.
+        platform::watch_paste(ctx, text_has_focus(ctx));
         self.take_files(ctx, hovering, others, now);
         if let Some(path) = midi.into_iter().next() {
             if self.active().is_some() && self.ready() && self.export.is_none() {
@@ -1278,7 +1393,7 @@ impl eframe::App for Studio {
                 self.announce(i18n::t("app-drop-midi-no-project"), true, now);
             }
         }
-        let alt_space = chrome::take_alt_space();
+        let alt_space = platform::take_alt_space();
         if let Some(intent) = self.shortcut(ctx, alt_space) {
             self.dispatch(intent, ctx, now);
         }
@@ -1304,7 +1419,7 @@ impl eframe::App for Studio {
             .state
             .as_ref()
             .and_then(|s| s.settings.reduce_motion)
-            .unwrap_or_else(chrome::reduce_motion);
+            .unwrap_or_else(platform::reduce_motion);
         if self.reduced != reduced {
             self.reduced = reduced;
             ctx.style_mut(|style| {
@@ -1541,8 +1656,8 @@ impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.editor.save(storage);
         // eframe has just saved the maximized size as the size to restore to. Keep it
-        // maximized, but restore to the size it had before (see `chrome::restore_rect`).
-        if let (Some(rect), Some(scale)) = (chrome::restore_rect(), chrome::scale_factor()) {
+        // maximized, but restore to the size it had before (see `platform::restore_rect`).
+        if let (Some(rect), Some(scale)) = (platform::restore_rect(), platform::scale_factor()) {
             eframe::set_value(
                 storage,
                 "window",
@@ -1627,4 +1742,333 @@ fn qa_capture(ctx: &Context) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn make_synthetic_project(root: &Path) -> PathBuf {
+        let mapset = root.join("1 A - B");
+        std::fs::create_dir_all(&mapset).unwrap();
+        std::fs::write(
+            mapset.join("A - B (me) [Hard].osu"),
+            "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mapset = mapset.canonicalize().unwrap();
+        let mut session =
+            hs_session::Session::create(Arc::new(|_| {}), &mapset, &root.join("song.hsproj"), None)
+                .unwrap();
+        session.save().unwrap();
+        session.file().to_path_buf()
+    }
+
+    fn poll_until(studio: &mut Studio, ctx: &Context, mut done: impl FnMut(&Studio) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(studio) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "timed out waiting for Studio state"
+            );
+            studio.poll(ctx, 1.0);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn open_dirty_studio(root: &Path) -> (Studio, Context, PathBuf, PathBuf) {
+        let recovery_dir = root.join("recovery");
+        let file = make_synthetic_project(root);
+        let ctx = Context::default();
+        let mut studio = Studio::new_for_test(&ctx, recovery_dir.clone());
+        poll_until(&mut studio, &ctx, |s| s.state.is_some() && s.ready());
+        studio.start(Job::OpenRecent(file.clone()), 1.0);
+        poll_until(&mut studio, &ctx, |s| s.active().is_some() && s.ready());
+        studio.dispatch(Intent::Job(Job::AddChannel), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| {
+            s.active().is_some_and(|p| p.dirty) && s.ready()
+        });
+        let copy = hs_session::recovery::path_for(&recovery_dir, &file);
+        assert!(copy.is_file(), "recovery copy should exist after edit");
+        (studio, ctx, file, copy)
+    }
+
+    #[test]
+    fn unapproved_studio_drop_preserves_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (studio, _, _, copy) = open_dirty_studio(root.path());
+        drop(studio);
+        assert!(copy.is_file());
+    }
+
+    #[test]
+    fn unapproved_studio_drop_with_confirm_dialog_open_preserves_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = ctx.run(input, |ctx| {
+            studio.handle_exit_requests(ctx, 1.0);
+        });
+        assert!(
+            output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .is_some_and(|v| v.commands.contains(&ViewportCommand::CancelClose))
+        );
+        assert!(studio.dialog == Some(Dialog::Confirm));
+        assert!(!studio.exit_approved);
+        drop(studio);
+        assert!(copy.is_file());
+    }
+
+    #[test]
+    fn approved_discard_exit_removes_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
+        assert!(studio.exit_approved);
+        drop(studio);
+        assert!(!copy.exists());
+    }
+
+    #[test]
+    fn approved_save_exit_removes_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| s.exit_approved);
+        drop(studio);
+        assert!(!copy.exists());
+    }
+
+    /// How often the app refused a quit the OS was waiting on (macOS Quit, logout,
+    /// restart) since the last call. Each OS notes its `refuse_quit` calls in test
+    /// builds. Letting a quit go on has no platform call at all: the app closes itself.
+    fn quit_refusals() -> usize {
+        crate::platform::quit_answers::take()
+    }
+
+    /// Runs `step` as one egui frame, as the real app's `update` runs inside winit's
+    /// event handler, and says whether the frame asked the window to close.
+    fn closes_in_frame(ctx: &Context, mut step: impl FnMut(&Context)) -> bool {
+        let output = ctx.run(egui::RawInput::default(), |ctx| step(ctx));
+        output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.commands.contains(&ViewportCommand::Close))
+    }
+
+    /// Runs frames that poll the worker until one asks the window to close.
+    fn polls_until_close(studio: &mut Studio, ctx: &Context) -> bool {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(10) {
+            if closes_in_frame(ctx, |ctx| studio.poll(ctx, 1.0)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn an_approved_quit_closes_the_window_and_never_replies_to_the_os_from_a_frame() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        quit_refusals();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        assert!(studio.dialog == Some(Dialog::Confirm));
+        assert_eq!(
+            quit_refusals(),
+            0,
+            "nothing is decided while the prompt is up"
+        );
+        // Discard: the app leaves by its normal close, which ends winit's loop. A reply
+        // that made AppKit terminate from here would re-enter winit's handler and abort.
+        let closed = closes_in_frame(&ctx, |ctx| {
+            studio.dispatch(Intent::Confirm(Decision::Discard), ctx, 1.0)
+        });
+        assert!(studio.exit_approved);
+        assert!(closed, "the app closes itself");
+        assert_eq!(quit_refusals(), 0);
+    }
+
+    #[test]
+    fn a_quit_the_os_waits_on_is_refused_when_the_user_cancels() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, copy) = open_dirty_studio(root.path());
+        quit_refusals();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        let closed = closes_in_frame(&ctx, |ctx| studio.dispatch(Intent::DismissDialog, ctx, 1.0));
+        assert!(!studio.exit_approved && !closed);
+        assert_eq!(quit_refusals(), 1);
+        assert!(copy.is_file(), "the unsaved work is still protected");
+        // Dismissing some other dialog is not a refusal.
+        studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
+        assert_eq!(quit_refusals(), 0);
+    }
+
+    #[test]
+    fn a_saved_quit_closes_the_window_once_the_save_it_asked_for_is_done() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        quit_refusals();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
+        assert!(!studio.exit_approved, "the save is still running");
+        assert!(
+            polls_until_close(&mut studio, &ctx),
+            "the app closes itself"
+        );
+        assert!(studio.exit_approved);
+        assert_eq!(quit_refusals(), 0);
+    }
+
+    #[test]
+    fn a_quit_the_os_waits_on_is_refused_when_the_save_it_asked_for_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, file, copy) = open_dirty_studio(root.path());
+        // A folder where the project file goes, so saving can't work.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        quit_refusals();
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Save), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(!studio.exit_approved);
+        assert_eq!(quit_refusals(), 1);
+        assert!(studio.toast.as_ref().is_some_and(|toast| toast.error));
+        assert!(copy.is_file(), "the unsaved work is still protected");
+    }
+
+    #[test]
+    fn a_quit_waits_for_unsaved_changes_and_running_jobs_only() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        assert!(studio.quit_blocked(), "unsaved changes");
+        studio.start(Job::Save, 1.0);
+        assert!(studio.quit_blocked(), "a job is running");
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(!studio.quit_blocked(), "saved and idle: a logout may go on");
+        studio.dispatch(Intent::Job(Job::AddChannel), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(studio.quit_blocked());
+        studio.dispatch(Intent::Exit, &ctx, 1.0);
+        studio.dispatch(Intent::Confirm(Decision::Discard), &ctx, 1.0);
+        assert!(!studio.quit_blocked(), "the exit is decided");
+    }
+
+    #[test]
+    fn a_crash_on_the_last_run_is_announced_once_when_nothing_else_is_showing() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut studio = Studio::new_for_test(&ctx, root.path().join("recovery"));
+        let log = root.path().join("config").join("crash.log");
+        let marker = root.path().join(crash::NOTICE);
+        std::fs::write(&marker, log.to_string_lossy().as_bytes()).unwrap();
+        studio.crash_notice = crash::pending_in(root.path());
+        assert!(studio.crash_notice.is_some());
+
+        // Not before the app has loaded, and not over another toast or a dialog: the
+        // offer to restore the unsaved project that follows a crash comes first.
+        studio.watch_crash_notice(1.0);
+        assert!(studio.toast.is_none() && studio.crash_notice.is_some());
+        poll_until(&mut studio, &ctx, |s| s.state.is_some() && s.ready());
+        studio.announce("restore?", false, 1.0);
+        studio.watch_crash_notice(1.0);
+        assert!(studio.crash_notice.is_some());
+        studio.toast = None;
+        studio.dialog = Some(Dialog::Settings);
+        studio.watch_crash_notice(2.0);
+        assert!(studio.crash_notice.is_some());
+        assert!(marker.is_file(), "not used up before it is shown");
+
+        studio.dialog = None;
+        studio.watch_crash_notice(3.0);
+        let toast = studio.toast.as_ref().expect("the crash notice");
+        assert!(toast.error, "it stays until dismissed");
+        assert!(
+            toast.message.contains(&log.display().to_string()),
+            "{}",
+            toast.message
+        );
+        assert!(studio.crash_notice.is_none());
+        assert!(!marker.exists(), "told once: the next start stays quiet");
+        assert!(crash::pending_in(root.path()).is_none());
+
+        studio.toast = None;
+        studio.watch_crash_notice(4.0);
+        assert!(studio.toast.is_none());
+    }
+
+    #[test]
+    fn clean_close_request_approves_exit_without_cancelling() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery_dir = root.path().join("recovery");
+        let file = make_synthetic_project(root.path());
+        let ctx = Context::default();
+        let mut studio = Studio::new_for_test(&ctx, recovery_dir.clone());
+        poll_until(&mut studio, &ctx, |s| s.state.is_some() && s.ready());
+        studio.start(Job::OpenRecent(file.clone()), 1.0);
+        poll_until(&mut studio, &ctx, |s| s.active().is_some() && s.ready());
+
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = ctx.run(input, |ctx| {
+            studio.handle_exit_requests(ctx, 1.0);
+        });
+        assert!(
+            !output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .is_some_and(|v| v.commands.contains(&ViewportCommand::CancelClose))
+        );
+        assert!(studio.exit_approved);
+        drop(studio);
+        assert!(!hs_session::recovery::path_for(&recovery_dir, &file).exists());
+    }
+
+    #[test]
+    fn encore_shortcut_accepts_ctrl_and_command() {
+        let root = tempfile::tempdir().unwrap();
+        for modifiers in [
+            Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+            Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT,
+        ] {
+            let ctx = Context::default();
+            let studio = Studio::new_for_test(&ctx, root.path().join("recovery"));
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+            let input = egui::RawInput {
+                modifiers,
+                events: vec![Event::Key {
+                    key: Key::H,
+                    physical_key: Some(Key::H),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut intent = None;
+            let _ = ctx.run(input, |ctx| {
+                if intent.is_none() {
+                    intent = studio.shortcut(ctx, false);
+                }
+            });
+            assert!(matches!(intent, Some(Intent::Show(Dialog::Encore))));
+        }
+    }
 }

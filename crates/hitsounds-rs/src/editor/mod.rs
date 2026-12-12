@@ -965,7 +965,7 @@ impl Editor {
                     widgets::describe(
                         snap,
                         &i18n::t("editor-snap-hint"),
-                        &i18n::t("key-ctrl-wheel"),
+                        &keys::t("key-ctrl-wheel"),
                     );
                     widgets::divider(ui);
 

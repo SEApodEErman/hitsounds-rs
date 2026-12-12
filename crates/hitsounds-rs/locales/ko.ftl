@@ -62,8 +62,8 @@ menu-rename-selected-channel = 선택한 채널 이름 바꾸기
 menu-view = 보기
 menu-zoom-in = 확대
 menu-zoom-out = 축소
-menu-zoom-in-gesture = Alt+휠 위로
-menu-zoom-out-gesture = Alt+휠 아래로
+menu-zoom-in-gesture = { $alt }+휠 위로
+menu-zoom-out-gesture = { $alt }+휠 아래로
 menu-fit-the-whole-song = 전체 곡 맞추기
 menu-follow-the-playhead = 재생 헤드 따라가기
 menu-keep-the-playhead-in-place = 재생 헤드 위치 고정
@@ -219,7 +219,11 @@ project-a-drum-only-track-with = 곡과 길이 및 오프셋이 동일한 드럼
 project-separating = 분리 중…
 project-separate-again = 다시 분리
 project-separate-from-song = 곡에서 분리
-project-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+project-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+    [macos] hitsounds-rs 안에 ONNX Runtime(libonnxruntime.dylib)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+   *[other] hitsounds-rs 옆에 ONNX Runtime(libonnxruntime.so)이 없습니다. 분리 기능을 쓰려면 다시 설치하세요.
+}
 project-choose-the-drums-model-in = 먼저 앱 설정에서 드럼 모델을 선택하세요
 project-replace-with-file = 파일로 교체…
 project-import-file = 파일 가져오기…
@@ -266,13 +270,27 @@ settings-add-soundfont = SoundFont 추가…
 settings-drum-separation-model = 드럼 분리 모델
 settings-the-ht-demucs-ft-drums = 프로젝트 설정의 '곡에서 분리'에 쓰이는 HT-Demucs FT 드럼 모델 ONNX 파일입니다. Demucs 가중치의 라이선스가 불분명해 hitsounds-rs에 포함할 수 없으므로 이 컴퓨터에서 한 번 직접 생성합니다.
 settings-this-file-is-not-available = 이 파일을 사용할 수 없습니다
-settings-onnx-runtime-onnxruntime-dll-is = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없어 분리 기능을 사용할 수 없습니다.
-settings-make-drums-model-ps1-made = make-drums-model.ps1이 모델을 생성했습니다:
+settings-onnx-runtime-onnxruntime-dll-is = { $os ->
+    [windows] hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없어 분리 기능을 사용할 수 없습니다.
+    [macos] hitsounds-rs 안에 ONNX Runtime(libonnxruntime.dylib)이 없어 분리 기능을 사용할 수 없습니다.
+   *[other] hitsounds-rs 옆에 ONNX Runtime(libonnxruntime.so)이 없어 분리 기능을 사용할 수 없습니다.
+}
+settings-make-drums-model-ps1-made = { $os ->
+    [windows] make-drums-model.ps1이 모델을 생성했습니다:
+   *[other] make-drums-model.sh가 모델을 생성했습니다:
+}
 settings-use-this-model = 이 모델 사용
 settings-hitsounds-rs-loads-the-file = hitsounds-rs가 파일을 한 번 불러와 드럼 모델인지 확인합니다
-settings-1-write-the-script-explorer = 1. 스크립트를 생성합니다. 파일 탐색기가 해당 위치로 열립니다.
+settings-1-write-the-script-explorer = { $os ->
+    [windows] 1. 스크립트를 생성합니다. 파일 탐색기가 해당 위치로 열립니다.
+    [macos] 1. 스크립트를 생성합니다. Finder가 해당 위치로 열립니다.
+   *[other] 1. 스크립트를 생성합니다. 파일 관리자가 해당 위치로 열립니다.
+}
 settings-make-the-model-script = 모델 스크립트 만들기…
-settings-2-right-click-make-drums = 2. make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요.
+settings-2-right-click-make-drums = { $os ->
+    [windows] 2. make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요.
+   *[other] 2. 해당 폴더에서 터미널을 열고 ./make-drums-model.sh를 실행하세요.
+}
 settings-it-downloads-the-official-weights = 공식 가중치(80 MB)와 변환용 Python 도구(약 1 GB)를 내려받은 뒤 도구를 삭제합니다. 몇 분 정도 걸립니다.
 settings-3-when-it-says-done = 3. 완료(Done)가 표시되면 여기에 '이 모델 사용' 버튼이 나타납니다.
 settings-already-have-the-onnx-file = 이미 .onnx 파일이 있나요? 직접 선택할 수 있습니다.
@@ -285,19 +303,19 @@ settings-sample-set-merges = 샘플 세트 병합
 settings-when-channels-of-different-sample = 서로 다른 샘플 세트의 채널이 같은 종류의 소리를 동시에 재생하면 Mapping Tools와 마찬가지로 위쪽 채널의 세트가 우선하고 나머지가 그 안에 믹스됩니다. 맵은 의도대로 들리지만 비트맵 히트사운드를 무시하는 플레이어에게는 우선한 세트의 스킨 소리만 들립니다. 이 옵션을 켜면 난이도에서 병합된 채널 행과 히트 아래에 주황색 표시가 나타나고 난이도 검토에 '세트 병합됨' 문제가 표시됩니다.
 settings-show-where-sample-sets-merge = 샘플 세트가 병합되는 위치 표시
 settings-hit-volume-lane = 히트 볼륨 레인
-settings-adding-a-volume-point-takes = 실수로 커브를 건드리지 않도록 볼륨 포인트를 추가할 때 Ctrl+클릭을 사용합니다. 이 옵션을 켜면 일반 클릭으로 추가할 수 있으며, 실수한 경우 Ctrl+Z로 되돌릴 수 있습니다.
+settings-adding-a-volume-point-takes = 실수로 커브를 건드리지 않도록 볼륨 포인트를 추가할 때 { $ctrl }+클릭을 사용합니다. 이 옵션을 켜면 일반 클릭으로 추가할 수 있으며, 실수한 경우 { $undo }로 되돌릴 수 있습니다.
 settings-add-volume-points-with-a = 일반 클릭으로 볼륨 포인트 추가
 settings-interface-scale = 인터페이스 배율
-settings-makes-text-and-controls-larger = Windows 디스플레이 배율에 더해 텍스트와 컨트롤 크기를 조절합니다. 인터페이스 크게/작게 단축키(기본값 Ctrl+=, Ctrl+-)로 단계별 조절할 수 있습니다.
+settings-makes-text-and-controls-larger = 시스템 디스플레이 배율에 더해 텍스트와 컨트롤 크기를 조절합니다. 인터페이스 크게/작게 단축키(기본값 { $larger }, { $smaller })로 단계별 조절할 수 있습니다.
 settings-the-window-would-not-fit = 이 크기에서는 창이 현재 디스플레이에 맞지 않습니다
 settings-motion = 모션
 settings-reduce-motion = 모션 줄이기
-settings-follow-the-windows-setting = Windows 설정 따르기
-settings-following-the-windows-animation-setting = Windows 애니메이션 설정을 따르고 있습니다.
+settings-follow-the-windows-setting = 시스템 설정 따르기
+settings-following-the-windows-animation-setting = 시스템 애니메이션 설정을 따르고 있습니다.
 settings-keyboard-shortcuts = 키보드 단축키
 settings-search-shortcuts = 단축키 검색
 settings-clear-the-search = 검색 지우기
-settings-click-change-and-press-the = '변경'을 누르고 원하는 새 키를 누르세요(Ctrl, Shift, Alt 조합 가능). 다른 동작에 쓰이던 키는 새 동작으로 이동합니다. Esc, Ctrl+C, Ctrl+X, Ctrl+V는 변경할 수 없습니다.
+settings-click-change-and-press-the = '변경'을 누르고 원하는 새 키를 누르세요({ $ctrl }, { $shift }, { $alt } 조합 가능). 다른 동작에 쓰이던 키는 새 동작으로 이동합니다. Esc, { $copy }, { $cut }, { $paste }는 변경할 수 없습니다.
 settings-no-shortcut-matches-that-search = 검색어와 일치하는 단축키가 없습니다.
 settings-reset-every-shortcut = 모든 단축키 초기화
 settings-press-a-key-esc-cancels = 키를 누르세요 (Esc로 취소)
@@ -368,10 +386,10 @@ help-sheet-song-or-drum-stem = 원곡 또는 드럼 스템
 help-sheet-seek = 탐색
 help-sheet-click-the-ruler-or-waveform = 눈금자 또는 파형 클릭
 help-sheet-step-by-snap-four-steps = 스냅 단위 / 4스텝 단위 이동
-help-sheet-wheel-shift-wheel = 휠 / Shift+휠
-help-sheet-ctrl-click = Ctrl+클릭
-help-sheet-alt-wheel = Alt+휠
-help-sheet-ctrl-wheel = Ctrl+휠
+help-sheet-wheel-shift-wheel = 휠 / { $shift }+휠
+help-sheet-ctrl-click = { $ctrl }+클릭
+help-sheet-alt-wheel = { $alt }+휠
+help-sheet-ctrl-wheel = { $ctrl }+휠
 help-sheet-zoom-at-the-pointer = 포인터 위치 확대/축소
 help-sheet-change-the-snap-divisor = 스냅 분할 변경
 help-sheet-channels = 채널
@@ -495,10 +513,11 @@ keys-group-piano-roll = 피아노 롤
 keys-group-view = 보기
 keys-group-app = 앱
 
-keys-reserved-clipboard = Ctrl+C, Ctrl+X, Ctrl+V는 복사, 잘라내기, 붙여넣기로 고정됩니다.
+keys-reserved-clipboard = { $copy }, { $cut }, { $paste }는 복사, 잘라내기, 붙여넣기로 고정됩니다.
 keys-reserved-escape = Esc는 항상 취소 및 닫기로 사용됩니다.
 keys-reserved-tab = Tab은 컨트롤 간 이동에 사용됩니다.
 keys-reserved-encore = 그 키는 이미 예약되어 있습니다.
+keys-reserved-macos = 이 단축키는 macOS에서 예약되어 있습니다.
 
 ## Command palette, Ctrl+K (D-59). English searches find every command (D-153).
 
@@ -772,6 +791,7 @@ update-status-checking = 업데이트 확인 중…
 update-status-up-to-date = hitsounds-rs { $version }은(는) 최신 버전입니다.
 update-status-downloading = hitsounds-rs { $version } 다운로드 중… { $percent } %
 update-status-ready = hitsounds-rs { $version } 다운로드가 완료되었으며 앱을 닫을 때 설치됩니다.
+update-status-available = hitsounds-rs { $version }이(가) 나왔습니다. 릴리스 페이지에서 받으세요.
 update-status-failed = 마지막 확인에 실패했습니다. { $error }
 update-unavailable-source = 소스에서 직접 빌드한 버전은 자동 업데이트를 지원하지 않습니다.
 update-unavailable-folder = hitsounds-rs가 자신의 실행 폴더를 찾지 못했습니다.
@@ -919,10 +939,10 @@ key-double-click = 더블클릭
 key-right-click = 우클릭
 key-drag = 드래그
 key-wheel = 휠
-key-alt-wheel = Alt+휠
-key-ctrl-wheel = Ctrl+휠
-key-ctrl-click = Ctrl+클릭
-key-shift-drag = Shift+드래그
+key-alt-wheel = { $alt }+휠
+key-ctrl-wheel = { $ctrl }+휠
+key-ctrl-click = { $ctrl }+클릭
+key-shift-drag = { $shift }+드래그
 key-click-or-drag = 클릭 또는 드래그
 key-drag-across = 가로질러 드래그
 key-release = 놓기
@@ -1305,7 +1325,11 @@ rail-drum-stem = 드럼 스템
 rail-separating = 드럼 분리 중…
 rail-cancel = 취소
 rail-separate = 곡에서 드럼 분리
-rail-no-runtime = hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다.
+rail-no-runtime = { $os ->
+    [windows] hitsounds-rs 옆에 ONNX Runtime(onnxruntime.dll)이 없습니다.
+    [macos] hitsounds-rs 안에 ONNX Runtime(libonnxruntime.dylib)이 없습니다.
+   *[other] hitsounds-rs 옆에 ONNX Runtime(libonnxruntime.so)이 없습니다.
+}
 rail-set-up-model = 드럼 모델 설정…
 rail-set-up-model-hint = 앱 설정 › 설정 및 라이브러리를 열어 드럼 모델을 만듭니다
 rail-import-stem = 드럼 스템 가져오기…
@@ -1403,7 +1427,11 @@ browser-no-folders = 아직 샘플 폴더가 없습니다
 browser-no-folders-help = 히트사운드 샘플을 보관하는 폴더를 추가하세요. 여기서 미리 듣고 채널로 드래그할 수 있습니다.
 browser-add-folder = 폴더 추가…
 browser-search = 샘플 검색
-browser-help = 샘플을 클릭하면 미리 듣습니다. 더블클릭하거나 채널로 드래그해 적용하세요. 키트를 '채널 추가'로 드래그하면 악기로 재생합니다. 파일 탐색기에서 폴더로 파일을 드래그하거나 붙여넣기(Ctrl+V)하면 복사됩니다.
+browser-help = 샘플을 클릭하면 미리 듣습니다. 더블클릭하거나 채널로 드래그해 적용하세요. 키트를 '채널 추가'로 드래그하면 악기로 재생합니다. { $os ->
+    [windows] 파일 탐색기
+    [macos] Finder
+   *[other] 파일 관리자
+}에서 폴더로 파일을 드래그하거나 붙여넣기({ $paste })하면 복사됩니다.
 browser-preview-selected = 선택한 샘플 미리 듣기
 browser-load-into = { $channel }에 불러오기
 browser-load-into-hint = 선택한 채널의 샘플을 이 파일로 교체합니다
@@ -1461,7 +1489,7 @@ lane-waveform-hidden = 파형 숨겨짐
 lane-no-hits = 아직 히트가 없습니다. 스텝을 클릭해 배치하거나 Space 키로 먼저 들어보세요.
 lane-no-waveform = 사용할 수 있는 파형이 없습니다
 lane-volume-empty-click = 모든 히트가 최대 볼륨입니다. 여기를 클릭해 볼륨 포인트를 추가하세요
-lane-volume-empty-ctrl-click = 모든 히트가 최대 볼륨입니다. Ctrl+클릭해 볼륨 포인트를 추가하세요
+lane-volume-empty-ctrl-click = 모든 히트가 최대 볼륨입니다. { $ctrl }+클릭해 볼륨 포인트를 추가하세요
 lane-guide-off = 가이드 꺼짐
 
 ## SoundFont preset picker (D-116)
@@ -1551,7 +1579,7 @@ midi-map-timing = 맵 타이밍
 midi-map-timing-hint = 맵 타이밍: 기준점부터 MIDI의 박자를 맵의 레드라인에 맞춥니다
 midi-map-timing-smpte = 맵 타이밍에는 박자 정보가 필요하지만 이 파일은 SMPTE 프레임 기반입니다
 midi-offset = 오프셋
-midi-offset-help = 곡을 재생하며 노트가 맞을 때까지 미세 조정하세요. 입력 칸에 포커스가 있을 때 화살표 키로 1 ms, Shift+화살표로 10 ms씩 조절합니다.
+midi-offset-help = 곡을 재생하며 노트가 맞을 때까지 미세 조정하세요. 입력 칸에 포커스가 있을 때 화살표 키로 1 ms, { $shift }+화살표로 10 ms씩 조절합니다.
 midi-align-first-note = 첫 노트를 재생 헤드에 맞추기
 midi-anchor = 기준점
 midi-bar = 마디
@@ -1779,7 +1807,10 @@ worker-recent-removed = 최근 프로젝트에서 제거되었습니다
 worker-stem-imported = 드럼 스템을 가져왔습니다
 worker-stem-cleared = 드럼 스템이 제거되었습니다
 worker-model-ready = 드럼 모델이 준비되었습니다
-worker-model-script = make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요
+worker-model-script = { $os ->
+    [windows] make-drums-model.ps1을 우클릭하고 'PowerShell에서 실행'을 선택하세요
+   *[other] 해당 폴더에서 터미널을 열고 ./make-drums-model.sh를 실행하세요
+}
 worker-model-cleared = 드럼 모델 설정이 지워졌습니다
 worker-soundfont-added = SoundFont가 추가되었습니다
 worker-soundfont-removed = SoundFont가 제거되었습니다
@@ -1848,6 +1879,7 @@ app-separation-writing = stems/drums.ogg 작성 및 검증 중
 app-worker-lost = 프로젝트 워커가 중단되었습니다. 프로젝트를 열거나 저장하려면 hitsounds-rs를 다시 시작하세요.
 app-update-ready = hitsounds-rs { $version }이(가) 준비되었습니다. 앱을 닫을 때 설치됩니다.
 app-recovery-offer = hitsounds-rs가 { $project }의 변경 사항을 저장하지 못한 채 종료되었습니다. 복구할까요?
+app-crash-notice = hitsounds-rs가 지난번에 예기치 않게 종료되었습니다. 자세한 내용은 { $path }에 저장되었습니다. 오류를 제보할 때 이 파일을 함께 첨부하세요.
 app-export-written = 내보내기가 완료되었습니다
 app-folder-gone = 해당 폴더가 더 이상 존재하지 않습니다.
 app-separation-running = 드럼 분리가 이미 실행 중입니다.

@@ -1,0 +1,15 @@
+# Windows runners (and many developers) check out with core.autocrlf=true, which turns
+# every text file into CRLF. These files must stay LF on every checkout:
+#
+#   *.ftl   a test requires LF, and the catalogs are compiled in with include_str!
+#   *.pub   the update key is parsed from the compiled-in text (D-128)
+#   *.sh    a shell script with CRLF does not run
+#   requirements*.txt  embedded with include_str! and checked for LF in worker tests
+*.ftl text eol=lf
+*.pub text eol=lf
+*.sh text eol=lf
+tools/demucs-export/requirements*.txt text eol=lf
+
+# Test fixtures keep the exact bytes they were committed with: osu! writes CRLF, and a
+# round-trip test compares bytes. Nothing in the repo rewrites them.
+crates/*/tests/fixtures/** -text

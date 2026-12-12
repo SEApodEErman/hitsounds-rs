@@ -7,6 +7,7 @@
 
 use crate::apply::apply_hits;
 use crate::checks::{SampleFix, SampleIssue, auto_fix_with, check_sample_with, is_sustained_stem};
+use crate::disk::same_file;
 use crate::encode::{SourceKind, encode, extension};
 use crate::library::{SampleLibrary, describe};
 use crate::names::{SampleName, parse_sample_name};
@@ -18,6 +19,7 @@ pub use crate::write::write_atomic;
 use crate::write::{Change, commit, snapshot};
 use hs_core::import::general_sample_set;
 use hs_core::packing::{self, CustomIndex, SliderSound, Source, SourceMix};
+use hs_core::paths::{claim_owned, is_plain_name, name_key, owns, same_file_name};
 use hs_core::project::{SampleFormat, WriteMode};
 use hs_core::projection::{DiffTimeline, EdgeKind, HitKind, Target, Warning};
 use hs_core::resolve::Playing;
@@ -93,14 +95,30 @@ impl Manifest {
         })
     }
 
-    fn owned(&self, mapset: &Path) -> BTreeSet<String> {
+    /// The files in `names` (the mapset's file names) that this manifest wrote, as they
+    /// are spelled in the mapset, by [`hs_core::paths::claim_owned`] (D-166). A file is
+    /// ours under exactly the name recorded, or under a spelling the disk says is the same
+    /// file. On a case-sensitive disk one that differs only in case is the user's, and is
+    /// reported or asked about rather than deleted or overwritten. Where the disk ignores
+    /// case (Windows, default macOS, NTFS on Linux) the spellings are one file, so a
+    /// manifest written before names were recorded as written (lower-cased) still finds
+    /// its files.
+    pub(crate) fn owned<'a>(
+        &self,
+        mapset: &Path,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> BTreeSet<String> {
         if !self.applies_to(mapset) {
             return BTreeSet::new();
         }
-        self.files
+        let entries = self
+            .files
             .iter()
-            .filter(|f| parse_sample_name(f).is_some())
-            .map(|f| f.to_ascii_lowercase())
+            .map(String::as_str)
+            .filter(|f| is_plain_name(f) && parse_sample_name(f).is_some());
+        claim_owned(entries, names, |a, b| same_file(mapset, a, b))
+            .into_iter()
+            .map(str::to_owned)
             .collect()
     }
 
@@ -118,22 +136,18 @@ impl Manifest {
     }
 }
 
+/// Whether two mapset folders are one, as this computer keys paths (D-165): on Windows
+/// ignoring case, slash style and the verbatim prefix; elsewhere by the text, where `\`
+/// is a character of a name, not a separator.
 fn same_mapset_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let text = resolved.to_string_lossy();
-        let stripped = text
-            .strip_prefix(r"\\?\UNC\")
-            .map(|rest| format!(r"\\{rest}"))
-            .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned());
-        let normalized = stripped
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_owned();
-        if cfg!(windows) {
-            normalized.to_ascii_lowercase()
-        } else {
-            normalized
+        let key = hs_core::paths::host_key(&resolved);
+        let separator = if cfg!(windows) { '\\' } else { '/' };
+        // A root (`/`) stays itself rather than becoming "".
+        match key.trim_end_matches(separator) {
+            "" => key,
+            trimmed => trimmed.to_owned(),
         }
     };
     norm(a) == norm(b)
@@ -235,8 +249,19 @@ pub struct ExportPlan {
     inputs: BTreeMap<String, crate::write::FileStamp>,
     #[serde(skip)]
     retained: Vec<String>,
+    /// The file each sample is written to, by the sample's name (direct export only).
+    /// It is the mapset's own spelling of the name when the mapset has the file.
+    #[serde(skip)]
+    targets: BTreeMap<String, String>,
     #[serde(skip)]
     sliders: slider::History,
+}
+
+impl ExportPlan {
+    /// The file in the mapset that the sample called `name` is written to.
+    fn target_of<'a>(&'a self, name: &'a str) -> &'a str {
+        self.targets.get(name).map_or(name, String::as_str)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -285,7 +310,6 @@ pub(crate) fn existing_samples(
     project: &Project,
     manifest: &Manifest,
 ) -> BTreeMap<String, ExistingSample> {
-    let ours = manifest.owned(&project.mapset_dir);
     let taking_over =
         project.export.write_mode == WriteMode::Direct && project.export.take_over_samples;
     let mut samples = BTreeMap::new();
@@ -295,15 +319,18 @@ pub(crate) fn existing_samples(
             let Ok(file) = entry.file_name().into_string() else {
                 continue;
             };
-            if ours.contains(&file.to_ascii_lowercase())
-                || !entry.file_type().is_ok_and(|t| t.is_file())
-            {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }
             let len = entry.metadata().map_or(0, |m| m.len());
             files.push((file, len));
         }
     }
+    let ours = manifest.owned(
+        &project.mapset_dir,
+        files.iter().map(|(file, _)| file.as_str()),
+    );
+    files.retain(|(file, _)| !ours.contains(file));
     // Sort deterministically, putting osu!'s preferred extension (wav, mp3, ogg) first
     // so `or_insert` always picks the extension osu!stable plays.
     files.sort_by_key(|(f, _)| {
@@ -369,6 +396,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         warnings: Vec::new(),
         inputs: BTreeMap::new(),
         retained: Vec::new(),
+        targets: BTreeMap::new(),
         sliders: slider::History::default(),
     };
 
@@ -392,7 +420,6 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         slider::History::default()
     };
     out.sliders = previous_sliders.clone();
-    let ours = manifest.owned(mapset);
     out.inputs = match crate::write::snapshot(mapset, |file| {
         osu_file(file) || parse_sample_name(file).is_some()
     }) {
@@ -405,11 +432,14 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             return out;
         }
     };
+    // The files that are ours, spelled as the mapset spells them. On a case-sensitive
+    // disk a file that only differs in case from one of ours is not (D-166).
+    let ours = manifest.owned(mapset, out.inputs.keys().map(String::as_str));
     let direct = settings.write_mode == WriteMode::Direct;
     let foreign: Vec<Foreign> = out
         .inputs
         .keys()
-        .filter(|f| direct && !ours.contains(&f.to_ascii_lowercase()))
+        .filter(|f| direct && !ours.contains(f.as_str()))
         .filter_map(|f| {
             parse_sample_name(f).map(|name| Foreign {
                 file: f.clone(),
@@ -421,6 +451,17 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     // D-95: the base hitsound difficulty borrows the settings and timing of the first
     // difficulty, the one the editor's base layer uses.
     let generated = manifest.hitsound_diff(mapset).map(str::to_owned);
+    // Whether two names in the mapset are one file on its disk (D-166).
+    let same = |a: &str, b: &str| same_file(mapset, a, b);
+    // The file we wrote, spelled as the mapset has it, by the ownership rule: one that
+    // differs only in case is ours only where the disk says it is the same file, and on a
+    // case-sensitive disk is the user's, never rewritten or removed with ours (D-166).
+    let owned_base: Option<String> = generated.as_deref().and_then(|g| {
+        claim_owned([g], out.inputs.keys().map(String::as_str), same)
+            .into_iter()
+            .next()
+            .map(str::to_owned)
+    });
     let base = settings
         .base_hitsound_diff
         .then(|| base_template(mapset, &out.inputs, generated.as_deref()));
@@ -429,10 +470,10 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         .and_then(|t| t.as_ref().ok())
         .map(|t| base_file_name(&t.file));
     let ours_or_written = |file: &str| {
-        [generated.as_deref(), base_name.as_deref()]
+        [owned_base.as_deref(), base_name.as_deref()]
             .into_iter()
             .flatten()
-            .any(|name| name.eq_ignore_ascii_case(file))
+            .any(|name| owns(name, file, same))
     };
     let enabled: BTreeSet<_> = project
         .diffs
@@ -560,24 +601,26 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         Some(Ok(template)) => {
             let plan = DiffPlan::for_base(project, Some(&template.timeline));
             let file = base_file_name(&template.file);
-            let existing = out
+            // Ours, if it is the file this export writes, under its own spelling of the name.
+            // osu! reads names by `name_key`, so that is the test, as it is for samples.
+            let key = name_key(&file);
+            let ours = owned_base.clone().filter(|o| name_key(o) == key);
+            // Any other file that osu! would take for it, which only differs in case or
+            // Unicode form, is not ours: it is another file on disk (a listing never holds
+            // two names for one file), so the export is blocked rather than writing beside
+            // it or over it (D-166).
+            let other = out
                 .inputs
                 .keys()
-                .find(|f| f.eq_ignore_ascii_case(&file))
+                .find(|f| name_key(f) == key && Some(*f) != ours.as_ref())
                 .cloned();
-            let ours = existing.as_deref().is_some_and(|f| {
-                generated
-                    .as_deref()
-                    .is_some_and(|g| g.eq_ignore_ascii_case(f))
-            });
             if plan.timeline.edges.is_empty() {
                 out.problems.push(Notice::BaseHasNoHits);
-            } else if direct && existing.is_some() && !ours {
-                out.problems.push(Notice::BaseFileForeign { file });
+            } else if direct && let Some(other) = other {
+                out.problems.push(Notice::BaseFileForeign { file: other });
             } else {
-                // Rewrite the earlier one under its own spelling of the name.
-                let file = existing.filter(|_| direct).unwrap_or(file);
-                let original = if direct && ours {
+                let file = ours.clone().filter(|_| direct).unwrap_or(file);
+                let original = if direct && ours.is_some() {
                     std::fs::read_to_string(mapset.join(&file)).unwrap_or_default()
                 } else {
                     String::new()
@@ -598,13 +641,12 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     // An earlier base hitsound difficulty that this export doesn't write again goes, as
     // generated samples do (findings 7, "no unused files"). It is backed up first.
     if direct
-        && let Some(old) = &generated
+        && let Some(old) = &owned_base
         && !prepared
             .iter()
-            .any(|p| p.profile.is_none() && p.file.eq_ignore_ascii_case(old))
-        && let Some(file) = out.inputs.keys().find(|f| f.eq_ignore_ascii_case(old))
+            .any(|p| p.profile.is_none() && p.file == *old)
     {
-        out.stale.push(file.clone());
+        out.stale.push(old.clone());
     }
     if project.diffs.iter().all(|d| !d.enabled) && !settings.base_hitsound_diff {
         out.problems.push(Notice::NothingEnabled);
@@ -1166,15 +1208,22 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         }
     }
     if settings.write_mode == WriteMode::Direct {
-        let new_names: BTreeSet<String> = out
+        // Where each sample is written: onto the file of its name (D-166).
+        out.targets = out
             .samples
             .iter()
-            .map(|s| s.name.to_ascii_lowercase())
+            .map(|s| {
+                let existing = out.inputs.keys().map(String::as_str);
+                let target = target_name(&s.name, existing, &ours, same);
+                (s.name.clone(), target)
+            })
             .collect();
-        for file in out.inputs.keys().filter(|f| {
-            let lower = f.to_ascii_lowercase();
-            ours.contains(&lower) && !new_names.contains(&lower)
-        }) {
+        let written: BTreeSet<&str> = out.targets.values().map(String::as_str).collect();
+        for file in out
+            .inputs
+            .keys()
+            .filter(|f| ours.contains(f.as_str()) && !written.contains(f.as_str()))
+        {
             // A sample of ours rewritten in another format must go: osu! looks for
             // .wav before .mp3 and .ogg, so an old WAV would shadow a new OGG (D-69).
             let replaced = writing.contains(&file_stem(file));
@@ -1246,6 +1295,33 @@ pub fn silent_notes(project: &Project) -> Vec<Notice> {
         .collect()
 }
 
+/// The file in the mapset that a sample named `name` is written to (D-166): the mapset's
+/// file that is the same file on disk, as `same` answers, so one file never gets both a
+/// write and a delete. On a case-sensitive disk that is the file of exactly that name,
+/// which is ours or new: a file that only differs in case is another file, the user's
+/// (see [`hs_core::paths::owns`]), and the plan reports or takes it over but never writes
+/// onto it. Where the disk ignores case the spellings are one file, so it is that file
+/// under the spelling it has: the exact spelling, else one of ours, else any, and a file
+/// that is not ours was already agreed to be taken over, or blocked the export.
+fn target_name<'a>(
+    name: &str,
+    existing: impl Iterator<Item = &'a str> + Clone,
+    ours: &BTreeSet<String>,
+    same: impl Fn(&str, &str) -> bool,
+) -> String {
+    // The exact spelling, then one of ours, then any: the same order as the comment. (A
+    // disk that ignores case never holds two spellings, so the order only fixes the
+    // meaning.)
+    let mine = existing.clone().filter(|file| ours.contains(*file));
+    existing
+        .clone()
+        .find(|file| *file == name)
+        .or_else(|| same_file_name(mine, name, &same))
+        .or_else(|| same_file_name(existing, name, &same))
+        .unwrap_or(name)
+        .to_owned()
+}
+
 /// Lower-cased file name without its extension.
 fn file_stem(name: &str) -> String {
     name.rsplit_once('.')
@@ -1286,11 +1362,13 @@ struct Single {
     keysound: bool,
 }
 
-/// Whether a project-relative sample path is a kit copy or a render (D-106).
+/// Whether a project-relative sample path is a kit copy or a render (D-106). The path
+/// is read with both separators, as a project saved on Windows stores `samples\kits\…`
+/// (D-165).
 fn is_keysound(path: &Path) -> bool {
-    let mut parts = path.components().map(|c| c.as_os_str());
-    parts.next().is_some_and(|p| p == "samples")
-        && parts.next().is_some_and(|p| p == "kits" || p == "rendered")
+    let parts = hs_core::paths::stored_parts(path);
+    parts.first().is_some_and(|p| p == "samples")
+        && parts.get(1).is_some_and(|p| p == "kits" || p == "rendered")
 }
 
 fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option<Single> {
@@ -1488,7 +1566,7 @@ fn base_template(
     inputs
         .keys()
         .filter(|f| osu_file(f) && !is_base_file(f))
-        .filter(|f| generated.is_none_or(|g| !g.eq_ignore_ascii_case(f)))
+        .filter(|f| generated.is_none_or(|g| name_key(g) != name_key(f)))
         .find_map(|file| {
             let text = std::fs::read_to_string(mapset.join(file)).ok()?;
             let doc = OsuDocument::parse(&text);
@@ -1586,28 +1664,25 @@ fn execute_direct(plan: &ExportPlan, project_dir: &Path) -> Result<ExportReport,
     let mapset = &plan.mapset_dir;
     let changed: Vec<&DiffExport> = plan.diffs.iter().filter(|d| d.changed).collect();
     let mut changes = Vec::new();
-    let actual: BTreeMap<_, _> = plan
-        .inputs
-        .keys()
-        .map(|file| (file.to_ascii_lowercase(), file))
-        .collect();
-    let replacing: BTreeSet<_> = plan
+    // D-166: a sample is written onto the file the plan chose for it, the mapset's file
+    // that is the same file on disk. Where the disk ignores case that is the one file of
+    // the name in any spelling, so a file taken over or stale under that spelling is
+    // replaced, not also deleted. On a case-sensitive disk it is the exact name, and a
+    // variant is its own file, kept or removed on its own account.
+    let targets: Vec<&str> = plan
         .samples
         .iter()
-        .map(|sample| sample.name.to_ascii_lowercase())
+        .map(|sample| plan.target_of(&sample.name))
         .collect();
+    let replacing: BTreeSet<&str> = targets.iter().copied().collect();
     let mut removed = 0;
     for file in plan.taken_over.iter().chain(&plan.stale) {
-        if !replacing.contains(&file.to_ascii_lowercase()) {
+        if !replacing.contains(file.as_str()) {
             changes.push(Change::prepare(mapset.join(file), None)?);
             removed += 1;
         }
     }
-    for sample in &plan.samples {
-        let name = actual
-            .get(&sample.name.to_ascii_lowercase())
-            .copied()
-            .unwrap_or(&sample.name);
+    for (sample, name) in plan.samples.iter().zip(&targets) {
         changes.push(Change::prepare(mapset.join(name), Some(&sample.bytes))?);
     }
     for d in &changed {
@@ -1632,10 +1707,11 @@ fn execute_direct(plan: &ExportPlan, project_dir: &Path) -> Result<ExportReport,
         backup_dir = Some(backup.keep());
     }
     let manifest = Manifest {
-        files: plan
-            .samples
+        // The names as written, so that a file of ours is found again by its own spelling
+        // even where the mapset holds another that differs only in case (D-166).
+        files: targets
             .iter()
-            .map(|s| s.name.clone())
+            .map(|target| (*target).to_owned())
             .chain(plan.retained.iter().cloned())
             .collect(),
         mapset_dir: Some(mapset.clone()),
@@ -1670,25 +1746,55 @@ fn execute_hitsound_only(
     for s in &plan.samples {
         write_atomic(&staged.path().join(&s.name), &s.bytes)?;
     }
-    let mut audio: BTreeMap<String, PathBuf> = BTreeMap::new();
+    // Every spelling of the audio file the difficulties use. Two spellings that differ
+    // only in case may be two files on a case-sensitive disk, so they are told apart by
+    // the file on disk below, not by their text (D-166).
+    let mut audio: BTreeSet<PathBuf> = BTreeSet::new();
     for d in &plan.diffs {
         write_atomic(&staged.path().join(&d.out_file), d.updated.as_bytes())?;
         if let Some(relative) = audio_filename(&OsuDocument::parse(&d.updated)) {
-            let key = relative.to_string_lossy().to_ascii_lowercase();
-            audio.entry(key).or_insert(relative);
+            audio.insert(relative);
         }
     }
     let mapset = plan.mapset_dir.canonicalize()?;
-    for name in audio.into_values() {
-        let Ok(source) = mapset.join(&name).canonicalize() else {
+    // The files copied, by identity on disk. A resolved path is not enough: Linux keeps
+    // the spelling it was given on a mount that ignores case, so `audio.wav` and
+    // `AUDIO.WAV` resolve to two paths for one file. The identities hold their handles
+    // until the copy is done (see `FileId`).
+    let mut copied_ids: Vec<crate::disk::FileId> = Vec::new();
+    let mut copied: BTreeSet<PathBuf> = BTreeSet::new();
+    for name in audio {
+        let Some(source) = name
+            .to_str()
+            .and_then(|name| crate::lookup::resolve_relative(&mapset, name))
+            .and_then(|found| found.canonicalize().ok())
+        else {
             continue;
         };
-        if !source.starts_with(&mapset) || !source.is_file() {
+        if !source.starts_with(&mapset) || !source.is_file() || !copied.insert(source.clone()) {
             continue;
         }
-        let target = staged.path().join(name);
+        let id = crate::disk::FileId::of(&source);
+        if id.as_ref().is_some_and(|id| copied_ids.contains(id)) {
+            continue;
+        }
+        copied_ids.extend(id);
+        // The name as the difficulty writes it, with its `\` read as a separator.
+        let target = staged.path().join(hs_core::paths::from_stored(&name));
         std::fs::create_dir_all(target.parent().expect("audio has a parent folder"))?;
-        let mut output = std::fs::File::create_new(target)?;
+        let mut output = match std::fs::File::create_new(&target) {
+            Ok(output) => output,
+            // The export folder ignores case and already holds this name in another
+            // spelling: the same song (its identity unknown) is copied once, and two
+            // different files that only one name can hold are an error, as before.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&target)? == std::fs::read(&source)? {
+                    continue;
+                }
+                return Err(e.into());
+            }
+            Err(e) => return Err(e.into()),
+        };
         std::io::copy(&mut std::fs::File::open(source)?, &mut output)?;
     }
     let name = staged
@@ -1716,11 +1822,11 @@ fn execute_hitsound_only(
     })
 }
 
+/// The audio file a difficulty names, if it is a plain relative path with `\` or `/`
+/// between its names (D-166). Nothing here checks the disk.
 pub(crate) fn audio_filename(doc: &OsuDocument) -> Option<PathBuf> {
-    let value = doc.value("General", "AudioFilename")?.trim_matches('"');
-    let path = Path::new(value);
-    (!value.is_empty() && path.components().all(|c| matches!(c, Component::Normal(_))))
-        .then(|| path.to_path_buf())
+    let path = Path::new(doc.value("General", "AudioFilename")?.trim_matches('"'));
+    hs_core::paths::is_inside(path).then(|| path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -1961,6 +2067,647 @@ mod tests {
         let next = execute(&plan, &fixture.root).unwrap();
         assert_ne!(next.out_dir, report.out_dir);
         assert!(report.out_dir.is_dir());
+    }
+
+    use crate::disk::ignores_case;
+
+    /// The sample files in `dir`, by name, with their bytes.
+    fn samples_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
+            .filter(|(name, _)| parse_sample_name(name).is_some())
+            .map(|(name, path)| (name, fs::read(path).unwrap()))
+            .collect()
+    }
+
+    /// The bytes of the sample `name` that `plan` writes.
+    fn planned(plan: &ExportPlan, name: &str) -> Vec<u8> {
+        plan.samples
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .bytes
+            .clone()
+    }
+
+    #[test]
+    fn hitsound_only_export_copies_one_song_once_however_the_difficulties_spell_it() {
+        // D-166, round 4: `Easy.osu` names `audio.wav` and `Hard.osu` names `AUDIO.WAV`,
+        // one file in the mapset. Where the disk ignores case, Linux resolves the two
+        // spellings to two paths, and the second copy failed with AlreadyExists; on a
+        // case-sensitive export folder the song was copied twice. It is one file, so it
+        // is copied once, on either disk.
+        let mut fixture = Fixture::new();
+        fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+        let mapset = fixture.project.mapset_dir.clone();
+        fs::write(mapset.join("Easy.osu"), MAP).unwrap();
+        fs::write(fixture.map(), MAP.replace("audio.wav", "AUDIO.WAV")).unwrap();
+        fixture
+            .project
+            .diffs
+            .push(DiffProfile::new("Easy.osu", "Easy"));
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let report = execute(&plan, &fixture.root).unwrap();
+        let songs: Vec<String> = fs::read_dir(&report.out_dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.eq_ignore_ascii_case("audio.wav"))
+            .collect();
+        assert_eq!(songs.len(), 1, "{songs:?}");
+        assert_eq!(
+            fs::read(report.out_dir.join(&songs[0])).unwrap(),
+            fs::read(mapset.join("audio.wav")).unwrap()
+        );
+    }
+
+    #[test]
+    fn hitsound_only_export_copies_audio_found_ignoring_case_in_a_subfolder() {
+        // D-166: `Audio\SONG.WAV` is the file `Audio/song.wav`, as osu! reads it.
+        let mut fixture = Fixture::new();
+        fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+        let mapset = fixture.project.mapset_dir.clone();
+        fs::create_dir(mapset.join("Audio")).unwrap();
+        fs::rename(
+            mapset.join("audio.wav"),
+            mapset.join("Audio").join("song.wav"),
+        )
+        .unwrap();
+        fs::write(fixture.map(), MAP.replace("audio.wav", r"Audio\SONG.WAV")).unwrap();
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let report = execute(&plan, &fixture.root).unwrap();
+        let copied = report.out_dir.join("Audio").join("SONG.WAV");
+        assert_eq!(
+            fs::read(copied).unwrap(),
+            fs::read(mapset.join("Audio").join("song.wav")).unwrap()
+        );
+        // The difficulty keeps the name it had.
+        let diff = fs::read_to_string(report.out_dir.join(&plan.diffs[0].out_file)).unwrap();
+        assert!(diff.contains(r"AudioFilename: Audio\SONG.WAV"));
+    }
+
+    #[test]
+    fn taking_over_two_samples_that_differ_only_in_case_removes_both_and_writes_our_own() {
+        // D-166: only a case-sensitive disk can hold both, and neither is ours, so both
+        // are taken over (backed up, then removed) and the sample is written under its
+        // own name rather than onto either of them. Where the disk ignores case the two
+        // writes make one file, which is taken over and written onto in place.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        fixture.project.export.take_over_samples = true;
+        fs::write(mapset.join("DRUM-HITNORMAL.WAV"), b"foreign upper").unwrap();
+        fs::write(mapset.join("Drum-HitNormal.wav"), b"foreign mixed").unwrap();
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert!(plan.taken_over.contains(&"DRUM-HITNORMAL.WAV".to_owned()));
+        let ours = planned(&plan, HITNORMAL);
+        execute(&plan, &fixture.root).unwrap();
+        let samples = samples_in(&mapset);
+        let manifest = Manifest::load(&fixture.root);
+        if ignores_case(&mapset) {
+            assert_eq!(samples["DRUM-HITNORMAL.WAV"], ours);
+            assert!(!samples.contains_key(HITNORMAL));
+            assert!(manifest.files.contains(&"DRUM-HITNORMAL.WAV".to_owned()));
+        } else {
+            assert!(plan.taken_over.contains(&"Drum-HitNormal.wav".to_owned()));
+            assert!(!samples.contains_key("DRUM-HITNORMAL.WAV"));
+            assert!(!samples.contains_key("Drum-HitNormal.wav"));
+            assert_eq!(samples[HITNORMAL], ours);
+            assert!(manifest.files.contains(&HITNORMAL.to_owned()));
+        }
+    }
+
+    #[test]
+    fn taking_over_a_sample_in_another_case_writes_onto_it_where_the_disk_ignores_case() {
+        // Round 3, finding 2 (D-166): with take-over, an existing `DRUM-HITNORMAL.WAV` is
+        // taken over and `drum-hitnormal.wav` written. Where the disk ignores case they
+        // are one file, which got both a delete and a write and failed. Now it is written
+        // onto in place and recorded as spelled; on a case-sensitive disk it is removed
+        // and ours is written beside where it was.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        let theirs = HITNORMAL.to_uppercase();
+        fs::write(mapset.join(&theirs), b"theirs").unwrap();
+        fixture.project.export.take_over_samples = true;
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert!(plan.taken_over.contains(&theirs), "{:?}", plan.taken_over);
+        let ours = planned(&plan, HITNORMAL);
+        let report = execute(&plan, &fixture.root).unwrap();
+        let samples = samples_in(&mapset);
+        let manifest = Manifest::load(&fixture.root);
+        let written = if ignores_case(&mapset) {
+            assert!(!plan.stale.contains(&theirs), "{:?}", plan.stale);
+            assert!(!samples.contains_key(HITNORMAL));
+            &theirs
+        } else {
+            assert!(!samples.contains_key(&theirs));
+            HITNORMAL
+        };
+        assert_eq!(samples[written], ours);
+        assert!(
+            manifest.files.contains(&written.to_owned()),
+            "{:?}",
+            manifest.files
+        );
+        // The user's bytes are in the backup either way.
+        let backup = report.backup_dir.unwrap();
+        assert_eq!(fs::read(backup.join(&theirs)).unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn samples_are_written_onto_the_file_the_disk_says_is_theirs() {
+        // Pure: both kinds of disk run on every OS.
+        let inputs = ["DRUM-HITNORMAL.WAV", "other.wav"];
+        let none = BTreeSet::new();
+        let ours: BTreeSet<String> = ["DRUM-HITNORMAL.WAV".to_owned()].into();
+        let target = |name: &str, ours: &BTreeSet<String>, one_file: bool| {
+            target_name(name, inputs.iter().copied(), ours, |_, _| one_file)
+        };
+        // On a case-sensitive disk the variant is another file, the user's or ours, and
+        // never written onto.
+        assert_eq!(target(HITNORMAL, &none, false), HITNORMAL);
+        assert_eq!(target(HITNORMAL, &ours, false), HITNORMAL);
+        assert_eq!(
+            target("DRUM-HITNORMAL.WAV", &ours, false),
+            "DRUM-HITNORMAL.WAV"
+        );
+        // Where the disk ignores case it is the one file there is, whatever its spelling.
+        assert_eq!(target(HITNORMAL, &none, true), "DRUM-HITNORMAL.WAV");
+        assert_eq!(target(HITNORMAL, &ours, true), "DRUM-HITNORMAL.WAV");
+        assert_eq!(target("new.wav", &none, true), "new.wav");
+        assert_eq!(target("other.wav", &none, true), "other.wav");
+    }
+
+    #[test]
+    fn a_mapset_is_the_same_path_as_this_computer_keys_it() {
+        // The folders do not exist, so `canonicalize` leaves the text as it is.
+        let same = |a: &str, b: &str| same_mapset_path(Path::new(a), Path::new(b));
+        if cfg!(windows) {
+            // Any spelling of the verbatim prefix, any case, either slash (D-165).
+            assert!(same(r"\\?\UNC\NAS\Songs\Map", r"\\NAS\Songs\Map"));
+            assert!(same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Map"));
+            assert!(same(r"\\?\Unc\NAS\Songs\Map\", r"\\NAS\Songs\Map"));
+            assert!(same(r"\\?\C:\Songs\Map", r"C:\Songs\Map"));
+            assert!(same(r"C:\Songs\CAFÉ", "c:/songs/café/"));
+            assert!(!same(r"\\?\unc\NAS\Songs\Map", r"\\NAS\Songs\Other"));
+        } else {
+            // `\` is a character of a name here, and case is part of the name.
+            assert!(same("/songs/map/", "/songs/map"));
+            assert!(!same("/tmp/a\\b", "/tmp/a/b"));
+            assert!(!same("/songs/Map", "/songs/map"));
+            // The root is not shortened to "", which would match an empty path.
+            assert!(same("/", "/"));
+            assert!(!same("/", ""));
+        }
+    }
+
+    #[test]
+    fn a_manifest_claims_the_exact_file_first_and_one_file_per_entry() {
+        // D-166. Pure, so it runs on every OS.
+        let mapset = Path::new("mapset");
+        let manifest = |files: &[&str]| Manifest {
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            mapset_dir: Some(mapset.to_path_buf()),
+            ..Manifest::default()
+        };
+        let owned = |manifest: &Manifest, names: &[&str]| -> Vec<String> {
+            manifest
+                .owned(mapset, names.iter().copied())
+                .into_iter()
+                .collect()
+        };
+        let lower = "soft-hitclap.wav";
+        let upper = "SOFT-HITCLAP.WAV";
+        // Both spellings are there: only the recorded one is ours, on every OS.
+        assert_eq!(owned(&manifest(&[lower]), &[upper, lower]), [lower]);
+        assert_eq!(owned(&manifest(&[upper]), &[upper, lower]), [upper]);
+        assert_eq!(
+            owned(&manifest(&[lower, upper]), &[upper, lower]),
+            [upper, lower]
+        );
+        // Ours is gone and a variant is named that is not on disk: nothing says it is the
+        // same file, so it is not ours.
+        assert!(owned(&manifest(&[lower]), &[upper]).is_empty());
+        // Not a sample, not the same mapset, or not there: nothing.
+        assert!(owned(&manifest(&["notes.txt"]), &["notes.txt"]).is_empty());
+        assert!(owned(&manifest(&[lower]), &["other.wav"]).is_empty());
+        let elsewhere = Manifest {
+            mapset_dir: Some(PathBuf::from("elsewhere")),
+            ..manifest(&[lower])
+        };
+        assert!(owned(&elsewhere, &[lower]).is_empty());
+    }
+
+    #[test]
+    fn a_manifest_claims_a_variant_only_where_the_disk_makes_it_the_same_file() {
+        // D-166: ours is gone and a variant is there. On a case-sensitive disk it is the
+        // user's, so it is not ours (it is never deleted or overwritten). Where the disk
+        // ignores case the spellings are one file, and a manifest written lower-cased
+        // finds it, as on Windows before.
+        let temp = tempfile::tempdir().unwrap();
+        let mapset = temp.path();
+        fs::write(mapset.join("Soft-HitClap.wav"), b"x").unwrap();
+        fs::write(mapset.join("z.wav"), b"z").unwrap();
+        let manifest = Manifest {
+            files: vec!["soft-hitclap.wav".into()],
+            mapset_dir: Some(mapset.to_path_buf()),
+            ..Manifest::default()
+        };
+        let owned: Vec<String> = manifest
+            .owned(mapset, ["Soft-HitClap.wav", "z.wav"])
+            .into_iter()
+            .collect();
+        if ignores_case(mapset) {
+            assert_eq!(owned, ["Soft-HitClap.wav"]);
+        } else {
+            assert!(owned.is_empty(), "{owned:?}");
+        }
+    }
+
+    /// The sample of the first export that the case tests copy the name of.
+    const HITNORMAL: &str = "drum-hitnormal.wav";
+
+    #[test]
+    fn a_foreign_file_differing_only_in_case_survives_when_ours_goes_stale() {
+        // D-166, reported as case A: this used to delete the user's file. On a
+        // case-sensitive disk both are there and only ours goes. Where the disk ignores
+        // case the user's write lands on our file, which stays ours: it goes, backed up.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        fixture.project.export.take_over_samples = true;
+        let first = fixture.plan();
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+        assert!(first.samples.iter().any(|s| s.name == HITNORMAL));
+        execute(&first, &fixture.root).unwrap();
+        // The export is done with take-over; the user's file arrives afterwards, and the
+        // next export no longer takes over.
+        let theirs = HITNORMAL.to_uppercase();
+        fs::write(mapset.join(&theirs), b"theirs").unwrap();
+        fixture.project.export.take_over_samples = false;
+        fixture.project.channels.clear();
+        let second = fixture.plan();
+        assert!(
+            second.stale.contains(&HITNORMAL.to_owned()),
+            "{:?}",
+            second.stale
+        );
+        assert!(!second.stale.contains(&theirs), "{:?}", second.stale);
+        assert!(
+            !second.taken_over.contains(&theirs),
+            "{:?}",
+            second.taken_over
+        );
+        let report = execute(&second, &fixture.root).unwrap();
+        let samples = samples_in(&mapset);
+        assert!(
+            !samples.contains_key(HITNORMAL),
+            "our own file is cleaned up"
+        );
+        if ignores_case(&mapset) {
+            assert!(!samples.contains_key(&theirs));
+            let backup = report.backup_dir.unwrap();
+            assert_eq!(fs::read(backup.join(HITNORMAL)).unwrap(), b"theirs");
+        } else {
+            assert_eq!(samples[&theirs], b"theirs");
+        }
+    }
+
+    #[test]
+    fn a_foreign_file_differing_only_in_case_is_reported_or_taken_over() {
+        // D-166, reported as case B: it used to be neither taken over nor reported. Where
+        // the disk ignores case the user's write lands on our file, which stays ours and
+        // is rewritten in place under its own spelling either way.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        fixture.project.export.take_over_samples = true;
+        let first = fixture.plan();
+        execute(&first, &fixture.root).unwrap();
+        let theirs = HITNORMAL.to_uppercase();
+        fs::write(mapset.join(&theirs), b"theirs").unwrap();
+        let one_file = ignores_case(&mapset);
+
+        // Without take-over it is a foreign hitsound: reported, and its index is kept free.
+        fixture.project.export.take_over_samples = false;
+        let kept = fixture.plan();
+        let reported = kept
+            .warnings
+            .iter()
+            .any(|w| matches!(w, Notice::ForeignHitsounds { count: 1, .. }));
+        assert_eq!(reported, !one_file, "{:?}", kept.warnings);
+        assert_eq!(kept.samples.iter().any(|s| s.name == HITNORMAL), one_file);
+        assert!(!kept.stale.contains(&theirs) && !kept.taken_over.contains(&theirs));
+
+        // With take-over it goes, and our file is rewritten in place.
+        fixture.project.export.take_over_samples = true;
+        let second = fixture.plan();
+        assert!(second.problems.is_empty(), "{:?}", second.problems);
+        assert_eq!(
+            second.taken_over.contains(&theirs),
+            !one_file,
+            "{:?}",
+            second.taken_over
+        );
+        assert!(!second.taken_over.contains(&HITNORMAL.to_owned()));
+        let ours = planned(&second, HITNORMAL);
+        execute(&second, &fixture.root).unwrap();
+        let samples = samples_in(&mapset);
+        assert!(!samples.contains_key(&theirs));
+        assert_eq!(samples[HITNORMAL], ours);
+        assert!(
+            Manifest::load(&fixture.root)
+                .files
+                .contains(&HITNORMAL.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_taken_over_variant_is_backed_up_and_a_restore_brings_it_back() {
+        // D-166: on a case-sensitive disk the export does not write onto
+        // `DRUM-HITNORMAL.WAV`. It takes it over, writes `drum-hitnormal.wav`, and records
+        // that name; restoring the backup removes ours and puts the user's file back.
+        // Where the disk ignores case it is one file: written onto, recorded as spelled,
+        // and restored in place (round 3, findings 1 and 2).
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        let existing = HITNORMAL.to_uppercase();
+        fs::write(mapset.join(&existing), b"theirs").unwrap();
+        fixture.project.export.take_over_samples = true;
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let ours = planned(&plan, HITNORMAL);
+        let report = execute(&plan, &fixture.root).unwrap();
+        let one_file = ignores_case(&mapset);
+        let written = if one_file {
+            existing.as_str()
+        } else {
+            HITNORMAL
+        };
+        let samples = samples_in(&mapset);
+        assert_eq!(samples[written], ours);
+        let manifest = Manifest::load(&fixture.root);
+        assert!(
+            manifest.files.contains(&written.to_owned()),
+            "{:?}",
+            manifest.files
+        );
+        if !one_file {
+            assert!(!samples.contains_key(&existing), "taken over");
+            assert!(!manifest.files.contains(&existing), "{:?}", manifest.files);
+        }
+
+        let backup = report.backup_dir.unwrap();
+        let id = backup.file_name().unwrap().to_str().unwrap();
+        crate::backup::restore_backup(&fixture.root, &mapset, id).unwrap();
+        let samples = samples_in(&mapset);
+        assert_eq!(samples[&existing], b"theirs");
+        assert!(!samples.contains_key(HITNORMAL), "ours is removed");
+        let manifest = Manifest::load(&fixture.root);
+        if one_file {
+            // The entry names the file the backup put back, as the mapset spells it.
+            assert_eq!(manifest.files, [existing.as_str()]);
+        } else {
+            assert!(manifest.files.is_empty(), "{:?}", manifest.files);
+        }
+    }
+
+    /// An export with take-over that wrote `HITNORMAL`, then our file deleted outside the
+    /// app and the user's `DRUM-HITNORMAL.WAV` put in its place. Where the disk ignores
+    /// case the new file is, by its name, the file we recorded. Returns the id of the
+    /// export's backup.
+    fn ours_deleted_and_a_variant_added(fixture: &mut Fixture) -> String {
+        let mapset = fixture.project.mapset_dir.clone();
+        fixture.project.export.take_over_samples = true;
+        let first = fixture.plan();
+        assert!(first.samples.iter().any(|s| s.name == HITNORMAL));
+        let report = execute(&first, &fixture.root).unwrap();
+        fs::remove_file(mapset.join(HITNORMAL)).unwrap();
+        fs::write(mapset.join(HITNORMAL.to_uppercase()), b"users").unwrap();
+        fixture.project.export.take_over_samples = false;
+        let backup = report.backup_dir.unwrap();
+        backup.file_name().unwrap().to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_variant_added_after_ours_was_deleted_is_not_cleaned_up() {
+        // D-166: ours is recorded but gone, and on a case-sensitive disk the user's
+        // `DRUM-HITNORMAL.WAV` must not be taken for it. This used to delete it. Where the
+        // disk ignores case it is the recorded file (as on Windows): it goes, backed up.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        ours_deleted_and_a_variant_added(&mut fixture);
+        fixture.project.channels.clear();
+        let plan = fixture.plan();
+        let theirs = HITNORMAL.to_uppercase();
+        let one_file = ignores_case(&mapset);
+        assert_eq!(plan.stale.contains(&theirs), one_file, "{:?}", plan.stale);
+        let report = execute(&plan, &fixture.root).unwrap();
+        if one_file {
+            let samples = samples_in(&mapset);
+            assert!(!samples.contains_key(&theirs) && !samples.contains_key(HITNORMAL));
+            let backup = report.backup_dir.unwrap();
+            assert_eq!(fs::read(backup.join(&theirs)).unwrap(), b"users");
+        } else {
+            assert_eq!(fs::read(mapset.join(&theirs)).unwrap(), b"users");
+        }
+    }
+
+    #[test]
+    fn a_variant_added_after_ours_was_deleted_is_not_overwritten() {
+        // The same, with the channel kept: on a case-sensitive disk the user's file is
+        // foreign, so the export keeps its index free and writes ours beside it. It used
+        // to overwrite it. Where the disk ignores case it is ours and is rewritten in
+        // place, under the spelling it has.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        ours_deleted_and_a_variant_added(&mut fixture);
+        let plan = fixture.plan();
+        let theirs = HITNORMAL.to_uppercase();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert!(!plan.stale.contains(&theirs) && !plan.taken_over.contains(&theirs));
+        let one_file = ignores_case(&mapset);
+        assert_eq!(plan.samples.iter().any(|s| s.name == HITNORMAL), one_file);
+        execute(&plan, &fixture.root).unwrap();
+        let samples = samples_in(&mapset);
+        if one_file {
+            assert_eq!(samples[&theirs], planned(&plan, HITNORMAL));
+            assert!(Manifest::load(&fixture.root).files.contains(&theirs));
+        } else {
+            assert_eq!(samples[&theirs], b"users");
+        }
+    }
+
+    #[test]
+    fn a_variant_added_after_ours_was_deleted_survives_a_restore() {
+        // D-166: restoring the pre-export backup removes what the manifest says we wrote
+        // and that is still there. On a case-sensitive disk ours is gone, so nothing
+        // goes, least of all the user's. Where the disk ignores case the file is ours by
+        // its name, so it goes, into the restore's safety backup.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        let id = ours_deleted_and_a_variant_added(&mut fixture);
+        let report = crate::backup::restore_backup(&fixture.root, &mapset, &id).unwrap();
+        let theirs = HITNORMAL.to_uppercase();
+        if ignores_case(&mapset) {
+            let samples = samples_in(&mapset);
+            assert!(!samples.contains_key(&theirs) && !samples.contains_key(HITNORMAL));
+            let safety = report.safety_backup.unwrap();
+            assert_eq!(fs::read(safety.join(&theirs)).unwrap(), b"users");
+        } else {
+            assert_eq!(fs::read(mapset.join(&theirs)).unwrap(), b"users");
+        }
+        // The entry for the file that is gone does not stay to claim the user's.
+        let manifest = Manifest::load(&fixture.root);
+        assert!(manifest.files.is_empty(), "{:?}", manifest.files);
+    }
+
+    /// An export that wrote the base difficulty, then the user's `HARD [...].osu` written
+    /// beside it (onto it, where the disk ignores case). Returns the id of the export's
+    /// backup and the user's name.
+    fn base_diff_and_a_variant(fixture: &mut Fixture) -> (String, String) {
+        let mapset = fixture.project.mapset_dir.clone();
+        fixture.project.export.base_hitsound_diff = true;
+        let first = fixture.plan();
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+        assert!(first.diffs.iter().any(|d| d.base && d.file == BASE));
+        let report = execute(&first, &fixture.root).unwrap();
+        // `HARD [...]` sorts before `Hard [...]`, so a lookup that ignores case and takes
+        // the first finds the user's file.
+        let theirs = format!("HARD{}", &BASE[4..]);
+        fs::write(mapset.join(&theirs), b"users difficulty").unwrap();
+        let backup = report.backup_dir.unwrap();
+        let id = backup.file_name().unwrap().to_str().unwrap().to_owned();
+        (id, theirs)
+    }
+
+    /// The `.osu` files in `dir`, by name.
+    fn osu_files_in(dir: &Path) -> BTreeSet<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| osu_file(name))
+            .collect()
+    }
+
+    #[test]
+    fn a_variant_of_the_base_difficulty_is_not_removed_with_ours() {
+        // D-166: turning the base layer off removes the file we wrote, not a file of the
+        // user's that only differs in case. This used to delete the user's. Where the
+        // disk ignores case there is one file, ours, and it goes.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        let (_, theirs) = base_diff_and_a_variant(&mut fixture);
+        fixture.project.export.base_hitsound_diff = false;
+        let plan = fixture.plan();
+        assert!(plan.stale.contains(&BASE.to_owned()), "{:?}", plan.stale);
+        assert!(!plan.stale.contains(&theirs), "{:?}", plan.stale);
+        execute(&plan, &fixture.root).unwrap();
+        let files = osu_files_in(&mapset);
+        assert!(!files.contains(BASE));
+        if ignores_case(&mapset) {
+            assert_eq!(files, BTreeSet::from(["Hard.osu".to_owned()]));
+        } else {
+            assert_eq!(fs::read(mapset.join(&theirs)).unwrap(), b"users difficulty");
+        }
+    }
+
+    #[test]
+    fn a_variant_of_the_base_difficulty_blocks_the_export_instead_of_being_overwritten() {
+        // On a case-sensitive disk the user's variant blocks the export. Where the disk
+        // ignores case it is our file, which is written again in place.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        let (_, theirs) = base_diff_and_a_variant(&mut fixture);
+        let plan = fixture.plan();
+        let blocked = plan
+            .problems
+            .iter()
+            .any(|p| matches!(p, Notice::BaseFileForeign { file } if *file == theirs));
+        if ignores_case(&mapset) {
+            assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+            assert!(plan.diffs.iter().any(|d| d.base && d.file == BASE));
+            execute(&plan, &fixture.root).unwrap();
+            assert_eq!(
+                osu_files_in(&mapset),
+                BTreeSet::from(["Hard.osu".to_owned(), BASE.to_owned()])
+            );
+            assert_ne!(fs::read(mapset.join(BASE)).unwrap(), b"users difficulty");
+        } else {
+            assert!(blocked, "{:?}", plan.problems);
+            assert_eq!(fs::read(mapset.join(&theirs)).unwrap(), b"users difficulty");
+        }
+    }
+
+    #[test]
+    fn a_variant_of_the_base_difficulty_survives_a_restore_when_ours_is_gone() {
+        // Ours is recorded in the manifest but deleted outside the app; a restore must not
+        // take the user's variant for it. Where the disk ignores case the user's write
+        // was onto ours, so deleting ours deletes both, and the restore has nothing to do
+        // with either.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        let (id, theirs) = base_diff_and_a_variant(&mut fixture);
+        fs::remove_file(mapset.join(BASE)).unwrap();
+        crate::backup::restore_backup(&fixture.root, &mapset, &id).unwrap();
+        if ignores_case(&mapset) {
+            assert_eq!(
+                osu_files_in(&mapset),
+                BTreeSet::from(["Hard.osu".to_owned()])
+            );
+        } else {
+            assert_eq!(fs::read(mapset.join(&theirs)).unwrap(), b"users difficulty");
+        }
+        assert_eq!(Manifest::load(&fixture.root).hitsound_diff, None);
+    }
+
+    #[test]
+    fn a_base_difficulty_differing_beyond_ascii_case_is_one_rule_with_samples() {
+        // Round 3, finding 3 (D-166): the base difficulty is matched by `name_key`, as
+        // samples are, so a variant in non-ASCII case is caught too. Ours is
+        // `Café [...]`. On a case-sensitive disk the user's `CAFÉ [...]` is another file
+        // and blocks the export. Where the disk ignores case it is ours under another
+        // spelling: one entry, written in place, not written beside and also deleted.
+        let mut fixture = Fixture::new();
+        let mapset = fixture.project.mapset_dir.clone();
+        fs::rename(mapset.join("Hard.osu"), mapset.join("Café.osu")).unwrap();
+        fixture.project.diffs[0].file = "Café.osu".into();
+        fixture.project.export.base_hitsound_diff = true;
+        let first = fixture.plan();
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+        let ours = "Café [Hitsounds (base layer)].osu";
+        assert!(first.diffs.iter().any(|d| d.base && d.file == ours));
+        execute(&first, &fixture.root).unwrap();
+        let theirs = "CAFÉ [Hitsounds (base layer)].osu";
+        if ignores_case(&mapset) {
+            // The user (or another tool) renames ours: it is still ours.
+            fs::rename(mapset.join(ours), mapset.join(theirs)).unwrap();
+            let plan = fixture.plan();
+            assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+            assert!(plan.stale.is_empty(), "{:?}", plan.stale);
+            assert!(plan.diffs.iter().any(|d| d.base && d.file == theirs));
+            execute(&plan, &fixture.root).unwrap();
+            assert_eq!(
+                osu_files_in(&mapset),
+                BTreeSet::from(["Café.osu".to_owned(), theirs.to_owned()])
+            );
+            let manifest = Manifest::load(&fixture.root);
+            assert_eq!(manifest.hitsound_diff.as_deref(), Some(theirs));
+        } else {
+            fs::write(mapset.join(theirs), b"users difficulty").unwrap();
+            let plan = fixture.plan();
+            assert!(
+                plan.problems
+                    .iter()
+                    .any(|p| matches!(p, Notice::BaseFileForeign { file } if file == theirs)),
+                "{:?}",
+                plan.problems
+            );
+        }
     }
 
     const BASE: &str = "Hard [Hitsounds (base layer)].osu";
@@ -2770,5 +3517,21 @@ SliderTickRate: 1
         let red2 = pts2.iter().find(|p| (p.time - 1500.0).abs() < 0.1).unwrap();
         assert_eq!(red2.sample_index, 0);
         assert_eq!(red2.sample_set, SampleSet::Normal);
+    }
+
+    #[test]
+    fn keysound_paths_are_read_with_either_separator() {
+        // D-165: a project saved on Windows stores `samples\kits\…`.
+        for path in [
+            r"samples\kits\Piano\C4.wav",
+            "samples/kits/Piano/C4.wav",
+            r"samples\rendered\0123456789abcdef\b0.wav",
+            r".\samples/kits\Piano\C4.wav",
+        ] {
+            assert!(is_keysound(Path::new(path)), "{path}");
+        }
+        for path in [r"samples\kick.wav", "kick.wav", r"stems\kits\x.wav", ""] {
+            assert!(!is_keysound(Path::new(path)), "{path}");
+        }
     }
 }

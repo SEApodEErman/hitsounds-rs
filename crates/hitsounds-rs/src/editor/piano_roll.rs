@@ -318,7 +318,9 @@ pub fn sounding_keys(channel: &Channel) -> Vec<u8> {
 
 /// The key in `keys` nearest `target`; the lower one on a tie.
 pub fn nearest(keys: &[u8], target: u8) -> Option<u8> {
-    keys.iter().copied().min_by_key(|&k| (k.abs_diff(target), k))
+    keys.iter()
+        .copied()
+        .min_by_key(|&k| (k.abs_diff(target), k))
 }
 
 pub fn surface_id() -> Id {
@@ -713,7 +715,7 @@ impl PianoRoll {
                         i18n::tf("piano-remove-only", &[("difficulty", label.into())]),
                         t::DIFFICULTY,
                     ))
-                        .truncate(),
+                    .truncate(),
                 );
             } else if !view.project.diffs.is_empty() {
                 // D-117: what a hollow note means, beside the choice it depends on. It
@@ -788,7 +790,10 @@ impl PianoRoll {
             .project
             .diff(&file)
             .map_or(5.0, |d| d.match_leniency_ms);
-        Some((std::borrow::Cow::Borrowed(view.guides.get(&file)?.as_slice()), leniency))
+        Some((
+            std::borrow::Cow::Borrowed(view.guides.get(&file)?.as_slice()),
+            leniency,
+        ))
     }
 
     fn note_rect(&self, timeline: &Timeline, frame: &Frame<'_>, note: &Note) -> Option<Rect> {
@@ -860,7 +865,12 @@ impl PianoRoll {
         let Some(best) = closest(false) else {
             return Vec::new();
         };
-        frame.channel.notes_at(best.time).iter().map(Note::id).collect()
+        frame
+            .channel
+            .notes_at(best.time)
+            .iter()
+            .map(Note::id)
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1327,9 +1337,7 @@ impl PianoRoll {
                 };
                 // Resolve row movement against the drag-start key rows so folded mode's
                 // dynamic extra keys never shift the anchor row index mid-drag.
-                let from = base_keys
-                    .binary_search_by(|k| anchor.1.cmp(k))
-                    .unwrap_or(0) as i32;
+                let from = base_keys.binary_search_by(|k| anchor.1.cmp(k)).unwrap_or(0) as i32;
                 let rows = (by.y / KEY_HEIGHT).round() as i32;
                 let to = (from + rows).clamp(0, base_keys.len().saturating_sub(1) as i32) as usize;
                 let low = self
@@ -1345,8 +1353,7 @@ impl PianoRoll {
                     .max()
                     .unwrap_or(0);
                 let target_key = base_keys.get(to).copied().unwrap_or(anchor.1);
-                let wanted =
-                    (i32::from(target_key) - i32::from(anchor.1)).clamp(-low, 127 - high);
+                let wanted = (i32::from(target_key) - i32::from(anchor.1)).clamp(-low, 127 - high);
                 if wanted != *keys {
                     *keys = wanted;
                     // §12.5: moving a note to another key plays it once.
@@ -1604,7 +1611,10 @@ impl PianoRoll {
         on: Option<Note>,
     ) -> String {
         let channel = frame.channel;
-        if let Some(Gesture::Velocity { last, moved: true, .. }) = &self.gesture {
+        if let Some(Gesture::Velocity {
+            last, moved: true, ..
+        }) = &self.gesture
+        {
             let volume = frame.layout.velocity_at(last.y);
             return i18n::tf(
                 "piano-velocity-value",
@@ -1709,7 +1719,7 @@ impl PianoRoll {
             (_, Some(_)) => line
                 .key(i18n::t("key-drag"), i18n::t("canvas-do-move"))
                 .key(
-                    i18n::t("key-ctrl-click"),
+                    keys::t("key-ctrl-click"),
                     i18n::t("canvas-do-add-to-selection"),
                 )
                 .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),
@@ -2362,7 +2372,11 @@ fn paint(
         keys_p.hline(
             strip.x_range(),
             strip.bottom() - t::HAIRLINE,
-            t::stroke(Color32::from_gray(if key.is_multiple_of(12) { 90 } else { 140 })),
+            t::stroke(Color32::from_gray(if key.is_multiple_of(12) {
+                90
+            } else {
+                140
+            })),
         );
         let name = if is_black(key) { t::DIM } else { t::MUTED };
         keys_p.text(
@@ -2631,7 +2645,10 @@ fn paint(
             egui::text::TextWrapping::truncate_at_width((strip.width() - 2.0 * t::SPACE).max(0.0));
         let galley = ui.fonts_mut(|f| f.layout_job(job));
         notes_p.galley(
-            pos2(strip.left() + t::SPACE, strip.center().y - galley.size().y / 2.0),
+            pos2(
+                strip.left() + t::SPACE,
+                strip.center().y - galley.size().y / 2.0,
+            ),
             galley,
             t::DIFFICULTY,
         );
@@ -2752,9 +2769,7 @@ fn velocity(
     let shown = match (&roll.gesture, hover) {
         (
             Some(Gesture::Velocity {
-                moved: true,
-                last,
-                ..
+                moved: true, last, ..
             }),
             _,
         ) => {

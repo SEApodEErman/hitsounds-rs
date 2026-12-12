@@ -3923,7 +3923,14 @@ fn stem_menu_explains_a_missing_runtime() {
     h.step();
     h.get_by_label("Stem").click();
     h.run_steps(3);
-    let _ = h.get_by_label("ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs.");
+    let expected = if cfg!(windows) {
+        "ONNX Runtime (onnxruntime.dll) is missing next to hitsounds-rs."
+    } else if cfg!(target_os = "macos") {
+        "ONNX Runtime (libonnxruntime.dylib) is missing from hitsounds-rs."
+    } else {
+        "ONNX Runtime (libonnxruntime.so) is missing next to hitsounds-rs."
+    };
+    let _ = h.get_by_label(expected);
     assert!(
         h.get_by_label("Separate drums from song")
             .accesskit_node()
