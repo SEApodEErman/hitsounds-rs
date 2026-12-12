@@ -26,6 +26,8 @@ pub enum Action {
     ToggleMonitor,
     PreviousBookmark,
     NextBookmark,
+    SeekBack,
+    SeekForward,
     ToolSelect,
     ToolDraw,
     ToolPaint,
@@ -63,12 +65,14 @@ pub enum Action {
 
 impl Action {
     /// In the order App settings lists them.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::PlayPause,
         Self::GoToStart,
         Self::ToggleMonitor,
         Self::PreviousBookmark,
         Self::NextBookmark,
+        Self::SeekBack,
+        Self::SeekForward,
         Self::ToolSelect,
         Self::ToolDraw,
         Self::ToolPaint,
@@ -111,6 +115,8 @@ impl Action {
             Self::ToggleMonitor => "toggle_monitor",
             Self::PreviousBookmark => "previous_bookmark",
             Self::NextBookmark => "next_bookmark",
+            Self::SeekBack => "seek_back",
+            Self::SeekForward => "seek_forward",
             Self::ToolSelect => "tool_select",
             Self::ToolDraw => "tool_draw",
             Self::ToolPaint => "tool_paint",
@@ -170,7 +176,9 @@ impl Action {
             | Self::GoToStart
             | Self::ToggleMonitor
             | Self::PreviousBookmark
-            | Self::NextBookmark => "keys-group-playback",
+            | Self::NextBookmark
+            | Self::SeekBack
+            | Self::SeekForward => "keys-group-playback",
             Self::ToolSelect | Self::ToolDraw | Self::ToolPaint | Self::ToolDelete => {
                 "keys-group-tools"
             }
@@ -230,6 +238,9 @@ impl Action {
             // D-159: osu!'s editor bookmarks, stepped with the bracket keys.
             Self::PreviousBookmark => vec![plain(Key::OpenBracket)],
             Self::NextBookmark => vec![plain(Key::CloseBracket)],
+            // D-174: osu!'s editor steps the playhead a snap with the arrows.
+            Self::SeekBack => vec![plain(Key::ArrowLeft)],
+            Self::SeekForward => vec![plain(Key::ArrowRight)],
             // D-86: number keys for the tools.
             Self::ToolSelect => vec![plain(Key::Num1)],
             Self::ToolDraw => vec![plain(Key::Num2)],
@@ -260,7 +271,7 @@ impl Action {
             // key presses, D-108).
             Self::PanelPiano => vec![plain(Key::F10)],
             // §12.5: Ctrl+G groups, and the arrows transpose while the piano roll has
-            // focus. Nothing else in the app uses G or the arrows.
+            // focus. Nothing else in the app uses G or Up and Down.
             Self::GroupNotes => vec![ctrl(Key::G)],
             Self::NoteUp => vec![plain(Key::ArrowUp)],
             Self::NoteDown => vec![plain(Key::ArrowDown)],
@@ -288,6 +299,8 @@ impl Action {
             self,
             Self::Undo
                 | Self::Redo
+                | Self::SeekBack
+                | Self::SeekForward
                 | Self::NextIssue
                 | Self::PreviousIssue
                 | Self::NoteUp

@@ -2929,6 +2929,11 @@ fn shortcut_sheet(ui: &mut Ui) {
             vec![
                 (i18n::t("help-sheet-play-pause"), k(Action::PlayPause)),
                 (i18n::t("help-sheet-go-to-the-start"), k(Action::GoToStart)),
+                // D-174
+                (
+                    i18n::t("help-sheet-step-one-snap"),
+                    both(Action::SeekBack, Action::SeekForward),
+                ),
                 // D-159
                 (
                     i18n::t("help-sheet-previous-next-bookmark"),

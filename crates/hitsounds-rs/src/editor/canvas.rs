@@ -1557,25 +1557,56 @@ impl Timeline {
                     self.divisor = grid::step_divisor(self.divisor, direction > 0.0);
                 } else {
                     let steps = -(direction as i32) * if mods.shift { 4 } else { 1 };
-                    let divisor = if clock.playing { 1 } else { self.divisor };
-                    let from = seek_to.unwrap_or_else(|| self.wheel_from(clock, now, steps > 0));
-                    let time = view
-                        .layer
-                        .grid
-                        .step(from, divisor, steps)
-                        .min(view.length_ms);
-                    self.wheel_seek = Some((time, now));
-                    seek_to = Some(time);
+                    seek_to = Some(self.snap_target(view, clock, now, seek_to, steps));
                 }
             }
         }
         if let Some(time) = seek_to {
-            seek(emit, time);
-            if self.follow {
-                self.jump(view, time as Ms);
-            }
+            self.seek_snapped(view, time, emit);
         }
         rail_points
+    }
+
+    /// Steps the playhead `steps` snaps as one wheel notch does (D-42): the arrow keys,
+    /// as in osu!'s editor (D-174).
+    pub(crate) fn step_snap(
+        &mut self,
+        view: &ProjectView,
+        clock: &Clock,
+        now: f64,
+        steps: i32,
+        emit: Emit<'_>,
+    ) {
+        let time = self.snap_target(view, clock, now, None, steps);
+        self.seek_snapped(view, time, emit);
+    }
+
+    /// Where `steps` snaps from `from` (or from [`Self::wheel_from`]) land. While the song
+    /// plays a step is a whole beat.
+    fn snap_target(
+        &mut self,
+        view: &ProjectView,
+        clock: &Clock,
+        now: f64,
+        from: Option<f64>,
+        steps: i32,
+    ) -> f64 {
+        let divisor = if clock.playing { 1 } else { self.divisor };
+        let from = from.unwrap_or_else(|| self.wheel_from(clock, now, steps > 0));
+        let time = view
+            .layer
+            .grid
+            .step(from, divisor, steps)
+            .min(view.length_ms);
+        self.wheel_seek = Some((time, now));
+        time
+    }
+
+    fn seek_snapped(&mut self, view: &ProjectView, time: f64, emit: Emit<'_>) {
+        seek(emit, time);
+        if self.follow {
+            self.jump(view, time as Ms);
+        }
     }
 
     /// Where the next wheel step starts (D-92). A seek reaches the clock only once it is

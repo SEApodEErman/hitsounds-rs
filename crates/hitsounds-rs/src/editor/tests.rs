@@ -523,6 +523,24 @@ fn wheel_steps_while_playing_continue_from_the_last_step() {
     assert_eq!(sought(&h), 5500.0);
 }
 
+/// D-174: the arrow keys step the playhead a snap, as a wheel notch does.
+#[test]
+fn arrow_steps_move_the_playhead_one_snap() {
+    let mut f = Fixture::new(4);
+    f.clock.position_ms = 1000.0;
+    let mut seeks = Vec::new();
+    let mut emit = |intent| {
+        if let Intent::Transport(Transport::Seek { ms }) = intent {
+            seeks.push(ms);
+        }
+    };
+    f.timeline.step_snap(&f.view, &f.clock, 0.0, 1, &mut emit);
+    // The wheel's chain: a quick second press steps on from the first one.
+    f.timeline.step_snap(&f.view, &f.clock, 0.1, 1, &mut emit);
+    f.timeline.step_snap(&f.view, &f.clock, 10.0, -1, &mut emit);
+    assert_eq!(seeks, [1125.0, 1250.0, 875.0]);
+}
+
 #[test]
 fn ruler_draws_stable_subdivisions_and_bar_labels() {
     let h = harness(Fixture::new(2));

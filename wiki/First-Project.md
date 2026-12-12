@@ -108,8 +108,9 @@ the left of a row to reorder it.
    or import a stem. See [[Drum Separation|Drum-Separation]].
 3. Click **Base** and keep the playhead at the same phrase. Use **Alt+wheel** over the
    phrase to zoom until you can see the step pads. Click the ruler to seek. Use the
-   wheel over the timeline to step by snap when paused. The **Snap** dropdown or
-   **Ctrl+wheel** changes the divisor. The example uses **1/4**.
+   wheel over the timeline, or **Left** and **Right**, to step by snap when paused.
+   The **Snap** dropdown or **Ctrl+wheel** changes the divisor. The example uses
+   **1/4**.
 4. On **Base**, the **Guide** row above the channels keeps showing one difficulty's
    objects, read-only, so you can place hits against them without switching tabs. It
    starts on the difficulty with the most objects. Pick another, or **Off**, in the

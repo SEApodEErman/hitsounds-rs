@@ -1202,6 +1202,12 @@ impl Studio {
             if pressed(i, Action::NextBookmark) {
                 return Some(Intent::Editor(Act::NextBookmark));
             }
+            if pressed(i, Action::SeekBack) {
+                return Some(Intent::Editor(Act::StepSnap(-1)));
+            }
+            if pressed(i, Action::SeekForward) {
+                return Some(Intent::Editor(Act::StepSnap(1)));
+            }
             if project.layer.file.is_some() {
                 if pressed(i, Action::NextIssue) {
                     return Some(Intent::StepIssue { backwards: false });

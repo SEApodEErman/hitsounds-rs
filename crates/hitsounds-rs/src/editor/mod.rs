@@ -162,6 +162,8 @@ pub enum Act {
     NextBookmark,
     /// Seek to the last editor bookmark before the playhead (D-159).
     PreviousBookmark,
+    /// Step the playhead by snaps, negative back, as the wheel does (D-174).
+    StepSnap(i32),
     /// Open the preset picker on the SoundFont at this place in App settings' list
     /// (D-116).
     PickPreset(usize, presets::PresetFor),
@@ -550,6 +552,7 @@ impl Editor {
                 self.timeline
                     .step_bookmark(view, clock.position_ms, true, emit);
             }
+            Act::StepSnap(steps) => self.timeline.step_snap(view, clock, now, steps, emit),
             Act::Snap(divisor) => self.timeline.divisor = divisor,
             Act::ZoomIn => self.timeline.zoom_center(view, 1.34, now, reduced),
             Act::ZoomOut => self.timeline.zoom_center(view, 0.75, now, reduced),
