@@ -2491,6 +2491,47 @@ fn draw_places_a_note_plays_it_and_the_next_note_takes_the_last_length() {
     );
 }
 
+/// A note drawn only a few points wide can still be lengthened: past its end grabs it,
+/// and so does its right half. Before, a note under 8 points had no end to grab and a
+/// drag on it moved it instead.
+#[test]
+fn a_short_note_lengthens_from_just_past_its_end() {
+    let mut fixture = with_piano();
+    let note = |time| hs_core::Note {
+        time,
+        key: 70,
+        length: 10,
+        volume: 1.0,
+    };
+    fixture.apply(&Edit::AddNotes {
+        channel: 2,
+        notes: vec![note(3000), note(2500)],
+    });
+    let mut h = piano_harness(fixture);
+    h.state_mut().timeline.tool = Tool::Select;
+    h.run_steps(2);
+    // Past the end, on no note.
+    let past = h.state().key_at(3010.0, 70) + vec2(3.0, 0.0);
+    let to = h.state().key_at(3500.0, 70);
+    drag_with(&mut h, past, to);
+    assert!(
+        h.state().notes().contains(&(3000, 70, 500, 1.0)),
+        "{:?}",
+        h.state().notes()
+    );
+    // The right half of the note itself.
+    let start = h.state().key_at(2500.0, 70);
+    let end = h.state().key_at(2510.0, 70);
+    let right = pos2(end.x.max(start.x + 3.0) - 0.5, end.y);
+    let to = h.state().key_at(2750.0, 70);
+    drag_with(&mut h, right, to);
+    assert!(
+        h.state().notes().contains(&(2500, 70, 250, 1.0)),
+        "{:?}",
+        h.state().notes()
+    );
+}
+
 #[test]
 fn select_moves_notes_in_time_and_pitch_and_a_box_selects() {
     let mut h = piano_harness(with_piano());

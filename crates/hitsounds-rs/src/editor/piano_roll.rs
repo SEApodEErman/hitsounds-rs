@@ -1086,8 +1086,9 @@ impl PianoRoll {
         }
         let hovered = response.hover_pos();
         if let Some(point) = hovered {
-            let on = self.note_at(timeline, frame, point);
-            let edge = on.is_some_and(|note| self.on_edge(timeline, frame, &note, point));
+            let grab = self.grab_at(timeline, frame, point);
+            let on = grab.map(|(note, _)| note);
+            let edge = grab.is_some_and(|(_, edge)| edge);
             let cursor = match (&self.gesture, timeline.tool) {
                 (Some(Gesture::Move { .. }), _) => CursorIcon::Grabbing,
                 (Some(Gesture::Resize { .. }), _) => CursorIcon::ResizeHorizontal,
@@ -1106,9 +1107,33 @@ impl PianoRoll {
         hovered
     }
 
+    /// Whether `point` grabs `note`'s end: from EDGE_GRAB inside it, or its right half
+    /// when it is shorter than that, to EDGE_GRAB past it. However short a note is drawn,
+    /// its end can be grabbed, and the left part of it still moves it.
     fn on_edge(&self, timeline: &Timeline, frame: &Frame<'_>, note: &Note, point: Pos2) -> bool {
-        self.note_rect(timeline, frame, note)
-            .is_some_and(|rect| rect.width() >= 8.0 && (rect.right() - point.x).abs() <= EDGE_GRAB)
+        self.note_rect(timeline, frame, note).is_some_and(|rect| {
+            let inside = EDGE_GRAB.min(rect.width() / 2.0);
+            rect.y_range().contains(point.y)
+                && (rect.right() - inside..=rect.right() + EDGE_GRAB).contains(&point.x)
+        })
+    }
+
+    /// The note under `point`, and whether the point grabs its end. A point on no note
+    /// but just past a note's end grabs that end, so a short note can be lengthened.
+    fn grab_at(&self, timeline: &Timeline, frame: &Frame<'_>, point: Pos2) -> Option<(Note, bool)> {
+        if let Some(note) = self.note_at(timeline, frame, point) {
+            return Some((note, self.on_edge(timeline, frame, &note, point)));
+        }
+        if !frame.layout.notes.contains(point) {
+            return None;
+        }
+        let time = timeline.viewport.time(frame.layout.notes, point.x);
+        let reach = f64::from(EDGE_GRAB) / timeline.viewport.scale;
+        Self::visible(frame, time - reach, time)
+            .iter()
+            .rev()
+            .find(|note| self.on_edge(timeline, frame, note, point))
+            .map(|&note| (note, true))
     }
 
     fn scrollbar(&mut self, bar: &egui::Response, frame: &Frame<'_>) {
@@ -1226,7 +1251,13 @@ impl PianoRoll {
             }
             _ => {}
         }
-        if let Some(note) = note {
+        // Just past a note's end grabs that end too, so a short note can be lengthened.
+        let grab = match note {
+            Some(note) => Some((note, self.on_edge(timeline, frame, &note, point))),
+            None if !ctrl => self.grab_at(timeline, frame, point),
+            None => None,
+        };
+        if let Some((note, edge)) = grab {
             if ctrl {
                 toggle(&mut self.selection, note.id());
                 return;
@@ -1234,7 +1265,7 @@ impl PianoRoll {
             if !self.selection.contains(&note.id()) {
                 self.selection = BTreeSet::from([note.id()]);
             }
-            self.gesture = Some(if self.on_edge(timeline, frame, &note, point) {
+            self.gesture = Some(if edge {
                 Gesture::Resize {
                     anchor: note.id(),
                     delta: 0,
