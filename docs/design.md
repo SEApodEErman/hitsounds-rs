@@ -16,3 +16,4 @@ and one row here.
 | §16 | UX & onboarding pass: Base guide lane, starter kit, smart slots, occupied matrix, direct cross-links, ruler cues, timecode jump, export & settings polish | Built | D-154 to D-162 | [design/ux-and-onboarding.md](design/ux-and-onboarding.md) |
 | §17 | macOS and Linux: platform layer, paths and file names, osu! under Wine, audio, shortcuts, packaging (§17.15: settled Q&A) | Built and on `main`; hand checks on a Mac and a Linux desktop to come | D-163 to D-170 | [design/cross-platform.md](design/cross-platform.md) |
 | §18 | Song overview seek bar under the lanes: click or drag seeks, the view follows, Kiai and bookmark cues (§18.4: settled Q&A) | Built | D-172 | [design/song-overview.md](design/song-overview.md) |
+| §19 | Channel rows: the whole row in the channel's colour, resizable rows, channel groups (§19.4: settled Q&A) | In progress | D-175 onward | [design/channel-rows.md](design/channel-rows.md) |

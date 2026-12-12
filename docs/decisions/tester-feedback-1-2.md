@@ -18,3 +18,11 @@ way to drop the difficulty.
 | ID | Decision |
 |---|---|
 | D-174 | **Left and Right step the playhead a snap, as in osu!'s editor** (user, 2026-12-12, from tester feedback; extends D-42). `Action::SeekBack` and `Action::SeekForward`, rebindable (D-92), in the Playback group, and they repeat while held. A press moves exactly as one wheel notch does: one snap of the current divisor while paused, a beat while playing, chained across quick presses (D-92), and the view follows when Follow is on. They work in the piano roll too, where Up and Down still transpose. Shift+arrows are left unbound. |
+
+## Channel rows (2026-12-12)
+
+Spec: [design/channel-rows.md](../design/channel-rows.md) (§19).
+
+| ID | Decision |
+|---|---|
+| D-175 | **Each channel's whole row is tinted in its colour** (user, 2026-12-12, from tester feedback; refines D-60). The lane, its unlit pads and the rack row move 7 % toward the channel's colour (12 % when selected, half as much when muted). *Claude's call:* the amounts, and tinting the pads too, so the quiet palette holds and text keeps AA contrast (tested). A drop target keeps the accent surface. |

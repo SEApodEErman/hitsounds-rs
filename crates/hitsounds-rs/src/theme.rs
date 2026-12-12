@@ -188,6 +188,34 @@ pub fn channel_color(hex: &str) -> Color32 {
     Color32::from_hex(hex).unwrap_or(DIM)
 }
 
+/// How far a channel's row leans toward its colour (D-175): its lane, its unlit pads
+/// and its rack row. Low enough that text and lit pads keep their contrast.
+pub const ROW_TINT: f32 = 0.07;
+/// The tint of the selected channel's row, a step stronger than [`ROW_TINT`].
+pub const ROW_TINT_SELECTED: f32 = 0.12;
+
+/// `under` moved `amount` (0–1) of the way to `color`, per sRGB channel (D-175).
+pub fn tint(under: Color32, color: Color32, amount: f32) -> Color32 {
+    let amount = amount.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    Color32::from_rgb(
+        mix(under.r(), color.r()),
+        mix(under.g(), color.g()),
+        mix(under.b(), color.b()),
+    )
+}
+
+/// A channel row's surface (D-175): `under` tinted by the channel's colour, at half
+/// strength while the channel is muted so a muted row reads quieter.
+pub fn row_tint(under: Color32, channel: Color32, selected: bool, muted: bool) -> Color32 {
+    let amount = if selected {
+        ROW_TINT_SELECTED
+    } else {
+        ROW_TINT
+    };
+    tint(under, channel, if muted { amount / 2.0 } else { amount })
+}
+
 pub fn display_family() -> FontFamily {
     FontFamily::Name("Display".into())
 }
@@ -529,6 +557,70 @@ mod tests {
         assert_eq!(keycap_parts("⌥+Wheel"), ["⌥", "Wheel"]);
         assert_eq!(keycap_parts("Esc"), ["Esc"]);
         assert!(keycap_parts("").is_empty());
+    }
+
+    /// WCAG relative luminance of an sRGB colour.
+    fn luminance(c: Color32) -> f32 {
+        let lin = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (hi, lo) = {
+            let (x, y) = (luminance(a), luminance(b));
+            if x > y { (x, y) } else { (y, x) }
+        };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn row_tints_keep_text_and_lit_pads_readable() {
+        // D-175: every palette colour, and the brightest a custom colour can be.
+        let colours = CHANNEL_COLORS
+            .iter()
+            .map(|hex| channel_color(hex))
+            .chain([Color32::WHITE, Color32::from_rgb(255, 255, 0)]);
+        for colour in colours {
+            let custom = colour == Color32::WHITE || colour == Color32::from_rgb(255, 255, 0);
+            for under in [BASE, SURFACE, RAISED, PAD, PAD_ALT] {
+                let row = row_tint(under, colour, true, false);
+                // Text sits on the rack row and the lanes, never on a pad. A palette
+                // colour keeps AA for muted text; any custom colour keeps 4:1.
+                if ![PAD, PAD_ALT].contains(&under) {
+                    let muted = if custom { 4.0 } else { 4.5 };
+                    assert!(
+                        contrast(TEXT, row) >= 7.0,
+                        "{colour:?} over {under:?}: text"
+                    );
+                    assert!(
+                        contrast(MUTED, row) >= muted,
+                        "{colour:?} over {under:?}: muted text"
+                    );
+                }
+                if !custom {
+                    assert!(
+                        contrast(colour, row) >= 3.0,
+                        "{colour:?} over {under:?}: lit pad"
+                    );
+                }
+            }
+        }
+        // Visible, though: a tinted row differs from the grey one.
+        let kick = channel_color(CHANNEL_COLORS[0]);
+        assert_ne!(row_tint(BASE, kick, false, false), BASE);
+        assert_ne!(
+            row_tint(BASE, kick, false, true),
+            row_tint(BASE, kick, false, false)
+        );
+        assert_eq!(tint(BASE, kick, 0.0), BASE);
+        assert_eq!(tint(BASE, kick, 1.0), kick);
     }
 
     #[test]

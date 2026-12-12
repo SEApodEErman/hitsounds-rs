@@ -163,10 +163,16 @@ impl Rail {
                         || (os_over && !channel.is_instrument()))
                 {
                     t::ACCENT_SURFACE
-                } else if state.selected == Some(channel.id) {
-                    t::RAISED
                 } else {
-                    t::SURFACE
+                    // D-175: the rack row carries the channel's colour, as its lane does.
+                    let selected = state.selected == Some(channel.id);
+                    let under = if selected { t::RAISED } else { t::SURFACE };
+                    t::row_tint(
+                        under,
+                        t::channel_color(&channel.color),
+                        selected,
+                        channel.muted,
+                    )
                 };
                 let p = ui.painter().with_clip_rect(bounds);
                 p.rect_filled(rect, 0, fill);

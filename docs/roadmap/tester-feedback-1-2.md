@@ -15,8 +15,8 @@ so far (2026-12-12) are noted; don't ask them again.
 
 - [ ] **Resizable channel rows**: drag a row's bottom edge. Rows are a fixed
   `theme::ROW_HEIGHT` (30 pt) today.
-- [ ] **Tint the whole row in the channel's colour**, so channels are easy to tell
-  apart. Only the name button and the pads use the colour today.
+- [x] **Tint the whole row in the channel's colour**, so channels are easy to tell
+  apart. Only the name button and the pads used the colour (D-175, design §19.1).
 - [ ] **Channel groups**: collapsible folders (main drums, other instruments, song
   sections).
 - [ ] **A "when stacked" rule per channel** (refines D-09). A tester's hi-hats on Soft

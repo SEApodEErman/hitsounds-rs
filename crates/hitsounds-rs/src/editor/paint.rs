@@ -37,9 +37,16 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     for row in rows.clone() {
         let channel = &view.project.channels[row];
         let area = g.row(row, state.scroll);
-        if Some(channel.id) == state.channel {
-            lanes.rect_filled(area, 0, t::SURFACE);
-        }
+        // D-175: the whole row leans toward the channel's colour.
+        let selected = Some(channel.id) == state.channel;
+        let under = if selected { t::SURFACE } else { t::BASE };
+        let fill = t::row_tint(
+            under,
+            t::channel_color(&channel.color),
+            selected,
+            channel.muted,
+        );
+        lanes.rect_filled(area, 0, fill);
         lanes.hline(
             area.x_range(),
             area.bottom() - t::HAIRLINE,
@@ -416,12 +423,21 @@ fn pads(
         let Some(width) = state.pad_width(view, step.time) else {
             continue;
         };
-        let color = if step.alternate { t::PAD_ALT } else { t::PAD };
+        let pad = if step.alternate { t::PAD_ALT } else { t::PAD };
         // An instrument lane has no steps to light: its notes are drawn by pitch.
         for row in rows
             .clone()
             .filter(|&row| !view.project.channels[row].is_instrument())
         {
+            let channel = &view.project.channels[row];
+            let selected = Some(channel.id) == state.channel;
+            // D-175: unlit pads carry the row's tint too, or it would hide under them.
+            let color = t::row_tint(
+                pad,
+                t::channel_color(&channel.color),
+                selected,
+                channel.muted,
+            );
             let area = g.row(row, state.scroll);
             mesh.add_colored_rect(
                 Rect::from_center_size(

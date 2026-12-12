@@ -346,7 +346,9 @@ a hit, repeated on the channel's mute light. Labels are sentence case. Since D-6
 workspace uses FL's density: controls are 26 px, channel rows 30 px, body text 13 px,
 and radii nest at 5 (control), 8 (card), 10 (panel). Wells that hold a value (the time
 display, segmented switches, the slot chip) are recessed in `#0A0A0B`; step pads are
-`#222225` and `#2C292E` by beat. Headings are Inter Display Medium.
+`#222225` and `#2C292E` by beat. Headings are Inter Display Medium. Each channel's row,
+in the rack and across its lane and pads, carries a faint tint of the channel's colour
+(D-175, [channel-rows.md](channel-rows.md) §19.1).
 
 - **Colour carries meaning.** Teal means "you're working on the base layer or
   interacting", orchid means "you're inside a difficulty". The mode from §5.3 is visible
