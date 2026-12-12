@@ -1331,6 +1331,8 @@ canvas-hits-copied =
 # Screen reader name of the timeline surface.
 canvas-editing-timeline = Editing timeline
 canvas-place-hit-here = Place hit here
+canvas-make-pattern = Make pattern from selection
+canvas-make-pattern-hint = The selected hits become a pattern, laid where they are as a clip. Edit the pattern and every clip of it changes
 # A dragged file with no name.
 canvas-sample = sample
 canvas-drop-on-body = Drop { $file } on slider body at { $time }
@@ -1701,6 +1703,39 @@ rail-use-shared-hint = Drop this difficulty's own volume curve and follow the sh
 rail-guide = Guide
 rail-guide-off = Off
 rail-guide-hint = Guide: show another difficulty's object times here, read-only, while you build the base layer
+rail-clips = Clips
+clips-strip = Clips
+clips-strip-hint = Clips lay a pattern over part of the song. Edit the pattern and every clip of it follows
+clips-do-place = Place a pattern here
+clips-clip-hint = Clip of { $pattern }
+clips-do-move = Move it, or drag its end to stretch it
+clips-do-edit = Edit the pattern
+clips-edit-pattern = Edit pattern…
+clips-duplicate = Duplicate after it
+clips-make-unique = Make unique
+clips-copy-name = { $pattern } (copy)
+clips-unlink = Unlink
+clips-unlink-hint = Remove the clip but keep its hits as ordinary hits
+clips-delete = Delete clip
+clips-place = Place pattern
+pattern-default-name = Pattern { $number }
+pattern-title = Pattern
+pattern-name = Name
+pattern-length = Length
+pattern-beats =
+    { $count ->
+        [one] 1 beat
+       *[other] { $count } beats
+    }
+pattern-snap = Snap
+pattern-no-channels = A pattern holds hits of sample channels. Add one first.
+pattern-used-by =
+    { $count ->
+        [one] Used by 1 clip. A change here changes it.
+       *[other] Used by { $count } clips. A change here changes all of them.
+    }
+pattern-delete = Delete the pattern and its clips
+pattern-cell = { $channel }, beat { $beat }, step { $step }
 rail-objects = Objects
 rail-legend-tick = Slider tick with a custom sound
 rail-legend-empty = Empty: no hitsound lands here

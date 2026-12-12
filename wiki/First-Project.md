@@ -112,6 +112,18 @@ where they play and whistles only where it is alone. The map then sounds right e
 for players who turn beatmap hitsounds off. Dropped hits are veiled in the lane and
 mixed ones get a small bar in the colour of the channel they ride in.
 
+### Repeat a groove with pattern clips
+
+When the same groove comes back across the song, make it a pattern once. On **Base**,
+select its hits (drag a box over them), right-click empty lane space and pick **Make
+pattern from selection**. A **Clips** strip appears above the lanes with a clip where
+the hits were. Drag a clip to move it, drag its right end to repeat the pattern for
+longer, and right-click the strip to place the pattern somewhere else. Double-click a
+clip to open the pattern: click the step cells to change it, and every clip of it
+changes at once. **Make unique** gives one clip its own copy of the pattern, and
+**Unlink** turns a clip back into ordinary hits. A clip's hits are ordinary hits on
+the channels, so difficulties, overrides and export treat them like any other.
+
 ## 3. Use the top difficulty to build Base
 
 ### Find the rhythm

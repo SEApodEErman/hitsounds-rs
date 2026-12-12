@@ -1168,11 +1168,23 @@ impl Rail {
                 widgets::describe(response, &i18n::t(label), "");
             }
         }
+        // D-181: the Clips strip's label.
+        if g.clips.height() > 0.0 {
+            fitted(
+                pos2(left, g.clips.center().y),
+                Align2::LEFT_CENTER,
+                &i18n::t("rail-clips"),
+                FontId::proportional(12.0),
+                t::MUTED,
+                right,
+            );
+        }
         for y in [
             g.ruler.bottom(),
             g.wave.bottom(),
             g.volume.bottom(),
             g.objects.bottom(),
+            g.clips.bottom(),
         ] {
             p.hline(g.rail.x_range(), y - t::HAIRLINE, t::stroke(t::EDGE));
         }

@@ -135,6 +135,54 @@ impl BeatGrid {
         best.map(|(tick, d, _)| (tick, d))
     }
 
+    /// The time `ticks` steps of a `per_beat`-th of a beat after `start`, which lies on
+    /// such a step. A red line is a step in its own right, as for [`BeatGrid::step`]: a
+    /// step that would pass one, or land within 1 ms before it, lands on it (D-181).
+    pub fn advance(&self, start: f64, per_beat: u32, ticks: u64) -> f64 {
+        let per_beat = f64::from(per_beat.max(1));
+        let mut time = start;
+        let mut left = ticks as f64;
+        while left > 0.0 {
+            let i = self.active(time);
+            let line = self.lines[i];
+            let size = line.beat_length / per_beat;
+            let Some(next) = self.lines.get(i + 1) else {
+                return time + left * size;
+            };
+            // The steps it takes to reach the red line.
+            let reach = ((next.time - 1.0 - time) / size).floor().max(0.0) + 1.0;
+            if left < reach {
+                return time + left * size;
+            }
+            left -= reach;
+            time = next.time;
+        }
+        time
+    }
+
+    /// How many steps of a `per_beat`-th of a beat lie from `from` (on a step) to `to`,
+    /// rounded to the nearest, counted as [`BeatGrid::advance`] counts them (D-181).
+    pub fn ticks_between(&self, from: f64, to: f64, per_beat: u32) -> i64 {
+        if to < from {
+            return -self.ticks_between(to, from, per_beat);
+        }
+        let per_beat = f64::from(per_beat.max(1));
+        let mut time = from;
+        let mut count = 0_i64;
+        loop {
+            let i = self.active(time);
+            let line = self.lines[i];
+            let size = line.beat_length / per_beat;
+            match self.lines.get(i + 1) {
+                Some(next) if to > next.time - 1.0 => {
+                    count += ((next.time - 1.0 - time) / size).floor().max(0.0) as i64 + 1;
+                    time = next.time;
+                }
+                _ => return count + ((to - time) / size).round() as i64,
+            }
+        }
+    }
+
     /// Steps `steps` snap ticks from `time` (negative = back). A red line is a tick in
     /// its own right. The 1 ms tolerance prevents rounded integer hit times from
     /// stalling the wheel at the same tick (D-42).

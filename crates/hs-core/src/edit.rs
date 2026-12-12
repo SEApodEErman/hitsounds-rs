@@ -50,6 +50,10 @@ pub enum EditError {
     NoGroup(crate::GroupId),
     #[error("a group needs at least one channel")]
     EmptyGroup,
+    #[error("pattern {0} does not exist")]
+    NoPattern(crate::PatternId),
+    #[error("clip {0} does not exist")]
+    NoClip(crate::ClipId),
 }
 
 /// The editable properties of a channel (everything except its id, events and notes).
@@ -272,6 +276,25 @@ pub enum Edit {
         index: Option<usize>,
         link: Option<crate::midi::MidiLink>,
     },
+    /// Adds or replaces a pattern and lays `clips` of it (D-181), each with the hits
+    /// [`crate::Pattern::lay`] gave it: a clip that exists takes its old hits back out
+    /// first. Editing a pattern sends every clip of it, so all of them follow. Id 0 (a
+    /// pattern's, a clip's, or a clip's pattern) asks for a new id.
+    PutPattern {
+        pattern: crate::Pattern,
+        clips: Vec<crate::Clip>,
+    },
+    /// Removes a clip. Its hits go with it, or stay as ordinary hits (`keep_hits`,
+    /// *Unlink*).
+    RemoveClip {
+        id: crate::ClipId,
+        #[serde(default)]
+        keep_hits: bool,
+    },
+    /// Removes a pattern with its clips and their hits.
+    RemovePattern {
+        id: crate::PatternId,
+    },
     /// Replaces a channel's level curve (D-179); no points removes it.
     SetLevel {
         channel: ChannelId,
@@ -321,6 +344,7 @@ impl Project {
         let mut next = self.clone();
         next.apply_in_place(edit)?;
         next.tidy_groups();
+        next.tidy_clips();
         next.drop_removals_of_deleted_hits(self);
         debug_assert!(
             next.channels.iter().all(Channel::moments_in_sync),
@@ -756,6 +780,53 @@ impl Project {
                 }
                 (None, None) => {}
             },
+            Edit::PutPattern { pattern, clips } => {
+                let mut pattern = pattern.clone().normalized();
+                if pattern.id == 0 {
+                    pattern.id = self.next_pattern_id.max(1);
+                    self.next_pattern_id = pattern.id + 1;
+                }
+                let mut laid = Vec::with_capacity(clips.len());
+                for clip in clips {
+                    let mut clip = clip.clone();
+                    if clip.pattern == 0 {
+                        clip.pattern = pattern.id;
+                    }
+                    if clip.pattern != pattern.id {
+                        return Err(EditError::NoPattern(clip.pattern));
+                    }
+                    if clip.id == 0 {
+                        clip.id = self.next_clip_id.max(1);
+                        self.next_clip_id = clip.id + 1;
+                    }
+                    laid.push(clip);
+                }
+                let id = pattern.id;
+                match self.patterns.iter_mut().find(|p| p.id == id) {
+                    Some(old) => *old = pattern,
+                    None => self.patterns.push(pattern),
+                }
+                for clip in laid {
+                    self.put_clip(clip);
+                }
+            }
+            Edit::RemoveClip { id, keep_hits } => {
+                self.clip(*id).ok_or(EditError::NoClip(*id))?;
+                if !keep_hits {
+                    self.lift_clip(*id);
+                }
+                self.clips.retain(|c| c.id != *id);
+            }
+            Edit::RemovePattern { id } => {
+                self.pattern(*id).ok_or(EditError::NoPattern(*id))?;
+                let clips: Vec<crate::ClipId> =
+                    self.clips.iter().filter(|c| c.pattern == *id).map(|c| c.id).collect();
+                for clip in clips {
+                    self.lift_clip(clip);
+                    self.clips.retain(|c| c.id != clip);
+                }
+                self.patterns.retain(|p| p.id != *id);
+            }
             Edit::SetLevel { channel, points } => {
                 let channel = self.channel_mut(*channel).ok_or(EditError::NoChannel(*channel))?;
                 channel.level = VolumeEnvelope::new(points.clone());

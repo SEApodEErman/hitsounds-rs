@@ -183,6 +183,8 @@ pub struct Timeline {
     /// The channel whose level curve the Volume lane shows and edits instead of the hit
     /// volume (D-179), opened from Channel settings.
     pub level: Option<ChannelId>,
+    /// The Clips strip and the pattern editor (D-181).
+    pub(crate) clips: super::clips::Clips,
 }
 
 /// A ramp/step switch waiting out the double-click time (D-93).
@@ -262,6 +264,7 @@ impl Default for Timeline {
             pending_toggle: None,
             volume_entry: None,
             level: None,
+            clips: Default::default(),
         }
     }
 }
@@ -377,6 +380,8 @@ pub(crate) struct Geometry<'a> {
     pub wave: Rect,
     pub volume: Rect,
     pub objects: Rect,
+    /// Pattern clips on Base (D-181); no height without a pattern.
+    pub clips: Rect,
     pub lanes: Rect,
     pub hscroll: Rect,
     /// The rows under the strips, at their own heights (D-176).
@@ -386,7 +391,13 @@ pub(crate) struct Geometry<'a> {
 impl<'a> Geometry<'a> {
     /// `objects_strip`: the Objects lane is shown, in a difficulty layer or as the Base
     /// layer's Guide (see [`objects_strip`]).
-    pub fn new(body: Rect, objects_strip: bool, wave: bool, layout: &'a Rows) -> Self {
+    pub fn new(
+        body: Rect,
+        objects_strip: bool,
+        clips_strip: bool,
+        wave: bool,
+        layout: &'a Rows,
+    ) -> Self {
         let rail_width = rail_width(body.width());
         let rail = Rect::from_min_max(body.min, pos2(body.left() + rail_width, body.bottom()));
         let plot = Rect::from_min_max(
@@ -417,11 +428,12 @@ impl<'a> Geometry<'a> {
                 0.0
             },
         );
-        let foot = (plot.bottom() - t::OVERVIEW_HEIGHT).max(objects.bottom());
-        let lanes = Rect::from_min_max(
-            pos2(plot.left(), objects.bottom()),
-            pos2(plot.right(), foot),
+        let clips = strip(
+            objects.bottom(),
+            if clips_strip { t::CLIPS_HEIGHT } else { 0.0 },
         );
+        let foot = (plot.bottom() - t::OVERVIEW_HEIGHT).max(clips.bottom());
+        let lanes = Rect::from_min_max(pos2(plot.left(), clips.bottom()), pos2(plot.right(), foot));
         let hscroll = Rect::from_min_max(pos2(plot.left(), foot), plot.max);
         Self {
             body,
@@ -431,6 +443,7 @@ impl<'a> Geometry<'a> {
             wave,
             volume,
             objects,
+            clips,
             lanes,
             hscroll,
             layout,
@@ -609,6 +622,7 @@ impl Timeline {
         {
             self.show_level(None);
         }
+        self.clips.adopt(view);
         if let Some(objects) = &view.layer.objects {
             self.slider_bodies
                 .retain(|&t| objects.slider_by_time(t).is_some());
@@ -1180,7 +1194,13 @@ impl Timeline {
         }
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let layout = Rows::new(&view.project, self.rail.resizing());
-        let geometry = Geometry::new(rect, objects_strip(view), self.show_wave, &layout);
+        let geometry = Geometry::new(
+            rect,
+            objects_strip(view),
+            super::clips::strip_shown(view),
+            self.show_wave,
+            &layout,
+        );
         let canvas = Canvas {
             view,
             clock,
@@ -1206,6 +1226,9 @@ impl Timeline {
         }
         self.settle_toggle(ui.ctx(), view, now, emit);
         super::paint::timeline(ui, self, &canvas, hover);
+        // D-181: over the timeline's surface, so the strip takes the pointer there.
+        self.clips
+            .show(ui, &canvas, self.viewport, self.divisor, emit);
         self.volume_entry(ui.ctx(), &canvas, emit);
         self.show_slider_drop(ui.ctx(), &canvas, emit);
         self.empty_card(ui, &canvas, emit);
@@ -1228,6 +1251,7 @@ impl Timeline {
             self.scrollbar(ui, geometry, max_scroll);
         }
         self.overview(ui, &canvas);
+        self.clips.editor(ui.ctx(), view, ready, emit);
     }
 
     /// Moves the view for this frame: the zoom animation, following the playhead, and
@@ -1496,6 +1520,20 @@ impl Timeline {
                 ContextTarget::Empty(hit) => {
                     if ui.button(i18n::t("canvas-place-hit-here")).clicked() {
                         self.place(view, hit, emit);
+                        ui.close();
+                    }
+                    // D-181: the selected hits become a pattern with a clip where they are.
+                    let selected: Vec<Hit> = self.selection.iter().copied().collect();
+                    if let Some(change) = super::clips::from_selection(view, &selected)
+                        && widgets::describe(
+                            ui.button(i18n::t("canvas-make-pattern")),
+                            &i18n::t("canvas-make-pattern-hint"),
+                            "",
+                        )
+                        .clicked()
+                    {
+                        edit(emit, change);
+                        self.selection.clear();
                         ui.close();
                     }
                 }

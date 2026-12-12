@@ -1265,6 +1265,8 @@ canvas-hits-copied =
     }
 canvas-editing-timeline = Таймлайн редактирования
 canvas-place-hit-here = Поставить удар здесь
+canvas-make-pattern = Сделать паттерн из выделения
+canvas-make-pattern-hint = Выделенные удары станут паттерном, положенным на их место клипом. Измените паттерн — изменятся все его клипы
 canvas-sample = сэмпл
 canvas-drop-on-body = Назначить { $file } на тело слайдера ({ $time })
 canvas-drop-audio-on-body = Назначить аудио на тело слайдера ({ $time })
@@ -1608,6 +1610,40 @@ rail-use-shared-hint = Убрать отдельную кривую громко
 rail-guide = Ориентир
 rail-guide-off = Выкл.
 rail-guide-hint = Ориентир: показывает объекты другой сложности (только чтение) при работе на базовом слое
+rail-clips = Клипы
+clips-strip = Клипы
+clips-strip-hint = Клипы кладут паттерн на часть песни. Измените паттерн — все его клипы последуют за ним
+clips-do-place = Положить сюда паттерн
+clips-clip-hint = Клип паттерна «{ $pattern }»
+clips-do-move = Переместить или растянуть за конец
+clips-do-edit = Изменить паттерн
+clips-edit-pattern = Изменить паттерн…
+clips-duplicate = Повторить следом
+clips-make-unique = Сделать отдельным
+clips-copy-name = { $pattern } (копия)
+clips-unlink = Отвязать
+clips-unlink-hint = Убрать клип, но оставить его удары обычными ударами
+clips-delete = Удалить клип
+clips-place = Положить паттерн
+pattern-default-name = Паттерн { $number }
+pattern-title = Паттерн
+pattern-name = Название
+pattern-length = Длина
+pattern-beats =
+    { $count ->
+        [one] { $count } доля
+        [few] { $count } доли
+       *[other] { $count } долей
+    }
+pattern-snap = Привязка
+pattern-no-channels = Паттерн содержит удары каналов сэмплов. Сначала добавьте канал.
+pattern-used-by =
+    { $count ->
+        [one] Используется в { $count } клипе. Изменение здесь меняет его.
+       *[other] Используется в { $count } клипах. Изменение здесь меняет их все.
+    }
+pattern-delete = Удалить паттерн и его клипы
+pattern-cell = { $channel }, доля { $beat }, шаг { $step }
 rail-objects = Объекты
 rail-legend-tick = Тик слайдера со своим звуком
 rail-legend-empty = Пусто: нет хитсаунда

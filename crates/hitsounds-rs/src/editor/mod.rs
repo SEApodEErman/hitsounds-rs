@@ -2,6 +2,7 @@
 //! browser, channel settings, difficulty review, mixer (D-61) and piano roll (D-97).
 
 mod canvas;
+mod clips;
 pub(crate) mod grid;
 mod hs_import;
 mod inspector;

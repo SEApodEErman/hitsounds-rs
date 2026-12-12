@@ -303,6 +303,7 @@ impl Fixture {
         Geometry::new(
             self.body,
             super::canvas::objects_strip(&self.view),
+            super::clips::strip_shown(&self.view),
             self.timeline.show_wave,
             layout,
         )
@@ -2733,6 +2734,133 @@ fn right_click_on_empty_space_offers_group_selection() {
     assert!(h.state().edits.len() == 1, "{:?}", h.state().edits);
 }
 
+/// A fixture whose Track 1 and Track 2 hits at 1000–1500 ms make one pattern of a beat,
+/// laid by one clip from 1000 to 2000 ms (D-181).
+fn with_clip() -> Fixture {
+    let mut fixture = Fixture::new(2);
+    for channel in &mut fixture.view.project.channels {
+        channel.events.clear();
+    }
+    let grid = fixture.view.layer.grid.clone();
+    let pattern = hs_core::Pattern {
+        id: 0,
+        name: "Groove".into(),
+        length: hs_core::pattern::TICKS_PER_BEAT,
+        steps: vec![
+            hs_core::Step { channel: 1, at: 0 },
+            hs_core::Step { channel: 2, at: 24 },
+        ],
+    };
+    let hits = pattern.lay(&fixture.view.project, 1000, 2000, &grid);
+    fixture.apply(&Edit::PutPattern {
+        pattern,
+        clips: vec![hs_core::Clip {
+            id: 0,
+            pattern: 0,
+            start: 1000,
+            end: 2000,
+            hits,
+        }],
+    });
+    fixture.edits.clear();
+    fixture
+}
+
+#[test]
+fn selected_hits_become_a_pattern_with_a_clip() {
+    // D-181: right-click empty lane space with hits selected.
+    let mut fixture = Fixture::new(2);
+    fixture.view.project.channels[0].events = vec![1000, 1500];
+    fixture.view.project.channels[1].events = vec![1250, 1750];
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    let mut h = harness(fixture);
+    h.state_mut().timeline.selection = [(1, 1000), (1, 1500), (2, 1250), (2, 1750)].into();
+    let empty = h.state().lane(0, 3_000.0);
+    click(&mut h, empty, PointerButton::Secondary, Modifiers::NONE);
+    h.run_steps(2);
+    h.get_by_label("Make pattern from selection").click();
+    h.run_steps(2);
+    let project = &h.state().view.project;
+    assert_eq!(project.patterns.len(), 1);
+    let pattern = &project.patterns[0];
+    assert_eq!(pattern.name, "Pattern 1");
+    assert_eq!(
+        pattern.length,
+        2 * hs_core::pattern::TICKS_PER_BEAT,
+        "two beats cover the hits"
+    );
+    assert_eq!(project.clips.len(), 1);
+    assert_eq!((project.clips[0].start, project.clips[0].end), (1000, 2000));
+    assert_eq!(
+        project.channels[0].events,
+        vec![1000, 1500],
+        "the hits stay where they were"
+    );
+    assert_eq!(project.clips[0].hits.len(), 4);
+    assert_eq!(h.state().edits.len(), 1, "one undo step");
+    assert!(
+        h.state().geometry().clips.height() > 0.0,
+        "the Clips strip appears"
+    );
+}
+
+#[test]
+fn dragging_a_clip_moves_its_hits_and_its_end_stretches_it() {
+    let mut h = harness(with_clip());
+    h.step();
+    let y = h.state().geometry().clips.center().y;
+    let x = |h: &Harness<'_, Fixture>, t: f64| h.state().x(t);
+    // Move by one beat (500 ms at 120 BPM).
+    let from = pos2(x(&h, 1_200.0), y);
+    let to = pos2(x(&h, 1_700.0), y);
+    drag_with(&mut h, from, to);
+    let project = &h.state().view.project;
+    assert_eq!((project.clips[0].start, project.clips[0].end), (1500, 2500));
+    assert_eq!(project.channels[0].events, vec![1500, 2000]);
+    assert_eq!(project.channels[1].events, vec![1750, 2250]);
+    // Stretch the end by a beat: one more repeat.
+    let end = pos2(x(&h, 2_500.0) - 2.0, y);
+    let later = pos2(x(&h, 3_000.0) - 2.0, y);
+    drag_with(&mut h, end, later);
+    let project = &h.state().view.project;
+    assert_eq!(project.clips[0].end, 3000);
+    assert_eq!(project.channels[0].events, vec![1500, 2000, 2500]);
+}
+
+#[test]
+fn a_step_in_the_pattern_editor_changes_every_clip() {
+    let mut fixture = with_clip();
+    // A second clip of the same pattern further on.
+    let grid = fixture.view.layer.grid.clone();
+    let pattern = fixture.view.project.patterns[0].clone();
+    let hits = pattern.lay(&fixture.view.project, 4000, 4500, &grid);
+    fixture.apply(&Edit::PutPattern {
+        pattern: pattern.clone(),
+        clips: vec![hs_core::Clip {
+            id: 0,
+            pattern: pattern.id,
+            start: 4000,
+            end: 4500,
+            hits,
+        }],
+    });
+    fixture.timeline.clips.open(&pattern);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    // At 1/4 snap, Track 2's second step is the 1/4 after the beat.
+    h.get_by_label("Track 2, beat 1, step 2").click();
+    h.run_steps(2);
+    let project = &h.state().view.project;
+    assert_eq!(project.patterns[0].steps.len(), 3);
+    assert_eq!(
+        project.channels[1].events,
+        vec![1125, 1250, 1625, 1750, 4125, 4250]
+    );
+    assert!(
+        matches!(h.state().edits.last(), Some(Edit::PutPattern { clips, .. }) if clips.len() == 2)
+    );
+}
+
 /// D-125: a merge of sample sets is listed on the merged channel, with words for why.
 #[test]
 fn the_issue_list_says_where_sample_sets_merge() {
@@ -4691,6 +4819,45 @@ fn groups_and_the_stacked_rule_fit_in_every_language() {
         let fold = crate::i18n::tf("rail-group-fold", &[("group", "Drums".into())]);
         if h.query_by_label(&fold).is_none() {
             problems.fail(format_args!("the group header ({fold:?}) is not drawn"));
+        }
+        problems.into_report()
+    });
+}
+
+/// design.md §15.3: the Clips strip and the pattern editor fit in every language at
+/// both window sizes (D-181).
+#[test]
+fn clips_and_the_pattern_editor_fit_in_every_language() {
+    use crate::layout_check;
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Pattern editor", locale, size);
+        let fixture = with_clip();
+        let pattern = fixture.view.project.patterns[0].clone();
+        let mut editor = super::Editor::new(None);
+        editor.timeline.clips.open(&pattern);
+        let mut h = workspace_at(fixture, editor, size, true);
+        h.run_steps(6);
+        let widgets = crate::layout_check::placed(&h);
+        problems.on_screen(&widgets, h.ctx.content_rect().size());
+        for key in ["pattern-name", "pattern-length", "pattern-snap"] {
+            let text = crate::i18n::t(key);
+            if h.query_all_by_label(&text).next().is_none() {
+                problems.fail(format_args!("{key} ({text:?}) is not drawn"));
+            }
+        }
+        let cell = crate::i18n::tf(
+            "pattern-cell",
+            &[
+                ("channel", "Track 1".into()),
+                ("beat", 1.into()),
+                ("step", 1.into()),
+            ],
+        );
+        if h.query_by_label(&cell).is_none() {
+            problems.fail(format_args!("the first step cell ({cell:?}) is not drawn"));
+        }
+        if h.query_by_label(&crate::i18n::t("clips-strip")).is_none() {
+            problems.fail(format_args!("the Clips strip is not drawn"));
         }
         problems.into_report()
     });

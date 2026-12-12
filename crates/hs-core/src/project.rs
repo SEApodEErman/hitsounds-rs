@@ -8,8 +8,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Format 3 (D-146) adds custom slider defaults (`export.slider_samples`) and custom
-/// sample fields on `Override::SliderBody`. Format 1 and 2 files load and upgrade.
-pub const FORMAT_VERSION: u32 = 3;
+/// sample fields on `Override::SliderBody`. Format 4 (D-181) adds linked pattern clips
+/// (`patterns`, `clips`), and with them the channel fields of the same release: row
+/// heights, groups, *when stacked* rules and level curves (D-176 to D-179), which a
+/// format-3 app would drop on save. Format 1 to 3 files load and upgrade.
+pub const FORMAT_VERSION: u32 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -263,6 +266,16 @@ pub struct Project {
     pub groups: Vec<crate::ChannelGroup>,
     #[serde(default = "one")]
     pub next_group_id: crate::GroupId,
+    /// Step patterns (D-181), laid over the song by `clips`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<crate::Pattern>,
+    /// Where patterns are laid, sorted by start. Their hits are ordinary base events.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<crate::Clip>,
+    #[serde(default = "one")]
+    pub next_pattern_id: crate::PatternId,
+    #[serde(default = "one")]
+    pub next_clip_id: crate::ClipId,
 }
 
 impl Project {
@@ -283,6 +296,10 @@ impl Project {
             midi_links: Vec::new(),
             groups: Vec::new(),
             next_group_id: 1,
+            patterns: Vec::new(),
+            clips: Vec::new(),
+            next_pattern_id: 1,
+            next_clip_id: 1,
         }
     }
 
@@ -464,6 +481,7 @@ impl Project {
         let last_id = self.channels.iter().map(|c| c.id).max().unwrap_or_default();
         self.next_channel_id = self.next_channel_id.max(last_id.saturating_add(1)).max(1);
         self.tidy_groups();
+        self.tidy_clips();
     }
 
     /// Writes atomically (temp file + rename) so a crash never leaves a half project.
@@ -544,7 +562,7 @@ mod tests {
             });
             std::fs::write(&path, legacy.to_string()).unwrap();
             let p = Project::load(&path).unwrap();
-            assert_eq!(p.format_version, 3);
+            assert_eq!(p.format_version, FORMAT_VERSION);
             assert_eq!(p.export.slider_samples.slide.all, SliderSample::Silent);
             assert_eq!(p.export.slider_samples.whistle.all, SliderSample::Silent);
             assert_eq!(p.export.slider_samples.tick.all, SliderSample::Silent);
@@ -693,13 +711,84 @@ mod tests {
     }
 
     #[test]
+    fn format_3_upgrades_to_format_4_and_pattern_clips_round_trip() {
+        // D-181: a format-3 file loads unchanged, saves as format 4 without empty
+        // pattern lists, and patterns and clips survive the file.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        let v3 = serde_json::json!({
+            "format_version": 3, "name": "t", "mapset_dir": "m", "next_channel_id": 2,
+            "channels": [{"id": 1, "name": "Kick", "color": "#e5484d", "sample_set": "drum",
+                "hitsound": "normal", "sample": {"kind": "skin_default"}, "volume": 1.0,
+                "events": [0, 500]}]
+        });
+        std::fs::write(&path, v3.to_string()).unwrap();
+        let mut p = Project::load(&path).unwrap();
+        assert_eq!(p.format_version, 4);
+        assert!(p.patterns.is_empty() && p.clips.is_empty());
+        assert_eq!(p.channels[0].events, vec![0, 500]);
+        p.save(&path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains("\"patterns\"") && !raw.contains("\"clips\""),
+            "{raw}"
+        );
+        assert_eq!(Project::load(&path).unwrap(), p);
+
+        let pattern = crate::Pattern {
+            id: 1,
+            name: "Beat".into(),
+            length: crate::pattern::TICKS_PER_BEAT,
+            steps: vec![crate::Step { channel: 1, at: 0 }],
+        };
+        let grid = crate::grid::BeatGrid::default();
+        let hits = pattern.lay(&p, 1000, 2000, &grid);
+        p.apply(&crate::Edit::PutPattern {
+            pattern,
+            clips: vec![crate::Clip {
+                id: 1,
+                pattern: 1,
+                start: 1000,
+                end: 2000,
+                hits,
+            }],
+        })
+        .unwrap();
+        assert_eq!(p.channels[0].events, vec![0, 500, 1000, 1500]);
+        p.save(&path).unwrap();
+        let back = Project::load(&path).unwrap();
+        assert_eq!(back, p);
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["format_version"], 4);
+        assert_eq!(
+            json["clips"][0]["hits"],
+            serde_json::json!([[1, 1000], [1, 1500]])
+        );
+
+        // A hand-edited file: a clip of a pattern that's gone is dropped, and a clip
+        // only keeps hits that are on the base layer.
+        json["clips"][0]["hits"] = serde_json::json!([[1, 1000], [1, 1250]]);
+        json["clips"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(
+                {"id": 9, "pattern": 7, "start": 0, "end": 100, "hits": [[1, 0]]}
+            ));
+        let tidied = Project::from_value(json).unwrap();
+        assert_eq!(tidied.clips.len(), 1);
+        assert_eq!(tidied.clips[0].hits, vec![(1, 1000)]);
+        assert_eq!(tidied.next_clip_id, 2);
+    }
+
+    #[test]
     fn a_newer_format_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("project.json");
-        std::fs::write(&path, r#"{"format_version":4,"name":"t","mapset_dir":"m"}"#).unwrap();
+        std::fs::write(&path, r#"{"format_version":5,"name":"t","mapset_dir":"m"}"#).unwrap();
         assert!(matches!(
             Project::load(&path),
-            Err(ProjectError::TooNew { found: 4 })
+            Err(ProjectError::TooNew { found: 5 })
         ));
     }
 

@@ -1362,6 +1362,8 @@ canvas-hits-copied =
 # Nombre para lector de pantalla de la superficie de la línea de tiempo.
 canvas-editing-timeline = Línea de tiempo de edición
 canvas-place-hit-here = Colocar golpe aquí
+canvas-make-pattern = Crear patrón con la selección
+canvas-make-pattern-hint = Los golpes seleccionados forman un patrón, colocado donde están como un clip. Edita el patrón y cambian todos sus clips
 # Un archivo arrastrado sin nombre.
 canvas-sample = sample
 canvas-drop-on-body = Soltar { $file } en cuerpo de slider en { $time }
@@ -1735,6 +1737,39 @@ rail-use-shared-hint = Descarta la curva propia de esta dificultad y vuelve a se
 rail-guide = Guía
 rail-guide-off = No
 rail-guide-hint = Guía: muestra aquí los tiempos de objeto de otra dificultad, en solo lectura, mientras armas la capa base
+rail-clips = Clips
+clips-strip = Clips
+clips-strip-hint = Los clips colocan un patrón sobre una parte de la canción. Edita el patrón y todos sus clips lo siguen
+clips-do-place = Colocar un patrón aquí
+clips-clip-hint = Clip de { $pattern }
+clips-do-move = Moverlo, o arrastrar su final para estirarlo
+clips-do-edit = Editar el patrón
+clips-edit-pattern = Editar patrón…
+clips-duplicate = Duplicar a continuación
+clips-make-unique = Hacer único
+clips-copy-name = { $pattern } (copia)
+clips-unlink = Desvincular
+clips-unlink-hint = Quitar el clip pero dejar sus golpes como golpes normales
+clips-delete = Eliminar clip
+clips-place = Colocar patrón
+pattern-default-name = Patrón { $number }
+pattern-title = Patrón
+pattern-name = Nombre
+pattern-length = Duración
+pattern-beats =
+    { $count ->
+        [one] 1 tiempo
+       *[other] { $count } tiempos
+    }
+pattern-snap = Ajuste
+pattern-no-channels = Un patrón contiene golpes de canales de sample. Añade uno primero.
+pattern-used-by =
+    { $count ->
+        [one] Lo usa 1 clip. Un cambio aquí lo cambia.
+       *[other] Lo usan { $count } clips. Un cambio aquí los cambia todos.
+    }
+pattern-delete = Eliminar el patrón y sus clips
+pattern-cell = { $channel }, tiempo { $beat }, paso { $step }
 rail-objects = Objetos
 rail-legend-tick = Tick de slider con sonido personalizado
 rail-legend-empty = Vacío: ningún hitsound cae aquí

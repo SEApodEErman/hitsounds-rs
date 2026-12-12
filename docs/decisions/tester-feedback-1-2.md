@@ -1,4 +1,4 @@
-# Decisions: Tester feedback after v1.2.0 (D-173 onward)
+# Decisions: Tester feedback after v1.2.0 (D-173 to D-181)
 
 Index: [decisions.md](../decisions.md) · Checklist: [roadmap/tester-feedback-1-2.md](../roadmap/tester-feedback-1-2.md)
 
@@ -52,3 +52,11 @@ Spec: [design/sample-trim.md](../design/sample-trim.md) (§22).
 | ID | Decision |
 |---|---|
 | D-180 | **A sample loses its leading and trailing silence when it is loaded into a channel** (user, 2026-12-12, from tester feedback): a sample file copied into `samples/`, and a kit key copied or cut for a note. Not at export. *Claude's calls:* silence is anything **-60 dB under the sample's own peak** (the share the export auto-fix uses, D-12); it is **not a setting**, since only inaudible audio goes and the library keeps the original; WAV is written as lossless float WAV, OGG as OGG, an MP3 or FLAC sample as WAV, and an MP3 or FLAC kit key is copied unchanged because its copy keeps its name (D-106); stems, SoundFont renders and copies already in a project are untouched. |
+
+## Linked pattern clips (2026-12-12)
+
+Spec: [design/pattern-clips.md](../design/pattern-clips.md) (§23).
+
+| ID | Decision |
+|---|---|
+| D-181 | **Linked pattern clips, and project format 4** (user, 2026-12-12, from tester feedback: linked clips over a one-time stamp, with a format bump). A pattern is a named step rhythm across sample channels in 1/48-beat steps, whole beats long; a clip lays it over `start..end`, repeating it; editing the pattern lays every clip of it again. *Claude's calls:* a clip's hits are **ordinary base events** and the clip lists the ones it laid, so projection, overrides and export are unchanged and an edit takes exactly those back out; steps are timed on the layer's beat grid and truncated to whole ms (D-171), worked out by the editor and sent in `Edit::PutPattern` so `hs-core` needs no grid; Base and sample channels only; a hit edited in a lane leaves its clip until the pattern lays it again (*Make unique* and *Unlink* keep exceptions); clips move and stretch by the current snap. Format 4 adds `patterns` and `clips`, left out while empty; format-3 files load and upgrade, and an older app refuses format 4, which also guards the fields of D-176 to D-179. |

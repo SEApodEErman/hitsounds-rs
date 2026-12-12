@@ -84,6 +84,8 @@ pub const WAVE_HEIGHT: f32 = 48.0;
 pub const WAVE_HIDDEN_HEIGHT: f32 = 30.0;
 pub const VOLUME_HEIGHT: f32 = 52.0;
 pub const OBJECTS_HEIGHT: f32 = 30.0;
+/// The Clips strip over the lanes on Base, once there is a pattern (D-181).
+pub const CLIPS_HEIGHT: f32 = 26.0;
 /// The gap between a Hit volume point and its value bubble or entry field (D-93).
 pub const BUBBLE_OFFSET: f32 = 10.0;
 /// The height of the field a double-click on a volume point opens (D-93).

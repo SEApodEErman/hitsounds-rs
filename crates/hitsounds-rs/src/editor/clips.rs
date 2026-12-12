@@ -1,0 +1,721 @@
+//! Linked pattern clips on the Base layer (D-181): the Clips strip over the lanes,
+//! where a clip is selected, moved, stretched and opened, and the pattern editor, where
+//! a step changes every clip of the pattern at once.
+
+use super::canvas::{Canvas, Viewport, edit};
+use super::grid::{BeatGrid, DIVISORS};
+use crate::{
+    i18n, theme as t,
+    views::Emit,
+    widgets::{self, Hint},
+    worker::ProjectView,
+};
+use eframe::egui::{
+    self, Align2, ComboBox, CursorIcon, DragValue, FontId, Id, Pos2, Rect, RichText, Sense,
+    StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+};
+use hs_core::{
+    Channel, ChannelId, Clip, ClipId, Edit, Ms, Pattern, PatternId, pattern::TICKS_PER_BEAT,
+};
+
+/// How close to a clip's right end a press stretches the clip, in points.
+const STRETCH_EDGE: f32 = 6.0;
+/// The widest a pattern may be, in beats.
+const MAX_BEATS: u32 = 64;
+/// One step cell of the pattern editor, in points.
+const CELL: f32 = 18.0;
+/// The width of a pattern editor row's channel name, in points.
+const ROW_LABEL: f32 = 96.0;
+
+/// Whether the Clips strip is shown: on Base, once the project has a pattern.
+pub(crate) fn strip_shown(view: &ProjectView) -> bool {
+    view.layer.file.is_none() && !view.project.patterns.is_empty()
+}
+
+/// Every clip of `pattern`, laid again on the layer's beat grid: the edit that makes a
+/// change to the pattern reach all of them (D-181).
+pub(crate) fn relaid(view: &ProjectView, pattern: Pattern) -> Edit {
+    let clips = view
+        .project
+        .clips
+        .iter()
+        .filter(|c| c.pattern == pattern.id)
+        .map(|c| Clip {
+            hits: pattern.lay(&view.project, c.start, c.end, &view.layer.grid),
+            ..c.clone()
+        })
+        .collect();
+    Edit::PutPattern { pattern, clips }
+}
+
+/// One clip laid where `start` and `end` say.
+fn moved(view: &ProjectView, clip: &Clip, start: Ms, end: Ms) -> Option<Edit> {
+    let pattern = view.project.pattern(clip.pattern)?.clone();
+    let hits = pattern.lay(&view.project, start, end, &view.layer.grid);
+    Some(Edit::PutPattern {
+        pattern,
+        clips: vec![Clip {
+            start,
+            end,
+            hits,
+            ..clip.clone()
+        }],
+    })
+}
+
+/// The beat at or before `time`.
+fn beat_before(grid: &BeatGrid, time: f64) -> f64 {
+    let tick = grid.nearest_tick(time, 1);
+    if tick > time + 1.0 {
+        grid.step(tick, 1, -1)
+    } else {
+        tick
+    }
+}
+
+/// A new pattern from the selected hits of sample channels on Base, with a clip where
+/// they are (D-181): from the beat at or before the first hit, as many whole beats as
+/// they need. The hits are taken out and laid again by the clip, in one undo step.
+pub(crate) fn from_selection(view: &ProjectView, hits: &[(ChannelId, Ms)]) -> Option<Edit> {
+    if view.layer.file.is_some() {
+        return None;
+    }
+    let hits: Vec<(ChannelId, Ms)> = hits
+        .iter()
+        .copied()
+        .filter(|&(c, _)| view.project.channel(c).is_some_and(|c| !c.is_instrument()))
+        .collect();
+    let first = hits.iter().map(|h| h.1).min()?;
+    let last = hits.iter().map(|h| h.1).max()?;
+    let grid = &view.layer.grid;
+    let origin = beat_before(grid, f64::from(first));
+    let span = grid
+        .ticks_between(origin, f64::from(last), TICKS_PER_BEAT)
+        .max(0) as u32;
+    let beats = (span / TICKS_PER_BEAT + 1).min(MAX_BEATS);
+    let length = beats * TICKS_PER_BEAT;
+    let start = origin.max(0.0).floor() as Ms;
+    let end = grid
+        .advance(origin, TICKS_PER_BEAT, u64::from(length))
+        .floor() as Ms;
+    let name = i18n::tf(
+        "pattern-default-name",
+        &[("number", view.project.next_pattern_id.into())],
+    );
+    let pattern = Pattern::from_hits(0, name, &hits, start, length, grid);
+    let laid = pattern.lay(&view.project, start, end, grid);
+    Some(Edit::Batch {
+        edits: vec![
+            Edit::RemoveEvents {
+                diff: None,
+                events: hits,
+            },
+            Edit::PutPattern {
+                pattern,
+                clips: vec![Clip {
+                    id: 0,
+                    pattern: 0,
+                    start,
+                    end,
+                    hits: laid,
+                }],
+            },
+        ],
+    })
+}
+
+/// A drag on a clip: moving it, or stretching its end.
+#[derive(Clone, Copy)]
+struct Drag {
+    id: ClipId,
+    stretch: bool,
+    from: Pos2,
+    to: Pos2,
+}
+
+/// What a right-click on the strip found: a clip, or a time on empty strip.
+#[derive(Clone, Copy)]
+enum Menu {
+    Clip(ClipId),
+    Empty(Ms),
+}
+
+/// The Clips strip and the pattern editor's state, part of the timeline (D-181).
+#[derive(Default)]
+pub(crate) struct Clips {
+    pub selected: Option<ClipId>,
+    drag: Option<Drag>,
+    menu: Option<Menu>,
+    /// The pattern open in the pattern editor, and the snap its grid shows.
+    pub editing: Option<(PatternId, u32)>,
+}
+
+impl Clips {
+    /// Opens a pattern in the pattern editor, at a snap fine enough for every step.
+    pub fn open(&mut self, pattern: &Pattern) {
+        let fits = |d: u32| {
+            pattern
+                .steps
+                .iter()
+                .all(|s| s.at % (TICKS_PER_BEAT / d) == 0)
+        };
+        let divisor = DIVISORS
+            .iter()
+            .copied()
+            .filter(|&d| d >= 4 || pattern.steps.is_empty())
+            .find(|&d| fits(d))
+            .unwrap_or(16);
+        self.editing = Some((pattern.id, divisor));
+    }
+
+    /// Forgets clips and patterns that are gone.
+    pub fn adopt(&mut self, view: &ProjectView) {
+        if self
+            .selected
+            .is_some_and(|id| view.project.clip(id).is_none())
+        {
+            self.selected = None;
+        }
+        if self
+            .editing
+            .is_some_and(|(id, _)| view.project.pattern(id).is_none())
+        {
+            self.editing = None;
+        }
+        if self.drag.is_some_and(|d| view.project.clip(d.id).is_none()) {
+            self.drag = None;
+        }
+    }
+
+    /// Where a clip shows while dragged: moved by whole snaps, or its end stretched to
+    /// a snap but kept a step past its start.
+    fn placed(
+        drag: Option<Drag>,
+        view: &ProjectView,
+        viewport: Viewport,
+        divisor: u32,
+        clip: &Clip,
+    ) -> (Ms, Ms) {
+        let Some(drag) = drag.filter(|d| d.id == clip.id) else {
+            return (clip.start, clip.end);
+        };
+        let grid = &view.layer.grid;
+        let delta = f64::from(drag.to.x - drag.from.x) / viewport.scale;
+        if drag.stretch {
+            let first = grid.nearest_tick(f64::from(clip.start), TICKS_PER_BEAT);
+            let least = grid.advance(first, TICKS_PER_BEAT, 1).ceil() as Ms;
+            let end = grid.snap(f64::from(clip.end) + delta, divisor).max(least);
+            (clip.start, end)
+        } else {
+            let first = grid.nearest_tick(f64::from(clip.start), TICKS_PER_BEAT);
+            let ticks = grid
+                .ticks_between(first, f64::from(clip.end), TICKS_PER_BEAT)
+                .max(1) as u64;
+            let start = grid.snap(f64::from(clip.start) + delta, divisor);
+            let begin = grid.nearest_tick(f64::from(start), TICKS_PER_BEAT);
+            let end = grid.advance(begin, TICKS_PER_BEAT, ticks).floor() as Ms;
+            (start, end)
+        }
+    }
+
+    /// The clip under `point` on the strip, and whether it is at the clip's end.
+    fn at(
+        &self,
+        view: &ProjectView,
+        viewport: Viewport,
+        plot: Rect,
+        strip: Rect,
+        point: Pos2,
+    ) -> Option<(ClipId, bool)> {
+        if !strip.contains(point) {
+            return None;
+        }
+        view.project.clips.iter().rev().find_map(|clip| {
+            let left = viewport.x(plot, f64::from(clip.start));
+            let right = viewport.x(plot, f64::from(clip.end)).max(left + 4.0);
+            (point.x >= left && point.x <= right + 2.0)
+                .then_some((clip.id, point.x >= right - STRETCH_EDGE))
+        })
+    }
+
+    /// Draws the strip and handles its clicks, drags and menus. Called after the
+    /// timeline's own surface, so the strip takes the pointer over its rect.
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &Canvas<'_>,
+        viewport: Viewport,
+        divisor: u32,
+        emit: Emit<'_>,
+    ) {
+        let g = canvas.geometry;
+        let view = canvas.view;
+        let strip = g.clips;
+        if strip.height() <= 0.0 {
+            return;
+        }
+        let response = ui.interact(
+            strip,
+            Id::new("clips-strip"),
+            if canvas.ready {
+                Sense::click_and_drag()
+            } else {
+                Sense::hover()
+            },
+        );
+        response.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Other, canvas.ready, i18n::t("clips-strip"))
+        });
+        let pointer = response.interact_pointer_pos().or(response.hover_pos());
+        let under = pointer.and_then(|p| self.at(view, viewport, g.plot, strip, p));
+        if response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some((id, stretch)) = self.at(view, viewport, g.plot, strip, origin)
+        {
+            self.selected = Some(id);
+            self.drag = Some(Drag {
+                id,
+                stretch,
+                from: origin,
+                to: origin,
+            });
+        }
+        if let (Some(drag), Some(point)) = (self.drag.as_mut(), pointer) {
+            drag.to = point;
+        }
+        if response.drag_stopped()
+            && let Some(drag) = self.drag.take()
+            && let Some(clip) = view.project.clip(drag.id)
+        {
+            let (start, end) = Self::placed(Some(drag), view, viewport, divisor, clip);
+            if (start, end) != (clip.start, clip.end)
+                && let Some(change) = moved(view, clip, start, end)
+            {
+                edit(emit, change);
+            }
+        }
+        if response.clicked() {
+            self.selected = under.map(|(id, _)| id);
+        }
+        if response.double_clicked()
+            && let Some((id, _)) = under
+            && let Some(pattern) = view
+                .project
+                .clip(id)
+                .and_then(|c| view.project.pattern(c.pattern))
+        {
+            self.open(pattern);
+        }
+        if response.secondary_clicked()
+            && let Some(point) = pointer
+        {
+            self.menu = Some(match under {
+                Some((id, _)) => {
+                    self.selected = Some(id);
+                    Menu::Clip(id)
+                }
+                None => Menu::Empty(
+                    view.layer
+                        .grid
+                        .snap(viewport.time(g.plot, point.x), divisor),
+                ),
+            });
+        }
+        if let Some(menu) = self.menu {
+            response.context_menu(|ui| self.menu(ui, view, menu, emit));
+        }
+
+        // Paint: the strip, then each clip with its repeats marked.
+        let painter = ui.painter().with_clip_rect(strip.intersect(g.plot));
+        painter.rect_filled(strip, 0, t::CHROME);
+        painter.hline(
+            strip.x_range(),
+            strip.bottom() - t::HAIRLINE,
+            t::stroke(t::EDGE),
+        );
+        let grid = &view.layer.grid;
+        for clip in &view.project.clips {
+            let Some(pattern) = view.project.pattern(clip.pattern) else {
+                continue;
+            };
+            let (start, end) = Self::placed(self.drag, view, viewport, divisor, clip);
+            let left = viewport.x(g.plot, f64::from(start));
+            let right = viewport.x(g.plot, f64::from(end)).max(left + 4.0);
+            if right < g.plot.left() || left > g.plot.right() {
+                continue;
+            }
+            let rect = Rect::from_min_max(
+                pos2(left, strip.top() + 3.0),
+                pos2(right, strip.bottom() - 3.0),
+            );
+            let selected = self.selected == Some(clip.id);
+            let hovered = under.is_some_and(|(id, _)| id == clip.id);
+            painter.rect(
+                rect,
+                t::SMALL,
+                if hovered { t::HOVER } else { t::RAISED },
+                t::stroke(if selected { t::ACCENT } else { t::EDGE_STRONG }),
+                StrokeKind::Inside,
+            );
+            // Each repeat after the first starts at a faint line.
+            let first = grid.nearest_tick(f64::from(start), TICKS_PER_BEAT);
+            for repeat in 1..512_u64 {
+                let at = grid.advance(first, TICKS_PER_BEAT, repeat * u64::from(pattern.length));
+                if at >= f64::from(end) {
+                    break;
+                }
+                let x = viewport.x(g.plot, at);
+                if x > g.plot.right() {
+                    break;
+                }
+                painter.vline(
+                    x,
+                    (rect.top() + 3.0)..=(rect.bottom() - 3.0),
+                    t::stroke(t::EDGE_STRONG),
+                );
+            }
+            widgets::fitted_text(
+                &painter,
+                pos2(left.max(g.plot.left()) + 6.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                &pattern.name,
+                FontId::proportional(t::META_SIZE),
+                if selected { t::TEXT } else { t::MUTED },
+                (right - left.max(g.plot.left()) - 10.0).max(0.0),
+            );
+        }
+        // The playhead runs through the strip as through the lanes.
+        let x = viewport.x(g.plot, canvas.clock.position_ms);
+        if g.plot.x_range().contains(x) {
+            painter.vline(x, strip.y_range(), t::stroke(t::ACCENT));
+        }
+        if let Some((id, stretch)) = under {
+            ui.ctx().set_cursor_icon(if stretch {
+                CursorIcon::ResizeHorizontal
+            } else if self.drag.is_some() {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::Grab
+            });
+            if let Some(pattern) = view
+                .project
+                .clip(id)
+                .and_then(|c| view.project.pattern(c.pattern))
+            {
+                widgets::hint(
+                    ui.ctx(),
+                    Hint::new(i18n::tf(
+                        "clips-clip-hint",
+                        &[("pattern", pattern.name.as_str().into())],
+                    ))
+                    .key(i18n::t("key-drag"), i18n::t("clips-do-move"))
+                    .key(i18n::t("key-double-click"), i18n::t("clips-do-edit"))
+                    .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
+                );
+            }
+        } else if response.hovered() {
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(i18n::t("clips-strip-hint"))
+                    .key(i18n::t("key-right-click"), i18n::t("clips-do-place")),
+            );
+        }
+    }
+
+    fn menu(&mut self, ui: &mut Ui, view: &ProjectView, menu: Menu, emit: Emit<'_>) {
+        ui.set_min_width(t::MENU_WIDTH - 40.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        match menu {
+            Menu::Clip(id) => {
+                let Some(clip) = view.project.clip(id) else {
+                    return;
+                };
+                let Some(pattern) = view.project.pattern(clip.pattern) else {
+                    return;
+                };
+                if ui.button(i18n::t("clips-edit-pattern")).clicked() {
+                    self.open(pattern);
+                    ui.close();
+                }
+                if ui.button(i18n::t("clips-duplicate")).clicked() {
+                    // A copy right after this one, as long.
+                    let grid = &view.layer.grid;
+                    let first = grid.nearest_tick(f64::from(clip.start), TICKS_PER_BEAT);
+                    let last = grid.nearest_tick(f64::from(clip.end), TICKS_PER_BEAT);
+                    let ticks = grid.ticks_between(first, last, TICKS_PER_BEAT).max(1) as u64;
+                    let end = grid.advance(last, TICKS_PER_BEAT, ticks).floor() as Ms;
+                    let copy = Clip {
+                        id: 0,
+                        start: clip.end,
+                        end,
+                        hits: Vec::new(),
+                        ..clip.clone()
+                    };
+                    if let Some(change) = moved(view, &copy, copy.start, copy.end) {
+                        edit(emit, change);
+                    }
+                    ui.close();
+                }
+                if ui.button(i18n::t("clips-make-unique")).clicked() {
+                    // Its own copy of the pattern, so editing it changes only this clip.
+                    let name = i18n::tf(
+                        "clips-copy-name",
+                        &[("pattern", pattern.name.as_str().into())],
+                    );
+                    let unique = Pattern {
+                        id: 0,
+                        name,
+                        ..pattern.clone()
+                    };
+                    let hits = unique.lay(&view.project, clip.start, clip.end, &view.layer.grid);
+                    edit(
+                        emit,
+                        Edit::Batch {
+                            edits: vec![
+                                Edit::RemoveClip {
+                                    id,
+                                    keep_hits: false,
+                                },
+                                Edit::PutPattern {
+                                    pattern: unique,
+                                    clips: vec![Clip {
+                                        id: 0,
+                                        pattern: 0,
+                                        hits,
+                                        ..clip.clone()
+                                    }],
+                                },
+                            ],
+                        },
+                    );
+                    ui.close();
+                }
+                ui.separator();
+                if widgets::describe(
+                    ui.button(i18n::t("clips-unlink")),
+                    &i18n::t("clips-unlink-hint"),
+                    "",
+                )
+                .clicked()
+                {
+                    edit(
+                        emit,
+                        Edit::RemoveClip {
+                            id,
+                            keep_hits: true,
+                        },
+                    );
+                    ui.close();
+                }
+                if ui
+                    .button(RichText::new(i18n::t("clips-delete")).color(t::ERROR))
+                    .clicked()
+                {
+                    edit(
+                        emit,
+                        Edit::RemoveClip {
+                            id,
+                            keep_hits: false,
+                        },
+                    );
+                    ui.close();
+                }
+            }
+            Menu::Empty(at) => {
+                ui.label(t::meta(i18n::t("clips-place"), t::MUTED));
+                for pattern in &view.project.patterns {
+                    if ui.button(&pattern.name).clicked() {
+                        let grid = &view.layer.grid;
+                        let first = grid.nearest_tick(f64::from(at), TICKS_PER_BEAT);
+                        let end = grid
+                            .advance(first, TICKS_PER_BEAT, u64::from(pattern.length))
+                            .floor() as Ms;
+                        let clip = Clip {
+                            id: 0,
+                            pattern: pattern.id,
+                            start: at,
+                            end,
+                            hits: Vec::new(),
+                        };
+                        if let Some(change) = moved(view, &clip, at, end) {
+                            edit(emit, change);
+                        }
+                        ui.close();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pattern editor (D-181): a step grid of the sample channels across the
+    /// pattern's beats. Every change lays every clip of the pattern again.
+    pub fn editor(&mut self, ctx: &egui::Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
+        let Some((id, divisor)) = self.editing else {
+            return;
+        };
+        let Some(pattern) = view.project.pattern(id) else {
+            self.editing = None;
+            return;
+        };
+        let mut open = true;
+        let mut divisor = divisor;
+        let mut next = pattern.clone();
+        let mut remove = false;
+        egui::Window::new(i18n::t("pattern-title"))
+            .id(Id::new("pattern-editor"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(t::MODAL_WIDTH)
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(ready, |ui| {
+                    ui.set_max_width(t::MODAL_WIDTH);
+                    if let Some(name) = super::inspector::text_field(
+                        ui,
+                        "pattern-name",
+                        &i18n::t("pattern-name"),
+                        &pattern.name,
+                    ) {
+                        let name = name.trim();
+                        if !name.is_empty() {
+                            next.name = name.to_owned();
+                        }
+                    }
+                    let length_label = i18n::t("pattern-length");
+                    widgets::field(ui, &length_label, |ui| {
+                        let mut beats = (pattern.length / TICKS_PER_BEAT).max(1);
+                        let response = ui.add(
+                            DragValue::new(&mut beats)
+                                .range(1..=MAX_BEATS)
+                                .custom_formatter(|n, _| {
+                                    i18n::tf("pattern-beats", &[("count", (n as u32).into())])
+                                }),
+                        );
+                        response.widget_info(|| {
+                            WidgetInfo::labeled(WidgetType::DragValue, true, &length_label)
+                        });
+                        if response.changed() {
+                            next.length = beats * TICKS_PER_BEAT;
+                        }
+                    });
+                    let snap_label = i18n::t("pattern-snap");
+                    widgets::field(ui, &snap_label, |ui| {
+                        let combo = ComboBox::from_id_salt("pattern-snap")
+                            .selected_text(format!("1/{divisor}"))
+                            .show_ui(ui, |ui| {
+                                for d in DIVISORS {
+                                    ui.selectable_value(&mut divisor, d, format!("1/{d}"));
+                                }
+                            });
+                        combo.response.widget_info(|| {
+                            WidgetInfo::labeled(WidgetType::ComboBox, true, &snap_label)
+                        });
+                    });
+                    ui.add_space(t::GAP);
+                    let channels: Vec<&Channel> = view
+                        .project
+                        .channels
+                        .iter()
+                        .filter(|c| !c.is_instrument())
+                        .collect();
+                    if channels.is_empty() {
+                        widgets::help(ui, &i18n::t("pattern-no-channels"));
+                    }
+                    egui::ScrollArea::both()
+                        .max_height(320.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for channel in channels {
+                                step_row(ui, &mut next, channel, divisor);
+                            }
+                        });
+                    ui.add_space(t::GAP);
+                    let uses = view
+                        .project
+                        .clips
+                        .iter()
+                        .filter(|c| c.pattern == id)
+                        .count();
+                    widgets::help(ui, &i18n::tf("pattern-used-by", &[("count", uses.into())]));
+                    if ui
+                        .button(RichText::new(i18n::t("pattern-delete")).color(t::ERROR))
+                        .clicked()
+                    {
+                        remove = true;
+                    }
+                });
+            });
+        if remove {
+            edit(emit, Edit::RemovePattern { id });
+            self.editing = None;
+            return;
+        }
+        let next = next.normalized();
+        if next != *pattern {
+            edit(emit, relaid(view, next));
+        }
+        self.editing = open.then_some((id, divisor));
+    }
+}
+
+/// One channel's row of step cells: a cell per snap step across the pattern, shaded by
+/// beat as the rack's pads are, lit in the channel's colour where it has a step.
+fn step_row(ui: &mut Ui, pattern: &mut Pattern, channel: &Channel, divisor: u32) {
+    let colour = t::channel_color(&channel.color);
+    let size = TICKS_PER_BEAT / divisor.max(1);
+    let cells = pattern.length / size;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let (label, _) = ui.allocate_exact_size(vec2(ROW_LABEL, CELL), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(
+            Rect::from_min_size(label.min + vec2(0.0, 3.0), vec2(4.0, CELL - 6.0)),
+            1,
+            colour,
+        );
+        widgets::fitted_text(
+            p,
+            pos2(label.left() + 9.0, label.center().y),
+            Align2::LEFT_CENTER,
+            &channel.name,
+            FontId::proportional(t::META_SIZE + 1.0),
+            t::TEXT,
+            ROW_LABEL - 12.0,
+        );
+        for cell in 0..cells {
+            let at = cell * size;
+            let step = hs_core::Step {
+                channel: channel.id,
+                at,
+            };
+            let lit = pattern.steps.contains(&step);
+            let (rect, response) = ui.allocate_exact_size(vec2(CELL - 4.0, CELL), Sense::click());
+            let beat = at / TICKS_PER_BEAT;
+            let label = i18n::tf(
+                "pattern-cell",
+                &[
+                    ("channel", channel.name.as_str().into()),
+                    ("beat", (beat + 1).into()),
+                    ("step", (cell % divisor + 1).into()),
+                ],
+            );
+            response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, lit, &label));
+            let pad = if beat % 2 == 1 { t::PAD_ALT } else { t::PAD };
+            let fill = if lit {
+                colour
+            } else if response.hovered() {
+                t::HOVER
+            } else {
+                pad
+            };
+            ui.painter().rect_filled(rect, 2, fill);
+            if response.clicked() {
+                if lit {
+                    pattern.steps.retain(|s| *s != step);
+                } else {
+                    pattern.steps.push(step);
+                }
+            }
+        }
+    });
+}
