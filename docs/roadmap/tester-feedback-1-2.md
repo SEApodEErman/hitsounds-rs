@@ -37,6 +37,15 @@ fields and patterns need project format 4 (D-181).
   placed over parts of the song, where editing the pattern changes every copy. The
   user chose linked clips over a one-time stamp; project format 4 (D-181, design §23).
 
+## Resume here (2026-12-12)
+- A code review of the seven feature commits found 13 problems, all fixed in
+  `e5ed0cd`, `231c2bd` and `a6cad56` (trim on load, pattern clips, groups and id
+  counters).
+- A UX review came next. Its findings, not yet confirmed or applied, and what is
+  waiting on the user are in
+  [roadmap/tester-feedback-1-2-ux.md](tester-feedback-1-2-ux.md): start at its
+  *Resume here*.
+
 ## Before release
 - [ ] Hand checks in the running app on a real mapset copy: row tints and heights,
   groups, the *when stacked* switch and lane marks, a level curve on the Hit volume
