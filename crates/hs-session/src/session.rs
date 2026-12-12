@@ -709,8 +709,8 @@ impl Session {
     }
 
     /// Whether the project has changes that aren't saved. Monitoring-only controls
-    /// (mute, solo, monitor source; D-14a) and the monotonic `next_channel_id` counter
-    /// don't mark a saved project dirty.
+    /// (mute, solo, monitor source; D-14a), layout (row heights, D-176; folded groups,
+    /// D-177) and the monotonic id counters don't mark a saved project dirty.
     pub fn dirty(&self) -> bool {
         !projects_same_saved(&self.project, &self.saved)
     }
@@ -2231,6 +2231,12 @@ fn projects_same_saved(a: &Project, b: &Project) -> bool {
         for ch in &mut copy.channels {
             ch.muted = false;
             ch.solo = false;
+            // Layout, kept out of edit history like monitoring (D-176).
+            ch.row_height = None;
+        }
+        // A group's fold is layout too (D-177).
+        for group in &mut copy.groups {
+            group.folded = false;
         }
         copy
     };
@@ -3049,6 +3055,29 @@ Bookmarks: {bookmarks}
             })
             .unwrap();
         assert!(!session.dirty(), "mute is monitoring-only (D-14a)");
+        // Nor does layout: a row's height (D-176) or a folded group (D-177).
+        session
+            .edit(&Edit::SetRowHeight {
+                id,
+                height: Some(60),
+            })
+            .unwrap();
+        assert!(!session.dirty(), "a row height is layout");
+        session
+            .edit(&Edit::AddGroup {
+                name: "Drums".into(),
+                channels: vec![id],
+            })
+            .unwrap();
+        session.save().unwrap();
+        let group = session.project.groups[0].id;
+        session
+            .edit(&Edit::FoldGroup {
+                id: group,
+                folded: true,
+            })
+            .unwrap();
+        assert!(!session.dirty(), "a fold is layout");
     }
 
     #[test]
