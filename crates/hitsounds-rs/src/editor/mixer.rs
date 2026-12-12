@@ -101,6 +101,15 @@ pub fn show(
                                 FontId::monospace(t::META_SIZE),
                                 t::DIM,
                             );
+                            // D-187: the channel's rule and volume curve, as on its row.
+                            let marks = super::rail::state_marks(channel);
+                            super::rail::paint_state_marks(
+                                &p,
+                                &marks,
+                                rect.right() - 4.0,
+                                rect.top() + 18.0,
+                                t::MUTED,
+                            );
                             let mut job = LayoutJob::simple_singleline(
                                 channel.name.clone(),
                                 FontId::proportional(t::META_SIZE + 1.0),

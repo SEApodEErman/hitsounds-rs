@@ -1949,6 +1949,9 @@ rail-silent-slide = Slide silencioso
 rail-audio-only = Aquí solo se pueden soltar archivos de audio (WAV, OGG, MP3, FLAC)
 rail-one-sample = Un canal reproduce un solo sample, así que { $channel } tomó el primero. Suelta varios en Añadir canal para crear un canal por cada uno
 rail-reset-row-height = Restablecer la altura de la fila
+rail-state-drop = En golpes compartidos: Quitar
+rail-state-mix = En golpes compartidos: Mezclar
+rail-state-curve = Tiene curva de volumen
 
 ## Panel Explorador (D-61, D-99, D-114, D-124)
 

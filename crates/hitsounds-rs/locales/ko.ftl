@@ -1555,6 +1555,9 @@ rail-silent-slide = 무음 슬라이드
 rail-audio-only = 오디오 파일(WAV, OGG, MP3, FLAC)만 여기에 놓을 수 있습니다
 rail-one-sample = 채널은 샘플 하나만 재생하므로 { $channel }에 첫 번째 파일만 적용했습니다. 파일마다 채널을 만들려면 '채널 추가'에 여러 개를 놓으세요
 rail-reset-row-height = 행 높이 초기화
+rail-state-drop = 함께 울리는 히트: 빼기
+rail-state-mix = 함께 울리는 히트: 믹스
+rail-state-curve = 볼륨 곡선 있음
 
 ## Browser dock (D-61, D-99, D-114, D-124)
 

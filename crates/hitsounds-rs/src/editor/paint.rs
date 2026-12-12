@@ -233,13 +233,16 @@ fn group_lane(
     }
     let mut mesh = Mesh::default();
     let height = (area.height() - t::PAD_INSET * 4.0).max(4.0);
+    let any_solo = view.project.channels.iter().any(|c| c.solo);
     for row in view.project.group_run(id) {
         let (Some(channel), Some(lane)) =
             (view.project.channels.get(row), view.layer.lanes.get(row))
         else {
             continue;
         };
-        let color = t::channel_color(&channel.color).gamma_multiply(0.7);
+        // D-187: a member that isn't heard has faint ticks.
+        let heard = !channel.muted && (!any_solo || channel.solo);
+        let color = t::channel_color(&channel.color).gamma_multiply(if heard { 0.7 } else { 0.22 });
         let mut last_x = f32::NEG_INFINITY;
         for &time in &lane.hits[grid::visible(&lane.hits, from, until, |t| *t)] {
             let x = state.viewport.x(area, f64::from(time));

@@ -5577,3 +5577,62 @@ fn delete_removes_the_selected_clip_and_escape_steps_back() {
         })
     ));
 }
+
+/// D-187: a channel on Drop or Mix in, or with a volume curve, shows it on its row; a
+/// collapsed group shows a soloed member; a muted member's ticks fade in its lane.
+#[test]
+fn rows_show_rules_curves_and_a_collapsed_groups_solo() {
+    use egui_phosphor::regular as icons;
+    let mut fixture = Fixture::new(3);
+    fixture.view.project.channels[0].stacked = hs_core::Stacked::Mix;
+    fixture.view.project.channels[1].level =
+        hs_core::VolumeEnvelope::new(vec![hs_core::VolumePoint {
+            time: 0,
+            volume: 50,
+            curve: Curve::Linear,
+        }]);
+    let third = fixture.view.project.channels[2].id;
+    let marks = super::rail::state_marks(&fixture.view.project.channels[0]);
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].1, "On shared hits: Mix in");
+    let mut h = harness(fixture);
+    h.step();
+    let texts = |h: &Harness<'_, Fixture>| -> Vec<String> {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let shown = texts(&h);
+    assert!(shown.iter().any(|t| t == icons::ARROWS_MERGE));
+    assert!(shown.iter().any(|t| t == icons::CHART_LINE));
+    // A collapsed group with a soloed member says so on its header.
+    for edit in [
+        Edit::AddGroup {
+            name: "Hats".into(),
+            channels: vec![third],
+        },
+        Edit::SetMonitor {
+            id: third,
+            muted: false,
+            solo: true,
+        },
+        Edit::FoldGroup {
+            id: 1,
+            folded: true,
+        },
+    ] {
+        h.state_mut().apply(&edit);
+    }
+    h.run_steps(2);
+    let header = group_header(&h);
+    let solo = h.output().shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Text(text)
+            if text.galley.text() == "S" && header.contains(text.pos))
+    });
+    assert!(solo, "the header marks the soloed member");
+}

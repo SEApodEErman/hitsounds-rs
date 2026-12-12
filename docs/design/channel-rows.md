@@ -106,6 +106,16 @@ issue on a folded channel unfolds its group. Folding is layout, like a row's hei
 *Group N*), *Move to group* (any other group) and *Remove from group*. More channels go
 in by dropping them on the header.
 
+## 19.2a A row shows its state (D-187)
+
+A channel on *Drop* or *Mix in* (D-178), or with a volume curve (D-179), shows a small
+icon for each at the end of its name plate, before the merge badge, where the plate
+still leaves room for some of the name; the same icons sit at the top of its mixer
+strip, and the plate's hover line names them (*On shared hits: Mix in*, *Has a volume
+curve*). A collapsed group's header shows a solo tag when a member is soloed and a
+mute icon when one is muted (brighter when all are), and its summary lane fades the
+ticks of members that aren't heard.
+
 ## 19.3a In the menus (D-185)
 
 View has *Collapse all groups*, *Expand all groups* and *Reset all row heights*, each

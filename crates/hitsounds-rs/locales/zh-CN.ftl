@@ -1590,6 +1590,9 @@ rail-silent-slide = 静音滑动
 rail-audio-only = 此处仅支持拖放音频文件（WAV、OGG、MP3、FLAC）
 rail-one-sample = 每个通道只能播放一个采样，因此 { $channel } 载入了第一个文件。将多个文件拖放到“添加通道”可为每个文件单独创建通道
 rail-reset-row-height = 重置行高
+rail-state-drop = 共用音效点时：舍弃
+rail-state-mix = 共用音效点时：混入
+rail-state-curve = 有音量曲线
 
 ## 浏览器面板（D-61、D-99、D-114、D-124）
 

@@ -1911,6 +1911,9 @@ rail-silent-slide = Silent slide
 rail-audio-only = Only audio files (WAV, OGG, MP3, FLAC) can be dropped here
 rail-one-sample = A channel plays one sample, so { $channel } got the first. Drop several on Add channel for a channel each
 rail-reset-row-height = Reset row height
+rail-state-drop = On shared hits: Drop
+rail-state-mix = On shared hits: Mix in
+rail-state-curve = Has a volume curve
 
 ## Browser dock (D-61, D-99, D-114, D-124)
 

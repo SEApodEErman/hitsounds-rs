@@ -349,19 +349,52 @@ impl Rail {
             FontId::new(13.0, t::icon_family()),
             t::DIM,
         );
-        let count = view.project.group_run(id).len().to_string();
+        let run = view.project.group_run(id);
+        let count = run.len().to_string();
         let count = p.layout_no_wrap(count, FontId::monospace(t::META_SIZE), t::DIM);
-        let count_at = pos2(
+        let mut count_at = pos2(
             rect.right() - t::GAP - count.size().x,
             y - count.size().y / 2.0,
         );
+        // D-187: a collapsed group still shows that members are soloed or muted.
+        let members = &view.project.channels[run];
+        let mut end = count_at.x - 4.0;
+        if group.folded {
+            if members.iter().any(|c| c.muted) {
+                let all = members.iter().all(|c| c.muted);
+                end -= STATE_MARK;
+                p.text(
+                    pos2(end + STATE_MARK / 2.0, y),
+                    Align2::CENTER_CENTER,
+                    icons::SPEAKER_SIMPLE_SLASH,
+                    FontId::new(t::META_SIZE + 1.0, t::icon_family()),
+                    if all { t::MUTED } else { t::DIM },
+                );
+            }
+            if members.iter().any(|c| c.solo) {
+                end -= STATE_MARK + 2.0;
+                let tag = Rect::from_center_size(
+                    pos2(end + STATE_MARK / 2.0, y),
+                    vec2(STATE_MARK + 1.0, 14.0),
+                );
+                p.rect_filled(tag, t::SMALL, t::WARNING.gamma_multiply(0.22));
+                p.text(
+                    tag.center(),
+                    Align2::CENTER_CENTER,
+                    i18n::t("rail-solo-letter"),
+                    FontId::monospace(t::META_SIZE),
+                    t::WARNING,
+                );
+            }
+            count_at.x = count_at.x.max(end);
+        }
         let left = caret.x + 28.0;
         let mut job = LayoutJob::simple_singleline(
             group.name.clone(),
             FontId::proportional(t::BODY_SIZE),
             t::TEXT,
         );
-        job.wrap = TextWrapping::truncate_at_width((count_at.x - left - t::GAP).max(0.0));
+        job.wrap = TextWrapping::truncate_at_width((end.min(count_at.x) - left - t::GAP).max(0.0));
         let name = p.layout_job(job);
         p.galley(pos2(left, y - name.size().y / 2.0), name, t::TEXT);
         p.galley(count_at, count, t::DIM);
@@ -1596,14 +1629,27 @@ impl Rail {
             );
             left += t::META_SIZE + 5.0;
         }
+        // D-187: the channel's rule and volume curve, before the merge badge, where the
+        // plate has room for them beside some of the name.
+        let marks = state_marks(channel);
+        let end = badge.map_or(rect.right() - 3.0, |badge| badge.left() - 2.0);
+        let end = if !marks.is_empty() && end - left >= 40.0 + STATE_MARK * marks.len() as f32 {
+            paint_state_marks(
+                p,
+                &marks,
+                end,
+                rect.center().y,
+                if channel.muted { t::DIM } else { t::MUTED },
+            )
+        } else {
+            end
+        };
         let mut job = LayoutJob::simple_singleline(
             channel.name.clone(),
             FontId::proportional(t::BODY_SIZE),
             if channel.muted { t::MUTED } else { t::TEXT },
         );
-        job.wrap = TextWrapping::truncate_at_width(
-            (badge.map_or(rect.right(), |badge| badge.left()) - left - 6.0).max(0.0),
-        );
+        job.wrap = TextWrapping::truncate_at_width((end - left - 3.0).max(0.0));
         let galley = p.layout_job(job);
         p.galley(
             pos2(left, rect.center().y - galley.size().y / 2.0),
@@ -1623,20 +1669,66 @@ impl Rail {
             channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
         });
         if response.contains_pointer() && !on_badge {
+            let mut line = format!(
+                "{}  ·  {}  ·  {}",
+                channel.name,
+                slot_label(channel),
+                sound_label(channel)
+            );
+            for (_, words) in &marks {
+                line.push_str("  ·  ");
+                line.push_str(words);
+            }
             widgets::hint(
                 ui.ctx(),
-                Hint::new(format!(
-                    "{}  ·  {}  ·  {}",
-                    channel.name,
-                    slot_label(channel),
-                    sound_label(channel)
-                ))
-                .key(i18n::t("key-click"), i18n::t("rail-do-select"))
-                .key(i18n::t("key-double-click"), i18n::t("rail-do-rename"))
-                .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
+                Hint::new(line)
+                    .key(i18n::t("key-click"), i18n::t("rail-do-select"))
+                    .key(i18n::t("key-double-click"), i18n::t("rail-do-rename"))
+                    .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
             );
         }
     }
+}
+
+/// The marks a channel's row shows for what it does beyond its slot (D-187): its *On
+/// shared hits* rule when that isn't Keep (D-178), and a volume curve (D-179). Each is
+/// an icon and the words for it.
+pub(super) fn state_marks(channel: &Channel) -> Vec<(&'static str, String)> {
+    let mut marks = Vec::new();
+    match channel.stacked {
+        hs_core::Stacked::Keep => {}
+        hs_core::Stacked::Drop => marks.push((icons::SPEAKER_SIMPLE_X, i18n::t("rail-state-drop"))),
+        hs_core::Stacked::Mix => marks.push((icons::ARROWS_MERGE, i18n::t("rail-state-mix"))),
+    }
+    if !channel.level.is_empty() {
+        marks.push((icons::CHART_LINE, i18n::t("rail-state-curve")));
+    }
+    marks
+}
+
+/// The width one state mark takes, in points (D-187).
+pub(super) const STATE_MARK: f32 = 13.0;
+
+/// Draws state marks right-aligned to end at `right`, returning where they begin.
+pub(super) fn paint_state_marks(
+    painter: &egui::Painter,
+    marks: &[(&'static str, String)],
+    right: f32,
+    y: f32,
+    colour: Color32,
+) -> f32 {
+    let mut x = right;
+    for (icon, _) in marks.iter().rev() {
+        x -= STATE_MARK;
+        painter.text(
+            pos2(x + STATE_MARK / 2.0, y),
+            Align2::CENTER_CENTER,
+            *icon,
+            FontId::new(t::META_SIZE + 1.0, t::icon_family()),
+            colour,
+        );
+    }
+    x
 }
 
 /// Where a name plate's merge mark goes (D-134). Too narrow a plate keeps only the icon.

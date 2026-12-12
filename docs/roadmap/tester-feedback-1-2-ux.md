@@ -74,7 +74,7 @@ bugs, fixed without asking once each is confirmed.
   "When stacked" → "On shared hits" (to a mapper, "stacked" means hit circles); Fold /
   Unfold → Collapse / Expand; clip *Unlink* → *Convert to hits*; "Volume over time" and
   "level curve" → one name, "Volume curve".
-- [ ] **B5. Show state on the channel row**: a small badge when a channel is on Drop or
+- [x] **B5. Show state on the channel row**: a small badge when a channel is on Drop or
   Mix in, or has a volume curve (on the rack and the mixer strip); solo and mute
   markers on a folded group's header, with muted members' ticks dimmed in its lane.
 - [ ] **B6. Show costs and dead ends where the choice is made**: Mix in shows its
