@@ -53,6 +53,16 @@ pub struct Clip {
     pub hits: Vec<(ChannelId, Ms)>,
 }
 
+/// Where a clip ending at `end` stops, for comparing repeat and step times against: the
+/// end is truncated to whole ms like the start, so its tick is found again, less a
+/// little slack. Otherwise a repeat landing a rounding error short of the end would be
+/// laid as an extra hit 1 ms inside it.
+pub fn clip_end(grid: &BeatGrid, end: Ms) -> f64 {
+    let end = f64::from(end);
+    let tick = grid.nearest_tick(end, TICKS_PER_BEAT);
+    (if (tick - end).abs() <= 1.0 { tick } else { end }) - 1e-6
+}
+
 impl Pattern {
     /// Sorts and dedups the steps, keeps them inside the length, and keeps the length
     /// at least one tick.
@@ -89,7 +99,7 @@ impl Pattern {
         }
         // A truncated start sits up to 1 ms before its tick; find the tick again.
         let first = grid.nearest_tick(f64::from(start), TICKS_PER_BEAT);
-        let end = f64::from(end);
+        let end = clip_end(grid, end);
         for repeat in 0..MAX_REPEATS {
             let origin = grid.advance(
                 first,
@@ -304,6 +314,28 @@ mod tests {
             .map(|h| h.1)
             .collect();
         assert_eq!(times, vec![0, 500, 1000, 2000, 3000]);
+    }
+
+    /// At 180 BPM, beat 3 is a rounding error short of 1000 ms: no extra repeat at 999.
+    #[test]
+    fn a_clip_ending_on_a_beat_lays_no_repeat_a_rounding_error_short_of_it() {
+        let grid = BeatGrid::new(vec![Redline {
+            time: 0.0,
+            beat_length: 60_000.0 / 180.0,
+            meter: 4,
+        }]);
+        let beat = Pattern {
+            steps: vec![Step { channel: 1, at: 0 }],
+            ..offbeats()
+        };
+        let times = |start, end| -> Vec<Ms> {
+            beat.lay(&project(), start, end, &grid)
+                .into_iter()
+                .map(|h| h.1)
+                .collect()
+        };
+        assert_eq!(times(0, 1000), vec![0, 333, 666]);
+        assert_eq!(times(1666, 2000), vec![1666]);
     }
 
     #[test]

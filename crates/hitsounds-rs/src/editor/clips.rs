@@ -15,7 +15,8 @@ use eframe::egui::{
     StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use hs_core::{
-    Channel, ChannelId, Clip, ClipId, Edit, Ms, Pattern, PatternId, pattern::TICKS_PER_BEAT,
+    Channel, ChannelId, Clip, ClipId, Edit, Ms, Pattern, PatternId,
+    pattern::{TICKS_PER_BEAT, clip_end},
 };
 
 /// How close to a clip's right end a press stretches the clip, in points.
@@ -98,6 +99,13 @@ pub(crate) fn from_selection(view: &ProjectView, hits: &[(ChannelId, Ms)]) -> Op
     let end = grid
         .advance(origin, TICKS_PER_BEAT, u64::from(length))
         .floor() as Ms;
+    // A selection longer than MAX_BEATS: only the hits the pattern holds move into it;
+    // the rest stay where they are.
+    let stop = clip_end(grid, end);
+    let hits: Vec<(ChannelId, Ms)> = hits
+        .into_iter()
+        .filter(|&(_, time)| f64::from(time) < stop)
+        .collect();
     let name = i18n::tf(
         "pattern-default-name",
         &[("number", view.project.next_pattern_id.into())],
@@ -162,7 +170,7 @@ impl Clips {
         let divisor = DIVISORS
             .iter()
             .copied()
-            .filter(|&d| d >= 4 || pattern.steps.is_empty())
+            .filter(|&d| d >= 4)
             .find(|&d| fits(d))
             .unwrap_or(16);
         self.editing = Some((pattern.id, divisor));
@@ -176,13 +184,17 @@ impl Clips {
         {
             self.selected = None;
         }
-        if self
-            .editing
-            .is_some_and(|(id, _)| view.project.pattern(id).is_none())
+        // D-181: patterns are Base only, so a difficulty layer closes the editor and
+        // ends a drag, which would otherwise lay Base hits on that layer's grid.
+        let base = view.layer.file.is_none();
+        if !base
+            || self
+                .editing
+                .is_some_and(|(id, _)| view.project.pattern(id).is_none())
         {
             self.editing = None;
         }
-        if self.drag.is_some_and(|d| view.project.clip(d.id).is_none()) {
+        if !base || self.drag.is_some_and(|d| view.project.clip(d.id).is_none()) {
             self.drag = None;
         }
     }
@@ -361,7 +373,7 @@ impl Clips {
             let first = grid.nearest_tick(f64::from(start), TICKS_PER_BEAT);
             for repeat in 1..512_u64 {
                 let at = grid.advance(first, TICKS_PER_BEAT, repeat * u64::from(pattern.length));
-                if at >= f64::from(end) {
+                if at >= clip_end(grid, end) {
                     break;
                 }
                 let x = viewport.x(g.plot, at);
@@ -467,7 +479,9 @@ impl Clips {
                         name,
                         ..pattern.clone()
                     };
-                    let hits = unique.lay(&view.project, clip.start, clip.end, &view.layer.grid);
+                    // D-181: the clip keeps its hits as they are, lane exceptions included,
+                    // until the new pattern's first edit lays it again.
+                    let hits = clip.hits.clone();
                     edit(
                         emit,
                         Edit::Batch {

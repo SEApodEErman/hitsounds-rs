@@ -2827,6 +2827,37 @@ fn dragging_a_clip_moves_its_hits_and_its_end_stretches_it() {
     assert_eq!(project.channels[0].events, vec![1500, 2000, 2500]);
 }
 
+/// D-181: a selection longer than a pattern can be keeps the hits past its end.
+#[test]
+fn a_pattern_from_a_long_selection_leaves_the_hits_past_its_end() {
+    let fixture = Fixture::new(2);
+    // 81 beats at 120 BPM; a pattern holds 64.
+    let hits: Vec<(hs_core::ChannelId, hs_core::Ms)> =
+        (0..=80).map(|beat| (1, beat * 500)).collect();
+    let Some(Edit::Batch { edits }) = super::clips::from_selection(&fixture.view, &hits) else {
+        panic!("a pattern is made");
+    };
+    let Edit::RemoveEvents { events, .. } = &edits[0] else {
+        panic!("the selection's hits move into the pattern");
+    };
+    assert_eq!(events.len(), 64);
+    assert!(events.iter().all(|&(_, time)| time < 32_000));
+}
+
+/// §21: the pattern editor opens at 1/4 or finer, even on an empty pattern.
+#[test]
+fn an_empty_pattern_opens_at_a_quarter_snap() {
+    let mut fixture = Fixture::new(2);
+    let pattern = hs_core::Pattern {
+        id: 1,
+        name: "Empty".into(),
+        length: hs_core::pattern::TICKS_PER_BEAT,
+        steps: Vec::new(),
+    };
+    fixture.timeline.clips.open(&pattern);
+    assert_eq!(fixture.timeline.clips.editing, Some((1, 4)));
+}
+
 #[test]
 fn a_step_in_the_pattern_editor_changes_every_clip() {
     let mut fixture = with_clip();
