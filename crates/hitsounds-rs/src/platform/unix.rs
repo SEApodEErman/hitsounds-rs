@@ -1,7 +1,7 @@
 //! The part of the platform layer (D-164) that macOS and Linux share. What differs
-//! between them is in `macos.rs` and `linux.rs`. Both still run on the stock window
-//! frame: each `TODO(port 3b)` is replaced by the shared title bar (design §17.3,
-//! §17.13).
+//! between them is in `macos.rs` and `linux.rs`. Linux keeps the stock window frame
+//! (D-164). macOS runs on it too until its title bar is built: each
+//! `TODO(port 3b)` is for that (design §17.3, §17.13).
 
 use eframe::egui::{Context, Event, Key, Rect, Vec2};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle};
@@ -32,7 +32,7 @@ impl Owner {
 
 /// Where the top bar's drag area and maximize button are. The stock frame needs
 /// neither.
-// TODO(port 3b): drive `StartDrag` and the maximize hover from these.
+// TODO(port 3b): on macOS, drive `StartDrag` from the drag area.
 pub fn layout(_drag: Rect, _max: Rect, _pixels_per_point: f32) {}
 
 /// `false`: the caller sets the minimum size through eframe, which is right for the
@@ -56,8 +56,9 @@ pub fn maximize_hovered() -> bool {
     false
 }
 
-/// Alt+Space as a transport key (D-46).
-// TODO(port 3b): read Alt+Space from egui input.
+/// Alt+Space as a transport key (D-46). Not on Linux, where most window managers
+/// open their window menu with it.
+// TODO(port 3b): on macOS, read Alt+Space from egui input.
 pub fn take_alt_space() -> bool {
     false
 }
@@ -247,12 +248,6 @@ pub fn open_url(url: &str) {
 /// Nothing to do: Unix has no DLL search to narrow, and ONNX Runtime is loaded by
 /// full path (D-132, D-168).
 pub fn harden_dll_search() {}
-
-/// The osu!stable install the OS registered for `.osz` files. Not found off Windows.
-// TODO(port 4): look in the usual Wine prefixes (D-167).
-pub fn registered_osu_install() -> Option<PathBuf> {
-    None
-}
 
 #[cfg(test)]
 mod tests {

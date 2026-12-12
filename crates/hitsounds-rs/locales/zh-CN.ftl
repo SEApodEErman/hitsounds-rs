@@ -285,9 +285,19 @@ settings-clear = 清除
 settings-osu-songs-folder = osu! Songs 文件夹
 settings-new-project-and-change-mapset = “新建项目”和“更换谱面集”会像 osu! 选歌界面一样按名称列出此文件夹中的谱面集。列表会在启动间缓存，并在每次打开时检查变更。
 settings-found-in-your-osu-install = 已在你的 osu! 安装目录中找到
-settings-no-osu-install-was-found = 未在常见路径找到 osu! 安装目录
-settings-use-the-osu-install = 使用 osu! 安装目录
-settings-forget-this-folder-and-use = 清除此文件夹，改为使用 osu! 安装目录中的 Songs 文件夹（若存在）
+settings-no-osu-install-was-found = { $os ->
+    [macos] 未在“应用程序”中找到 osu! 应用
+    [linux] 无法自动找到通过 Wine 运行的 osu!，请选择其 Wine 前缀中的 Songs 文件夹
+   *[other] 未在常见路径找到 osu! 安装目录
+}
+settings-use-the-osu-install = { $os ->
+    [linux] 清除
+   *[other] 使用 osu! 安装目录
+}
+settings-forget-this-folder-and-use = { $os ->
+    [linux] 清除此文件夹设置
+   *[other] 清除此文件夹，改为使用 osu! 安装目录中的 Songs 文件夹（若存在）
+}
 settings-projects-folder = 项目文件夹
 settings-new-projects-are-created-here = 新建项目会自动以谱面集命名并创建在此处，不再每次询问。未设置时，hitsounds-rs 每次都会询问保存位置。项目保存在谱面集外部，因为提交 Rank 前必须清理未使用的文件。
 settings-this-folder-is-not-available-2 = 此文件夹不可用，因此新建项目时会询问保存位置
@@ -665,7 +675,11 @@ mapsets-changed-weeks = { $count } 周前修改
 mapsets-changed-months = { $count } 个月前修改
 mapsets-changed-years = { $count } 年前修改
 mapsets-no-songs-title = 设置你的 osu! Songs 文件夹
-mapsets-no-songs-body = hitsounds-rs 会列出其中的谱面集，方便你按名称直接挑选。由于未在常见路径找到 osu! 安装目录，请手动指定一次该文件夹；设置会保存在“应用设置”中。
+mapsets-no-songs-body = { $os ->
+    [macos] hitsounds-rs 会列出其中的谱面集，方便你按名称直接挑选。由于未在“应用程序”中找到 osu! 应用，请手动指定一次该文件夹；设置会保存在“应用设置”中。如需选择 osu!.app 内的文件夹，请在对话框中按 Cmd+Shift+G 并输入其路径。
+    [linux] hitsounds-rs 会列出其中的谱面集，方便你按名称直接挑选。由于无法自动找到通过 Wine 运行的 osu!，请手动指定一次其 Wine 前缀中的 Songs 文件夹；设置会保存在“应用设置”中。
+   *[other] hitsounds-rs 会列出其中的谱面集，方便你按名称直接挑选。由于未在常见路径找到 osu! 安装目录，请手动指定一次该文件夹；设置会保存在“应用设置”中。
+}
 mapsets-choose-songs = 选择 Songs 文件夹…
 mapsets-scan-checking = 正在检查变动…
 mapsets-scan-checking-progress = 正在检查变动… { $done } / { $total }

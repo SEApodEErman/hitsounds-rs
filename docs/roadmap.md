@@ -31,12 +31,10 @@ Active and planned milestones live here; each larger planned feature gets its ow
 |---|---|---|
 | macOS and Linux | [D-163 to D-170](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
 
-**The macOS and Linux port is in progress on the `cross-platform` branch** (pushed to
-`origin`; it merges into `main` when the port is done). This copy of the port's docs
-is out of date. To resume, read `docs/roadmap/cross-platform.md` *on that branch*
-(`git show origin/cross-platform:docs/roadmap/cross-platform.md`) and start at its
-*Resume here* section. As of 2026-12-08, Phases 1, 2, 3a, 5 and 6 are closed; the Mac
-test build is ready for hands-on testing before Phase 3b, with Phases 4, 7 and 8 left.
+**The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
+user's choice). What is left, the macOS title bar, packaging and a few hand checks,
+goes out in a patch release once confirmed on a Mac: start at *Resume here* in
+[roadmap/cross-platform.md](roadmap/cross-platform.md).
 
 ## Later (post-v1)
 - Keysounds workflow polish and remaining features.

@@ -2,57 +2,46 @@
 
 Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](../design/cross-platform.md) · Decisions: [decisions/cross-platform.md](../decisions/cross-platform.md)
 
-## Resume here (handoff, 2026-12-09)
+## Resume here (handoff, 2026-12-12)
 
 **Where it stands:**
-- **Phase 1 is closed.** Its final review round (round 4) found one small item, which
-  was then fixed and closed without a further review, per the rules below.
-- **Phase 2 is closed.** Its review passed in round 1, and that review's non-blocking
-  items are in the [Backlog](#backlog).
-- **Phase 3a is closed (2026-12-08, code head `1bbedfb`).** Round 1 failed on one
-  blocking finding (unapproved exit deleting the D-131 recovery copy); `1bbedfb` fixed
-  it with 10 new tests and the §17.9 doc update, and review round 2 **PASSED** with no
-  blocking findings. Round 1 and round 2 non-blocking items are in the
-  [Backlog](#backlog).
-- **Phase 5 is closed (2026-12-08, code head `b1fc720`).** Shortcuts, keycaps/fonts,
-  Mac defaults, and OS-neutral/OS-aware copy across all six `.ftl` files passed review
-  in round 1 with no blocking findings; non-blocking items are in the
-  [Backlog](#backlog).
-- **Phase 6 is closed (2026-12-08, code head `e9f4852`).** POSIX ONNX Runtime fetch
-  (`tools/fetch-onnxruntime.sh`), per-OS runtime bundling and lookup (`Contents/Frameworks/`
-  in the macOS `.app` bundle), `make-drums-model.sh` with hash-locked Linux/macOS
-  requirements, and OS-aware UI/copy across all six `.ftl` files passed review in
-  round 1 with no blocking findings; non-blocking items are in the [Backlog](#backlog).
-- **Backlog cleanup (2026-12-09, code head `f0ad169`).** Thirteen Backlog items that CI
-  can check are fixed (struck through below): paste into text fields, the recovery copy
-  on an unapproved exit, Linux `LANGUAGE` lists, shortcut search by modifier name, audio
-  back-off and errors, macOS logout, a crash notice off Windows, and build and script
-  tidying. The lead's review found one blocking issue (a macOS yes reply from inside a
-  frame re-entered winit's handler), fixed in `f0ad169`. The macOS quit and logout flow
-  is unverified on a real Mac (§17.9).
-- **Next:**
-  - The user's friend tries the Mac build with the
-    [tester checklist](#tester-checklist-for-the-mac-build), and Phase 3b starts after
-    that feedback.
-  - Remaining phases: **Phase 3b** (chrome polish, after Mac feedback), **Phase 4**
-    (osu! under Wine, needs real Wine installs), **Phase 7** (packaging, signing and
-    notify-only updater toast/asset matching), and **Phase 8** (hands-on QA and merge).
-- **CI is green** on Windows, macOS and Linux (run `48306162989` on `f0ad169`), and
-  every run uploads the test builds `hitsounds-rs-test-macos-arm64` and
-  `hitsounds-rs-test-linux-x86_64`.
+- **Merged into `main` on 2026-12-12** (user), before Phase 7. Phases 1, 2, 3a, 5 and 6
+  are closed, and a tester has used the Mac build without problems so far. The
+  `cross-platform` branch is done; the rest of the port is committed on `main`, and CI
+  checks every push to `main` on Windows, macOS and Linux.
+- **Phase 4 is closed by decision** (D-167 amended): no Wine prefix search. Only the
+  osu! app for macOS is found; every other setup chooses the Songs folder by hand.
+- **Phase 3b is closed for Linux by decision** (D-164 amended): it keeps the stock frame.
+- **Next, for a patch release once confirmed on a Mac:**
+  1. **Phase 3b, macOS:** the full-size content view with the traffic lights. Watch
+     three things: below 100 % UI scale the 34 px top bar shrinks but the traffic
+     lights don't; clicks on the menus near the top edge must not become window drags;
+     and drops must still land under the pointer (`cursor_point`).
+  2. **Phase 7:** packaging and the notify-only updater's asset lookup.
+  3. **The hand checks below.**
+- **Hand checks still owed:**
+  - **Quit on macOS with unsaved changes:** Cmd+Q, Quit from the menu bar and the Dock,
+    and a logout, answering *Cancel*, *Discard changes* and *Save and continue*
+    (`NSTerminateLater`, §17.9). Never run on a real Mac yet.
+  - **Live reload under Wine:** with a project open, save a difficulty in osu! (the
+    macOS app, and on Linux) and check that hitsounds-rs reloads it. It rests on the
+    file watcher (`hs_session::session` `watch`).
+  - **A real Linux desktop:** X11 and Wayland, audio (PipeWire or ALSA), the portal
+    file dialogs, *Reveal* through D-Bus, and later the AppImage without `libfuse2`.
+  - **Drum separation on real hardware** with `make-drums-model.sh`.
 
 **How the work is run** (user's choices, 2026-12-06):
-- **Branch.** All port work is on `cross-platform`, pushed to `origin`. It merges into
-  `main` only when the port is done.
+- **Branch** *(until the merge on 2026-12-12; the rest is committed on `main`)*. All
+  port work was on `cross-platform`, pushed to `origin`.
   - Never push `main` or force-push, never open a PR, and never rewrite pushed commits.
   - Agents work in their own worktree with
     `git checkout -B <name> origin/cross-platform`, and push with
     `git push origin HEAD:cross-platform` (fast-forward only).
   - An older agent worktree may still hold a local branch named `cross-platform`, so
     don't check that name out locally.
-- **CI.** It runs on every push to `cross-platform`: a temporary `on.push.branches`
-  entry in `.github/workflows/ci.yml`, to remove at merge. It covers windows-latest,
-  ubuntu-22.04, macos-latest and `cargo audit`.
+- **CI.** It ran on every push to `cross-platform` through a temporary
+  `on.push.branches` entry, removed at the merge. It covers windows-latest,
+  ubuntu-22.04, macos-latest and `cargo audit`, now on every push to `main`.
 - **Loop.** For each phase, an implementer agent (Gemini 4 Hydrogen, **high** effort;
   Claude Opus 5.5 medium was used earlier) builds it, pushes, and gets CI green on all
   three OSes. Then a fresh reviewer agent (Gemini 4 Neon, **high**) checks it against
@@ -272,15 +261,21 @@ and §17.15 lists what is settled.
   - Your macOS version and Mac model (Apple menu → About This Mac).
 
 - [ ] **Phase 3b, chrome polish (§17.3, D-164).** After the 3a feedback.
+  - **Closed for Linux by decision** (2026-12-12, D-164 amended): the stock frame,
+    `wayland-csd-adwaita` and the window manager's Alt+Space stay. Only the macOS
+    items below remain.
   - The shared egui title bar on every OS.
   - macOS: full-size content view with the native traffic lights.
   - Linux: frameless window with edge zones for resize.
   - Alt+Space.
   - Drop winit's `wayland-csd-adwaita`, which Phase 2 turned on for the stock frame,
     and use `platform::layout` and `maximize_hovered` off Windows (`TODO(port 3b)`).
-- [ ] **Phase 4, osu! under Wine (§17.5, D-167).** Prefix search and `dosdevices`
-  path conversion for `BeatmapDirectory`. Confirm on real installs and record the
-  results in `findings.md`.
+- [x] **Phase 4, osu! under Wine (§17.5, D-167).** ~~Prefix search and `dosdevices`
+  path conversion for `BeatmapDirectory`.~~ **Closed by decision** (2026-12-12, D-167
+  amended): the user chooses the Songs folder. Only the osu! app for macOS is found
+  (`platform::macos::registered_osu_install`, findings §12); Settings and the
+  Mapsets screen say for each OS why nothing was found. Live reload under Wine is a
+  hand check (*Resume here*).
 - [x] **Phase 5, shortcuts and copy (§17.7, §17.10).**
   - `⌘` labels, the keycap font fallback, and Mac defaults (Backspace deletes).
   - OS-neutral wording in all six `.ftl` files.
@@ -321,8 +316,10 @@ and §17.15 lists what is settled.
     `.AppImage` asset, and announce a new release with a toast (`TODO(port 7)`).
   - *Open Anyway* steps in the release notes and wiki.
 - [ ] **Phase 8, hands-on QA (§17.12).** Export, then play in osu! under Wine on
-  macOS and Linux, plus the manual checklist. Then update `CLAUDE.md`, the crate
-  description, and the Windows wording in D-74, D-132 and D-133.
+  macOS and Linux, plus the manual checklist. ~~Then update `CLAUDE.md`, the crate
+  description, and the Windows wording in D-74, D-132 and D-133.~~ Done at the merge
+  into `main` (2026-12-12), which came before this phase; the hand checks left are in
+  *Resume here*.
 
 ## Backlog
 Edge cases that don't block a phase (see *How a phase closes*). Each needs a real

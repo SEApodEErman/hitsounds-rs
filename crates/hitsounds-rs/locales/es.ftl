@@ -301,9 +301,19 @@ settings-clear = Borrar
 settings-osu-songs-folder = Carpeta Songs de osu!
 settings-new-project-and-change-mapset = Nuevo proyecto y Cambiar mapset listan los mapsets de esta carpeta por nombre, como la selección de canciones de osu!. La lista se guarda entre sesiones y se revisa cada vez que se abre.
 settings-found-in-your-osu-install = Encontrada en tu instalación de osu!
-settings-no-osu-install-was-found = No se encontró una instalación de osu! en la ruta habitual
-settings-use-the-osu-install = Usar instalación de osu!
-settings-forget-this-folder-and-use = Olvidar esta carpeta y usar la carpeta Songs de tu instalación de osu!, si existe
+settings-no-osu-install-was-found = { $os ->
+    [macos] No se encontró la app de osu! en Aplicaciones
+    [linux] osu! con Wine no se detecta solo: elige la carpeta Songs dentro de su prefijo de Wine
+   *[other] No se encontró una instalación de osu! en la ruta habitual
+}
+settings-use-the-osu-install = { $os ->
+    [linux] Borrar
+   *[other] Usar instalación de osu!
+}
+settings-forget-this-folder-and-use = { $os ->
+    [linux] Olvidar esta carpeta
+   *[other] Olvidar esta carpeta y usar la carpeta Songs de tu instalación de osu!, si existe
+}
 settings-projects-folder = Carpeta de proyectos
 settings-new-projects-are-created-here = Los nuevos proyectos se crean aquí, con el nombre de su mapset, sin preguntar. Sin una carpeta, hitsounds-rs pregunta dónde guardar cada uno. Los proyectos quedan fuera del mapset, ya que los archivos sin usar deben eliminarse antes de rankear.
 settings-this-folder-is-not-available-2 = Esta carpeta no está disponible, así que los nuevos proyectos preguntarán dónde guardarse
@@ -760,7 +770,11 @@ mapsets-changed-years =
        *[other] cambiado hace { $count } años
     }
 mapsets-no-songs-title = Configura tu carpeta Songs de osu!
-mapsets-no-songs-body = hitsounds-rs lista los mapsets que contiene para que puedas elegir uno por nombre. No se encontró una instalación de osu! en la ruta habitual, así que elige la carpeta una vez; se guarda en Ajustes de la app.
+mapsets-no-songs-body = { $os ->
+    [macos] hitsounds-rs lista los mapsets que contiene para que puedas elegir uno por nombre. No se encontró la app de osu! en Aplicaciones, así que elige la carpeta una vez; se guarda en Ajustes de la app. Para una carpeta dentro de osu!.app, pulsa Cmd+Mayús+G en el diálogo y escribe su ruta.
+    [linux] hitsounds-rs lista los mapsets que contiene para que puedas elegir uno por nombre. osu! con Wine no se detecta solo, así que elige una vez la carpeta Songs dentro de su prefijo de Wine; se guarda en Ajustes de la app.
+   *[other] hitsounds-rs lista los mapsets que contiene para que puedas elegir uno por nombre. No se encontró una instalación de osu! en la ruta habitual, así que elige la carpeta una vez; se guarda en Ajustes de la app.
+}
 mapsets-choose-songs = Elegir carpeta Songs…
 mapsets-scan-checking = Comprobando cambios…
 # $done y $total cuentan carpetas de mapsets.

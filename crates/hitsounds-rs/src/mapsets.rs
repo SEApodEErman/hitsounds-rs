@@ -661,7 +661,7 @@ fn no_songs_folder(ui: &mut Ui, available: bool, emit: Emit<'_>) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(t::display(i18n::t("mapsets-no-songs-title"), t::TITLE_SIZE));
-            widgets::help(ui, &i18n::t("mapsets-no-songs-body"));
+            widgets::help(ui, &crate::keys::t("mapsets-no-songs-body"));
             ui.add_space(t::GAP);
             if ui
                 .add_enabled(

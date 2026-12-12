@@ -225,6 +225,25 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..len])))
 }
 
+/// The osu!stable install inside the official osu! app for macOS, which runs it under
+/// Wine (D-167): in `/Applications`, then `~/Applications`. Only that app's fixed place
+/// is looked at; any other Wine setup chooses its Songs folder by hand. The folder
+/// picker can't open the `.app` package, which is why this one place is found for
+/// the user.
+pub fn registered_osu_install() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+    [Some(PathBuf::from("/Applications")), home]
+        .into_iter()
+        .flatten()
+        .map(|applications| osu_app_install(&applications))
+        .find(|install| install.is_dir())
+}
+
+/// Where the osu! app in `applications` keeps osu!stable's own folder.
+fn osu_app_install(applications: &Path) -> PathBuf {
+    applications.join("osu!.app/Contents/Resources/drive_c/osu!")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +273,24 @@ mod tests {
             "0 is NSTerminateCancel, which stops a logout"
         );
         assert_ne!(TERMINATE_LATER, 0);
+    }
+
+    #[test]
+    fn the_osu_app_keeps_stable_in_its_wine_drive() {
+        // The layout of the official osu! app, as a tester's install has it (D-167).
+        let apps = tempfile::tempdir().unwrap();
+        let install = osu_app_install(apps.path());
+        assert_eq!(
+            install,
+            apps.path()
+                .join("osu!.app")
+                .join("Contents/Resources/drive_c/osu!")
+        );
+        std::fs::create_dir_all(install.join("Songs")).unwrap();
+        assert_eq!(
+            hs_session::songs::songs_dir_of(&install),
+            Some(install.join("Songs"))
+        );
     }
 
     #[test]

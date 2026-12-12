@@ -259,9 +259,19 @@ settings-clear = クリア
 settings-osu-songs-folder = osu! Songs フォルダー
 settings-new-project-and-change-mapset = 「新規プロジェクト」や「マップセットを変更」で、osu! の選曲画面のようにマップセットを名前で一覧表示します。一覧は起動間で保持され、開くたびに変更を確認します。
 settings-found-in-your-osu-install = osu! のインストール先から検出
-settings-no-osu-install-was-found = 通常の場所に osu! のインストールが見つかりませんでした
-settings-use-the-osu-install = osu! のインストール先を使用
-settings-forget-this-folder-and-use = この設定を解除し、検出できれば osu! の Songs フォルダーを使用します
+settings-no-osu-install-was-found = { $os ->
+    [macos] アプリケーションフォルダーに osu! アプリが見つかりませんでした
+    [linux] Wine 上の osu! は自動検出されません。Wine プレフィックス内の Songs フォルダーを選択してください
+   *[other] 通常の場所に osu! のインストールが見つかりませんでした
+}
+settings-use-the-osu-install = { $os ->
+    [linux] クリア
+   *[other] osu! のインストール先を使用
+}
+settings-forget-this-folder-and-use = { $os ->
+    [linux] このフォルダーの設定を解除します
+   *[other] この設定を解除し、検出できれば osu! の Songs フォルダーを使用します
+}
 settings-projects-folder = プロジェクトフォルダー
 settings-new-projects-are-created-here = 新規プロジェクトをマップセット名でここに自動作成します。未設定の場合は作成時に保存先を毎回尋ねます。ランク審査前に未使用ファイルを消す必要があるため、プロジェクトはマップセット外に置きます。
 settings-this-folder-is-not-available-2 = このフォルダーは利用できないため、新規プロジェクト作成時に保存先を尋ねます
@@ -639,7 +649,11 @@ mapsets-changed-weeks = { $count } 週間前に更新
 mapsets-changed-months = { $count } か月前に更新
 mapsets-changed-years = { $count } 年前に更新
 mapsets-no-songs-title = osu! Songs フォルダーを設定
-mapsets-no-songs-body = マップセットを名前で選べるように一覧表示します。通常の場所に osu! のインストールが見つからなかったため、フォルダーを一度選択してください (アプリ設定に保存されます)。
+mapsets-no-songs-body = { $os ->
+    [macos] マップセットを名前で選べるように一覧表示します。アプリケーションフォルダーに osu! アプリが見つからなかったため、フォルダーを一度選択してください (アプリ設定に保存されます)。osu!.app 内のフォルダーは、ダイアログで Cmd+Shift+G を押してパスを入力すると選べます。
+    [linux] マップセットを名前で選べるように一覧表示します。Wine 上の osu! は自動検出されないため、Wine プレフィックス内の Songs フォルダーを一度選択してください (アプリ設定に保存されます)。
+   *[other] マップセットを名前で選べるように一覧表示します。通常の場所に osu! のインストールが見つからなかったため、フォルダーを一度選択してください (アプリ設定に保存されます)。
+}
 mapsets-choose-songs = Songs フォルダーを選択…
 mapsets-scan-checking = 変更を確認中…
 mapsets-scan-checking-progress = 変更を確認中… { $done } / { $total }

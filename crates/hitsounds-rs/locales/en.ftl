@@ -273,9 +273,19 @@ settings-clear = Clear
 settings-osu-songs-folder = osu! Songs folder
 settings-new-project-and-change-mapset = New project and Change mapset list the mapsets in this folder by name, as osu!'s song select does. The list is kept between runs and checked for changes each time it opens.
 settings-found-in-your-osu-install = Found in your osu! install
-settings-no-osu-install-was-found = No osu! install was found in the usual place
-settings-use-the-osu-install = Use the osu! install
-settings-forget-this-folder-and-use = Forget this folder and use the Songs folder of your osu! install, if there is one
+settings-no-osu-install-was-found = { $os ->
+    [macos] No osu! app was found in Applications
+    [linux] osu! under Wine isn't found automatically: choose the Songs folder in its Wine prefix
+   *[other] No osu! install was found in the usual place
+}
+settings-use-the-osu-install = { $os ->
+    [linux] Clear
+   *[other] Use the osu! install
+}
+settings-forget-this-folder-and-use = { $os ->
+    [linux] Forget this folder
+   *[other] Forget this folder and use the Songs folder of your osu! install, if there is one
+}
 settings-projects-folder = Projects folder
 settings-new-projects-are-created-here = New projects are created here, named after their mapset, without asking. Without a folder, hitsounds-rs asks where each one goes. Projects stay outside the mapset, since unused files must be removed before ranking.
 settings-this-folder-is-not-available-2 = This folder is not available, so new projects ask where to go
@@ -732,7 +742,11 @@ mapsets-changed-years =
        *[other] changed { $count } years ago
     }
 mapsets-no-songs-title = Set your osu! Songs folder
-mapsets-no-songs-body = hitsounds-rs lists the mapsets in it so you can pick one by name. No osu! install was found in the usual place, so choose the folder once; it's kept in App settings.
+mapsets-no-songs-body = { $os ->
+    [macos] hitsounds-rs lists the mapsets in it so you can pick one by name. No osu! app was found in Applications, so choose the folder once; it's kept in App settings. For a folder inside osu!.app, press Cmd+Shift+G in the dialog and type its path.
+    [linux] hitsounds-rs lists the mapsets in it so you can pick one by name. osu! under Wine isn't found automatically, so choose the Songs folder in its Wine prefix once; it's kept in App settings.
+   *[other] hitsounds-rs lists the mapsets in it so you can pick one by name. No osu! install was found in the usual place, so choose the folder once; it's kept in App settings.
+}
 mapsets-choose-songs = Choose Songs folder…
 mapsets-scan-checking = Checking for changes…
 # $done and $total count mapset folders.

@@ -1,6 +1,7 @@
 # hitsounds-rs: notes for Claude
 
-- **The app is a Windows-only egui app** (`crates/hitsounds-rs`, D-48 to D-65). Docs are
+- **The app is an egui app for Windows, macOS and Linux** (`crates/hitsounds-rs`, D-48
+  to D-65; the port is D-163 to D-170, with OS code only in `src/platform/`). Docs are
   split by topic behind compact index files (`docs/design.md`, `docs/decisions.md`,
   `docs/roadmap.md`) so you only read the area you are changing. Before UI work, check
   `docs/design.md` and read the relevant `docs/design/<topic>.md` (start at
@@ -30,8 +31,9 @@
   plus an entry in `THIRD_PARTY_NOTICES.md`.
 - Never add copyrighted test material (mapsets, songs, skins, samples). Use synthetic
   fixtures.
-- Commands: `cargo run -p hitsounds-rs` (Windows; run
-  `tools/fetch-onnxruntime.ps1` once so drum separation has its runtime, D-74),
+- Commands: `cargo run -p hitsounds-rs` (run `tools/fetch-onnxruntime.ps1` on Windows
+  or `tools/fetch-onnxruntime.sh` on macOS and Linux once, so drum separation has its
+  runtime, D-74, D-168),
   `cargo test --workspace`, `cargo clippy --workspace --all-targets`.
 
 ## Commits

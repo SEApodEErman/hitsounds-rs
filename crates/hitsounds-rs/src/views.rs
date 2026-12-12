@@ -2141,7 +2141,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                     ));
                 } else {
                     ui.label(t::meta(
-                        i18n::t("settings-no-osu-install-was-found"),
+                        keys::t("settings-no-osu-install-was-found"),
                         t::MUTED,
                     ));
                 }
@@ -2158,8 +2158,8 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             }
             if state.settings.songs_dir.is_some()
                 && ui
-                    .button(i18n::t("settings-use-the-osu-install"))
-                    .on_hover_text(i18n::t("settings-forget-this-folder-and-use"))
+                    .button(keys::t("settings-use-the-osu-install"))
+                    .on_hover_text(keys::t("settings-forget-this-folder-and-use"))
                     .clicked()
             {
                 emit(Intent::Job(Job::ClearSongs));

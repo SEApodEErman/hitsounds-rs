@@ -252,9 +252,19 @@ settings-clear = 지우기
 settings-osu-songs-folder = osu! Songs 폴더
 settings-new-project-and-change-mapset = 새 프로젝트와 맵셋 변경에서 osu! 곡 선택 화면처럼 이 폴더의 맵셋을 이름으로 표시합니다. 목록은 실행 간에 유지되며 열 때마다 변경 사항을 확인합니다.
 settings-found-in-your-osu-install = osu! 설치 경로에서 찾음
-settings-no-osu-install-was-found = 기본 경로에서 osu! 설치를 찾지 못했습니다
-settings-use-the-osu-install = osu! 설치 경로 사용
-settings-forget-this-folder-and-use = 이 폴더 설정을 지우고 osu! 설치 경로의 Songs 폴더가 있으면 사용합니다
+settings-no-osu-install-was-found = { $os ->
+    [macos] 응용 프로그램 폴더에서 osu! 앱을 찾지 못했습니다
+    [linux] Wine에서 실행하는 osu!는 자동으로 찾지 않습니다. Wine 프리픽스 안의 Songs 폴더를 선택하세요
+   *[other] 기본 경로에서 osu! 설치를 찾지 못했습니다
+}
+settings-use-the-osu-install = { $os ->
+    [linux] 지우기
+   *[other] osu! 설치 경로 사용
+}
+settings-forget-this-folder-and-use = { $os ->
+    [linux] 이 폴더 설정을 지웁니다
+   *[other] 이 폴더 설정을 지우고 osu! 설치 경로의 Songs 폴더가 있으면 사용합니다
+}
 settings-projects-folder = 프로젝트 폴더
 settings-new-projects-are-created-here = 새 프로젝트가 맵셋 이름으로 여기에 자동 생성됩니다. 지정하지 않으면 매번 저장 위치를 묻습니다. 랭크 전 미사용 파일을 정리해야 하므로 프로젝트는 맵셋 폴더 밖에 보관됩니다.
 settings-this-folder-is-not-available-2 = 이 폴더를 사용할 수 없어 새 프로젝트 생성 시 위치를 묻습니다
@@ -632,7 +642,11 @@ mapsets-changed-weeks = { $count }주 전 변경됨
 mapsets-changed-months = { $count }개월 전 변경됨
 mapsets-changed-years = { $count }년 전 변경됨
 mapsets-no-songs-title = osu! Songs 폴더 설정
-mapsets-no-songs-body = hitsounds-rs가 맵셋을 이름으로 선택할 수 있도록 목록을 불러옵니다. 기본 경로에서 osu! 설치를 찾지 못했으니 폴더를 한 번만 선택하세요. 설정은 앱 설정에 저장됩니다.
+mapsets-no-songs-body = { $os ->
+    [macos] hitsounds-rs가 맵셋을 이름으로 선택할 수 있도록 목록을 불러옵니다. 응용 프로그램 폴더에서 osu! 앱을 찾지 못했으니 폴더를 한 번만 선택하세요. 설정은 앱 설정에 저장됩니다. osu!.app 안의 폴더는 대화 상자에서 Cmd+Shift+G를 누르고 경로를 입력하면 선택할 수 있습니다.
+    [linux] hitsounds-rs가 맵셋을 이름으로 선택할 수 있도록 목록을 불러옵니다. Wine에서 실행하는 osu!는 자동으로 찾지 않으니 Wine 프리픽스 안의 Songs 폴더를 한 번만 선택하세요. 설정은 앱 설정에 저장됩니다.
+   *[other] hitsounds-rs가 맵셋을 이름으로 선택할 수 있도록 목록을 불러옵니다. 기본 경로에서 osu! 설치를 찾지 못했으니 폴더를 한 번만 선택하세요. 설정은 앱 설정에 저장됩니다.
+}
 mapsets-choose-songs = Songs 폴더 선택…
 mapsets-scan-checking = 변경 사항 확인 중…
 mapsets-scan-checking-progress = 변경 사항 확인 중… { $total }개 중 { $done }개

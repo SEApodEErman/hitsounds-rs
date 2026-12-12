@@ -347,6 +347,10 @@ flags, ffmpeg and hitsounds-rs all gave the song's 14,450,295 frames, matching t
 - **The Songs folder** is `Songs` in the install folder unless the user's
   `osu!.<name>.cfg` sets `BeatmapDirectory` (relative to the install folder or
   absolute). `osu!.cfg` without a name holds machine settings, not this. **[stable]**
+- **The osu! app for macOS** runs osu!stable under Wine from inside its bundle, so
+  the install folder is `osu!.app/Contents/Resources/drive_c/osu!` and Songs is in it.
+  **Verified** on a tester's install in `/Applications` (2026-12-12). The macOS folder
+  picker shows the `.app` as one file, so hitsounds-rs looks there itself (D-167).
 - **The installer registers** `HKEY_CLASSES_ROOT\osustable.File.osz\shell\open\command`
   as `"<install>\osu!.exe" "%1"`, which finds an install outside `%LOCALAPPDATA%`.
   Seen on the developer's machine. **[stable]**

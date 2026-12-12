@@ -275,9 +275,19 @@ settings-clear = Очистить
 settings-osu-songs-folder = Папка Songs из osu!
 settings-new-project-and-change-mapset = «Новый проект» и «Сменить мапсет» показывают мапсеты из этой папки по названию, как в выборе песен osu!. Список сохраняется между запусками и проверяется при каждом открытии.
 settings-found-in-your-osu-install = Найдена в установке osu!
-settings-no-osu-install-was-found = Установка osu! в обычном месте не найдена
-settings-use-the-osu-install = Взять из osu!
-settings-forget-this-folder-and-use = Забыть эту папку и использовать папку Songs из установки osu!, если она есть
+settings-no-osu-install-was-found = { $os ->
+    [macos] Приложение osu! в папке «Программы» не найдено
+    [linux] osu! под Wine не находится автоматически: укажите папку Songs в его префиксе Wine
+   *[other] Установка osu! в обычном месте не найдена
+}
+settings-use-the-osu-install = { $os ->
+    [linux] Очистить
+   *[other] Взять из osu!
+}
+settings-forget-this-folder-and-use = { $os ->
+    [linux] Забыть эту папку
+   *[other] Забыть эту папку и использовать папку Songs из установки osu!, если она есть
+}
 settings-projects-folder = Папка проектов
 settings-new-projects-are-created-here = Новые проекты создаются здесь с именем мапсета без запроса. Если папка не задана, hitsounds-rs спрашивает место каждый раз. Проекты хранятся вне мапсета, так как лишние файлы нужно удалять перед рангом.
 settings-this-folder-is-not-available-2 = Эта папка недоступна, поэтому для новых проектов будет запрашиваться путь
@@ -699,7 +709,11 @@ mapsets-changed-years =
        *[many] изменён { $count } лет назад
     }
 mapsets-no-songs-title = Укажите папку Songs из osu!
-mapsets-no-songs-body = hitsounds-rs покажет список мапсетов, чтобы вы выбирали их по названию. Установка osu! в обычном месте не найдена, поэтому укажите папку один раз — она сохранится в настройках приложения.
+mapsets-no-songs-body = { $os ->
+    [macos] hitsounds-rs покажет список мапсетов, чтобы вы выбирали их по названию. Приложение osu! в папке «Программы» не найдено, поэтому укажите папку один раз — она сохранится в настройках приложения. Чтобы выбрать папку внутри osu!.app, нажмите Cmd+Shift+G в окне выбора и введите её путь.
+    [linux] hitsounds-rs покажет список мапсетов, чтобы вы выбирали их по названию. osu! под Wine не находится автоматически, поэтому один раз укажите папку Songs в его префиксе Wine — она сохранится в настройках приложения.
+   *[other] hitsounds-rs покажет список мапсетов, чтобы вы выбирали их по названию. Установка osu! в обычном месте не найдена, поэтому укажите папку один раз — она сохранится в настройках приложения.
+}
 mapsets-choose-songs = Выбрать папку Songs…
 mapsets-scan-checking = Проверка изменений…
 mapsets-scan-checking-progress = Проверка изменений… { $done } из { $total }

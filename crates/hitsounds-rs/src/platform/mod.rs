@@ -2,8 +2,8 @@
 //! crates sits behind this one set of functions, so the rest of the app never names
 //! an OS. `windows.rs` holds the Win32 code (the D-57 window frame and the rest).
 //! `unix.rs` holds what macOS and Linux share, and `macos.rs` and `linux.rs` what
-//! differs (design §17.3). Both still run on the stock window frame until Phase 3b
-//! (`TODO(port 3b)`).
+//! differs (design §17.3). Linux keeps the stock window frame (D-164); macOS runs on
+//! it until its title bar is built (`TODO(port 3b)`).
 //!
 //! The surface, the same on every OS:
 //! - window frame: [`Owner`], [`install`], [`layout`], [`set_min_size`],

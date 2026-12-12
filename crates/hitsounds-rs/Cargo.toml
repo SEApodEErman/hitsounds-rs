@@ -1,6 +1,6 @@
 [package]
 name = "hitsounds-rs"
-description = "hitsounds-rs, the Windows hitsounding editor (D-48, D-58)."
+description = "hitsounds-rs, the hitsounding editor for Windows, macOS and Linux (D-48, D-163)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -65,9 +65,9 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSLocale", "NSString", "objc2-core-foundation"] }
 
 # §17.11: X11 and Wayland, with libwayland-client opened at run time so an X11-only
-# system doesn't need it. Until the window draws its own frame (D-164), the adwaita
-# decorations give it one on compositors without server-side decorations (GNOME).
-# TODO(port 3b): drop `wayland-csd-adwaita` with the frameless window.
+# system doesn't need it. The window keeps the stock frame on Linux (D-164): the
+# adwaita decorations give it one on compositors without server-side decorations
+# (GNOME).
 # rfd's dialogs go through the XDG desktop portal, which needs an async runtime.
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.33.3", default-features = false, features = ["wayland", "x11"] }

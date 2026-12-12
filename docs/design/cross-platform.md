@@ -60,7 +60,9 @@ the process lookup on Linux and none on macOS, and no registered osu! install. E
 is marked `TODO(port 3a)`, `TODO(port 3b)` or `TODO(port 4)` in `other.rs`.
 
 *Built in Phase 3a:* `other.rs` became `unix.rs` (what macOS and Linux share) plus
-`macos.rs` and `linux.rs`. Still on the stock frame (`TODO(port 3b)`).
+`macos.rs` and `linux.rs`. Still on the stock frame (`TODO(port 3b)`). *Decided
+2026-12-12 (D-164 amended):* Linux keeps the stock frame for good, so the Linux column
+of the table above is not built; only macOS gets its title bar.
 - **File dialogs** run on the UI thread off Windows (`file_dialog.rs`, 17.9).
 - **Quit:** `take_quit_request` (macOS) reports Cmd+Q and the app, Dock or menu Quit,
   which `app.rs` routes through `request_exit` (17.9).
@@ -195,6 +197,10 @@ even when the window works.
   ignores case). NFD names on APFS still need a real Mac (backlog).
 
 ### 17.5 osu!stable under Wine (D-167)
+
+*Decided 2026-12-12 (D-167 amended): none of the search below is built.* The user
+chooses the Songs folder by hand; only the osu! app for macOS is found, by its fixed
+place (`platform::macos::registered_osu_install`). The plan is kept for the record.
 
 - `detect_songs_dir` and `detect_skins_dir` (`songs.rs`) read only
   `%LOCALAPPDATA%\osu!`. The registry fallback (`worker.rs` `registered_install`)
@@ -553,7 +559,9 @@ None. OQ-14 to OQ-17 are answered in 17.15.
 | Question | Answer |
 |---|---|
 | Should hitsounds-rs run on macOS and Linux? | **Yes**, with Windows unchanged as the reference (D-163) |
-| Window frame | **One shared egui top bar on every OS, no stock frame anywhere** (OQ-14, D-164). Windows keeps `chrome.rs`. macOS: full-size content view with the native traffic lights. Linux: no decorations, egui drag and resize, X11 and Wayland natively |
+| Window frame | **One shared egui top bar on every OS, no stock frame anywhere** (OQ-14, D-164). Windows keeps `chrome.rs`. macOS: full-size content view with the native traffic lights. Linux: no decorations, egui drag and resize, X11 and Wayland natively. *Amended 2026-12-12: Linux keeps the stock frame* (D-164) |
+| osu! under Wine | **Choose the Songs folder by hand**; only the osu! app for macOS is found, by its fixed place (user, 2026-12-12, D-167 amended) |
+| When to merge into `main` | **Before packaging** (user, 2026-12-12), once Phases 1 to 6 were done and a tester had used the Mac build. The macOS title bar, packaging and the hand checks follow in a patch release |
 | Paid Apple Developer account, notarization? | **No, and none wanted**, as with SmartScreen on Windows. Ad-hoc-signed `.app` in a `.dmg`, *Open Anyway* on first launch (OQ-15, D-169) |
 | Linux packages | **AppImage only**, no per-distro packages. It doesn't affect Wine users: the AppImage is not sandboxed and only reads and writes files in the prefix (OQ-16, D-169) |
 | Updates on macOS and Linux | **Notify only:** check, verify, open the release page (OQ-17, D-170) |

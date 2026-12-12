@@ -20,7 +20,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-142 to D-149 | Custom slider ticks/slides/whistles, format 3, osu!-style Objects lane, slider import, in-app backup restore | [decisions/custom-sliders.md](decisions/custom-sliders.md) |
 | D-150 to D-153 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette | [decisions/localization.md](decisions/localization.md) |
 | D-154 to D-162 | UX & onboarding pass: Base reference objects (drawn osu!-style), starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |
-| D-163 to D-170 | macOS and Linux (planned): replaces D-58, platform layer, Windows-style stored paths, case-insensitive osu! names, osu! under Wine, per-OS ONNX Runtime, no paid signing (ad-hoc `.app`, AppImage), notify-only updates | [decisions/cross-platform.md](decisions/cross-platform.md) |
+| D-163 to D-170 | macOS and Linux (on `main` since 2026-12-12; the macOS title bar and packaging to come): replaces D-58, platform layer, Windows-style stored paths, case-insensitive osu! names, osu! under Wine, per-OS ONNX Runtime, no paid signing (ad-hoc `.app`, AppImage), notify-only updates | [decisions/cross-platform.md](decisions/cross-platform.md) |
 | D-171 | Integer times as stable keeps them: truncated snaps and slider edges, hits read the volume envelope at `+5 ms` | [decisions/stable-times.md](decisions/stable-times.md) |
 
 ## Answered questions

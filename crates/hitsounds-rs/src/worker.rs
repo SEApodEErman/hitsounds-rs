@@ -1508,11 +1508,20 @@ impl Picker<'_> {
 }
 
 /// The Songs folder of the osu!stable install (D-82): the standard place, else
-/// wherever the installer registered `osu!.exe` for `.osz` files.
+/// wherever the installer registered `osu!.exe` for `.osz` files, or the osu! app on
+/// macOS (D-167).
 fn detect_songs_dir() -> Option<PathBuf> {
     hs_session::songs::detect_songs_dir().or_else(|| {
         let install = crate::platform::registered_osu_install()?;
         hs_session::songs::songs_dir_of(&install)
+    })
+}
+
+/// The Skins folder of the same install, found the same way (D-161, D-167).
+fn detect_skins_dir() -> Option<PathBuf> {
+    hs_session::songs::detect_skins_dir().or_else(|| {
+        let install = crate::platform::registered_osu_install()?;
+        hs_session::songs::skins_dir_of(&install)
     })
 }
 
@@ -2267,7 +2276,7 @@ impl State {
             Job::ChooseSkin => {
                 // D-161: start in <osu!>/Skins when an install is detected.
                 let mut dialog = self.dialog(&i18n::t("worker-dialog-skin"));
-                if let Some(dir) = hs_session::songs::detect_skins_dir() {
+                if let Some(dir) = detect_skins_dir() {
                     dialog = dialog.set_directory(dir);
                 }
                 let Some(path) = dialog.pick_folder() else {

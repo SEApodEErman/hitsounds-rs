@@ -18,8 +18,8 @@ thread_local! {
 
 /// Keeps the X11 window for [`cursor_point`], and reads the animation setting.
 /// `false`: the window keeps the stock frame, so the top bar draws no caption buttons
-/// of its own.
-// TODO(port 3b): the frameless window with edge zones (D-164).
+/// of its own. That is the Linux design, not a stand-in: the window manager's frame
+/// keeps snapping, tiling and its own resize edges (D-164).
 pub fn install(owner: Owner, _ctx: Context) -> bool {
     let window = match owner.window {
         Some(RawWindowHandle::Xlib(handle)) => u32::try_from(handle.window).ok(),
@@ -205,6 +205,13 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
         Some(path) => PathBuf::from(std::ffi::OsString::from_vec(path.to_vec())),
         None => link,
     })
+}
+
+/// None on Linux: osu! under Wine has no one place (Wine, osu-winello, Lutris, Bottles
+/// and others each keep their own prefix), so the user chooses the Songs folder once
+/// (D-167).
+pub fn registered_osu_install() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(test)]

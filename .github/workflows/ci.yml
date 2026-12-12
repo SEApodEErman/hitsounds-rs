@@ -19,8 +19,7 @@ name: CI
 
 on:
   push:
-    # The port runs on its own branch (D-163). Remove `cross-platform` here when it merges.
-    branches: [main, cross-platform]
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
