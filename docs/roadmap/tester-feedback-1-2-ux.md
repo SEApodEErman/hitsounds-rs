@@ -20,30 +20,30 @@ bugs, fixed without asking once each is confirmed.
    item, updating the specs in `docs/design/` §19 to §23 and all six locales.
 
 ## A. Bugs: fix without asking (after confirming)
-- [ ] **Pattern Length field deletes steps while you type** (blocker). `clips.rs` about
+- [x] **Pattern Length field deletes steps while you type** (blocker). `clips.rs` about
   600 to 613: the `DragValue` keeps the default `update_while_editing` and commits
   `PutPattern` on every change, and `Pattern::normalized` drops steps past the length.
   Typing `16` over a 4-beat pattern goes through `1` and wipes beats 2 to 4 in every
   clip; a drag adds one undo step per value. Fix: `.update_while_editing(false)` and
   commit on release or Enter (as `export_view.rs` does).
-- [ ] **Ctrl+A selects hits in folded groups**, so Delete or a drag changes hits that
+- [x] **Ctrl+A selects hits in folded groups**, so Delete or a drag changes hits that
   can't be seen. `canvas.rs` `select_all`, about line 1036. Skip folded members, as box
   select does. Also: selecting a folded channel from the mixer or the command palette
   (`Intent::SelectChannel`) should unfold its group and scroll to it, as the issue jump
   does.
-- [ ] **Folding a group or resizing a row marks the project unsaved**, and Ctrl+Z can't
+- [x] **Folding a group or resizing a row marks the project unsaved**, and Ctrl+Z can't
   clear it (it undoes real work instead). `session.rs` `projects_same_saved`: normalise
   `row_height` and `group.folded` as `muted` and `solo` already are.
-- [ ] **The volume curve lane stays on the old channel** after selecting another one,
+- [x] **The volume curve lane stays on the old channel** after selecting another one,
   and Escape doesn't leave it (`editor/mod.rs` about 457, `canvas.rs` `level`). Leave
   curve mode on a channel switch and on Escape.
-- [ ] **The Drop mark is a fixed 7 pt stripe** (blocker). `paint.rs` `stacked_mark`,
+- [x] **The Drop mark is a fixed 7 pt stripe** (blocker). `paint.rs` `stacked_mark`,
   about 1239: wrong when zoomed in, spills onto neighbours when zoomed out, and covers
   the wrong place on instrument notes. Dim the whole pad or note instead.
-- [ ] **The Mix in mark looks like the merge warning**: the same 7 × 2 bar under the pad
+- [x] **The Mix in mark looks like the merge warning**: the same 7 × 2 bar under the pad
   (`paint.rs` about 1246 vs `merge_mark`), and `CHANNEL_COLORS[1]` is close to
   `t::WARNING`. Give Mix in its own shape or place (for example a cap on top).
-- [ ] **The volume curve's index count ignores *Base hitsounds only***
+- [x] **The volume curve's index count ignores *Base hitsounds only***
   (`hs-export/src/plan.rs` about 342, `custom_index_count`): include the base plan when
   `export.base_hitsound_diff` is on.
 
