@@ -1063,6 +1063,50 @@ mod tests {
     }
 
     #[test]
+    fn a_snare_mixed_when_stacked_rides_in_the_kick_and_claps_alone() {
+        // D-178: with the snare on *mix*, the kick + snare moment is one drum hitnormal
+        // holding both (the snare at its 50 % share), with no clap flag; alone, the snare
+        // plays its own drum hitclap. Export packs from the same plan.
+        let mut p = project();
+        p.channels[1].stacked = hs_core::Stacked::Mix;
+        let hits = preview(&p, None).unwrap();
+        let snare_half = SourceMix {
+            source: Source::File {
+                path: "samples/snare.wav".into(),
+            },
+            gain_pct: 50,
+        };
+        assert_eq!(
+            hits[1].sounds,
+            vec![PreviewSound {
+                content: BTreeSet::from([file("samples/kick.wav"), snare_half]),
+                gain: 0.8,
+                generated: true,
+                end_ms: None
+            }]
+        );
+        assert_eq!(
+            hits[2].sounds.len(),
+            2,
+            "alone, the snare claps over a hitnormal"
+        );
+        assert_eq!(
+            hits[2].sounds[1].content,
+            BTreeSet::from([file("samples/snare.wav")])
+        );
+        let plan = DiffPlan::for_base(&p, None);
+        assert!(!plan.resolved[1].clap && plan.resolved[2].clap);
+        // On *drop*, the kick plays alone there.
+        p.channels[1].stacked = hs_core::Stacked::Drop;
+        let hits = preview(&p, None).unwrap();
+        assert_eq!(
+            hits[1].sounds[0].content,
+            BTreeSet::from([file("samples/kick.wav")])
+        );
+        assert_eq!(hits[1].sounds.len(), 1);
+    }
+
+    #[test]
     fn a_fixed_hitnormal_set_plays_under_lone_additions_in_preview() {
         // D-78: the snare alone at 3000 ms gets the project's soft-hitnormal, not the
         // drum-hitnormal of its own set, and the snare keeps its drum slot.

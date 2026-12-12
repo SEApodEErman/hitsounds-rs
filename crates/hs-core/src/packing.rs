@@ -16,7 +16,7 @@
 
 use crate::project::AdditionOnlyNormal;
 use crate::projection::{HitKind, ProjectedHit, Projection, Target};
-use crate::{Channel, ChannelId, Ms, Project, SampleSource};
+use crate::{Channel, ChannelId, Ms, Project, SampleSource, Stacked};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
 use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
@@ -210,6 +210,8 @@ fn channel_index(project: &Project) -> HashMap<ChannelId, (usize, &Channel)> {
 
 fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit) -> Package {
     let mut samples = Vec::new();
+    // The rule of the channel each sample comes from, kept beside it (D-178).
+    let mut rules = Vec::new();
     for &id in &hit.channels {
         let Some(&(priority, ch)) = channels.get(&id) else {
             continue;
@@ -232,6 +234,7 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                 for note in ch.notes_at(t) {
                     if let Some(path) = instrument.note_file(note) {
                         samples.push(sample(Source::File { path }, ch.volume * note.volume));
+                        rules.push(ch.stacked);
                     }
                 }
             }
@@ -244,13 +247,100 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                 SampleSource::File { path } => Source::File { path: path.clone() },
             };
             samples.push(sample(source, ch.volume));
+            rules.push(ch.stacked);
         }
     }
+    stack(&mut samples, &rules);
     Package {
         time: hit.time,
         target: hit.target,
         samples,
     }
+}
+
+/// Applies each channel's *when stacked* rule (D-178, refines D-09). A sample whose
+/// channel shares the moment with a higher channel that sounds is kept (the hierarchy
+/// merge), dropped, or moved into the slot of the moment's highest channel, so its audio
+/// is mixed into that channel's sample file and it sets no hitsound of its own. The
+/// highest channel, and a channel on its own, always play their own slot.
+fn stack(samples: &mut Vec<PackedSample>, rules: &[Stacked]) {
+    let Some(top) = samples.iter().min_by_key(|s| s.priority) else {
+        return;
+    };
+    let (priority, set, sound) = (top.priority, top.set, top.sound);
+    let mut rules = rules.iter();
+    samples.retain_mut(|s| {
+        let rule = rules.next().copied().unwrap_or_default();
+        if s.priority == priority {
+            return true;
+        }
+        match rule {
+            Stacked::Keep => true,
+            Stacked::Drop => false,
+            Stacked::Mix => {
+                s.set = set;
+                s.sound = sound;
+                true
+            }
+        }
+    });
+}
+
+/// A hit whose channel's *when stacked* rule acted on it (D-178), for the editor's marks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackedHit {
+    /// The event as `(channel, event time)`.
+    pub event: (ChannelId, Ms),
+    pub target: Target,
+    pub rule: Stacked,
+    /// The moment's highest sounding channel: what it was dropped under or mixed into.
+    pub under: ChannelId,
+}
+
+/// Every hit of a projection that a *drop* or *mix* rule acted on (D-178).
+pub fn stacked_hits(project: &Project, projection: &Projection) -> Vec<StackedHit> {
+    let channels = channel_index(project);
+    let sounds = |id: &ChannelId, hit: &ProjectedHit| {
+        let Some(&(_, ch)) = channels.get(id) else {
+            return false;
+        };
+        match (&ch.instrument, ch.is_instrument()) {
+            (_, false) => true,
+            (None, true) => false,
+            (Some(instrument), true) => hit.events.iter().any(|&(c, t)| {
+                c == *id
+                    && ch
+                        .notes_at(t)
+                        .iter()
+                        .any(|n| instrument.note_file(n).is_some())
+            }),
+        }
+    };
+    let mut out = Vec::new();
+    for hit in sounding(projection) {
+        let Some(top) = hit
+            .channels
+            .iter()
+            .filter(|id| sounds(id, hit))
+            .min_by_key(|id| channels[id].0)
+        else {
+            continue;
+        };
+        for &(c, t) in &hit.events {
+            let Some(&(_, ch)) = channels.get(&c) else {
+                continue;
+            };
+            if c != *top && !ch.stacked.is_keep() && sounds(&c, hit) {
+                out.push(StackedHit {
+                    event: (c, t),
+                    target: hit.target,
+                    rule: ch.stacked,
+                    under: *top,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// A moment where channels of different sample sets play the same kind of sound, so
@@ -976,6 +1066,145 @@ mod tests {
                 vec![(ids[3], 49)]
             ]
         );
+    }
+
+    /// Kick (drum hitnormal), snare (normal hitclap) and hat (drum hitwhistle), with the
+    /// hat's *when stacked* rule, and hits at 1: kick + hat, 2: snare + hat, 3: hat alone,
+    /// 4: kick + snare + hat (D-178).
+    fn drum_kit(hat: Stacked) -> (Project, Projection) {
+        use crate::{Channel, ProjectedHit};
+        let mut p = Project::new("t", ".");
+        for (name, set, sound, file) in [
+            ("Kick", SampleSet::Drum, Hitsound::Normal, "kick.wav"),
+            ("Snare", SampleSet::Normal, Hitsound::Clap, "snare.wav"),
+            ("Hat", SampleSet::Drum, Hitsound::Whistle, "hat.wav"),
+        ] {
+            let mut c = Channel::new(0, name, set, sound);
+            c.sample = SampleSource::File { path: file.into() };
+            if name == "Hat" {
+                c.stacked = hat;
+            }
+            p.add_channel(c);
+        }
+        let ids: Vec<ChannelId> = p.channels.iter().map(|c| c.id).collect();
+        let hit = |time: Ms, rows: &[usize]| ProjectedHit {
+            time,
+            target: Target::Edge(time as usize),
+            channels: rows.iter().map(|&r| ids[r]).collect(),
+            kind: HitKind::Matched,
+            events: rows.iter().map(|&r| (ids[r], time)).collect(),
+        };
+        let projection = Projection {
+            hits: vec![
+                hit(1, &[0, 2]),
+                hit(2, &[1, 2]),
+                hit(3, &[2]),
+                hit(4, &[0, 1, 2]),
+            ],
+            warnings: Vec::new(),
+        };
+        (p, projection)
+    }
+
+    fn resolved(p: &Project, projection: &Projection) -> Vec<ResolvedPackage> {
+        packages_for(p, projection)
+            .iter()
+            .map(|pkg| resolve(pkg, AdditionOnlyNormal::Difficulty, SampleSet::Soft))
+            .collect()
+    }
+
+    fn files(r: &ResolvedPackage, slot: &str) -> Vec<String> {
+        r.requirement
+            .slots
+            .get(slot)
+            .map_or_else(Vec::new, |mixes| {
+                mixes
+                    .iter()
+                    .filter_map(|m| match &m.source {
+                        Source::File { path } => Some(path.display().to_string()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+    }
+
+    #[test]
+    fn a_mixed_channel_joins_the_top_channels_sample_and_plays_its_own_slot_alone() {
+        // The tester's case: hats absorbed into the kick or snare, Drum hitwhistle alone,
+        // so the map still sounds right with beatmap hitsounds off.
+        let (p, projection) = drum_kit(Stacked::Mix);
+        let r = resolved(&p, &projection);
+        // Kick + hat: one drum hitnormal holding both, no whistle.
+        assert!(!r[0].whistle && !r[0].clap);
+        assert_eq!(files(&r[0], "drum-hitnormal"), ["hat.wav", "kick.wav"]);
+        assert!(!r[0].requirement.slots.contains_key("drum-hitwhistle"));
+        // Snare + hat: the hat rides in the clap.
+        assert!(r[1].clap && !r[1].whistle);
+        assert_eq!(files(&r[1], "normal-hitclap"), ["hat.wav", "snare.wav"]);
+        // Hat alone: its own Drum hitwhistle.
+        assert!(r[2].whistle);
+        assert_eq!(r[2].addition_set, SampleSet::Drum);
+        assert_eq!(files(&r[2], "drum-hitwhistle"), ["hat.wav"]);
+        // Kick + snare + hat: into the top channel, the kick.
+        assert!(r[3].clap && !r[3].whistle);
+        assert_eq!(files(&r[3], "drum-hitnormal"), ["hat.wav", "kick.wav"]);
+        assert_eq!(files(&r[3], "normal-hitclap"), ["snare.wav"]);
+        // No set merge to warn about: the hat takes no set of its own there (D-125).
+        assert!(set_clashes(&p, &projection).is_empty());
+    }
+
+    #[test]
+    fn a_dropped_channel_is_silent_under_a_higher_one_and_plays_alone() {
+        let (p, projection) = drum_kit(Stacked::Drop);
+        let r = resolved(&p, &projection);
+        assert!(!r[0].whistle);
+        assert_eq!(files(&r[0], "drum-hitnormal"), ["kick.wav"]);
+        assert!(r[1].clap && !r[1].whistle);
+        assert_eq!(files(&r[1], "normal-hitclap"), ["snare.wav"]);
+        assert!(r[2].whistle);
+        assert_eq!(files(&r[2], "drum-hitwhistle"), ["hat.wav"]);
+    }
+
+    #[test]
+    fn keep_is_the_hierarchy_merge_as_before() {
+        // D-09: the hat whistles on every hit, in the set of the top addition.
+        let (p, projection) = drum_kit(Stacked::Keep);
+        let r = resolved(&p, &projection);
+        assert!(r.iter().all(|r| r.whistle));
+        assert_eq!(files(&r[1], "normal-hitwhistle"), ["hat.wav"]);
+        assert_eq!(files(&r[0], "drum-hitwhistle"), ["hat.wav"]);
+    }
+
+    #[test]
+    fn stacked_hits_name_the_channel_they_went_under() {
+        let (p, projection) = drum_kit(Stacked::Mix);
+        let ids: Vec<ChannelId> = p.channels.iter().map(|c| c.id).collect();
+        let marks: Vec<_> = stacked_hits(&p, &projection)
+            .into_iter()
+            .map(|h| (h.event, h.rule, h.under))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ((ids[2], 1), Stacked::Mix, ids[0]),
+                ((ids[2], 2), Stacked::Mix, ids[1]),
+                ((ids[2], 4), Stacked::Mix, ids[0]),
+            ]
+        );
+        let (p, projection) = drum_kit(Stacked::Keep);
+        assert!(stacked_hits(&p, &projection).is_empty());
+    }
+
+    #[test]
+    fn stacked_rules_survive_the_project_file() {
+        let (p, _) = drum_kit(Stacked::Mix);
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["channels"][2]["stacked"], "mix");
+        assert!(
+            json["channels"][0].get("stacked").is_none(),
+            "keep is not written"
+        );
+        assert_eq!(Project::from_value(json).unwrap(), p);
     }
 
     fn sample(priority: usize, set: SampleSet, sound: Hitsound, file: &str) -> PackedSample {

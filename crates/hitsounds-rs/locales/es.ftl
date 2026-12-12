@@ -1350,6 +1350,8 @@ canvas-slider-body-sounds = Cuerpo de slider en { $time } ({ $duration } ms)  ·
 canvas-hit-at = { $channel } en { $time }
 # $merge indica en qué sample set suena un golpe fusionado (D-134).
 canvas-hit-at-merged = { $channel } en { $time }  ·  { $merge }
+canvas-stacked-mix = mezclado en { $channel }
+canvas-stacked-drop = quitado bajo { $channel }
 canvas-no-bookmarks = No hay marcadores en este mapa
 # Se copia al portapapeles al copiar golpes.
 canvas-hits-copied =
@@ -1493,6 +1495,16 @@ review-badge-not-checked = Sin revisar
 channel-hitsound-in-osu = Hitsound en osu!
 # $file es el archivo de sample de osu! como el que exporta el canal, p. ej. soft-hitclap.
 channel-exports-as = Exporta como { $file }. Las filas son sample sets; las columnas, sonidos.
+channel-when-stacked = Al coincidir
+channel-stacked-keep = Mantener
+channel-stacked-drop = Quitar
+channel-stacked-mix = Mezclar
+channel-stacked-keep-hint = Mantener: suena como su propio hitsound, en el set del canal superior de su tipo
+channel-stacked-drop-hint = Quitar: se calla donde suena un canal superior
+channel-stacked-mix-hint = Mezclar: su audio entra en el sample del canal superior
+channel-stacked-keep-help = Donde también suena un canal superior, este sigue añadiendo su propio hitsound, en el set del canal superior de su tipo. Solo, suena como { $file }.
+channel-stacked-drop-help = Donde también suena un canal superior, este se omite. Solo, suena como { $file }.
+channel-stacked-mix-help = Donde también suena un canal superior, su audio se mezcla en el sample del canal más alto, así que no añade ningún hitsound ahí y quien ignore los hitsounds del beatmap no lo oye. Solo, suena como { $file }.
 channel-level = Nivel
 channel-volume = Volumen
 channel-listening = Escucha

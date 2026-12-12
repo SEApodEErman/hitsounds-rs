@@ -26,7 +26,7 @@ pub mod resolve;
 pub mod slider;
 pub mod volume;
 
-pub use channel::{Channel, ChannelId, SampleSource};
+pub use channel::{Channel, ChannelId, SampleSource, Stacked};
 pub use diff::{DiffProfile, Override, TickPolicy, TimeRange};
 pub use group::{ChannelGroup, GroupId};
 pub use edit::{ChannelProps, DiffProps, Edit, EditError, History};

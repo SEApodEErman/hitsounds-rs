@@ -27,7 +27,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icons;
 use hs_core::{
     Channel, ChannelId, ChannelProps, DiffProfile, DiffProps, Edit, HitKind, InstrumentSource, Ms,
-    Override, SampleSource, TickPolicy, TimeRange,
+    Override, SampleSource, Stacked, TickPolicy, TimeRange,
     instrument::{Kit, MiddleC, SoundFontPreset, VariantRule},
 };
 use osu_format::SampleSet;
@@ -771,6 +771,8 @@ fn channel_settings(
             );
         });
 
+        stacked_section(ui, channel, &mut props);
+
         widgets::section(ui, &i18n::t("channel-level"), |ui| {
             widgets::field(ui, &i18n::t("channel-volume"), |ui| {
                 let percent = (props.volume * 100.0).round() as u32;
@@ -862,6 +864,51 @@ fn channel_settings(
         if widgets::describe(delete, &i18n::t("channel-delete-hint"), "").clicked() {
             edit(emit, Edit::RemoveChannel { id: channel.id });
         }
+    });
+}
+
+/// *When stacked* (D-178): what the channel does where a higher channel plays too.
+fn stacked_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps) {
+    widgets::section(ui, &i18n::t("channel-when-stacked"), |ui| {
+        let words: Vec<(String, String)> = [
+            ("channel-stacked-keep", "channel-stacked-keep-hint"),
+            ("channel-stacked-drop", "channel-stacked-drop-hint"),
+            ("channel-stacked-mix", "channel-stacked-mix-hint"),
+        ]
+        .iter()
+        .map(|(label, hint)| (i18n::t(label), i18n::t(hint)))
+        .collect();
+        let segments: Vec<Segment<'_, Stacked>> = Stacked::ALL
+            .iter()
+            .zip(&words)
+            .map(|(&rule, (label, hint))| Segment {
+                value: rule,
+                icon: "",
+                label,
+                hint,
+                shortcut: "",
+                enabled: true,
+            })
+            .collect();
+        if let Some(rule) = widgets::segmented(ui, props.stacked, &segments, true) {
+            props.stacked = rule;
+        }
+        ui.add_space(2.0);
+        let help = match props.stacked {
+            Stacked::Keep => "channel-stacked-keep-help",
+            Stacked::Drop => "channel-stacked-drop-help",
+            Stacked::Mix => "channel-stacked-mix-help",
+        };
+        widgets::help(
+            ui,
+            &i18n::tf(
+                help,
+                &[(
+                    "file",
+                    slot_file(channel.sample_set, channel.hitsound).into(),
+                )],
+            ),
+        );
     });
 }
 

@@ -100,6 +100,14 @@ group away; folded channels still play and export. A group is only a label over
 neighbouring rows: the row order still decides priority, so moving a group moves all
 its channels up or down together.
 
+**When stacked**, in **Channel**, says what a channel does where a higher row plays at
+the same moment. **Keep** is the usual merge. **Drop** leaves it out there. **Mix in**
+puts its audio into the top channel's sample, so it adds no hitsound of its own there:
+set the hat to Drum / Whistle and **Mix in**, and it rides inside the kick or snare
+where they play and whistles only where it is alone. The map then sounds right even
+for players who turn beatmap hitsounds off. Dropped hits are veiled in the lane and
+mixed ones get a small bar in the colour of the channel they ride in.
+
 ## 3. Use the top difficulty to build Base
 
 ### Find the rhythm

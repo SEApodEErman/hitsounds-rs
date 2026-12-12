@@ -19,7 +19,7 @@ so far (2026-12-12) are noted; don't ask them again.
   apart. Only the name button and the pads used the colour (D-175, design §19.1).
 - [x] **Channel groups**: collapsible folders (main drums, other instruments, song
   sections). Priority stays the row order; a group is a run of it (D-177, §19.3).
-- [ ] **A "when stacked" rule per channel** (refines D-09). A tester's hi-hats on Soft
+- [x] **A "when stacked" rule per channel** (refines D-09; D-178, design §20). A tester's hi-hats on Soft
   hitwhistle became whistles on every snare hit; they want the map to sound right with
   beatmap hitsounds off. The user chose a per-channel option over a rule graph: when
   the channel shares a moment with a higher channel, *keep* (today's hierarchy merge),

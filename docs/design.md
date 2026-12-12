@@ -17,3 +17,4 @@ and one row here.
 | §17 | macOS and Linux: platform layer, paths and file names, osu! under Wine, audio, shortcuts, packaging (§17.15: settled Q&A) | Built and on `main`; hand checks on a Mac and a Linux desktop to come | D-163 to D-170 | [design/cross-platform.md](design/cross-platform.md) |
 | §18 | Song overview seek bar under the lanes: click or drag seeks, the view follows, Kiai and bookmark cues (§18.4: settled Q&A) | Built | D-172 | [design/song-overview.md](design/song-overview.md) |
 | §19 | Channel rows: the whole row in the channel's colour, resizable rows, channel groups (§19.4: settled Q&A) | Built | D-175 to D-177 | [design/channel-rows.md](design/channel-rows.md) |
+| §20 | When stacked: a channel keeps, drops or mixes into the highest channel's sample where a higher channel plays (§20.4: settled Q&A) | Built | D-178 | [design/stacked-rule.md](design/stacked-rule.md) |

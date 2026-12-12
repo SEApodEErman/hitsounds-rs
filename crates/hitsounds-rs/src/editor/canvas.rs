@@ -3006,6 +3006,22 @@ impl Timeline {
             let hit = self.hit_at(canvas, point);
             let at = hit.map_or_else(|| self.snap(view, time), |hit| hit.1);
             let at = grid::timecode(f64::from(at));
+            // D-178: a dropped or mixed hit says under whom.
+            if let Some(&(rule, under)) = hit.and_then(|hit| view.layer.stacked.get(&hit)) {
+                let under = view.project.channel(under).map_or("", |c| c.name.as_str());
+                let key = match rule {
+                    hs_core::Stacked::Drop => "canvas-stacked-drop",
+                    _ => "canvas-stacked-mix",
+                };
+                return i18n::tf(
+                    "canvas-hit-at-merged",
+                    &[
+                        ("channel", channel.name.as_str().into()),
+                        ("time", at.into()),
+                        ("merge", i18n::tf(key, &[("channel", under.into())]).into()),
+                    ],
+                );
+            }
             // D-134: a merged hit says which set it plays in, and under whom.
             return match hit.and_then(|hit| view.layer.merged.get(&hit)) {
                 Some(merge) => i18n::tf(

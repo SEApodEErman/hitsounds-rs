@@ -1254,6 +1254,8 @@ canvas-slider-body = Тело слайдера на { $time } ({ $duration } ms)
 canvas-slider-body-sounds = Тело слайдера на { $time } ({ $duration } ms)  ·  { $sounds }
 canvas-hit-at = { $channel } на { $time }
 canvas-hit-at-merged = { $channel } на { $time }  ·  { $merge }
+canvas-stacked-mix = смешан в «{ $channel }»
+canvas-stacked-drop = убран под «{ $channel }»
 canvas-no-bookmarks = В этой карте нет закладок
 canvas-hits-copied =
     { $count ->
@@ -1384,6 +1386,16 @@ review-badge-not-checked = Не проверена
 
 channel-hitsound-in-osu = Хитсаунд в osu!
 channel-exports-as = Экспортируется как { $file }. Строки — наборы сэмплов, столбцы — звуки.
+channel-when-stacked = При наложении
+channel-stacked-keep = Оставить
+channel-stacked-drop = Убрать
+channel-stacked-mix = Смешать
+channel-stacked-keep-hint = Оставить: звучит своим хитсаундом, в наборе самого верхнего канала своего вида
+channel-stacked-drop-hint = Убрать: молчит там, где звучит канал выше
+channel-stacked-mix-hint = Смешать: его звук идёт в сэмпл самого верхнего канала
+channel-stacked-keep-help = Там, где звучит и канал выше, этот всё равно добавляет свой хитсаунд, в наборе самого верхнего канала своего вида. Один он играет { $file }.
+channel-stacked-drop-help = Там, где звучит и канал выше, этот пропускается. Один он играет { $file }.
+channel-stacked-mix-help = Там, где звучит и канал выше, его звук смешивается в сэмпл самого верхнего канала, поэтому он не добавляет там хитсаунда и игроки, отключившие хитсаунды карты, его не слышат. Один он играет { $file }.
 channel-level = Уровень
 channel-volume = Громкость
 channel-listening = Прослушивание

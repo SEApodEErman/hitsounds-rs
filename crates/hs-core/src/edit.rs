@@ -61,6 +61,9 @@ pub struct ChannelProps {
     pub hitsound: Hitsound,
     pub sample: SampleSource,
     pub volume: f32,
+    /// What the channel does when it shares a moment with a higher one (D-178).
+    #[serde(default)]
+    pub stacked: crate::Stacked,
     /// Set when the channel is added; [`Edit::SetChannel`] can't change it (D-96).
     #[serde(default)]
     pub kind: ChannelKind,
@@ -78,6 +81,7 @@ impl From<&Channel> for ChannelProps {
             hitsound: channel.hitsound,
             sample: channel.sample.clone(),
             volume: channel.volume,
+            stacked: channel.stacked,
             kind: channel.kind,
             instrument: channel.instrument.clone(),
         }
@@ -299,6 +303,7 @@ fn apply_props(channel: &mut Channel, props: &ChannelProps) -> Result<(), EditEr
     } else {
         channel.volume
     };
+    channel.stacked = props.stacked;
     if channel.is_instrument() {
         channel.instrument = props.instrument.clone();
     }
@@ -843,6 +848,7 @@ mod tests {
             hitsound: sound,
             sample: SampleSource::SkinDefault,
             volume: 1.0,
+            stacked: Default::default(),
             kind: ChannelKind::Sample,
             instrument: None,
         }

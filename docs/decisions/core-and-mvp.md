@@ -24,7 +24,7 @@ Index: [decisions.md](../decisions.md)
 
 | ID | Decision |
 |---|---|
-| D-09 | **Hierarchy merge, as in Mapping Tools.** Channel order is priority. A lower channel's sound is mixed into the sample set of the higher one for the same sound type (normal, or additions). |
+| D-09 | **Hierarchy merge, as in Mapping Tools.** Channel order is priority. A lower channel's sound is mixed into the sample set of the higher one for the same sound type (normal, or additions). *Refined by D-178:* a channel can instead be dropped, or mixed into the highest channel's sample, where a higher channel plays. |
 | D-10 | A reverse index lookup ("which file plays here") is **not a core feature**. Missing or wrong hitsounds are fixed in the editor view. |
 | D-11 | No index budget. Indices may be overridden, set back to default (skin) on lines, or a new index may hold only a custom sample with the other slots left to the skin. |
 | D-12 | Ranking checks run as **warnings with auto-fix**: WAV/OGG only, ≥ 25 ms, peak ≤ 5 ms, 44-byte blank for silence, no unused files. |

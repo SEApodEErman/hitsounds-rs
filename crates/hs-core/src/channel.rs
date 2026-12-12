@@ -107,6 +107,30 @@ pub type ChannelId = u32;
 /// is the default row, which the rack's controls need; the high end is four rows.
 pub const ROW_HEIGHTS: std::ops::RangeInclusive<u16> = 30..=120;
 
+/// What a channel does at a moment it shares with a higher channel (D-178). On its own
+/// it always plays its own slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stacked {
+    /// The hierarchy merge (D-09): its sound plays as its own hitsound, in the set of
+    /// the highest channel of its kind.
+    #[default]
+    Keep,
+    /// It stays silent: the higher channels play alone.
+    Drop,
+    /// Its audio is mixed into the highest channel's sample, in that channel's slot, so
+    /// it sets no hitsound of its own there.
+    Mix,
+}
+
+impl Stacked {
+    pub const ALL: [Self; 3] = [Self::Keep, Self::Drop, Self::Mix];
+
+    pub fn is_keep(&self) -> bool {
+        *self == Self::Keep
+    }
+}
+
 /// Where a channel's audio comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -130,6 +154,9 @@ pub struct Channel {
     pub sample: SampleSource,
     /// Linear gain 0.0..=1.0, mapped to osu! volume on export.
     pub volume: f32,
+    /// What it does at a moment it shares with a higher channel (D-178).
+    #[serde(default, skip_serializing_if = "Stacked::is_keep")]
+    pub stacked: Stacked,
     /// Monitoring only - never affects export (decision D-14a).
     #[serde(default)]
     pub muted: bool,
@@ -169,6 +196,7 @@ impl Channel {
             hitsound,
             sample: SampleSource::SkinDefault,
             volume: 1.0,
+            stacked: Stacked::Keep,
             muted: false,
             solo: false,
             events: Vec::new(),

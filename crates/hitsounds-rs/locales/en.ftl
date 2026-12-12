@@ -1319,6 +1319,8 @@ canvas-slider-body-sounds = Slider body at { $time } ({ $duration } ms)  ·  { $
 canvas-hit-at = { $channel } at { $time }
 # $merge says which sample set a merged hit plays in (D-134).
 canvas-hit-at-merged = { $channel } at { $time }  ·  { $merge }
+canvas-stacked-mix = mixed into { $channel }
+canvas-stacked-drop = dropped under { $channel }
 canvas-no-bookmarks = No bookmarks in this map
 # Put on the clipboard when hits are copied.
 canvas-hits-copied =
@@ -1462,6 +1464,16 @@ review-badge-not-checked = Not checked
 channel-hitsound-in-osu = Hitsound in osu!
 # $file is the osu! sample file the channel exports as, such as soft-hitclap.
 channel-exports-as = Exports as { $file }. Rows are sample sets, columns are sounds.
+channel-when-stacked = When stacked
+channel-stacked-keep = Keep
+channel-stacked-drop = Drop
+channel-stacked-mix = Mix in
+channel-stacked-keep-hint = Keep: play as its own hitsound, in the set of the highest channel of its kind
+channel-stacked-drop-hint = Drop: stay silent where a higher channel plays
+channel-stacked-mix-hint = Mix in: put its audio into the highest channel's sample
+channel-stacked-keep-help = Where a higher channel plays too, this one still adds its own hitsound, in the set of the highest channel of its kind. Alone, it plays { $file }.
+channel-stacked-drop-help = Where a higher channel plays too, this one is left out. Alone, it plays { $file }.
+channel-stacked-mix-help = Where a higher channel plays too, its audio is mixed into the highest channel's sample, so it adds no hitsound there and players who ignore beatmap hitsounds don't hear it. Alone, it plays { $file }.
 channel-level = Level
 channel-volume = Volume
 channel-listening = Listening

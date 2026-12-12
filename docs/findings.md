@@ -153,6 +153,15 @@ The port is `osu_format::TimingPointChange`, and it has tests.
   `soft-hitnormal`. This is the sound an Auto normal set gives in stable (§1), and it
   is what the object played before it got any hitsounds. The Mapping Tools rule above
   is still an option.
+- **hitsounds-rs lets a channel opt out of the hierarchy where it is stacked** (D-178).
+  A channel set to *Drop* is left out of a moment a higher channel plays; one set to
+  *Mix in* is mixed into the highest channel's own slot file (the highest hitnormal's
+  `<set>-hitnormal<idx>` when that is the top channel, its addition file when an
+  addition is) and sets no flag of its own. That follows from the lookup in §1–§2
+  rather than changing it: an object only plays the slots its flags name, so audio
+  baked into one of those files plays wherever the file does, and a player who
+  ignores beatmap hitsounds hears the skin's sound for those flags only (as D-125
+  says). Alone, the channel plays its own slot as usual.
 - **BalanceVolumes.** The loudest sample sets the greenline volume. Quieter samples
   get baked into the mix at their relative amplitude, with roughness quantisation to
   limit the number of distinct mixes.

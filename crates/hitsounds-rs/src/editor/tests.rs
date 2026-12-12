@@ -4646,6 +4646,75 @@ fn piano_roll_workspace_fits_in_every_language() {
     });
 }
 
+/// design.md §15.3: a rack with a group header, and Channel settings on a channel whose
+/// *when stacked* rule is Mix in, fit in every language (D-177, D-178).
+#[test]
+fn groups_and_the_stacked_rule_fit_in_every_language() {
+    use super::Panel;
+    use crate::layout_check;
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Groups and When stacked", locale, size);
+        let mut fixture = Fixture::new(3);
+        let members = vec![
+            fixture.view.project.channels[1].id,
+            fixture.view.project.channels[2].id,
+        ];
+        fixture
+            .view
+            .project
+            .apply(&Edit::AddGroup {
+                name: "Drums".into(),
+                channels: members,
+            })
+            .unwrap();
+        fixture.view.project.channels[0].stacked = hs_core::Stacked::Mix;
+        fixture.view.layer =
+            Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+        let mut editor = super::Editor::new(None);
+        editor.timeline.channel = Some(fixture.view.project.channels[0].id);
+        editor.set_panel(Panel::Channel, true);
+        let mut h = workspace_at(fixture, editor, size, true);
+        h.run_steps(6);
+        check_workspace(&mut problems, &h);
+        for key in [
+            "channel-when-stacked",
+            "channel-stacked-keep",
+            "channel-stacked-drop",
+            "channel-stacked-mix",
+        ] {
+            let text = crate::i18n::t(key);
+            if h.query_by_label(&text).is_none() {
+                problems.fail(format_args!("{key} ({text:?}) is not drawn"));
+            }
+        }
+        let fold = crate::i18n::tf("rail-group-fold", &[("group", "Drums".into())]);
+        if h.query_by_label(&fold).is_none() {
+            problems.fail(format_args!("the group header ({fold:?}) is not drawn"));
+        }
+        problems.into_report()
+    });
+}
+
+/// The Channel settings' *When stacked* switch sets the channel's rule (D-178).
+#[test]
+fn the_when_stacked_switch_sets_the_rule() {
+    use super::Panel;
+    let fixture = Fixture::new(2);
+    let id = fixture.view.project.channels[1].id;
+    let mut editor = super::Editor::new(None);
+    editor.timeline.channel = Some(id);
+    editor.set_panel(Panel::Channel, true);
+    let mut h = workspace(fixture, editor);
+    h.run_steps(3);
+    h.get_by_label("Mix in").click();
+    h.run_steps(3);
+    let set = h.state().intents.iter().any(|intent| {
+        matches!(intent, Intent::Job(Job::Edit(Edit::SetChannel { id: c, props }))
+            if *c == id && props.stacked == hs_core::Stacked::Mix)
+    });
+    assert!(set, "a SetChannel with the Mix rule was sent");
+}
+
 /// design.md §15.3, §15.6: Project settings fits inside MODAL_WIDTH in every language
 /// at both window sizes.
 #[test]

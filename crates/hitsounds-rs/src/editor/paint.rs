@@ -1198,10 +1198,13 @@ fn hit_row(
             }
         }
         if view.layer.orphans.contains(&key) {
-            painter.circle_filled(pos2(x, y - 12.0), 1.8, t::ORPHAN_HIT);
+            painter.circle_filled(pos2(x, y - pad_height / 2.0 - 1.0), 1.8, t::ORPHAN_HIT);
         }
         if view.layer.merged.contains_key(&key) {
-            merge_mark(painter, pos2(x, y + 12.5));
+            merge_mark(painter, pos2(x, y + pad_height / 2.0 + 1.5));
+        }
+        if let Some(&(rule, under)) = view.layer.stacked.get(&key) {
+            stacked_mark(painter, view, pos2(x, y), pad_height, rule, under);
         }
         // A pending MIDI or hitsound import's hits (§12.9, §13.5).
         if let Some(grouped) = view.ghost(&key) {
@@ -1212,6 +1215,43 @@ fn hit_row(
     }
     if !mesh.is_empty() {
         painter.set(batch, Shape::mesh(mesh));
+    }
+}
+
+/// What a *when stacked* rule did to a hit (D-178). Dropped: a dark veil over the pad,
+/// so it reads as not sounding there. Mixed: a short bar under it in the colour of the
+/// channel whose sample it rides in.
+fn stacked_mark(
+    painter: &Painter,
+    view: &ProjectView,
+    center: Pos2,
+    pad_height: f32,
+    rule: hs_core::Stacked,
+    under: hs_core::ChannelId,
+) {
+    match rule {
+        hs_core::Stacked::Keep => {}
+        hs_core::Stacked::Drop => {
+            painter.rect_filled(
+                Rect::from_center_size(center, vec2(7.0, pad_height)),
+                2,
+                t::BASE.gamma_multiply(0.6),
+            );
+        }
+        hs_core::Stacked::Mix => {
+            let color = view
+                .project
+                .channel(under)
+                .map_or(t::MUTED, |c| t::channel_color(&c.color));
+            painter.rect_filled(
+                Rect::from_center_size(
+                    pos2(center.x, center.y + pad_height / 2.0 + 1.5),
+                    vec2(7.0, 2.0),
+                ),
+                1,
+                color,
+            );
+        }
     }
 }
 
@@ -1367,6 +1407,17 @@ fn note_row(
         }
         if view.layer.merged.contains_key(&key) {
             merge_mark(painter, pos2(bounds.left(), area.bottom() - 2.5));
+        }
+        if let Some(&(rule, under)) = view.layer.stacked.get(&key) {
+            let at = pos2(bounds.left(), area.center().y);
+            stacked_mark(
+                painter,
+                view,
+                at,
+                area.height() - t::PAD_INSET * 2.0,
+                rule,
+                under,
+            );
         }
         if let Some(grouped) = view.ghost(&key) {
             ghost(painter, frame, color, grouped);

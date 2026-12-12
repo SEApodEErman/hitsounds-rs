@@ -3220,6 +3220,7 @@ fn new_channel(id: u32, name: String, sample: SampleSource, slot: (SampleSet, Hi
             hitsound: slot.1,
             sample,
             volume: 1.0,
+            stacked: Default::default(),
             kind: ChannelKind::Sample,
             instrument: None,
         },

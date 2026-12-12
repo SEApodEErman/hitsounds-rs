@@ -123,6 +123,9 @@ pub struct Layer {
     pub merged: BTreeMap<Hit, Merge>,
     /// How many of each channel's hits are merged, for the mark on its rack row (D-134).
     pub merge_counts: HashMap<ChannelId, usize>,
+    /// Hits a *when stacked* rule dropped or mixed into a higher channel's sample, with
+    /// that channel (D-178).
+    pub stacked: BTreeMap<Hit, (hs_core::Stacked, ChannelId)>,
     pub badges: BTreeMap<String, usize>,
     pub orphans: BTreeSet<Hit>,
 }
@@ -453,6 +456,18 @@ impl Layer {
         if set_clashes && let Some(projection) = &view.projection {
             layer.add_set_clashes(shown, &hs_core::packing::set_clashes(shown, projection));
         }
+        // D-178: where a rule dropped or mixed a hit, on Base as in a difficulty.
+        if shown.channels.iter().any(|c| !c.stacked.is_keep()) {
+            let marks = match &view.projection {
+                Some(projection) => hs_core::packing::stacked_hits(shown, projection),
+                None if view.active_diff.is_none() => {
+                    let (_, base) = hs_core::projection::base_view(shown, None);
+                    hs_core::packing::stacked_hits(shown, &base)
+                }
+                None => Vec::new(),
+            };
+            layer.add_stacked(&marks);
+        }
         let base_badges = cached_badges.get_or_insert_with(|| {
             let mut badges = BTreeMap::new();
             for diff in &shown.diffs {
@@ -591,8 +606,18 @@ impl Layer {
             merges: HashMap::new(),
             merged: BTreeMap::new(),
             merge_counts: HashMap::new(),
+            stacked: BTreeMap::new(),
             badges: BTreeMap::new(),
             orphans,
+        }
+    }
+
+    /// Keeps the hits a *when stacked* rule acted on, for their lane marks (D-178).
+    pub fn add_stacked(&mut self, marks: &[hs_core::packing::StackedHit]) {
+        for mark in marks {
+            if self.contains(&mark.event) {
+                self.stacked.insert(mark.event, (mark.rule, mark.under));
+            }
         }
     }
 
