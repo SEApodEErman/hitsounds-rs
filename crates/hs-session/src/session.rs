@@ -627,6 +627,41 @@ impl Session {
         }
     }
 
+    /// What each channel's level curve costs (D-179): the custom indices the shown
+    /// project needs, and how many it would need without that channel's curve. Only
+    /// channels with a curve are listed; packing all difficulties once more per curve.
+    pub fn level_costs(&self) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
+        let shown = self.shown();
+        let curved: Vec<hs_core::ChannelId> = shown
+            .channels
+            .iter()
+            .filter(|c| !c.level.is_empty())
+            .map(|c| c.id)
+            .collect();
+        if curved.is_empty() {
+            return Default::default();
+        }
+        let count = |p: &Project| {
+            hs_export::custom_index_count(
+                p,
+                p.diffs
+                    .iter()
+                    .filter_map(|d| Some((d, &self.mapset.diffs.get(&d.file)?.timeline))),
+            )
+        };
+        let with = count(shown);
+        curved
+            .into_iter()
+            .map(|id| {
+                let mut flat = shown.clone();
+                if let Some(channel) = flat.channel_mut(id) {
+                    channel.level = hs_core::VolumeEnvelope::default();
+                }
+                (id, (with, count(&flat)))
+            })
+            .collect()
+    }
+
     /// Editor bookmarks of the active difficulty, or of the reference on `Base`; sorted (D-159).
     pub fn bookmarks(&self) -> Arc<Vec<Ms>> {
         self.timing_difficulty()

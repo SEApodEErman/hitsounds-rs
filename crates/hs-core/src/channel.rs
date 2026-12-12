@@ -157,6 +157,11 @@ pub struct Channel {
     /// What it does at a moment it shares with a higher channel (D-178).
     #[serde(default, skip_serializing_if = "Stacked::is_keep")]
     pub stacked: Stacked,
+    /// Its level over time, in percent of `volume` (D-179): a mix ratio that changes
+    /// its share inside mixes. Empty is 100 % throughout. The greenline volume still
+    /// follows the master envelope (D-44).
+    #[serde(default, skip_serializing_if = "crate::VolumeEnvelope::is_empty")]
+    pub level: crate::VolumeEnvelope,
     /// Monitoring only - never affects export (decision D-14a).
     #[serde(default)]
     pub muted: bool,
@@ -197,6 +202,7 @@ impl Channel {
             sample: SampleSource::SkinDefault,
             volume: 1.0,
             stacked: Stacked::Keep,
+            level: crate::VolumeEnvelope::default(),
             muted: false,
             solo: false,
             events: Vec::new(),
@@ -314,6 +320,16 @@ impl Channel {
             }
             Err(_) => false,
         }
+    }
+
+    /// The channel's linear gain at `time` (ms): its volume times its level curve
+    /// (D-179), read 5 ms ahead as stable reads a hit's greenline (D-171).
+    pub fn gain_at(&self, time: Ms) -> f32 {
+        if self.level.is_empty() {
+            return self.volume;
+        }
+        let at = f64::from(time) + osu_format::timing::HITSOUND_LOOKAHEAD_MS;
+        self.volume * (self.level.at(at) / 100.0) as f32
     }
 
     /// `soft-hitclap`-style label for UI and diagnostics.

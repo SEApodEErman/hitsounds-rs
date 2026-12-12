@@ -439,6 +439,7 @@ impl Project {
             } else {
                 channel.volume = channel.volume.clamp(0.0, 1.0);
             }
+            channel.level = crate::VolumeEnvelope::new(std::mem::take(&mut channel.level.points));
             let heights = crate::channel::ROW_HEIGHTS;
             channel.row_height = channel
                 .row_height

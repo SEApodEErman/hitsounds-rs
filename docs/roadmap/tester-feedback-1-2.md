@@ -25,7 +25,7 @@ so far (2026-12-12) are noted; don't ask them again.
   the channel shares a moment with a higher channel, *keep* (today's hierarchy merge),
   *drop*, or *mix its audio into the higher channel's sample*. On its own, it plays
   its own slot (for example Drum hitwhistle).
-- [ ] **Per-channel volume over time**, hidden behind a button in Channel settings. The
+- [x] **Per-channel volume over time**, hidden behind a button in Channel settings (D-179, design §21). The
   user chose a **mix-ratio curve**: it changes the channel's level inside mixes, every
   new level may need another custom index, and the index count shows that cost. The
   greenline volume stays the D-44 envelope.

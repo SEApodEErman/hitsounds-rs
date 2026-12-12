@@ -233,7 +233,8 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                 }
                 for note in ch.notes_at(t) {
                     if let Some(path) = instrument.note_file(note) {
-                        samples.push(sample(Source::File { path }, ch.volume * note.volume));
+                        let gain = ch.gain_at(hit.time) * note.volume;
+                        samples.push(sample(Source::File { path }, gain));
                         rules.push(ch.stacked);
                     }
                 }
@@ -246,7 +247,8 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                 },
                 SampleSource::File { path } => Source::File { path: path.clone() },
             };
-            samples.push(sample(source, ch.volume));
+            // D-179: the level curve sets the channel's share of the mix at this hit.
+            samples.push(sample(source, ch.gain_at(hit.time)));
             rules.push(ch.stacked);
         }
     }
@@ -1193,6 +1195,60 @@ mod tests {
         );
         let (p, projection) = drum_kit(Stacked::Keep);
         assert!(stacked_hits(&p, &projection).is_empty());
+    }
+
+    #[test]
+    fn a_level_curve_sets_a_channels_share_inside_a_mix_and_its_lone_volume() {
+        // D-179: the hat's level steps to 50 % at 8 ms, which the hits at 3 and 4 see 5 ms
+        // ahead (D-171). Inside a mix with the kick its share halves; alone at 3 its
+        // level sets the greenline, costing no new file.
+        let (mut p, projection) = drum_kit(Stacked::Keep);
+        p.channels[2].level = crate::VolumeEnvelope::new(vec![
+            crate::VolumePoint {
+                time: 0,
+                volume: 100,
+                curve: crate::Curve::Step,
+            },
+            crate::VolumePoint {
+                time: 8,
+                volume: 50,
+                curve: crate::Curve::Step,
+            },
+        ]);
+        let r = resolved(&p, &projection);
+        let share = |r: &ResolvedPackage, slot: &str| {
+            r.requirement.slots[slot]
+                .iter()
+                .map(|m| m.gain_pct)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            share(&r[0], "drum-hitwhistle"),
+            [100],
+            "before the point, full share"
+        );
+        assert_eq!(
+            (r[2].volume, share(&r[2], "drum-hitwhistle")),
+            (50, vec![100])
+        );
+        assert_eq!(
+            share(&r[3], "normal-hitwhistle"),
+            [50],
+            "in a mix, half its share"
+        );
+        assert_eq!(
+            r[3].volume, 100,
+            "the loudest sample still sets the greenline"
+        );
+        assert!((p.channels[2].gain_at(2) - 1.0).abs() < 1e-6);
+        assert!((p.channels[2].gain_at(3) - 0.5).abs() < 1e-6);
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["channels"][2]["level"].as_array().unwrap().len(), 2);
+        assert!(
+            json["channels"][0].get("level").is_none(),
+            "no curve is not written"
+        );
+        assert_eq!(Project::from_value(json).unwrap(), p);
     }
 
     #[test]

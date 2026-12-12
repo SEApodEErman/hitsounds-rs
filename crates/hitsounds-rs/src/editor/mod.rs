@@ -165,6 +165,8 @@ pub enum Act {
     PreviousBookmark,
     /// Step the playhead by snaps, negative back, as the wheel does (D-174).
     StepSnap(i32),
+    /// Show a channel's level curve on the Volume lane, or the hit volume again (D-179).
+    EditLevel(Option<ChannelId>),
     /// Open the preset picker on the SoundFont at this place in App settings' list
     /// (D-116).
     PickPreset(usize, presets::PresetFor),
@@ -593,6 +595,7 @@ impl Editor {
                     .place_at_playhead(view, ch, clock, &self.timeline, emit),
                 None => self.timeline.place_at_playhead(view, clock, emit),
             },
+            Act::EditLevel(channel) => self.timeline.show_level(channel),
             Act::Rename(id) => {
                 if let Some(channel) = view.project.channel(id) {
                     self.timeline.channel = Some(id);

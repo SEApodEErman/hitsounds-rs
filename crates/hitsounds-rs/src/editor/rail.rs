@@ -109,6 +109,8 @@ struct Rename {
 pub(super) struct RailState {
     pub scroll: f32,
     pub selected: Option<ChannelId>,
+    /// The channel whose level curve the Volume lane shows (D-179).
+    pub level: Option<ChannelId>,
     pub range: Option<TimeRange>,
     pub follow: bool,
     pub wave: bool,
@@ -1004,49 +1006,80 @@ impl Rail {
             });
         }
 
-        // Volume row: the envelope every hit's volume follows (D-44).
-        let own = view
-            .layer
-            .file
-            .as_deref()
-            .and_then(|file| view.project.diff(file))
-            .filter(|diff| diff.volume.is_some());
-        let use_shared = widgets::button_width(ui, &i18n::t("rail-use-shared")).max(96.0);
-        let until = if own.is_some() {
-            right - use_shared - t::GAP
-        } else {
-            right
-        };
-        title(g.volume, &i18n::t("rail-hit-volume"), t::TEXT, until);
-        note(
-            g.volume,
-            &i18n::t(if own.is_some() {
-                "rail-own-curve"
-            } else {
-                "rail-shared-curve"
-            }),
-            if own.is_some() { t::DIFFICULTY } else { t::DIM },
-            until,
-        );
-        if own.is_some() {
+        // D-179: a channel's level curve in place of the hit volume, with a way back.
+        if let Some(channel) = state.level.and_then(|id| view.project.channel(id)) {
+            let done = widgets::button_width(ui, &i18n::t("rail-level-done")).max(64.0);
+            let until = right - done - t::GAP;
+            title(
+                g.volume,
+                &i18n::tf(
+                    "rail-level-title",
+                    &[("channel", channel.name.as_str().into())],
+                ),
+                t::channel_color(&channel.color),
+                until,
+            );
+            note(g.volume, &i18n::t("rail-level-note"), t::DIM, until);
             ui.scope_builder(
                 UiBuilder::new()
-                    .id_salt("volume-shared")
-                    .max_rect(cell(g.volume, use_shared))
+                    .id_salt("volume-level-done")
+                    .max_rect(cell(g.volume, done))
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
-                    let response = ui.add_enabled(ready, Button::new(i18n::t("rail-use-shared")));
-                    if widgets::describe(response, &i18n::t("rail-use-shared-hint"), "").clicked() {
-                        edit(
-                            emit,
-                            Edit::SetVolume {
-                                diff: view.layer.file.clone(),
-                                points: None,
-                            },
-                        );
+                    let response = ui.add(Button::new(i18n::t("rail-level-done")));
+                    if widgets::describe(response, &i18n::t("rail-level-done-hint"), "").clicked() {
+                        emit(Intent::Editor(Act::EditLevel(None)));
                     }
                 },
             );
+        } else {
+            // Volume row: the envelope every hit's volume follows (D-44).
+            let own = view
+                .layer
+                .file
+                .as_deref()
+                .and_then(|file| view.project.diff(file))
+                .filter(|diff| diff.volume.is_some());
+            let use_shared = widgets::button_width(ui, &i18n::t("rail-use-shared")).max(96.0);
+            let until = if own.is_some() {
+                right - use_shared - t::GAP
+            } else {
+                right
+            };
+            title(g.volume, &i18n::t("rail-hit-volume"), t::TEXT, until);
+            note(
+                g.volume,
+                &i18n::t(if own.is_some() {
+                    "rail-own-curve"
+                } else {
+                    "rail-shared-curve"
+                }),
+                if own.is_some() { t::DIFFICULTY } else { t::DIM },
+                until,
+            );
+            if own.is_some() {
+                ui.scope_builder(
+                    UiBuilder::new()
+                        .id_salt("volume-shared")
+                        .max_rect(cell(g.volume, use_shared))
+                        .layout(Layout::right_to_left(Align::Center)),
+                    |ui| {
+                        let response =
+                            ui.add_enabled(ready, Button::new(i18n::t("rail-use-shared")));
+                        if widgets::describe(response, &i18n::t("rail-use-shared-hint"), "")
+                            .clicked()
+                        {
+                            edit(
+                                emit,
+                                Edit::SetVolume {
+                                    diff: view.layer.file.clone(),
+                                    points: None,
+                                },
+                            );
+                        }
+                    },
+                );
+            }
         }
 
         // Objects row on Base: a read-only guide of a reference difficulty's objects, in

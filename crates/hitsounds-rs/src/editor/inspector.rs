@@ -4,7 +4,7 @@
 //! and a control on the right, grouped under plain section titles.
 
 use super::{
-    Panel,
+    Act, Panel,
     canvas::{Timeline, edit, seek},
     grid::timecode,
     model::{Issue, IssueKind},
@@ -178,8 +178,11 @@ impl Inspector {
                     if let Some(channel) = timeline.channel.and_then(|id| view.project.channel(id))
                     {
                         let library = timeline.rail.library.as_deref();
+                        let level_open = timeline.level == Some(channel.id);
                         ui.add_enabled_ui(ready, |ui| {
-                            channel_settings(ui, view, soundfonts, library, channel, emit)
+                            channel_settings(
+                                ui, view, soundfonts, library, channel, level_open, emit,
+                            )
                         });
                     } else {
                         empty(
@@ -732,12 +735,14 @@ fn issue_mark(issue: Issue) -> &'static str {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Frame inputs are passed flat, as in the other views.
 fn channel_settings(
     ui: &mut Ui,
     view: &ProjectView,
     soundfonts: &SoundFonts,
     library: Option<&Vec<hs_session::library::LibraryFolder>>,
     channel: &Channel,
+    level_open: bool,
     emit: Emit<'_>,
 ) {
     ui.push_id(channel.id, |ui| {
@@ -783,6 +788,7 @@ fn channel_settings(
                     props.volume = value as f32 / 100.0;
                 }
             });
+            level_curve(ui, view, channel, level_open, emit);
             widgets::field(ui, &i18n::t("channel-listening"), |ui| {
                 let mut muted = channel.muted;
                 let mut solo = channel.solo;
@@ -865,6 +871,57 @@ fn channel_settings(
             edit(emit, Edit::RemoveChannel { id: channel.id });
         }
     });
+}
+
+/// *Volume over time* (D-179): the button that puts the channel's level curve on the
+/// Volume lane, and once it has a curve, what it costs in custom indices.
+fn level_curve(ui: &mut Ui, view: &ProjectView, channel: &Channel, open: bool, emit: Emit<'_>) {
+    // Its own wrapping row: a translated label must never widen the panel.
+    ui.horizontal_wrapped(|ui| {
+        let label = if open {
+            i18n::t("channel-level-curve-hide")
+        } else if channel.level.is_empty() {
+            i18n::t("channel-level-curve-add")
+        } else {
+            i18n::t("channel-level-curve-edit")
+        };
+        let button = ui.add(Button::selectable(
+            open,
+            (t::icon(icons::CHART_LINE).size(13.0), label),
+        ));
+        if widgets::describe(button, &i18n::t("channel-level-curve-hint"), "").clicked() {
+            emit(Intent::Editor(Act::EditLevel(
+                (!open).then_some(channel.id),
+            )));
+        }
+        if !channel.level.is_empty() {
+            let remove = ui.add(Button::new(t::icon(icons::TRASH).size(13.0)));
+            if widgets::describe(remove, &i18n::t("channel-level-curve-remove"), "").clicked() {
+                edit(
+                    emit,
+                    Edit::SetLevel {
+                        channel: channel.id,
+                        points: Vec::new(),
+                    },
+                );
+            }
+        }
+    });
+    if channel.level.is_empty() {
+        if open {
+            widgets::help(ui, &i18n::t("channel-level-curve-help"));
+        }
+        return;
+    }
+    // The cost the user chose to see (D-179): indices with the curve and without it.
+    let text = match view.level_costs.get(&channel.id) {
+        Some(&(with, without)) => i18n::tf(
+            "channel-level-curve-cost",
+            &[("with", with.into()), ("without", without.into())],
+        ),
+        None => i18n::t("channel-level-curve-help"),
+    };
+    widgets::help(ui, &text);
 }
 
 /// *When stacked* (D-178): what the channel does where a higher channel plays too.

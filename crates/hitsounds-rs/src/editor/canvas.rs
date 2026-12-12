@@ -180,6 +180,9 @@ pub struct Timeline {
     pending_toggle: Option<PendingToggle>,
     /// The volume point whose value is being typed after a double-click on it (D-93).
     volume_entry: Option<VolumeEntry>,
+    /// The channel whose level curve the Volume lane shows and edits instead of the hit
+    /// volume (D-179), opened from Channel settings.
+    pub level: Option<ChannelId>,
 }
 
 /// A ramp/step switch waiting out the double-click time (D-93).
@@ -258,6 +261,7 @@ impl Default for Timeline {
             clipboard_text: None,
             pending_toggle: None,
             volume_entry: None,
+            level: None,
         }
     }
 }
@@ -571,6 +575,19 @@ pub(super) struct Canvas<'a> {
 }
 
 impl Timeline {
+    /// Shows a channel's level curve on the Volume lane (D-179), or the hit volume
+    /// again. Any half-done edit of the old curve is dropped.
+    pub fn show_level(&mut self, channel: Option<ChannelId>) {
+        if self.level != channel {
+            self.level = channel;
+            self.pending_toggle = None;
+            self.volume_entry = None;
+            if matches!(self.gesture, Some(Gesture::Volume { .. })) {
+                self.gesture = None;
+            }
+        }
+    }
+
     pub fn reset_layer(&mut self) {
         self.selection.clear();
         self.object = None;
@@ -586,6 +603,12 @@ impl Timeline {
 
     pub fn adopt(&mut self, view: &ProjectView) {
         self.selection.retain(|hit| view.layer.contains(hit));
+        if self
+            .level
+            .is_some_and(|id| view.project.channel(id).is_none())
+        {
+            self.show_level(None);
+        }
         if let Some(objects) = &view.layer.objects {
             self.slider_bodies
                 .retain(|&t| objects.slider_by_time(t).is_some());
@@ -611,7 +634,7 @@ impl Timeline {
                 view.project.channels.get(*row).map(|c| c.id) != Some(*channel)
             }
             Some(Gesture::Move { anchor, .. }) => !view.layer.contains(anchor),
-            Some(Gesture::Volume { index, .. }) => *index >= envelope(view).points.len(),
+            Some(Gesture::Volume { index, .. }) => *index >= curve(view, self.level).points.len(),
             Some(Gesture::Erase { .. }) => view.layer.lanes.is_empty(),
             _ => false,
         };
@@ -1189,6 +1212,7 @@ impl Timeline {
         let rack = rail::RailState {
             scroll: self.scroll,
             selected: self.channel,
+            level: self.level,
             range: self.range(),
             follow: self.follow,
             wave: self.show_wave,
@@ -1978,7 +2002,7 @@ impl Timeline {
                 && !mods.shift
                 && g.volume.contains(point)
                 && now - pending.at < DOUBLE_CLICK_SECONDS
-                && pending.base == *envelope(view)
+                && pending.base == *curve(view, self.level)
                 && self.volume_point(g, &pending.draft, point) == Some(pending.index);
             if again {
                 // D-93: a double-click types the point's value. The first click's
@@ -1990,7 +2014,7 @@ impl Timeline {
                 });
                 return;
             }
-            Self::send_toggle(pending, view, emit);
+            Self::send_toggle(pending, view, self.level, emit);
         }
         if g.hscroll.contains(point) {
             // D-172: the song overview seeks, like the ruler, and brings the view along.
@@ -2167,7 +2191,7 @@ impl Timeline {
         time: f64,
         ctrl: bool,
     ) {
-        let mut draft = envelope(view).clone();
+        let mut draft = curve(view, self.level).clone();
         let at = self.volume_point(g, &draft, point);
         // D-89: a plain click on a point grabs it, to drag it or to switch ramp and step
         // on release. Adding a point takes Ctrl+click, so a stray click can't change the
@@ -2248,7 +2272,9 @@ impl Timeline {
         if self.gesture.is_some() || self.volume_entry.is_some() {
             return None;
         }
-        let envelope = self.draft().unwrap_or_else(|| envelope(canvas.view));
+        let envelope = self
+            .draft()
+            .unwrap_or_else(|| curve(canvas.view, self.level));
         self.volume_segment(canvas.geometry, envelope, hover?)
     }
 
@@ -2490,7 +2516,7 @@ impl Timeline {
                 draft,
                 changed: true,
                 ..
-            } => set_volume(emit, view, draft.points),
+            } => set_curve(emit, view, self.level, draft.points),
             Gesture::Volume {
                 draft,
                 index,
@@ -2636,11 +2662,11 @@ impl Timeline {
             return None;
         }
         if g.volume.contains(point) {
-            let envelope = envelope(view);
+            let envelope = curve(view, self.level);
             if let Some(i) = self.volume_point(g, envelope, point) {
                 let mut points = envelope.points.clone();
                 points.remove(i);
-                set_volume(emit, view, points);
+                set_curve(emit, view, self.level, points);
             } else if let Some(i) = self.volume_segment(g, envelope, point) {
                 // D-123: the segment itself switches between ramp and step, so the point
                 // it starts at needn't be in view.
@@ -2649,7 +2675,7 @@ impl Timeline {
                     Curve::Linear => Curve::Step,
                     Curve::Step => Curve::Linear,
                 };
-                set_volume(emit, view, points);
+                set_curve(emit, view, self.level, points);
             }
             return None;
         }
@@ -2716,7 +2742,9 @@ impl Timeline {
                 .key(i18n::t("key-click-or-drag"), i18n::t("canvas-do-seek"))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.volume.contains(point) {
-            let on_point = self.volume_point(g, envelope(canvas.view), point).is_some();
+            let on_point = self
+                .volume_point(g, curve(canvas.view, self.level), point)
+                .is_some();
             if on_point {
                 line.key(i18n::t("key-click"), i18n::t("canvas-do-ramp-or-step"))
                     .key(i18n::t("key-double-click"), i18n::t("canvas-do-type-value"))
@@ -2733,7 +2761,7 @@ impl Timeline {
                 };
                 let line = line.key(add, i18n::t("canvas-do-add-point"));
                 if self
-                    .volume_segment(g, envelope(canvas.view), point)
+                    .volume_segment(g, curve(canvas.view, self.level), point)
                     .is_some()
                 {
                     line.key(
@@ -2865,7 +2893,7 @@ impl Timeline {
             return i18n::tf(
                 "canvas-volume-at",
                 &[
-                    ("volume", envelope(view).at(time).round().into()),
+                    ("volume", curve(view, self.level).at(time).round().into()),
                     ("time", grid::timecode(time).into()),
                 ],
             );
@@ -3060,14 +3088,19 @@ impl Timeline {
         if left > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
         } else if let Some(pending) = self.pending_toggle.take() {
-            Self::send_toggle(pending, view, emit);
+            Self::send_toggle(pending, view, self.level, emit);
         }
     }
 
-    fn send_toggle(pending: PendingToggle, view: &ProjectView, emit: Emit<'_>) {
+    fn send_toggle(
+        pending: PendingToggle,
+        view: &ProjectView,
+        level: Option<ChannelId>,
+        emit: Emit<'_>,
+    ) {
         // Dropped if something else changed the curve meanwhile, such as an undo.
-        if pending.draft != pending.base && pending.base == *envelope(view) {
-            set_volume(emit, view, pending.draft.points);
+        if pending.draft != pending.base && pending.base == *curve(view, level) {
+            set_curve(emit, view, level, pending.draft.points);
         }
     }
 
@@ -3098,7 +3131,9 @@ impl Timeline {
             return None;
         }
         let point = hover.filter(|point| g.volume.contains(*point))?;
-        let envelope = self.draft().unwrap_or_else(|| envelope(canvas.view));
+        let envelope = self
+            .draft()
+            .unwrap_or_else(|| curve(canvas.view, self.level));
         if let Some(index) = self.volume_point(g, envelope, point) {
             return Some(bubble(envelope, index));
         }
@@ -3126,7 +3161,7 @@ impl Timeline {
         };
         let view = canvas.view;
         let g = canvas.geometry;
-        let current = envelope(view);
+        let current = curve(view, self.level);
         let index = (*current == entry.base)
             .then(|| {
                 current
@@ -3197,7 +3232,7 @@ impl Timeline {
         if volume != node.volume {
             let mut points = current.points.clone();
             points[index].volume = volume;
-            set_volume(emit, view, points);
+            set_curve(emit, view, self.level, points);
         }
     }
 
@@ -3307,6 +3342,28 @@ fn body_sounds(set: &str, slide: String, whistle: Option<String>) -> String {
             "canvas-body-slide",
             &[("set", set.into()), ("slide", slide.into())],
         ),
+    }
+}
+
+/// The curve the Volume lane shows and edits: a channel's level curve while one is open
+/// there (D-179), else the hit volume (D-44).
+pub fn curve(view: &ProjectView, level: Option<ChannelId>) -> &VolumeEnvelope {
+    level
+        .and_then(|id| view.project.channel(id))
+        .map_or_else(|| envelope(view), |channel| &channel.level)
+}
+
+/// Sends a new curve for the Volume lane: the open channel's level (D-179), or the hit
+/// volume.
+fn set_curve(
+    emit: Emit<'_>,
+    view: &ProjectView,
+    level: Option<ChannelId>,
+    points: Vec<VolumePoint>,
+) {
+    match level.filter(|&id| view.project.channel(id).is_some()) {
+        Some(channel) => edit(emit, Edit::SetLevel { channel, points }),
+        None => set_volume(emit, view, points),
     }
 }
 

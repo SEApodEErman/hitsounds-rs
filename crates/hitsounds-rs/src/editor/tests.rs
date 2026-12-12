@@ -113,6 +113,7 @@ impl Fixture {
             kiai_ranges: Arc::default(),
             guide_cues: Arc::default(),
             guide_objects: Arc::default(),
+            level_costs: Default::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -4693,6 +4694,62 @@ fn groups_and_the_stacked_rule_fit_in_every_language() {
         }
         problems.into_report()
     });
+}
+
+/// D-179: Channel settings opens a channel's level curve on the Volume lane.
+#[test]
+fn volume_over_time_opens_the_channels_level_curve() {
+    use super::Panel;
+    let fixture = Fixture::new(2);
+    let id = fixture.view.project.channels[1].id;
+    let mut editor = super::Editor::new(None);
+    editor.timeline.channel = Some(id);
+    editor.set_panel(Panel::Channel, true);
+    let mut h = workspace(fixture, editor);
+    h.run_steps(3);
+    h.get_by_label_contains("Volume over time").click();
+    h.run_steps(3);
+    let opened = h
+        .state()
+        .intents
+        .iter()
+        .any(|intent| matches!(intent, Intent::Editor(Act::EditLevel(Some(c))) if *c == id));
+    assert!(opened, "the button asks for the channel's level curve");
+}
+
+/// D-179: with a channel's level on the Volume lane, adding a point edits that
+/// channel's curve, not the hit volume, and the rack's Done goes back.
+#[test]
+fn the_volume_lane_edits_an_open_level_curve() {
+    let mut fixture = Fixture::new(2);
+    let id = fixture.view.project.channels[1].id;
+    fixture.timeline.show_level(Some(id));
+    let mut h = harness(fixture);
+    let at = h.state().volume(1_500.0, 50.0);
+    click(&mut h, at, PointerButton::Primary, Modifiers::CTRL);
+    match h.state().edits.last() {
+        Some(Edit::SetLevel { channel, points }) => {
+            assert_eq!(*channel, id);
+            assert_eq!(points.len(), 1);
+        }
+        other => panic!("expected a SetLevel, got {other:?}"),
+    }
+    assert_eq!(h.state().view.project.channels[1].level.points.len(), 1);
+    assert!(
+        h.state().view.project.volume.is_empty(),
+        "the hit volume is untouched"
+    );
+    let hover = h.state().timeline.hover.clone();
+    assert!(!hover.is_empty());
+    h.get_by_label("Done").click();
+    h.step();
+    assert!(
+        h.state()
+            .acts
+            .iter()
+            .any(|act| matches!(act, Act::EditLevel(None))),
+        "Done goes back to the hit volume"
+    );
 }
 
 /// The Channel settings' *When stacked* switch sets the channel's rule (D-178).

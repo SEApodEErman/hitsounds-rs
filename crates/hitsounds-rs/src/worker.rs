@@ -692,6 +692,9 @@ pub struct ProjectView {
     /// Every difficulty's objects, built alongside `guides`, for the Base layer's
     /// read-only osu!-style Guide strip (D-154).
     pub guide_objects: Arc<BTreeMap<String, Objects>>,
+    /// Custom indices with and without each channel's level curve, for the channels
+    /// that have one (D-179).
+    pub level_costs: BTreeMap<ChannelId, (usize, usize)>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -1087,6 +1090,7 @@ impl ProjectView {
             kiai_ranges: session.kiai_ranges(),
             guide_cues,
             guide_objects,
+            level_costs: session.level_costs(),
         }
     }
 }

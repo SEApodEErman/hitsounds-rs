@@ -272,6 +272,11 @@ pub enum Edit {
         index: Option<usize>,
         link: Option<crate::midi::MidiLink>,
     },
+    /// Replaces a channel's level curve (D-179); no points removes it.
+    SetLevel {
+        channel: ChannelId,
+        points: Vec<VolumePoint>,
+    },
     /// Several edits as one undo step (paste, import).
     Batch {
         edits: Vec<Edit>,
@@ -751,6 +756,10 @@ impl Project {
                 }
                 (None, None) => {}
             },
+            Edit::SetLevel { channel, points } => {
+                let channel = self.channel_mut(*channel).ok_or(EditError::NoChannel(*channel))?;
+                channel.level = VolumeEnvelope::new(points.clone());
+            }
             Edit::Batch { edits } => {
                 for e in edits {
                     self.apply_in_place(e)?;
@@ -1121,6 +1130,21 @@ mod tests {
         p.apply(&Edit::SetRowHeight { id, height: None }).unwrap();
         assert_eq!(p.channels[0].row_height, None);
         assert_eq!(p.apply(&Edit::SetRowHeight { id: 999, height: None }), Err(EditError::NoChannel(999)));
+    }
+
+    #[test]
+    fn set_level_replaces_a_channels_curve_and_is_undoable() {
+        let mut p = project();
+        let id = p.channels[0].id;
+        let point = |time, volume| VolumePoint { time, volume, curve: crate::Curve::Linear };
+        let set = Edit::SetLevel { channel: id, points: vec![point(500, 200), point(100, 40)] };
+        assert!(set.undoable());
+        p.apply(&set).unwrap();
+        // Sorted and clamped as any envelope (D-179).
+        assert_eq!(p.channels[0].level.points, vec![point(100, 40), point(500, 100)]);
+        p.apply(&Edit::SetLevel { channel: id, points: Vec::new() }).unwrap();
+        assert!(p.channels[0].level.is_empty());
+        assert_eq!(p.apply(&Edit::SetLevel { channel: 999, points: Vec::new() }), Err(EditError::NoChannel(999)));
     }
 
     #[test]

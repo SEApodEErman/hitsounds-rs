@@ -36,3 +36,11 @@ Spec: [design/stacked-rule.md](../design/stacked-rule.md) (§20).
 | ID | Decision |
 |---|---|
 | D-178 | **Each channel has a *when stacked* rule** (user, 2026-12-12, from tester feedback; refines D-09). Where it shares a moment with a higher channel that sounds, it **keeps** (the hierarchy merge, the default), is **dropped**, or is **mixed into the highest channel's sample**, in that channel's slot, setting no hitsound of its own. Alone it always plays its own slot. *Claude's calls:* Keep is the default, so existing projects export as before; *Mix in* goes into the moment's highest sounding channel (not the nearest higher one), so the mix is heard by every player and rules never chain; a channel with no sound at the moment doesn't count; a mixed sample keeps its share of the moment's loudest level; the rule applies wherever hits are packed (preview, Base, export, merge warnings); dropped and mixed hits are marked in the lanes. |
+
+## A channel's volume over time (2026-12-12)
+
+Spec: [design/channel-level.md](../design/channel-level.md) (§21).
+
+| ID | Decision |
+|---|---|
+| D-179 | **A channel can have a level curve: a mix ratio over time** (user, 2026-12-12, from tester feedback; revises D-44's "per-channel automation rejected"). Hidden behind *Volume over time* in Channel settings. At a hit the channel's gain is `volume × level(hit + 5 ms)` (D-171), which changes its share inside mixes, so each new share under a louder channel can cost a custom index; the greenline volume still follows the D-44 envelope. *Claude's calls:* the curve is edited on the Hit volume lane, switched to the channel and drawn in its colour; one curve per channel for all difficulties; 5–100 %; a lone channel's level sets its greenline as its fader does; Channel settings shows the custom index count with and without the curve. |

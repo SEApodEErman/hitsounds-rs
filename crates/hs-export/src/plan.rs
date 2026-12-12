@@ -1063,6 +1063,52 @@ mod tests {
     }
 
     #[test]
+    fn a_level_ramp_inside_a_mix_costs_an_index_per_new_level() {
+        // D-179: kick and snare together four times. Flat, that is one mix and one
+        // index; with the snare's level ramping down, each new share is a new mix.
+        use hs_core::{Curve, DiffProfile, Edge, EdgeKind, VolumePoint};
+        let mut p = project();
+        let times = [1000, 2000, 3000, 4000];
+        p.channels[0].events = times.to_vec();
+        p.channels[1].events = times.to_vec();
+        p.channels[1].volume = 1.0;
+        let profile = DiffProfile::new("hard.osu", "Hard");
+        let timeline = DiffTimeline {
+            edges: times
+                .iter()
+                .enumerate()
+                .map(|(i, &time)| Edge {
+                    time,
+                    kind: EdgeKind::Circle,
+                    object: i,
+                    edge: 0,
+                    slides: 0,
+                    object_duration_ms: 0.0,
+                    point_set: SampleSet::Soft,
+                    combo_number: (i + 1) as u32,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let count = |p: &Project| custom_index_count(p, [(&profile, &timeline)]);
+        assert_eq!(count(&p), 1);
+        p.channels[1].level = hs_core::VolumeEnvelope::new(vec![
+            VolumePoint {
+                time: 995,
+                volume: 100,
+                curve: Curve::Linear,
+            },
+            VolumePoint {
+                time: 3995,
+                volume: 20,
+                curve: Curve::Linear,
+            },
+        ]);
+        // Shares 100, 73, 47 and 20 %, kept to 5 % steps: four mixes.
+        assert_eq!(count(&p), 4);
+    }
+
+    #[test]
     fn a_snare_mixed_when_stacked_rides_in_the_kick_and_claps_alone() {
         // D-178: with the snare on *mix*, the kick + snare moment is one drum hitnormal
         // holding both (the snare at its 50 % share), with no clap flag; alone, the snare

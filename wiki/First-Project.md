@@ -258,6 +258,13 @@ osu! uses one greenline volume at a hit. hitsounds-rs scales the loudest channel
 that moment by the Hit volume curve and packs the other layers at their relative
 levels. Check the result with the same song section in osu!stable after export.
 
+To change one channel's level over the song, select it and click **Volume over time**
+in **Channel** (under the Volume fader). The Hit volume lane then shows that channel's
+curve in its colour, with the same mouse controls; click **Done** in the lane's label
+to go back. The curve sets the channel's share inside mixes, so each new level under a
+louder channel can need another custom sample index. **Channel** shows how many
+indices the project needs with the curve and without it.
+
 ## 6. Export into the mapset
 
 1. Verify the mapset folder in **File** > **Project settings**. Save and close that

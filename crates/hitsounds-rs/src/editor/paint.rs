@@ -2,7 +2,7 @@
 //! performed before the frame, and only visible rows, buckets, and hits are drawn.
 
 use super::{
-    canvas::{Canvas, Geometry, Timeline, Tool, Viewport, VolumeBubble, bubble_place, envelope},
+    canvas::{Canvas, Geometry, Timeline, Tool, Viewport, VolumeBubble, bubble_place, curve},
     grid::{self, Ticks},
     model::{IssueKind, Lane, Objects},
     rows::Slot,
@@ -84,20 +84,25 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     } else {
         t::ACCENT
     };
+    // D-179: a channel's level curve on the lane is drawn in the channel's colour.
+    let lane_accent = state
+        .level
+        .and_then(|id| view.project.channel(id))
+        .map_or(accent, |c| t::channel_color(&c.color));
     volume(
         &painter,
         g,
         state.viewport,
-        state.draft().unwrap_or_else(|| envelope(view)),
+        state.draft().unwrap_or_else(|| curve(view, state.level)),
         (from, until),
-        accent,
+        lane_accent,
         VolumeLane {
             lit: state.lit_segment(canvas, hover),
             plain_click_adds: state.plain_click_adds,
         },
     );
     if let Some(bubble) = state.volume_bubble(canvas, hover) {
-        volume_bubble(ui, g, bubble, accent);
+        volume_bubble(ui, g, bubble, lane_accent);
     }
     if let Some(objects) = &view.layer.objects {
         object_lane(&painter, g, state, objects, (from, until), LaneLook::Edit);
