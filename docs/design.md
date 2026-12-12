@@ -19,3 +19,4 @@ and one row here.
 | §19 | Channel rows: the whole row in the channel's colour, resizable rows, channel groups (§19.4: settled Q&A) | Built | D-175 to D-177 | [design/channel-rows.md](design/channel-rows.md) |
 | §20 | When stacked: a channel keeps, drops or mixes into the highest channel's sample where a higher channel plays (§20.4: settled Q&A) | Built | D-178 | [design/stacked-rule.md](design/stacked-rule.md) |
 | §21 | A channel's volume over time: a mix-ratio curve behind a Channel settings button, edited on the Hit volume lane, with its custom index cost (§21.3: settled Q&A) | Built | D-179 | [design/channel-level.md](design/channel-level.md) |
+| §22 | Loaded samples and kit keys lose their leading and trailing silence (-60 dB under their peak) when copied into the project (§22.2: settled Q&A) | Built | D-180 | [design/sample-trim.md](design/sample-trim.md) |

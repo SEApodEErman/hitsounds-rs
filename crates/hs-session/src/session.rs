@@ -2041,7 +2041,19 @@ impl Session {
         if audio.frames() == 0 && stem {
             return Err("A stem must contain audio.".into());
         }
+        // D-180: a sample loads without its leading and trailing silence; a stem keeps
+        // every frame, since it lines up with the song.
+        let (content, extension) = match (stem, crate::trim::trim(path, &audio, true)?) {
+            (false, crate::trim::Loaded::Trimmed { bytes, extension }) => {
+                (Some(bytes), extension.to_owned())
+            }
+            _ => (None, extension),
+        };
         drop(audio);
+        let same = |target: &Path| match &content {
+            Some(bytes) => std::fs::read(target).is_ok_and(|b| &b == bytes),
+            None => same_contents(path, target),
+        };
         let mut source = std::fs::File::open(path).map_err(err)?;
         let dir = if stem { "stems" } else { "samples" };
         let dest_dir = self.root().join(dir);
@@ -2060,7 +2072,7 @@ impl Session {
             let relative = Path::new(dir).join(filename);
             let target = self.root().join(&relative);
             if target.is_file() {
-                if same_contents(path, &target) {
+                if same(&target) {
                     if stem {
                         self.edit(&Edit::SetStem {
                             path: Some(relative.clone()),
@@ -2075,7 +2087,12 @@ impl Session {
                 Some(t) => t,
                 None => {
                     let mut t = tempfile::NamedTempFile::new_in(&dest_dir).map_err(err)?;
-                    std::io::copy(&mut source, &mut t).map_err(err)?;
+                    match &content {
+                        Some(bytes) => std::io::Write::write_all(&mut t, bytes).map_err(err)?,
+                        None => {
+                            std::io::copy(&mut source, &mut t).map_err(err)?;
+                        }
+                    }
                     t.as_file().sync_all().map_err(err)?;
                     t
                 }
@@ -2093,7 +2110,7 @@ impl Session {
                 // The same file imported again (e.g. from the library) reuses the copy.
                 Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
                     staged = Some(e.file);
-                    if same_contents(path, &target) {
+                    if same(&target) {
                         if stem {
                             self.edit(&Edit::SetStem {
                                 path: Some(relative.clone()),
@@ -2301,6 +2318,50 @@ Bookmarks: {bookmarks}
         session.active = Some("A - B (me) [Gone].osu".into());
         assert!(session.bookmarks().is_empty());
         assert!(session.kiai_ranges().is_empty());
+    }
+
+    /// D-180: a sample loads into the project without its silence, a second load of
+    /// the same file reuses that copy, the library file is untouched, and a stem keeps
+    /// every frame.
+    #[test]
+    fn loaded_samples_lose_their_silence_but_stems_do_not() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        let mut samples = vec![0.0f32; 4410];
+        samples.extend((0..4410).map(|i| 0.5 * (1.0 - i as f32 / 4410.0)));
+        samples.extend(vec![0.0; 8820]);
+        let audio = hs_audio::AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples,
+        };
+        let library = root.path().join("kick.wav");
+        let original = hs_export::wav::encode_pcm16(&audio);
+        std::fs::write(&library, &original).unwrap();
+        let copy = session.import_audio(&library, false).unwrap();
+        assert_eq!(copy, Path::new("samples").join("kick.wav"));
+        let loaded = decode_file(&session.root().join(&copy)).unwrap();
+        assert!(
+            (loaded.duration_ms() - 100.0).abs() < 1.0,
+            "100 ms of sound is left of 400 ms: {}",
+            loaded.duration_ms()
+        );
+        assert!(loaded.samples[0] > 0.4, "it starts on the sound");
+        assert_eq!(
+            session.import_audio(&library, false).unwrap(),
+            copy,
+            "reused"
+        );
+        assert_eq!(
+            std::fs::read(&library).unwrap(),
+            original,
+            "the library is untouched"
+        );
+        let stem = session.import_audio(&library, true).unwrap();
+        let stem = decode_file(&session.root().join(stem)).unwrap();
+        assert_eq!(stem.frames(), audio.frames());
     }
 
     #[test]

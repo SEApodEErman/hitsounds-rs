@@ -699,15 +699,27 @@ fn kit_need(kit: &Kit, variant: &KitVariant, name: &str, length: hs_core::Ms) ->
     }
 }
 
-/// Copies a kit key, or writes its cut, from `from` to `to`.
+/// Copies a kit key, or writes its cut, from `from` to `to`. Either way the key loses
+/// its leading and trailing silence first (D-180), so a cut keeps the sound's own length
+/// from where it starts.
 fn make_kit_file(need: &Need, from: &Path, to: &Path) -> Result<(), String> {
     match need {
         Need::Cut { length, .. } => {
             let audio = hs_audio::decode_file(from).map_err(|e| e.to_string())?;
+            let audio = audio.without_silence().unwrap_or(audio);
             let fade = u32::try_from(hs_core::instrument::CUT_FADE_MS).unwrap_or(60);
             write_new(to, &hs_export::wav::encode_float32(&audio.cut(*length, fade)))
         }
-        _ => copy(from, to),
+        _ => {
+            // A key that can't be read is copied as it is, and reported where it plays.
+            let Ok(audio) = hs_audio::decode_file(from) else {
+                return copy(from, to);
+            };
+            match crate::trim::trim(from, &audio, false)? {
+                crate::trim::Loaded::Trimmed { bytes, .. } => write_new(to, &bytes),
+                crate::trim::Loaded::Unchanged => copy(from, to),
+            }
+        }
     }
 }
 
@@ -1011,6 +1023,61 @@ mod tests {
         let status = keys.prepare(&root, &project);
         assert!(status.errors.is_empty() && status.unavailable.is_empty(), "{status:?}");
         assert_eq!(length("samples/rendered/kits/Piano/C4-500ms.wav"), 560.0);
+    }
+
+    #[test]
+    fn kit_keys_are_copied_without_their_silence() {
+        // D-180: 100 ms of silence, 300 ms of sound, 600 ms of silence. The copy keeps
+        // the sound only, and a cut at the note's end counts from where it starts.
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib/Piano");
+        std::fs::create_dir_all(&lib).unwrap();
+        let frames = |ms: usize| 44_100 * ms / 1000;
+        let mut samples = vec![0.0f32; frames(100)];
+        samples.extend(vec![0.25; frames(300)]);
+        samples.extend(vec![0.0; frames(600)]);
+        let buf = hs_audio::AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples,
+        };
+        for name in octave("", 4) {
+            std::fs::write(lib.join(name), hs_export::wav::encode_pcm16(&buf)).unwrap();
+        }
+        let mut scan = scan_kit(&lib, Some(MiddleC::C4)).unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let note = |time, key, length| Note {
+            time,
+            key,
+            length,
+            volume: 1.0,
+        };
+        let length = |file: &str| {
+            hs_audio::decode_file(&root.join(file))
+                .unwrap()
+                .duration_ms()
+                .round()
+        };
+        scan.kit.cut_at_note_end = false;
+        let project = project_with(InstrumentSource::Kit(scan.kit.clone()), &[note(0, 60, 200)]);
+        let status = Keysounds::default().prepare(&root, &project);
+        assert!(status.errors.is_empty(), "{status:?}");
+        assert_eq!(length("samples/kits/Piano/C4.wav"), 300.0);
+        let copy = hs_audio::decode_file(&root.join("samples/kits/Piano/C4.wav")).unwrap();
+        assert!(copy.samples[0] > 0.2, "the copy starts on the sound");
+        // A cut at 125 ms keeps 125 ms of sound, not 25 ms after the silence.
+        scan.kit.cut_at_note_end = true;
+        let project = project_with(InstrumentSource::Kit(scan.kit), &[note(0, 62, 100)]);
+        let status = Keysounds::default().prepare(&root, &project);
+        assert!(status.errors.is_empty(), "{status:?}");
+        let cut = hs_audio::decode_file(&root.join("samples/rendered/kits/Piano/D4-125ms.wav")).unwrap();
+        assert!(cut.samples[0] > 0.2, "the cut starts on the sound");
+        // The library is never written to.
+        assert_eq!(
+            hs_audio::decode_file(&lib.join("C4.wav")).unwrap().frames(),
+            frames(1000)
+        );
     }
 
     #[test]

@@ -44,3 +44,11 @@ Spec: [design/channel-level.md](../design/channel-level.md) (§21).
 | ID | Decision |
 |---|---|
 | D-179 | **A channel can have a level curve: a mix ratio over time** (user, 2026-12-12, from tester feedback; revises D-44's "per-channel automation rejected"). Hidden behind *Volume over time* in Channel settings. At a hit the channel's gain is `volume × level(hit + 5 ms)` (D-171), which changes its share inside mixes, so each new share under a louder channel can cost a custom index; the greenline volume still follows the D-44 envelope. *Claude's calls:* the curve is edited on the Hit volume lane, switched to the channel and drawn in its colour; one curve per channel for all difficulties; 5–100 %; a lone channel's level sets its greenline as its fader does; Channel settings shows the custom index count with and without the curve. |
+
+## Trimmed samples (2026-12-12)
+
+Spec: [design/sample-trim.md](../design/sample-trim.md) (§22).
+
+| ID | Decision |
+|---|---|
+| D-180 | **A sample loses its leading and trailing silence when it is loaded into a channel** (user, 2026-12-12, from tester feedback): a sample file copied into `samples/`, and a kit key copied or cut for a note. Not at export. *Claude's calls:* silence is anything **-60 dB under the sample's own peak** (the share the export auto-fix uses, D-12); it is **not a setting**, since only inaudible audio goes and the library keeps the original; WAV is written as lossless float WAV, OGG as OGG, an MP3 or FLAC sample as WAV, and an MP3 or FLAC kit key is copied unchanged because its copy keeps its name (D-106); stems, SoundFont renders and copies already in a project are untouched. |

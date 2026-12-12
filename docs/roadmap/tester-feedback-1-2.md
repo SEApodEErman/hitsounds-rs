@@ -29,8 +29,8 @@ so far (2026-12-12) are noted; don't ask them again.
   user chose a **mix-ratio curve**: it changes the channel's level inside mixes, every
   new level may need another custom index, and the index count shows that cost. The
   greenline volume stays the D-44 envelope.
-- [ ] **Trim leading and trailing silence from samples when they are loaded** into a
-  channel (a sample or a kit key), not at export.
+- [x] **Trim leading and trailing silence from samples when they are loaded** into a
+  channel (a sample or a kit key), not at export (D-180, design §22).
 - [ ] **Linked pattern clips**, as in a DAW: a step pattern (for example 1/4 and 3/4)
   placed over parts of the song, where editing the pattern changes every copy. The
   user chose linked clips over a one-time stamp, so this needs a project format bump.

@@ -87,6 +87,10 @@ This example builds its channels from samples instead:
    press **Ctrl+V** with the pointer over the Browser. They go into the folder you
    clicked last. Nothing in the folder is ever replaced: a taken name gets ` (2)`.
 
+   A sample loaded onto a channel is copied into the project without the silence at its
+   start and end (anything 60 dB quieter than its loudest point), so a hit sounds right
+   on its tick. The file in your library is never changed.
+
 ![Browser with a selected sample and New channel button, a three-channel rack, and the hat's Soft Whistle slot in Channel settings](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/02-add-channels.png)
 
 Give sounds that need to play together different columns in the slot grid. When

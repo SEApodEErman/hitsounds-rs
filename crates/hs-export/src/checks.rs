@@ -32,8 +32,9 @@ pub const MAX_PEAK_DELAY_MS: f64 = 5.0;
 /// The impact is taken to arrive when the signal first reaches this share of its peak.
 /// Modelled on Mapset Verifier's delay check; the exact share is **unverified**.
 const IMPACT_SHARE: f32 = 0.5;
-/// Below this share of the peak (-60 dB) the start of a sample counts as silence.
-const SILENCE_SHARE: f32 = 0.001;
+// Below this share of the peak (-60 dB) the start of a sample counts as silence, as a
+// loaded sample does at both ends (D-180).
+use hs_audio::buffer::SILENCE_SHARE;
 
 fn frames_to_ms(buf: &AudioBuffer, frames: usize) -> f64 {
     frames as f64 * 1000.0 / f64::from(buf.sample_rate.max(1))

@@ -1,3 +1,8 @@
+/// Below this share of its own peak (-60 dB) a frame of a loaded sample counts as
+/// silence, which loading trims from both ends (D-180). The export's auto-fix uses the
+/// same share for leading silence (D-12).
+pub const SILENCE_SHARE: f32 = 0.001;
+
 /// Interleaved f32 PCM.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioBuffer {
@@ -66,6 +71,29 @@ impl AudioBuffer {
         AudioBuffer { sample_rate: self.sample_rate, channels: to as u16, samples }
     }
 
+    /// The sound without its leading and trailing silence (D-180), or `None` when there
+    /// is none to cut. Silence is any frame quieter than [`SILENCE_SHARE`] of the sound's
+    /// own peak (-60 dB under it), so only what can't be heard goes. A sound that is
+    /// silent throughout is left as it is.
+    pub fn without_silence(&self) -> Option<AudioBuffer> {
+        let peak = self.peak();
+        if peak == 0.0 {
+            return None;
+        }
+        let threshold = peak * SILENCE_SHARE;
+        let first = self.first_frame_above(threshold)?;
+        let last = (0..self.frames()).rev().find(|&i| self.frame_level(i) >= threshold)?;
+        if first == 0 && last + 1 == self.frames() {
+            return None;
+        }
+        let ch = self.channels.max(1) as usize;
+        Some(AudioBuffer {
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+            samples: self.samples[first * ch..(last + 1) * ch].to_vec(),
+        })
+    }
+
     /// Drops the first `frames` frames.
     pub fn trim_start(&mut self, frames: usize) {
         let n = frames.saturating_mul(self.channels.max(1) as usize).min(self.samples.len());
@@ -105,6 +133,21 @@ impl AudioBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silence_is_cut_from_both_ends_relative_to_the_peak() {
+        // D-180: 2 frames of digital silence, a frame at -66 dB, the sound, a -54 dB
+        // tail (kept: it is above -60 dB), then silence.
+        let samples = vec![0.0, 0.0, 0.0, 0.0, 0.0005, -0.0005, 1.0, -1.0, 0.5, 0.4, 0.002, 0.002, 0.0, 0.0];
+        let buf = AudioBuffer { sample_rate: 1000, channels: 2, samples };
+        let trimmed = buf.without_silence().unwrap();
+        assert_eq!(trimmed.samples, vec![1.0, -1.0, 0.5, 0.4, 0.002, 0.002]);
+        assert_eq!(trimmed.without_silence(), None, "trimming twice changes nothing");
+        // A quiet sound is judged against its own peak, not full scale.
+        let quiet = AudioBuffer { sample_rate: 1000, channels: 1, samples: vec![0.0, 0.01, 0.005, 0.0] };
+        assert_eq!(quiet.without_silence().unwrap().samples, vec![0.01, 0.005]);
+        assert_eq!(AudioBuffer::silent(1000, 1, 10).without_silence(), None);
+    }
 
     #[test]
     fn channel_conversion() {

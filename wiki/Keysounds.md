@@ -225,8 +225,9 @@ and can't stay linked; link from **Base**.
 - Each note joins its moment's sample like any hit. A chord becomes one mixed sample,
   and the loudest note sets the greenline volume. Every different chord can need its
   own custom index, so keysounded maps use more indices.
-- Only the kit keys you use are copied into the project (`samples\kits\`), and
-  SoundFont notes are rendered once into `samples\rendered\`. Under **Same as source**,
+- Only the kit keys you use are copied into the project (`samples\kits\`), without the
+  silence at their start and end (WAV and OGG keys), and SoundFont notes are rendered
+  once into `samples\rendered\`. Under **Same as source**,
   32-bit kit files and renders are written as 16-bit PCM WAV.
 - osu!stable plays at most 8 copies of one sample at a time (5 for its built-in
   defaults); one more takes over the oldest. The preview does the same, and
