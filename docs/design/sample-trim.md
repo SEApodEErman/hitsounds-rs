@@ -29,13 +29,15 @@ throughout is left alone (it may be meant as a blank).
 | Source | Copy |
 |---|---|
 | Nothing to trim | The file itself, byte for byte, as before. |
-| WAV | A 32-bit float WAV: lossless. |
+| 16-bit WAV | A 16-bit PCM WAV, so *Same as source* (D-69) still exports what people expect (OQ-12). |
+| Float or 24/32-bit WAV | A 32-bit float WAV: lossless. |
 | OGG | Ogg Vorbis again (`encode_vorbis`), so *Same as source* (D-69) still writes OGG. |
-| MP3 or FLAC sample | A float WAV, `name.wav`: a sample's copy is free to take a new name. |
+| MP3 or FLAC sample | A 16-bit WAV, `name.wav`: a sample's copy is free to take a new name. |
 | MP3 or FLAC kit key | The file as it is: a kit key's copy keeps the library file's name (it is its identity, D-106), so it can't become a WAV. |
 
 Untouched: the library (never written to), **stems** (they must stay in step with the
-song), SoundFont renders (they start at note-on), copies already in a project (only new
+song; they are not even decoded for it), **slider body samples** (`sliderslide` and
+`sliderwhistle` loop, so their ends set the loop's length and phase, D-145), SoundFont renders (they start at note-on), copies already in a project (only new
 loads are trimmed), and the export's auto-fix, which still runs on mixes.
 
 ## 22.2 Settled in planning
@@ -45,5 +47,5 @@ loads are trimmed), and the export's auto-fix, which still runs on mixes.
 | When? | **When a sample or a kit key is loaded into a channel, not at export** (user, 2026-12-12). |
 | Threshold | *Claude's call:* **-60 dB under the sample's own peak**, both ends, the share the export's auto-fix already uses. |
 | A setting? | *Claude's call:* **no.** It removes only inaudible audio, which the ranking criteria want gone (peak within 5 ms, no padding), so there's nothing to choose; the library keeps the original. |
-| Formats | *Claude's call:* WAV stays lossless WAV, OGG stays OGG, an MP3 or FLAC sample becomes WAV; an MP3 or FLAC kit key is copied as it is, since its copy must keep its name. |
+| Formats | *Claude's call:* a 16-bit WAV stays 16-bit PCM and a float or 24/32-bit WAV becomes float WAV, OGG stays OGG, an MP3 or FLAC sample becomes WAV; an MP3 or FLAC kit key is copied as it is, since its copy must keep its name. |
 | Existing projects | *Claude's call:* copies already made stay as they are; nothing is rewritten behind the user's back. |

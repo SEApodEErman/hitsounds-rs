@@ -51,7 +51,7 @@ Spec: [design/sample-trim.md](../design/sample-trim.md) (§22).
 
 | ID | Decision |
 |---|---|
-| D-180 | **A sample loses its leading and trailing silence when it is loaded into a channel** (user, 2026-12-12, from tester feedback): a sample file copied into `samples/`, and a kit key copied or cut for a note. Not at export. *Claude's calls:* silence is anything **-60 dB under the sample's own peak** (the share the export auto-fix uses, D-12); it is **not a setting**, since only inaudible audio goes and the library keeps the original; WAV is written as lossless float WAV, OGG as OGG, an MP3 or FLAC sample as WAV, and an MP3 or FLAC kit key is copied unchanged because its copy keeps its name (D-106); stems, SoundFont renders and copies already in a project are untouched. |
+| D-180 | **A sample loses its leading and trailing silence when it is loaded into a channel** (user, 2026-12-12, from tester feedback): a sample file copied into `samples/`, and a kit key copied or cut for a note. Not at export. *Claude's calls:* silence is anything **-60 dB under the sample's own peak** (the share the export auto-fix uses, D-12); it is **not a setting**, since only inaudible audio goes and the library keeps the original; a 16-bit WAV is written as 16-bit PCM (OQ-12) and a float or 24/32-bit WAV as float WAV, OGG as OGG, an MP3 or FLAC sample as 16-bit WAV, and an MP3 or FLAC kit key is copied unchanged because its copy keeps its name (D-106); stems, slider body samples (they loop, D-145), SoundFont renders and copies already in a project are untouched. |
 
 ## Linked pattern clips (2026-12-12)
 

@@ -2021,13 +2021,19 @@ impl Session {
         if !self.library.allows(&resolved) {
             return Err(hs_core::paths::untrusted_message(&resolved));
         }
-        let rel = self.import_audio(&resolved, false)?;
+        // D-180: slider bodies loop, so their ends set the loop (D-145): never trimmed.
+        let rel = self.copy_audio(&resolved, false, false)?;
         self.library.forget_failures();
         self.playback.forget_failures();
         Ok(rel)
     }
 
+    /// Copies a channel sample (trimmed, D-180) or a stem (as it is) into the project.
     pub fn import_audio(&mut self, path: &Path, stem: bool) -> Result<PathBuf, String> {
+        self.copy_audio(path, stem, !stem)
+    }
+
+    fn copy_audio(&mut self, path: &Path, stem: bool, trim: bool) -> Result<PathBuf, String> {
         let extension = path
             .extension()
             .and_then(|s| s.to_str())
@@ -2042,12 +2048,17 @@ impl Session {
             return Err("A stem must contain audio.".into());
         }
         // D-180: a sample loads without its leading and trailing silence; a stem keeps
-        // every frame, since it lines up with the song.
-        let (content, extension) = match (stem, crate::trim::trim(path, &audio, true)?) {
-            (false, crate::trim::Loaded::Trimmed { bytes, extension }) => {
+        // every frame, since it lines up with the song, and isn't even scanned for it.
+        let trimmed = if trim {
+            crate::trim::trim(path, &audio, true)?
+        } else {
+            crate::trim::Loaded::Unchanged
+        };
+        let (content, extension) = match trimmed {
+            crate::trim::Loaded::Trimmed { bytes, extension } => {
                 (Some(bytes), extension.to_owned())
             }
-            _ => (None, extension),
+            crate::trim::Loaded::Unchanged => (None, extension),
         };
         drop(audio);
         let same = |target: &Path| match &content {
@@ -2349,6 +2360,19 @@ Bookmarks: {bookmarks}
             loaded.duration_ms()
         );
         assert!(loaded.samples[0] > 0.4, "it starts on the sound");
+        let copied = std::fs::read(session.root().join(&copy)).unwrap();
+        assert_eq!(
+            hs_export::wav::wav_encoding(&copied),
+            Some((1, 16)),
+            "a 16-bit sample stays 16-bit (OQ-12)"
+        );
+        // D-145: a slider body loops, so its copy keeps every frame.
+        let slide = session.import_slider_sample(&library).unwrap();
+        assert_eq!(
+            std::fs::read(session.root().join(slide)).unwrap(),
+            original,
+            "a slider body is copied as it is"
+        );
         assert_eq!(
             session.import_audio(&library, false).unwrap(),
             copy,
