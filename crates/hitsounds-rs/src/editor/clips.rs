@@ -54,7 +54,7 @@ pub(crate) fn overlaps(clips: &[Clip]) -> Vec<(Ms, Ms)> {
 /// The widest a pattern may be, in beats.
 const MAX_BEATS: u32 = 64;
 /// One step cell of the pattern editor, in points.
-const CELL: f32 = 18.0;
+pub(crate) const CELL: f32 = 18.0;
 /// The width of a pattern editor row's channel name, in points.
 const ROW_LABEL: f32 = 96.0;
 /// The pattern editor's first width, wide enough for a 4-beat pattern at 1/4 (D-183).
@@ -231,14 +231,21 @@ pub(crate) struct Clips {
     pub opening: Option<PatternId>,
     /// A drag across the pattern editor's cells (D-183).
     stroke: Stroke,
+    /// A channel to hear once the step edit that lit it has gone. The app runs one job
+    /// at a time, so a preview sent with the edit would make it drop the edit.
+    audition: Option<ChannelId>,
 }
 
 /// A drag across step cells: the cell it began on, and once it reaches another cell,
 /// whether it turns cells on or off. A press that never leaves its cell is a click.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Stroke {
     origin: Option<(ChannelId, u32, bool)>,
     paint: Option<bool>,
+    /// Every cell the drag has painted. The app runs one job at a time and drops an
+    /// edit sent while another runs, so each frame lays them all again: an edit lost
+    /// mid-drag is sent again once the app is free.
+    cells: Vec<hs_core::Step>,
 }
 
 impl Clips {
@@ -756,10 +763,12 @@ impl Clips {
     /// pattern's beats. Every change lays every clip of the pattern again.
     pub fn editor(&mut self, ctx: &egui::Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
         let Some((id, divisor)) = self.editing else {
+            self.audition = None;
             return;
         };
         let Some(pattern) = view.project.pattern(id) else {
             self.editing = None;
+            self.audition = None;
             return;
         };
         let mut open = true;
@@ -890,18 +899,27 @@ impl Clips {
         if remove {
             edit(emit, Edit::RemovePattern { id });
             self.editing = None;
+            self.audition = None;
             return;
         }
-        if let Some(channel) = audition {
+        // The edit goes first and the preview waits for a frame where the app is free:
+        // the app runs one job at a time and drops a job sent while another runs.
+        if audition.is_some() {
+            self.audition = audition;
+        }
+        let next = next.normalized();
+        let changed = next != *pattern;
+        if changed {
+            edit(emit, relaid(view, next));
+        } else if ready && let Some(channel) = self.audition.take() {
             emit(crate::app::Intent::Job(
                 crate::worker::Job::AuditionChannel(channel),
             ));
         }
-        let next = next.normalized();
-        if next != *pattern {
-            edit(emit, relaid(view, next));
-        }
         self.editing = open.then_some((id, divisor));
+        if !open {
+            self.audition = None;
+        }
     }
 }
 
@@ -915,6 +933,12 @@ fn step_grid(
     stroke: &mut Stroke,
     audition: &mut Option<ChannelId>,
 ) {
+    // Cells painted earlier in this drag, again, in case their edit was dropped.
+    if let Some(on) = stroke.paint {
+        for &step in &stroke.cells {
+            set_step(&mut pattern.steps, step, on);
+        }
+    }
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
         ui.vertical(|ui| {
@@ -958,6 +982,7 @@ fn step_grid(
 fn ruler(ui: &mut Ui, length: u32, divisor: u32) {
     let size = TICKS_PER_BEAT / divisor.max(1);
     let cells = length / size;
+    // The step rows' pitch: a cell and the gap after it.
     let step = CELL - 4.0 + 2.0;
     let width = (cells as f32 * step - 2.0).max(0.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, RULER), Sense::hover());
@@ -997,74 +1022,88 @@ fn step_row(
             i.pointer.secondary_down(),
         )
     });
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for cell in 0..cells {
-            let at = cell * size;
-            let step = hs_core::Step {
-                channel: channel.id,
-                at,
-            };
-            let lit = pattern.steps.contains(&step);
-            // A drag over the cells paints them rather than moving the window.
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(CELL - 4.0, CELL), Sense::click_and_drag());
-            let beat = at / TICKS_PER_BEAT;
-            let label = i18n::tf(
-                "pattern-cell",
-                &[
-                    ("channel", channel.name.as_str().into()),
-                    ("beat", (beat + 1).into()),
-                    ("step", (cell % divisor + 1).into()),
-                ],
-            );
-            response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, lit, &label));
-            if response.is_pointer_button_down_on() && stroke.origin.is_none() {
-                stroke.origin = Some((channel.id, at, lit));
+    // The row takes exactly CELL points, as its name on the left does. A horizontal
+    // layout would grow it to the control height and the rows would drift away from
+    // their names. The cells sit on the same pitch as the ruler's.
+    let pitch = CELL - 4.0 + 2.0;
+    let width = (cells as f32 * pitch - 2.0).max(0.0);
+    let (row, _) = ui.allocate_exact_size(vec2(width, CELL), Sense::hover());
+    for cell in 0..cells {
+        let at = cell * size;
+        let step = hs_core::Step {
+            channel: channel.id,
+            at,
+        };
+        let lit = pattern.steps.contains(&step);
+        let rect = Rect::from_min_size(
+            row.min + vec2(cell as f32 * pitch, 0.0),
+            vec2(CELL - 4.0, CELL),
+        );
+        // A drag over the cells paints them rather than moving the window.
+        let response = ui.interact(
+            rect,
+            ui.id().with(("pattern-cell", channel.id, at)),
+            Sense::click_and_drag(),
+        );
+        let beat = at / TICKS_PER_BEAT;
+        let label = i18n::tf(
+            "pattern-cell",
+            &[
+                ("channel", channel.name.as_str().into()),
+                ("beat", (beat + 1).into()),
+                ("step", (cell % divisor + 1).into()),
+            ],
+        );
+        response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, lit, &label));
+        if response.is_pointer_button_down_on() && stroke.origin.is_none() {
+            stroke.origin = Some((channel.id, at, lit));
+        }
+        let over = pointer.is_some_and(|p| rect.contains(p));
+        if (primary || secondary) && over {
+            if let Some((origin_channel, origin_at, origin_lit)) = stroke.origin
+                && (origin_channel, origin_at) != (channel.id, at)
+                && stroke.paint.is_none()
+            {
+                // The drag has left its first cell: it paints from now on, and the
+                // first cell takes the same change.
+                let on = primary && !origin_lit;
+                stroke.paint = Some(on);
+                let first = hs_core::Step {
+                    channel: origin_channel,
+                    at: origin_at,
+                };
+                set_step(&mut pattern.steps, first, on);
+                stroke.cells.push(first);
             }
-            let over = pointer.is_some_and(|p| rect.contains(p));
-            if (primary || secondary) && over {
-                if let Some((origin_channel, origin_at, origin_lit)) = stroke.origin
-                    && (origin_channel, origin_at) != (channel.id, at)
-                    && stroke.paint.is_none()
-                {
-                    // The drag has left its first cell: it paints from now on, and the
-                    // first cell takes the same change.
-                    let on = primary && !origin_lit;
-                    stroke.paint = Some(on);
-                    let first = hs_core::Step {
-                        channel: origin_channel,
-                        at: origin_at,
-                    };
-                    set_step(&mut pattern.steps, first, on);
+            if let Some(on) = stroke.paint {
+                if !stroke.cells.contains(&step) {
+                    stroke.cells.push(step);
                 }
-                if let Some(on) = stroke.paint
-                    && set_step(&mut pattern.steps, step, on)
-                {
+                if set_step(&mut pattern.steps, step, on) {
                     *audition = Some(channel.id);
                 }
             }
-            if stroke.paint.is_none() {
-                if response.clicked() {
-                    if set_step(&mut pattern.steps, step, !lit) {
-                        *audition = Some(channel.id);
-                    }
-                } else if response.secondary_clicked() {
-                    set_step(&mut pattern.steps, step, false);
-                }
-            }
-            let lit = pattern.steps.contains(&step);
-            let pad = if beat % 2 == 1 { t::PAD_ALT } else { t::PAD };
-            let fill = if lit {
-                colour
-            } else if response.hovered() {
-                t::HOVER
-            } else {
-                pad
-            };
-            ui.painter().rect_filled(rect, 2, fill);
         }
-    });
+        if stroke.paint.is_none() {
+            if response.clicked() {
+                if set_step(&mut pattern.steps, step, !lit) {
+                    *audition = Some(channel.id);
+                }
+            } else if response.secondary_clicked() {
+                set_step(&mut pattern.steps, step, false);
+            }
+        }
+        let lit = pattern.steps.contains(&step);
+        let pad = if beat % 2 == 1 { t::PAD_ALT } else { t::PAD };
+        let fill = if lit {
+            colour
+        } else if response.hovered() {
+            t::HOVER
+        } else {
+            pad
+        };
+        ui.painter().rect_filled(rect, 2, fill);
+    }
 }
 
 /// Turns a step on or off; true when it was off and is now on, so it can be heard.

@@ -49,6 +49,9 @@ struct Fixture {
     auditions: Vec<(u32, u8, hs_core::Ms)>,
     /// Channels whose sample was played on its own, as a pattern step turning on does.
     channel_auditions: Vec<u32>,
+    /// The most jobs one pass sent. The app runs one job at a time, so it starts the
+    /// first and drops the rest.
+    most_jobs_at_once: usize,
     notices: Vec<String>,
     acts: Vec<Act>,
     /// Files dropped on Add channel to become a channel each (D-124).
@@ -137,6 +140,7 @@ impl Fixture {
             piano_rect: Rect::NOTHING,
             auditions: Vec::new(),
             channel_auditions: Vec::new(),
+            most_jobs_at_once: 0,
             notices: Vec::new(),
             new_channels: Vec::new(),
             slider_body_samples: Vec::new(),
@@ -226,6 +230,11 @@ impl Fixture {
             self.timeline
                 .show(ui, &self.view, &self.clock, true, self.reduced, emit);
         }
+        let jobs = intents
+            .iter()
+            .filter(|i| matches!(i, Intent::Job(_)))
+            .count();
+        self.most_jobs_at_once = self.most_jobs_at_once.max(jobs);
         for intent in intents {
             match intent {
                 Intent::Job(Job::Edit(edit)) => {
@@ -3078,6 +3087,49 @@ fn a_step_in_the_pattern_editor_changes_every_clip() {
     assert!(
         matches!(h.state().edits.last(), Some(Edit::PutPattern { clips, .. }) if clips.len() == 2)
     );
+}
+
+/// The app runs one job at a time and drops a job sent while another runs, so a step
+/// cell's click sends its edit first and the preview on a later frame. With the preview
+/// first, the step was heard but never set.
+#[test]
+fn a_step_click_sends_its_edit_before_the_preview() {
+    let mut fixture = with_clip();
+    let pattern = fixture.view.project.patterns[0].clone();
+    fixture.timeline.clips.open(&pattern);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let before = h.state().view.project.patterns[0].steps.len();
+    let pos = h.get_by_label("Track 2, beat 1, step 2").rect().center();
+    h.hover_at(pos);
+    pointer(&h, pos, PointerButton::Primary, true, Modifiers::NONE);
+    h.step();
+    pointer(&h, pos, PointerButton::Primary, false, Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().edits.len(), 1, "the click sent its edit");
+    assert_eq!(h.state().view.project.patterns[0].steps.len(), before + 1);
+    let track = h.state().view.project.channels[1].id;
+    assert_eq!(h.state().channel_auditions, [track], "heard once");
+    assert_eq!(
+        h.state().most_jobs_at_once,
+        1,
+        "the edit and the preview went in different frames"
+    );
+}
+
+/// D-183: each row of step cells is exactly as tall as its channel name, so row n of
+/// cells stays beside name n however many channels there are.
+#[test]
+fn step_rows_keep_the_pitch_of_their_names() {
+    let mut fixture = with_clip();
+    let pattern = fixture.view.project.patterns[0].clone();
+    fixture.timeline.clips.open(&pattern);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let first = h.get_by_label("Track 1, beat 1, step 1").rect();
+    let second = h.get_by_label("Track 2, beat 1, step 1").rect();
+    assert_eq!(first.height(), super::clips::CELL);
+    assert_eq!(second.top() - first.top(), super::clips::CELL + 2.0);
 }
 
 /// Typing a longer length must not pass through a shorter one on the way: `16` over a
