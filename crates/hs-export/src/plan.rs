@@ -337,17 +337,28 @@ pub(crate) fn apply_body_anti_leakage<'a>(
 }
 
 /// How many custom indices the enabled difficulties of `project` would need, packed as
-/// a first export would pack them. The MIDI import summary shows it (design.md §12.8);
-/// it reads nothing from disk and renders nothing.
+/// a first export would pack them, with the base hitsound difficulty when the export
+/// writes one (D-95). The MIDI import summary and the volume curve's cost show it
+/// (design.md §12.8, D-179); it reads nothing from disk and renders nothing.
 pub fn custom_index_count<'a>(
     project: &Project,
     diffs: impl IntoIterator<Item = (&'a DiffProfile, &'a DiffTimeline)>,
 ) -> usize {
+    let diffs: Vec<(&DiffProfile, &DiffTimeline)> = diffs.into_iter().collect();
     let mut plans: Vec<DiffPlan> = diffs
-        .into_iter()
+        .iter()
         .filter(|(profile, _)| profile.enabled)
-        .map(|(profile, timeline)| DiffPlan::for_diff(project, profile, timeline.clone()))
+        .map(|(profile, timeline)| DiffPlan::for_diff(project, profile, (*timeline).clone()))
         .collect();
+    if project.export.base_hitsound_diff {
+        // The export's template is the first difficulty by file name, enabled or not;
+        // its sample sets go with the base layer's moments (D-91).
+        let template = diffs
+            .iter()
+            .min_by(|a, b| a.0.file.cmp(&b.0.file))
+            .map(|(_, timeline)| *timeline);
+        plans.push(DiffPlan::for_base(project, template));
+    }
     apply_body_anti_leakage(project, &mut plans);
     build_schema(&plans, &[], &project.export, &BTreeSet::new()).len()
 }
@@ -1106,6 +1117,14 @@ mod tests {
         ]);
         // Shares 100, 73, 47 and 20 %, kept to 5 % steps: four mixes.
         assert_eq!(count(&p), 4);
+        // With *Base hitsounds only* the export writes the base difficulty alone, and
+        // the count follows it (D-95).
+        let mut only_base = profile.clone();
+        only_base.enabled = false;
+        p.export.base_hitsound_diff = true;
+        assert_eq!(custom_index_count(&p, [(&only_base, &timeline)]), 4);
+        p.export.base_hitsound_diff = false;
+        assert_eq!(custom_index_count(&p, [(&only_base, &timeline)]), 0);
     }
 
     #[test]
