@@ -129,6 +129,12 @@ The ruler shows what you set up in the osu! editor:
 
 On **Base** these follow the difficulty the Guide row shows.
 
+The bar along the bottom of the timeline is the whole song, like the progress bar in
+osu!'s editor. Click or drag anywhere on it to move the playhead there; the lanes
+follow, so **Space** plays from where you let go. It shows the same bookmarks and Kiai
+time, and an outline marks the part of the song on screen. Click a bookmark's tick to
+land on it exactly.
+
 To jump to a time, click the timecode in the toolbar and type, then press **Enter**
 (**Esc** cancels). It takes:
 

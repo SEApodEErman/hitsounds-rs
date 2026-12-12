@@ -116,7 +116,9 @@ name, so `kick.wav` starts on Drum / Normal. See
 
 ### How do I jump to a time, bar or bookmark?
 
-Click the timecode in the toolbar and type a time (`01:23.456`), milliseconds, a bar
+To get somewhere quickly, click or drag the bar along the bottom of the timeline: it is
+the whole song, with its bookmarks and Kiai time. To land on an exact spot, click the
+timecode in the toolbar and type a time (`01:23.456`), milliseconds, a bar
 and beat such as `b34:2`, or paste a timestamp from the osu! editor. **[** and **]**
 step through the map's editor bookmarks, which show as blue ticks on the ruler. See
 [[First Project|First-Project#find-your-way-around-the-song]].
