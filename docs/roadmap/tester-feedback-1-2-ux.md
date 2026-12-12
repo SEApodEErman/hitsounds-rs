@@ -77,7 +77,7 @@ bugs, fixed without asking once each is confirmed.
 - [x] **B5. Show state on the channel row**: a small badge when a channel is on Drop or
   Mix in, or has a volume curve (on the rack and the mixer strip); solo and mute
   markers on a folded group's header, with muted members' ticks dimmed in its lane.
-- [ ] **B6. Show costs and dead ends where the choice is made**: Mix in shows its
+- [x] **B6. Show costs and dead ends where the choice is made**: Mix in shows its
   custom index cost as the volume curve does; the top channel's rule is disabled with
   a note that nothing sits above it; the volume curve cost line becomes a short delta
   (`+3 custom indices (4 → 7)`).

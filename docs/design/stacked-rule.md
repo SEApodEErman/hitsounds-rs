@@ -47,7 +47,10 @@ Each channel has **On shared hits** (named *When stacked* until D-186), in Chann
 ## 20.3 In the editor
 
 - Channel settings: a three-way switch (*Keep* / *Drop* / *Mix in*) with a line of help
-  for the current choice that names the slot it plays alone (`drum-hitwhistle`).
+  for the current choice that names the slot it plays alone (`drum-hitwhistle`). On
+  *Mix in* a line under it gives the cost against *Keep*, as the volume curve's does:
+  *+1 custom index (4 → 5)* (`Session::stacked_costs`, D-188). On the top channel the
+  switch is disabled with a note that nothing sits above it (D-188).
 - Lanes: a **dropped** hit gets a dark veil over its whole pad or note, as drawn at the
   current zoom; a **mixed** hit gets a cap along its pad's top in the colour of the
   channel it rides in, apart from the merge warning's amber bar under the pad (D-134). Hovering either says so

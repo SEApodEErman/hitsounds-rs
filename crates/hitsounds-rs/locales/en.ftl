@@ -1515,6 +1515,7 @@ channel-stacked-mix-hint = Mix in: bake into the highest channel's sample (no ex
 channel-stacked-keep-help = Where a higher channel plays too, this one still adds its own hitsound, in the set of the highest channel of its kind. Alone, it plays { $file }.
 channel-stacked-drop-help = Where a higher channel plays too, this one is left out. Alone, it plays { $file }.
 channel-stacked-mix-help = Where a higher channel plays too, its sound is baked into the highest channel's custom sample and it sets no hitsound of its own, so players with beatmap hitsounds off don't hear a stray skin whistle or clap. It may add custom indices. Alone, it plays { $file }.
+channel-stacked-top = Nothing sits above the top channel, so it always plays its own slot. Move it down to give it a rule.
 channel-level = Level
 channel-volume = Volume
 channel-level-curve-add = Volume curve
@@ -1523,7 +1524,6 @@ channel-level-curve-hide = Done
 channel-level-curve-hint = Show this channel's volume curve on the Hit volume lane: its share of every mix, in percent of its volume
 channel-level-curve-remove = Remove the volume curve, so the channel plays at its volume throughout
 channel-level-curve-help = Add points on the lane as on Hit volume. The volume curve changes this channel's share inside mixes, and each new mix can need another custom index. The greenline volume still follows Hit volume.
-channel-level-curve-cost = Custom indices: { $with } with this curve, { $without } without it. Each new level inside a mix can need another index; the greenline volume still follows Hit volume.
 channel-listening = Listening
 channel-mute = Mute
 channel-solo = Solo
@@ -1588,6 +1588,18 @@ channel-soundfont-not-listed = Add this SoundFont in App settings to choose anot
 channel-render-velocity = Render velocity
 channel-render-velocity-help = Every note is rendered at this velocity. A note's own velocity sets its hit volume instead, so it never counts twice.
 channel-pick-colour = Pick any colour
+channel-index-cost =
+    { $change ->
+        [more] { $count ->
+            [one] +1 custom index ({ $from } → { $to })
+           *[other] +{ $count } custom indices ({ $from } → { $to })
+        }
+        [fewer] { $count ->
+            [one] −1 custom index ({ $from } → { $to })
+           *[other] −{ $count } custom indices ({ $from } → { $to })
+        }
+       *[same] No extra custom indices ({ $to })
+    }
 
 ## Difficulty review: rules for one difficulty
 

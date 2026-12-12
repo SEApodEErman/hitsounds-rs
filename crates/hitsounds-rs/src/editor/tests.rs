@@ -116,6 +116,7 @@ impl Fixture {
             guide_cues: Arc::default(),
             guide_objects: Arc::default(),
             level_costs: Default::default(),
+            stacked_costs: Default::default(),
         };
         Self {
             timeline: Timeline::default(),
@@ -5635,4 +5636,53 @@ fn rows_show_rules_curves_and_a_collapsed_groups_solo() {
             if text.galley.text() == "S" && header.contains(text.pos))
     });
     assert!(solo, "the header marks the soloed member");
+}
+
+#[test]
+fn index_costs_read_as_a_short_change() {
+    assert_eq!(
+        super::inspector::index_cost(4, 7),
+        "+3 custom indices (4 → 7)"
+    );
+    assert_eq!(
+        super::inspector::index_cost(4, 5),
+        "+1 custom index (4 → 5)"
+    );
+    assert_eq!(
+        super::inspector::index_cost(5, 3),
+        "−2 custom indices (5 → 3)"
+    );
+    assert_eq!(
+        super::inspector::index_cost(4, 4),
+        "No extra custom indices (4)"
+    );
+}
+
+/// D-188: Mix in shows what it costs, and the top channel's rule can't be changed.
+#[test]
+fn mix_in_shows_its_cost_and_the_top_channel_has_no_rule() {
+    use super::Panel;
+    let mut fixture = Fixture::new(2);
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    fixture.view.project.channels[1].stacked = hs_core::Stacked::Mix;
+    fixture.view.stacked_costs.insert(ids[1], (6, 4));
+    let mut editor = super::Editor::new(None);
+    editor.timeline.channel = Some(ids[1]);
+    editor.set_panel(Panel::Channel, true);
+    let mut h = workspace(fixture, editor);
+    h.run_steps(3);
+    let _ = h.get_by_label_contains("+2 custom indices (4 → 6)");
+    // The top channel.
+    h.state_mut().editor.timeline.channel = Some(ids[0]);
+    h.run_steps(3);
+    let _ = h.get_by_label_contains("Nothing sits above the top channel");
+    h.get_by_label("Mix in").click();
+    h.run_steps(3);
+    assert!(
+        !h.state()
+            .intents
+            .iter()
+            .any(|i| matches!(i, Intent::Job(Job::Edit(Edit::SetChannel { .. })))),
+        "the top channel's rule doesn't change"
+    );
 }

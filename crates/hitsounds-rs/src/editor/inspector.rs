@@ -776,7 +776,7 @@ fn channel_settings(
             );
         });
 
-        stacked_section(ui, channel, &mut props);
+        stacked_section(ui, view, channel, &mut props);
 
         widgets::section(ui, &i18n::t("channel-level"), |ui| {
             widgets::field(ui, &i18n::t("channel-volume"), |ui| {
@@ -913,19 +913,42 @@ fn level_curve(ui: &mut Ui, view: &ProjectView, channel: &Channel, open: bool, e
         }
         return;
     }
-    // The cost the user chose to see (D-179): indices with the curve and without it.
+    // The cost the user chose to see (D-179), as the change the curve makes (D-188).
     let text = match view.level_costs.get(&channel.id) {
-        Some(&(with, without)) => i18n::tf(
-            "channel-level-curve-cost",
-            &[("with", with.into()), ("without", without.into())],
-        ),
+        Some(&(with, without)) => index_cost(without, with),
         None => i18n::t("channel-level-curve-help"),
     };
     widgets::help(ui, &text);
 }
 
-/// *When stacked* (D-178): what the channel does where a higher channel plays too.
-fn stacked_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps) {
+/// What a choice does to the custom index count, `from` without it `to` with it, as a
+/// short change: `+3 custom indices (4 → 7)` (D-188).
+pub(super) fn index_cost(from: usize, to: usize) -> String {
+    let (change, count) = match to.cmp(&from) {
+        std::cmp::Ordering::Greater => ("more", to - from),
+        std::cmp::Ordering::Less => ("fewer", from - to),
+        std::cmp::Ordering::Equal => ("same", 0),
+    };
+    i18n::tf(
+        "channel-index-cost",
+        &[
+            ("change", change.into()),
+            ("count", count.into()),
+            ("from", from.into()),
+            ("to", to.into()),
+        ],
+    )
+}
+
+/// *On shared hits* (D-178): what the channel does where a higher channel plays too.
+/// The top channel has nothing above it, so its choice is shown but can't be changed
+/// (D-188); *Mix in* shows what it costs in custom indices.
+fn stacked_section(ui: &mut Ui, view: &ProjectView, channel: &Channel, props: &mut ChannelProps) {
+    let top = view
+        .project
+        .channels
+        .first()
+        .is_some_and(|c| c.id == channel.id);
     widgets::section(ui, &i18n::t("channel-when-stacked"), |ui| {
         let words: Vec<(String, String)> = [
             ("channel-stacked-keep", "channel-stacked-keep-hint"),
@@ -944,13 +967,23 @@ fn stacked_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps) {
                 label,
                 hint,
                 shortcut: "",
-                enabled: true,
+                enabled: !top,
             })
             .collect();
         if let Some(rule) = widgets::segmented(ui, props.stacked, &segments, true) {
             props.stacked = rule;
         }
         ui.add_space(2.0);
+        if top {
+            widgets::help(ui, &i18n::t("channel-stacked-top"));
+            return;
+        }
+        if props.stacked == Stacked::Mix
+            && channel.stacked == Stacked::Mix
+            && let Some(&(with, keep)) = view.stacked_costs.get(&channel.id)
+        {
+            widgets::help(ui, &index_cost(keep, with));
+        }
         let help = match props.stacked {
             Stacked::Keep => "channel-stacked-keep-help",
             Stacked::Drop => "channel-stacked-drop-help",

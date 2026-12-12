@@ -35,7 +35,7 @@ with its cost in custom indices in plain view (2026-12-12).
   (a chart icon). It puts this channel's curve on the Hit volume lane in place of the
   Hit volume; pressed again (*Done*) it puts Hit volume back. Once the channel has a
   curve the button reads *Edit volume curve*, a trash button removes the curve,
-  and a line shows the cost: *Custom indices: 7 with this curve, 4 without it.* The
+  and a line shows the cost as a change: *+3 custom indices (4 → 7)* (D-188). The
   two counts pack every enabled difficulty as a first export would
   (`hs_export::custom_index_count`), with and without this channel's curve
   (`Session::level_costs`), worked out only for channels that have a curve.

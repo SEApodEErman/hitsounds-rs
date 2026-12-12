@@ -1236,6 +1236,7 @@ channel-stacked-mix-hint = ミックス：最上位チャンネルのサンプ�
 channel-stacked-keep-help = 上位のチャンネルも鳴る所では、同じ種類で最上位のチャンネルのセットで独自のヒットサウンドを加えます。単独では { $file } を鳴らします。
 channel-stacked-drop-help = 上位のチャンネルも鳴る所では、このチャンネルは省かれます。単独では { $file } を鳴らします。
 channel-stacked-mix-help = 上位のチャンネルも鳴る所では、音が最上位チャンネルのカスタムサンプルに焼き込まれ、自分のヒットサウンドを付けません。そのため、ビートマップのヒットサウンドを無効にしたプレイヤーに、スキンの whistle や clap が紛れて聞こえることはありません。カスタムインデックスが増えることがあります。単独では { $file } を鳴らします。
+channel-stacked-top = 最上位のチャンネルの上には何もないため、常に自分のスロットで鳴ります。ルールを付けるには下へ移動してください。
 channel-level = レベル
 channel-volume = 音量
 channel-level-curve-add = 音量カーブ
@@ -1244,7 +1245,6 @@ channel-level-curve-hide = 完了
 channel-level-curve-hint = このチャンネルの音量カーブをヒット音量レーンに表示します。各ミックスでの比率を、音量に対するパーセントで表します
 channel-level-curve-remove = 音量カーブを削除し、チャンネルを常に設定した音量で鳴らします
 channel-level-curve-help = ヒット音量と同じようにレーンにポイントを追加します。カーブはミックス内でのこのチャンネルの比率を変え、新しいミックスごとにカスタムインデックスが増えることがあります。グリーンラインの音量は引き続きヒット音量に従います。
-channel-level-curve-cost = カスタムインデックス：このカーブありで { $with }、なしで { $without }。ミックス内の新しいレベルごとにインデックスが増えることがあります。グリーンラインの音量は引き続きヒット音量に従います。
 channel-listening = リスニング
 channel-mute = ミュート
 channel-solo = ソロ
@@ -1292,6 +1292,12 @@ channel-soundfont-not-listed = 別のプリセットを選ぶには、アプリ�
 channel-render-velocity = 出力ベロシティ
 channel-render-velocity-help = すべてのノートをこのベロシティでレンダリングします。各ノートのベロシティはヒット音量として反映されるため、二重に掛かることはありません。
 channel-pick-colour = 任意の色を選択
+channel-index-cost =
+    { $change ->
+        [more] カスタムインデックス +{ $count }（{ $from } → { $to }）
+        [fewer] カスタムインデックス −{ $count }（{ $from } → { $to }）
+       *[same] カスタムインデックスは増えません（{ $to }）
+    }
 
 ## Difficulty review: rules for one difficulty
 

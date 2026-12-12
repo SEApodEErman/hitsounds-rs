@@ -1230,6 +1230,7 @@ channel-stacked-mix-hint = 믹스: 가장 위 채널의 샘플에 섞어 넣습�
 channel-stacked-keep-help = 위 채널도 재생되는 곳에서는 같은 종류에서 가장 위 채널의 세트로 자기 히트사운드를 더합니다. 단독일 때는 { $file }을(를) 재생합니다.
 channel-stacked-drop-help = 위 채널도 재생되는 곳에서는 이 채널이 빠집니다. 단독일 때는 { $file }을(를) 재생합니다.
 channel-stacked-mix-help = 위 채널도 재생되는 곳에서는 소리가 가장 위 채널의 커스텀 샘플에 섞여 들어가고 자기 히트사운드를 정하지 않으므로, 비트맵 히트사운드를 끈 플레이어에게 스킨의 whistle이나 clap이 따로 들리지 않습니다. 커스텀 인덱스가 늘어날 수 있습니다. 단독일 때는 { $file }을(를) 재생합니다.
+channel-stacked-top = 맨 위 채널 위에는 아무것도 없어서 항상 자기 슬롯으로 재생됩니다. 규칙을 주려면 아래로 옮기세요.
 channel-level = 레벨
 channel-volume = 볼륨
 channel-level-curve-add = 볼륨 곡선
@@ -1238,7 +1239,6 @@ channel-level-curve-hide = 완료
 channel-level-curve-hint = 이 채널의 볼륨 곡선을 히트 볼륨 레인에 표시합니다. 각 믹스에서의 비율을 볼륨에 대한 퍼센트로 나타냅니다
 channel-level-curve-remove = 볼륨 곡선을 지워 채널이 항상 설정한 볼륨으로 재생되게 합니다
 channel-level-curve-help = 히트 볼륨처럼 레인에 점을 추가하세요. 곡선은 믹스 안에서 이 채널의 비율을 바꾸며, 새 믹스마다 커스텀 인덱스가 하나 더 필요할 수 있습니다. 그린라인 볼륨은 계속 히트 볼륨을 따릅니다.
-channel-level-curve-cost = 커스텀 인덱스: 이 곡선이 있으면 { $with }개, 없으면 { $without }개. 믹스 안의 새 레벨마다 인덱스가 하나 더 필요할 수 있으며, 그린라인 볼륨은 계속 히트 볼륨을 따릅니다.
 channel-listening = 청취
 channel-mute = 음소거
 channel-solo = 솔로
@@ -1286,6 +1286,12 @@ channel-soundfont-not-listed = 이 SoundFont의 다른 프리셋을 고르려면
 channel-render-velocity = 렌더링 벨로시티
 channel-render-velocity-help = 모든 노트가 이 벨로시티로 렌더링됩니다. 노트 자체의 벨로시티는 히트 볼륨을 결정하므로 중복 적용되지 않습니다.
 channel-pick-colour = 원하는 색상 선택
+channel-index-cost =
+    { $change ->
+        [more] 커스텀 인덱스 +{ $count }({ $from } → { $to })
+        [fewer] 커스텀 인덱스 −{ $count }({ $from } → { $to })
+       *[same] 커스텀 인덱스가 늘지 않음({ $to })
+    }
 
 ## Difficulty review: rules for one difficulty
 

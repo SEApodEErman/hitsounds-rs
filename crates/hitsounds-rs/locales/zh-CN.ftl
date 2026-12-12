@@ -1263,6 +1263,7 @@ channel-stacked-mix-hint = 混入：并入最上方通道的采样（不额外�
 channel-stacked-keep-help = 在上方通道也发声处，此通道仍加上自己的音效，使用同类中最上方通道的采样组。单独时播放 { $file }。
 channel-stacked-drop-help = 在上方通道也发声处，此通道被省略。单独时播放 { $file }。
 channel-stacked-mix-help = 在上方通道也发声处，其声音并入最上方通道的自定义采样，不设置自己的音效，因此关闭谱面音效的玩家不会听到皮肤里多出的 whistle 或 clap。可能会增加自定义索引。单独时播放 { $file }。
+channel-stacked-top = 最上方的通道之上没有其他通道，因此它始终播放自己的音效槽。把它下移才能设置规则。
 channel-level = 电平
 channel-volume = 音量
 channel-level-curve-add = 音量曲线
@@ -1271,7 +1272,6 @@ channel-level-curve-hide = 完成
 channel-level-curve-hint = 在音效音量轨上显示此通道的音量曲线：它在每个混音中的占比，以其音量的百分比表示
 channel-level-curve-remove = 删除音量曲线，让通道始终以其音量播放
 channel-level-curve-help = 像在音效音量上一样在轨道上添加点。曲线会改变此通道在混音中的占比，每个新的混音都可能需要再占用一个自定义索引。绿线音量仍跟随音效音量。
-channel-level-curve-cost = 自定义索引：有此曲线时 { $with } 个，没有时 { $without } 个。混音中每个新的电平都可能需要再占用一个索引；绿线音量仍跟随音效音量。
 channel-listening = 监听
 channel-mute = 静音
 channel-solo = 独奏
@@ -1319,6 +1319,12 @@ channel-soundfont-not-listed = 请在“应用设置”中添加此 SoundFont，
 channel-render-velocity = 渲染力度
 channel-render-velocity-help = 所有音符均以此力度渲染。音符自身的力度用于控制音效音量，避免重复衰减。
 channel-pick-colour = 选择任意颜色
+channel-index-cost =
+    { $change ->
+        [more] 自定义索引 +{ $count }（{ $from } → { $to }）
+        [fewer] 自定义索引 −{ $count }（{ $from } → { $to }）
+       *[same] 不增加自定义索引（{ $to }）
+    }
 
 ## 难度审查：单难度规则
 

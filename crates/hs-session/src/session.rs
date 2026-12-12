@@ -631,14 +631,37 @@ impl Session {
     /// project needs, and how many it would need without that channel's curve. Only
     /// channels with a curve are listed; packing all difficulties once more per curve.
     pub fn level_costs(&self) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
+        self.costs(
+            |c| !c.level.is_empty(),
+            |c| c.level = hs_core::VolumeEnvelope::default(),
+        )
+    }
+
+    /// What each *Mix in* rule costs (D-178, D-188): the custom indices the shown
+    /// project needs, and how many it would need with that channel on Keep. Only
+    /// channels on Mix in are listed.
+    pub fn stacked_costs(&self) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
+        self.costs(
+            |c| c.stacked == hs_core::Stacked::Mix,
+            |c| c.stacked = hs_core::Stacked::Keep,
+        )
+    }
+
+    /// The custom indices the shown project needs, and for each channel `chosen` picks,
+    /// how many it would need with `undo` applied to that channel alone.
+    fn costs(
+        &self,
+        chosen: impl Fn(&hs_core::Channel) -> bool,
+        undo: impl Fn(&mut hs_core::Channel),
+    ) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
         let shown = self.shown();
-        let curved: Vec<hs_core::ChannelId> = shown
+        let picked: Vec<hs_core::ChannelId> = shown
             .channels
             .iter()
-            .filter(|c| !c.level.is_empty())
+            .filter(|c| chosen(c))
             .map(|c| c.id)
             .collect();
-        if curved.is_empty() {
+        if picked.is_empty() {
             return Default::default();
         }
         let count = |p: &Project| {
@@ -650,14 +673,14 @@ impl Session {
             )
         };
         let with = count(shown);
-        curved
+        picked
             .into_iter()
             .map(|id| {
-                let mut flat = shown.clone();
-                if let Some(channel) = flat.channel_mut(id) {
-                    channel.level = hs_core::VolumeEnvelope::default();
+                let mut other = shown.clone();
+                if let Some(channel) = other.channel_mut(id) {
+                    undo(channel);
                 }
-                (id, (with, count(&flat)))
+                (id, (with, count(&other)))
             })
             .collect()
     }
@@ -2991,6 +3014,61 @@ Bookmarks: {bookmarks}
             .map(|d| d.file.as_str())
             .collect();
         assert_eq!(files, ["A - B (me) [Insane].osu"]);
+    }
+
+    #[test]
+    fn mix_in_lists_its_custom_index_cost() {
+        // D-188: a channel on Mix in is priced against Keep. The hat shares 1000 ms
+        // with the kick and plays alone at 2000 ms.
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("1 A - B");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("A - B (me) [Hard].osu"),
+            diff("Hard").replace(
+                "256,192,1000,1,0,0:0:0:0:\n",
+                "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n",
+            ),
+        )
+        .unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        for (name, sound, events) in [
+            ("Kick", osu_format::Hitsound::Normal, vec![1000]),
+            ("Hat", osu_format::Hitsound::Whistle, vec![1000, 2000]),
+        ] {
+            let channel = hs_core::Channel::new(0, name, osu_format::SampleSet::Drum, sound);
+            session
+                .edit(&Edit::AddChannel {
+                    props: hs_core::ChannelProps::from(&channel),
+                    index: None,
+                    events,
+                    notes: Vec::new(),
+                })
+                .unwrap();
+        }
+        assert!(
+            session.stacked_costs().is_empty(),
+            "no channel is on Mix in"
+        );
+        let hat = session.project.channels[1].id;
+        let mut props = hs_core::ChannelProps::from(&session.project.channels[1]);
+        props.stacked = hs_core::Stacked::Mix;
+        session.edit(&Edit::SetChannel { id: hat, props }).unwrap();
+        let costs = session.stacked_costs();
+        assert_eq!(costs.len(), 1, "only the hat is on Mix in");
+        let count = |p: &Project| {
+            hs_export::custom_index_count(
+                p,
+                p.diffs
+                    .iter()
+                    .filter_map(|d| Some((d, &session.mapset.diffs.get(&d.file)?.timeline))),
+            )
+        };
+        let mut kept = session.project.clone();
+        kept.channels[1].stacked = hs_core::Stacked::Keep;
+        assert_eq!(costs[&hat], (count(&session.project), count(&kept)));
     }
 
     #[test]

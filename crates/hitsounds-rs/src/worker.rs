@@ -695,6 +695,9 @@ pub struct ProjectView {
     /// Custom indices with and without each channel's level curve, for the channels
     /// that have one (D-179).
     pub level_costs: BTreeMap<ChannelId, (usize, usize)>,
+    /// What each channel on *Mix in* costs in custom indices: with it, and on Keep
+    /// (D-188).
+    pub stacked_costs: BTreeMap<ChannelId, (usize, usize)>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -1091,6 +1094,7 @@ impl ProjectView {
             guide_cues,
             guide_objects,
             level_costs: session.level_costs(),
+            stacked_costs: session.stacked_costs(),
         }
     }
 }

@@ -1546,6 +1546,7 @@ channel-stacked-mix-hint = Mezclar: se integra en el sample del canal más alto 
 channel-stacked-keep-help = Donde también suena un canal superior, este sigue añadiendo su propio hitsound, en el set del canal superior de su tipo. Solo, suena como { $file }.
 channel-stacked-drop-help = Donde también suena un canal superior, este se omite. Solo, suena como { $file }.
 channel-stacked-mix-help = Donde también suena un canal superior, su sonido se integra en el sample personalizado del canal más alto y no pone ningún hitsound propio, así que quien juega con los hitsounds del beatmap desactivados no oye un whistle o clap suelto de la skin. Puede añadir índices personalizados. Solo, suena como { $file }.
+channel-stacked-top = No hay nada encima del canal superior, así que siempre suena en su propio slot. Bájalo para darle una regla.
 channel-level = Nivel
 channel-volume = Volumen
 channel-level-curve-add = Curva de volumen
@@ -1554,7 +1555,6 @@ channel-level-curve-hide = Listo
 channel-level-curve-hint = Muestra la curva de volumen de este canal en el carril de Volumen de golpes: su parte en cada mezcla, en porcentaje de su volumen
 channel-level-curve-remove = Quitar la curva de volumen, para que el canal suene a su volumen todo el tiempo
 channel-level-curve-help = Añade puntos en el carril como en Volumen de golpes. La curva cambia la parte de este canal dentro de las mezclas, y cada mezcla nueva puede necesitar otro índice personalizado. El volumen de la línea verde sigue a Volumen de golpes.
-channel-level-curve-cost = Índices personalizados: { $with } con esta curva, { $without } sin ella. Cada nivel nuevo dentro de una mezcla puede necesitar otro índice; el volumen de la línea verde sigue a Volumen de golpes.
 channel-listening = Escucha
 channel-mute = Silenciar
 channel-solo = Solo
@@ -1622,6 +1622,18 @@ channel-soundfont-not-listed = Añade este SoundFont en Ajustes de la app para e
 channel-render-velocity = Velocidad de render
 channel-render-velocity-help = Cada nota se renderiza a esta velocidad. La velocidad propia de cada nota controla su volumen de golpe, para que nunca cuente dos veces.
 channel-pick-colour = Elegir cualquier color
+channel-index-cost =
+    { $change ->
+        [more] { $count ->
+            [one] +1 índice personalizado ({ $from } → { $to })
+           *[other] +{ $count } índices personalizados ({ $from } → { $to })
+        }
+        [fewer] { $count ->
+            [one] −1 índice personalizado ({ $from } → { $to })
+           *[other] −{ $count } índices personalizados ({ $from } → { $to })
+        }
+       *[same] Ningún índice personalizado extra ({ $to })
+    }
 
 ## Revisión de dificultad: reglas de una dificultad
 
