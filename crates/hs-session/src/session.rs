@@ -808,6 +808,10 @@ impl Session {
             self.project.audio.monitor = before.audio.monitor;
             self.project.schema.clone_from(&before.schema);
             self.project.next_channel_id = self.project.next_channel_id.max(before.next_channel_id);
+            // Ids are never reused (D-177, D-181), across undo too.
+            self.project.next_group_id = self.project.next_group_id.max(before.next_group_id);
+            self.project.next_pattern_id = self.project.next_pattern_id.max(before.next_pattern_id);
+            self.project.next_clip_id = self.project.next_clip_id.max(before.next_clip_id);
             for channel in &mut self.project.channels {
                 if let Some(current) = before.channels.iter().find(|c| c.id == channel.id) {
                     channel.muted = current.muted;
@@ -2215,11 +2219,14 @@ impl Session {
 }
 
 /// Compares two project states for unsaved changes, ignoring non-undoable monitoring
-/// controls (D-14a) and the monotonic `next_channel_id` counter.
+/// controls (D-14a) and the monotonic id counters.
 fn projects_same_saved(a: &Project, b: &Project) -> bool {
     let normalize = |p: &Project| {
         let mut copy = p.clone();
         copy.next_channel_id = 0;
+        copy.next_group_id = 0;
+        copy.next_pattern_id = 0;
+        copy.next_clip_id = 0;
         copy.audio.monitor = Monitor::Original;
         for ch in &mut copy.channels {
             ch.muted = false;
@@ -3010,6 +3017,24 @@ Bookmarks: {bookmarks}
             !session.dirty(),
             "undoing back to saved state must clear dirty"
         );
+        // A group id is never reused across undo either (D-177).
+        session.step_history(true);
+        let kick_id = session.project.channels[0].id;
+        let group = |session: &mut Session| {
+            session
+                .edit(&Edit::AddGroup {
+                    name: "Drums".into(),
+                    channels: vec![kick_id],
+                })
+                .unwrap();
+            session.project.groups.last().unwrap().id
+        };
+        let first = group(&mut session);
+        session.step_history(false);
+        assert_ne!(group(&mut session), first);
+        session.step_history(false);
+        session.step_history(false);
+        assert!(!session.dirty(), "the counters don't make it unsaved");
 
         // Re-adding, saving, then toggling mute/solo (D-14a) does not mark the project dirty.
         session.step_history(true);

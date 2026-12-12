@@ -494,6 +494,12 @@ impl<'a> Geometry<'a> {
             .collect()
     }
 
+    /// The first and last channels the layout shows: a folded group's members aren't
+    /// (D-177).
+    pub fn shown_ends(self) -> Option<(usize, usize)> {
+        self.layout.shown_ends()
+    }
+
     /// The row under `y`, if the pointer is over the lanes.
     pub fn slot_at(self, y: f32, scroll: f32) -> Option<Row> {
         if !self.lanes.y_range().contains(y) {
@@ -908,13 +914,18 @@ impl Timeline {
                     // A folded group opens to show the channel (D-177).
                     None => {
                         if let Some(group) = view.project.channels[row].group {
-                            edit(
-                                emit,
-                                Edit::FoldGroup {
-                                    id: group,
-                                    folded: false,
-                                },
-                            );
+                            let open = Edit::FoldGroup {
+                                id: group,
+                                folded: false,
+                            };
+                            // Scroll to where the channel will be once it is open.
+                            let mut unfolded = view.project.clone();
+                            if unfolded.apply(&open).is_ok()
+                                && let Some(row) = Rows::new(&unfolded, None).channel(row)
+                            {
+                                self.scroll = row.top;
+                            }
+                            edit(emit, open);
                         }
                     }
                 }
@@ -2367,13 +2378,16 @@ impl Timeline {
                 // The rows are of their own heights (D-176): the move is to the channel
                 // under the pointer, counted from the one the drag began on.
                 let from = view.layer.rows.get(&anchor.0).copied().unwrap_or(0) as i32;
+                // Past the lanes, the move is to the first or last channel shown, never
+                // into a folded group (D-177).
+                let (top, bottom) = g.shown_ends().unwrap_or((0, 0));
                 let moved = match g.slot_at(point.y, self.scroll).map(|row| row.slot) {
                     Some(Slot::Channel(index)) => index as i32 - from,
                     // A group's header keeps the last channel the pointer was over.
                     Some(Slot::Group(_)) => *rows,
-                    Some(Slot::Add) => view.project.channels.len() as i32 - 1 - from,
-                    None if point.y < g.lanes.top() => -from,
-                    None => view.project.channels.len() as i32 - 1 - from,
+                    Some(Slot::Add) => bottom as i32 - from,
+                    None if point.y < g.lanes.top() => top as i32 - from,
+                    None => bottom as i32 - from,
                 };
                 let mut earliest = Ms::MAX;
                 let mut row_min = i32::MAX;
@@ -2843,6 +2857,14 @@ impl Timeline {
                 .key(i18n::t("key-wheel"), i18n::t("canvas-do-step-by-snap"))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
                 .key(keys::t("key-ctrl-wheel"), i18n::t("canvas-do-change-snap"))
+        } else if matches!(
+            g.slot_at(point.y, self.scroll).map(|row| row.slot),
+            Some(Slot::Group(_))
+        ) {
+            // A group header's lane is a summary, not a channel (D-177).
+            Hint::new(i18n::t("rail-group-hint"))
+                .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
+                .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.row_at(point.y, self.scroll).is_none() {
             Hint::new(i18n::t("canvas-below-last-channel"))
                 .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))

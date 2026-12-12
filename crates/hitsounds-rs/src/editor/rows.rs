@@ -102,6 +102,13 @@ impl Rows {
         Some(self.rows[(*self.of_channel.get(index)?)?])
     }
 
+    /// The first and last channels shown: a folded group's members aren't (D-177).
+    pub fn shown_ends(&self) -> Option<(usize, usize)> {
+        let mut shown = (0..self.of_channel.len()).filter(|&i| self.of_channel[i].is_some());
+        let first = shown.next()?;
+        Some((first, shown.next_back().unwrap_or(first)))
+    }
+
     /// How many channels the layout was built from.
     pub fn channels(&self) -> usize {
         self.of_channel.len()
@@ -222,6 +229,20 @@ mod tests {
         let rows = Rows::new(&p, None);
         assert_eq!(rows.channel(1), None);
         assert_eq!(rows.channel(3).unwrap().top, 30.0 + g);
+        assert_eq!(rows.shown_ends(), Some((0, 3)));
+        // A folded group at the bottom: a drag past the lanes goes to the last one shown.
+        p.apply(&hs_core::Edit::AddGroup {
+            name: "H".into(),
+            channels: vec![p.channels[3].id],
+        })
+        .unwrap();
+        let last = p.groups.iter().map(|g| g.id).max().unwrap();
+        p.apply(&hs_core::Edit::FoldGroup {
+            id: last,
+            folded: true,
+        })
+        .unwrap();
+        assert_eq!(Rows::new(&p, None).shown_ends(), Some((0, 0)));
     }
 
     #[test]

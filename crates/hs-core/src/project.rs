@@ -196,6 +196,10 @@ pub struct ExportSettings {
 fn one() -> u32 {
     1
 }
+/// An id counter that was never used is left out of the file (D-177, D-181).
+fn is_one(value: &u32) -> bool {
+    *value == 1
+}
 fn hundred() -> u32 {
     100
 }
@@ -264,7 +268,7 @@ pub struct Project {
     /// Channel groups, top to bottom (D-177). Their members say which group they are in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<crate::ChannelGroup>,
-    #[serde(default = "one")]
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub next_group_id: crate::GroupId,
     /// Step patterns (D-181), laid over the song by `clips`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -272,9 +276,9 @@ pub struct Project {
     /// Where patterns are laid, sorted by start. Their hits are ordinary base events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<crate::Clip>,
-    #[serde(default = "one")]
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub next_pattern_id: crate::PatternId,
-    #[serde(default = "one")]
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub next_clip_id: crate::ClipId,
 }
 
