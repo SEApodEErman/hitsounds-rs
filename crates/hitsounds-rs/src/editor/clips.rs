@@ -21,6 +21,36 @@ use hs_core::{
 
 /// How close to a clip's right end a press stretches the clip, in points.
 const STRETCH_EDGE: f32 = 6.0;
+/// The most of a narrow clip's width its stretch handle takes, so it can still be moved
+/// (D-183).
+const STRETCH_SHARE: f32 = 0.3;
+
+/// A pattern's colour on the strip (D-183), from the channel palette by its id, so a
+/// pattern keeps its colour and its clips read as one.
+pub(crate) fn pattern_color(id: PatternId) -> egui::Color32 {
+    t::channel_color(t::channel_default(id))
+}
+
+/// The spans of the song more than one clip covers (D-183): their hits mix, and an edit
+/// to either pattern lays its clip over the other's.
+pub(crate) fn overlaps(clips: &[Clip]) -> Vec<(Ms, Ms)> {
+    let mut spans: Vec<(Ms, Ms)> = clips.iter().map(|c| (c.start, c.end)).collect();
+    spans.sort_unstable();
+    let mut out: Vec<(Ms, Ms)> = Vec::new();
+    for (i, &(_, end)) in spans.iter().enumerate() {
+        for &(other, other_end) in &spans[i + 1..] {
+            if other >= end {
+                break;
+            }
+            let span = (other, end.min(other_end));
+            match out.last_mut() {
+                Some(last) if span.0 <= last.1 => last.1 = last.1.max(span.1),
+                _ => out.push(span),
+            }
+        }
+    }
+    out
+}
 /// The widest a pattern may be, in beats.
 const MAX_BEATS: u32 = 64;
 /// One step cell of the pattern editor, in points.
@@ -308,8 +338,9 @@ impl Clips {
         view.project.clips.iter().rev().find_map(|clip| {
             let left = viewport.x(plot, f64::from(clip.start));
             let right = viewport.x(plot, f64::from(clip.end)).max(left + 4.0);
+            let edge = STRETCH_EDGE.min((right - left) * STRETCH_SHARE);
             (point.x >= left && point.x <= right + 2.0)
-                .then_some((clip.id, point.x >= right - STRETCH_EDGE))
+                .then_some((clip.id, point.x >= right - edge))
         })
     }
 
@@ -371,6 +402,8 @@ impl Clips {
         }
         if response.clicked() {
             self.selected = under.map(|(id, _)| id);
+            // Delete and Escape reach the timeline's keys from here (D-183).
+            ui.memory_mut(|m| m.request_focus(super::canvas::surface_id()));
         }
         if response.double_clicked()
             && let Some((id, _)) = under
@@ -409,6 +442,11 @@ impl Clips {
             t::stroke(t::EDGE),
         );
         let grid = &view.layer.grid;
+        // The pattern of the selected clip: its other clips are marked too (D-183).
+        let family = self
+            .selected
+            .and_then(|id| view.project.clip(id))
+            .map(|c| c.pattern);
         for clip in &view.project.clips {
             let Some(pattern) = view.project.pattern(clip.pattern) else {
                 continue;
@@ -424,14 +462,40 @@ impl Clips {
                 pos2(right, strip.bottom() - 3.0),
             );
             let selected = self.selected == Some(clip.id);
+            let sibling = !selected && family == Some(clip.pattern);
             let hovered = under.is_some_and(|(id, _)| id == clip.id);
-            painter.rect(
-                rect,
-                t::SMALL,
+            let colour = pattern_color(clip.pattern);
+            let fill = t::tint(
                 if hovered { t::HOVER } else { t::RAISED },
-                t::stroke(if selected { t::ACCENT } else { t::EDGE_STRONG }),
-                StrokeKind::Inside,
+                colour,
+                if sibling { 0.3 } else { 0.16 },
             );
+            let edge = if selected {
+                t::stroke(t::ACCENT)
+            } else if sibling {
+                t::stroke(colour)
+            } else {
+                t::stroke(t::EDGE_STRONG)
+            };
+            painter.rect(rect, t::SMALL, fill, edge, StrokeKind::Inside);
+            // The pattern's colour down the clip's left edge.
+            painter.rect_filled(
+                Rect::from_min_size(rect.min, vec2(3.0_f32.min(rect.width()), rect.height())),
+                t::SMALL,
+                colour,
+            );
+            // The stretch handle shows while the clip is under the pointer.
+            if hovered {
+                let width = STRETCH_EDGE.min(rect.width() * STRETCH_SHARE);
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(rect.right() - width, rect.top() + 4.0),
+                        pos2(rect.right() - 1.0, rect.bottom() - 4.0),
+                    ),
+                    1,
+                    colour.gamma_multiply(0.6),
+                );
+            }
             // Each repeat after the first starts at a faint line.
             let first = grid.nearest_tick(f64::from(start), TICKS_PER_BEAT);
             for repeat in 1..512_u64 {
@@ -459,6 +523,19 @@ impl Clips {
                 (right - left.max(g.plot.left()) - 10.0).max(0.0),
             );
         }
+        // Where clips overlap, their hits mix: a warning bar along the strip's foot.
+        for (start, end) in overlaps(&view.project.clips) {
+            let left = viewport.x(g.plot, f64::from(start));
+            let right = viewport.x(g.plot, f64::from(end)).max(left + 2.0);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(left, strip.bottom() - 3.0),
+                    pos2(right, strip.bottom() - 1.0),
+                ),
+                0,
+                t::WARNING,
+            );
+        }
         // The playhead runs through the strip as through the lanes.
         let x = viewport.x(g.plot, canvas.clock.position_ms);
         if g.plot.x_range().contains(x) {
@@ -472,20 +549,25 @@ impl Clips {
             } else {
                 CursorIcon::Grab
             });
-            if let Some(pattern) = view
+            if let Some((clip, pattern)) = view
                 .project
                 .clip(id)
-                .and_then(|c| view.project.pattern(c.pattern))
+                .and_then(|c| Some((c, view.project.pattern(c.pattern)?)))
             {
+                let overlapping = overlaps(&view.project.clips)
+                    .iter()
+                    .any(|&(start, end)| start < clip.end && clip.start < end);
+                let key = if overlapping {
+                    "clips-clip-overlap-hint"
+                } else {
+                    "clips-clip-hint"
+                };
                 widgets::hint(
                     ui.ctx(),
-                    Hint::new(i18n::tf(
-                        "clips-clip-hint",
-                        &[("pattern", pattern.name.as_str().into())],
-                    ))
-                    .key(i18n::t("key-drag"), i18n::t("clips-do-move"))
-                    .key(i18n::t("key-double-click"), i18n::t("clips-do-edit"))
-                    .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
+                    Hint::new(i18n::tf(key, &[("pattern", pattern.name.as_str().into())]))
+                        .key(i18n::t("key-drag"), i18n::t("clips-do-move"))
+                        .key(i18n::t("key-double-click"), i18n::t("clips-do-edit"))
+                        .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
                 );
             }
         } else if response.hovered() {

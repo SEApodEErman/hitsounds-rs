@@ -1747,6 +1747,7 @@ clips-strip = Clips
 clips-strip-hint = Pattern clips repeat a drum pattern across the timeline. Editing a pattern updates every clip of it.
 clips-do-place = Place a pattern here
 clips-clip-hint = Clip of { $pattern }
+clips-clip-overlap-hint = Clip of { $pattern }. It overlaps another clip, so their hits mix there
 clips-do-move = Move it, or drag its end to stretch it
 clips-do-edit = Edit the pattern
 clips-edit-pattern = Edit pattern…

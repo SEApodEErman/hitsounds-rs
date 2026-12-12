@@ -1046,12 +1046,27 @@ impl Timeline {
                 .map(Some)
         });
         match pressed {
+            // D-183: Escape closes the pattern editor first, then lets go of the clip.
+            Some(None) if self.clips.editing.is_some() => self.clips.editing = None,
+            Some(None) if self.clips.selected.is_some() => self.clips.selected = None,
             Some(None) => {
                 self.reset_layer();
                 // Escape also leaves a channel's volume curve for the hit volume (D-179).
                 self.show_level(None);
             }
             Some(Some(Action::SelectAll)) => self.select_all(view),
+            // D-183: a selected clip goes before any selected hits; a press on the lanes
+            // lets go of it, so it is selected only when the strip was clicked last.
+            Some(Some(Action::DeleteSelection)) if let Some(id) = self.clips.selected => {
+                edit(
+                    emit,
+                    Edit::RemoveClip {
+                        id,
+                        keep_hits: false,
+                    },
+                );
+                self.clips.selected = None;
+            }
             Some(Some(Action::DeleteSelection)) => self.delete_selection(view, emit),
             Some(Some(Action::PlaceHit)) => self.place_at_playhead(view, clock, emit),
             _ => {}
@@ -1266,6 +1281,10 @@ impl Timeline {
         let previous_hover = std::mem::take(&mut self.hover);
         self.handle_slider_drop(ui, &canvas, emit);
         let hover = self.input(ui, &response, &canvas, now, emit);
+        // A press on the lanes lets go of a selected clip (D-183).
+        if response.is_pointer_button_down_on() {
+            self.clips.selected = None;
+        }
         if self.hover != previous_hover {
             ui.ctx().request_repaint();
         }

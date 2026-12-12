@@ -48,7 +48,7 @@ bugs, fixed without asking once each is confirmed.
   `export.base_hitsound_diff` is on.
 
 ## B. UX changes: the user picks
-- [ ] **B1. Patterns are nearly impossible to find** (blocker). The only way in is a
+- [x] **B1. Patterns are nearly impossible to find** (blocker). The only way in is a
   right-click on empty lane space with hits selected on Base. Add *Make pattern from
   selection* and *New pattern…* (an empty 4-beat pattern at the playhead, opening the
   editor) to the Edit menu, the command palette and the `?` sheet. Pattern editor: a

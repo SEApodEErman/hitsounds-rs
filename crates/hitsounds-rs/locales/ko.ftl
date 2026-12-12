@@ -1427,6 +1427,7 @@ clips-strip = 클립
 clips-strip-hint = 패턴 클립은 드럼 패턴을 타임라인에 걸쳐 반복합니다. 패턴을 편집하면 그 클립이 모두 바뀝니다.
 clips-do-place = 여기에 패턴 놓기
 clips-clip-hint = { $pattern }의 클립
+clips-clip-overlap-hint = { $pattern }의 클립. 다른 클립과 겹쳐서 그곳에서는 히트가 섞입니다
 clips-do-move = 옮기거나 끝을 드래그해 늘립니다
 clips-do-edit = 패턴 편집
 clips-edit-pattern = 패턴 편집…

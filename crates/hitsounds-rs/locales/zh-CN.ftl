@@ -1462,6 +1462,7 @@ clips-strip = 片段
 clips-strip-hint = 样式片段在时间轴上重复一段鼓样式。编辑样式会更新它的所有片段。
 clips-do-place = 在此放置样式
 clips-clip-hint = { $pattern } 的片段
+clips-clip-overlap-hint = { $pattern } 的片段。它与另一个片段重叠，因此那里的音效点会混在一起
 clips-do-move = 移动它，或拖动末端拉长
 clips-do-edit = 编辑样式
 clips-edit-pattern = 编辑样式…

@@ -1433,6 +1433,7 @@ clips-strip = クリップ
 clips-strip-hint = パターンクリップはドラムパターンをタイムライン上で繰り返します。パターンを編集すると、そのクリップがすべて更新されます。
 clips-do-place = ここにパターンを配置
 clips-clip-hint = { $pattern } のクリップ
+clips-clip-overlap-hint = { $pattern } のクリップ。別のクリップと重なっているため、そこではヒットが混ざります
 clips-do-move = 移動します。端をドラッグすると伸ばせます
 clips-do-edit = パターンを編集
 clips-edit-pattern = パターンを編集…

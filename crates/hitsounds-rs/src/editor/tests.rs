@@ -5480,3 +5480,64 @@ fn the_empty_strip_offers_unused_patterns_and_one_clip_is_already_unique() {
         .collect();
     assert_eq!(names, ["Groove"]);
 }
+
+#[test]
+fn overlapping_clips_are_found_as_spans() {
+    let clip = |start, end| hs_core::Clip {
+        id: 0,
+        pattern: 1,
+        start,
+        end,
+        hits: Vec::new(),
+    };
+    let clips = [
+        clip(0, 1000),
+        clip(500, 1500),
+        clip(1200, 2000),
+        clip(3000, 4000),
+    ];
+    assert_eq!(
+        super::clips::overlaps(&clips),
+        vec![(500, 1000), (1200, 1500)]
+    );
+    assert!(super::clips::overlaps(&clips[3..]).is_empty());
+}
+
+/// D-183: Delete removes a clicked clip; Escape closes the pattern editor, then lets go
+/// of the clip.
+#[test]
+fn delete_removes_the_selected_clip_and_escape_steps_back() {
+    let mut h = harness(with_clip());
+    h.step();
+    let y = h.state().geometry().clips.center().y;
+    let clip = pos2(h.state().x(1_300.0), y);
+    click(&mut h, clip, PointerButton::Primary, Modifiers::NONE);
+    h.run_steps(2);
+    let id = h.state().view.project.clips[0].id;
+    assert_eq!(h.state().timeline.clips.selected, Some(id));
+    let pattern = h.state().view.project.patterns[0].clone();
+    h.state_mut().timeline.clips.open(&pattern);
+    h.run_steps(2);
+    h.key_press(Key::Escape);
+    h.step();
+    assert!(
+        h.state().timeline.clips.editing.is_none(),
+        "the editor closes first"
+    );
+    assert_eq!(h.state().timeline.clips.selected, Some(id));
+    h.key_press(Key::Escape);
+    h.step();
+    assert_eq!(h.state().timeline.clips.selected, None);
+    click(&mut h, clip, PointerButton::Primary, Modifiers::NONE);
+    h.run_steps(2);
+    h.key_press(Key::Delete);
+    h.step();
+    assert!(h.state().view.project.clips.is_empty());
+    assert!(matches!(
+        h.state().edits.last(),
+        Some(Edit::RemoveClip {
+            keep_hits: false,
+            ..
+        })
+    ));
+}

@@ -52,9 +52,16 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
   project has it (D-183).
 - **The Clips strip** (26 pt, labelled *Clips* in the rack) sits between the Objects
   strip and the lanes on Base once the project has a pattern. Each clip is a block
-  with the pattern's name and a faint line at each repeat.
+  with the pattern's name and a faint line at each repeat, tinted in its pattern's
+  colour (from the channel palette by pattern id) with a stripe of it down its left
+  edge; the selected clip's other clips are tinted stronger and outlined in it. Where
+  clips overlap, an amber bar runs along the strip's foot and the hover line says
+  their hits mix (D-183). A click selects a clip; Delete removes it with its hits, and
+  Escape closes the pattern editor first, then lets go of the clip. A press on the
+  lanes lets go of it too.
   - Drag a clip to move it, by whole snaps of the current divisor; drag its right end
-    to stretch it (at least one step long). Both lay it again on release.
+    to stretch it (at least one step long). The stretch handle is 6 pt, but never more
+    than 30 % of a narrow clip, so a short clip can still be moved. Both lay it again on release.
   - Double-click opens the pattern editor. Right-click: *Edit pattern…*, *Duplicate
     right after*, *Make unique* (its own copy of the pattern), *Convert to hits* (D-186; remove the clip,
     keep its hits as ordinary hits), *Delete clip* (with its hits).

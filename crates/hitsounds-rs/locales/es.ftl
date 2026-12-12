@@ -1781,6 +1781,7 @@ clips-strip = Clips
 clips-strip-hint = Los clips de patrón repiten un patrón de batería a lo largo de la línea de tiempo. Editar un patrón actualiza todos sus clips.
 clips-do-place = Colocar un patrón aquí
 clips-clip-hint = Clip de { $pattern }
+clips-clip-overlap-hint = Clip de { $pattern }. Se solapa con otro clip, así que sus golpes se mezclan ahí
 clips-do-move = Moverlo, o arrastrar su final para estirarlo
 clips-do-edit = Editar el patrón
 clips-edit-pattern = Editar patrón…
