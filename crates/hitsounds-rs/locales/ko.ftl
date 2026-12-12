@@ -1369,6 +1369,9 @@ rail-legend-matched = 일치함: 이 오브젝트에 히트가 놓임
 
 rail-reorder = { $channel } 순서 변경
 rail-reorder-hint = 드래그해 우선순위를 바꿉니다. 같은 히트를 공유할 때 위쪽 행이 우선합니다
+rail-row-height = 행 높이
+rail-do-resize = 행 높이 조절
+rail-do-reset-height = 기본 높이로 되돌리기
 rail-mute-channel = { $channel } 음소거
 rail-muted-hint = 청취 중에만 음소거됩니다. 내보내기에는 영향을 주지 않습니다
 rail-audible = 재생 중

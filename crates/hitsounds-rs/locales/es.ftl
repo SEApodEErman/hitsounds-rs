@@ -1724,6 +1724,9 @@ rail-legend-matched = Emparejado: un golpe cae en este objeto
 # Nombres para lector de pantalla; $channel es el nombre del canal.
 rail-reorder = Reordenar { $channel }
 rail-reorder-hint = Arrastra para cambiar la prioridad. Las filas superiores ganan cuando varios canales comparten un golpe
+rail-row-height = Altura de la fila
+rail-do-resize = Cambiar el tamaño de la fila
+rail-do-reset-height = Volver a la altura predeterminada
 rail-mute-channel = Silenciar { $channel }
 rail-muted-hint = Silenciado al escuchar. No afecta a la exportación
 rail-audible = Audible

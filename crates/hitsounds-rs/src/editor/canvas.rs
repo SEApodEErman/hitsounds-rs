@@ -4,6 +4,7 @@ use super::{
     grid,
     model::{Hit, Issue, IssueKind},
     rail,
+    rows::{Row, Rows, Slot},
 };
 use crate::{
     app::Intent,
@@ -364,7 +365,7 @@ enum ContextTarget {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Geometry {
+pub(crate) struct Geometry<'a> {
     pub body: Rect,
     pub rail: Rect,
     pub plot: Rect,
@@ -374,12 +375,14 @@ pub(crate) struct Geometry {
     pub objects: Rect,
     pub lanes: Rect,
     pub hscroll: Rect,
+    /// The rows under the strips, at their own heights (D-176).
+    pub layout: &'a Rows,
 }
 
-impl Geometry {
+impl<'a> Geometry<'a> {
     /// `objects_strip`: the Objects lane is shown, in a difficulty layer or as the Base
     /// layer's Guide (see [`objects_strip`]).
-    pub fn new(body: Rect, objects_strip: bool, wave: bool) -> Self {
+    pub fn new(body: Rect, objects_strip: bool, wave: bool, layout: &'a Rows) -> Self {
         let rail_width = rail_width(body.width());
         let rail = Rect::from_min_max(body.min, pos2(body.left() + rail_width, body.bottom()));
         let plot = Rect::from_min_max(
@@ -426,6 +429,7 @@ impl Geometry {
             objects,
             lanes,
             hscroll,
+            layout,
         }
     }
 
@@ -436,29 +440,61 @@ impl Geometry {
         self.hscroll.shrink2(vec2(inset, 0.0))
     }
 
-    pub fn row(self, row: usize, scroll: f32) -> Rect {
-        let top = self.lanes.top() + row as f32 * t::ROW_HEIGHT - scroll;
+    /// Where `row` of the layout sits on screen, across the plot.
+    pub fn place(self, row: Row, scroll: f32) -> Rect {
+        let top = self.lanes.top() + row.top - scroll;
         Rect::from_min_max(
             pos2(self.plot.left(), top),
-            pos2(self.plot.right(), top + t::ROW_HEIGHT),
+            pos2(self.plot.right(), top + row.height),
         )
     }
 
-    pub fn rows(self, count: usize, scroll: f32) -> std::ops::Range<usize> {
-        let first = (scroll / t::ROW_HEIGHT).floor() as usize;
-        let end = ((scroll + self.lanes.height()) / t::ROW_HEIGHT).ceil() as usize;
-        first.min(count)..end.min(count)
+    /// The lane of the channel at `row` of the priority order, or the *Add channel* row
+    /// for the index after the last channel; nothing for a channel the layout doesn't
+    /// show.
+    pub fn row(self, row: usize, scroll: f32) -> Rect {
+        let found = if row == self.layout.channels() {
+            self.layout.add()
+        } else {
+            self.layout.channel(row)
+        };
+        found.map_or(Rect::NOTHING, |row| self.place(row, scroll))
     }
 
+    /// The rows that reach into the lanes, *Add channel* included.
+    pub fn slots(self, scroll: f32) -> &'a [Row] {
+        self.layout.within(scroll, scroll + self.lanes.height())
+    }
+
+    /// The channels whose lanes reach into view, in priority order.
+    pub fn rows(self, scroll: f32) -> Vec<usize> {
+        self.slots(scroll)
+            .iter()
+            .filter_map(|row| match row.slot {
+                Slot::Channel(index) => Some(index),
+                Slot::Add => None,
+            })
+            .collect()
+    }
+
+    /// The row under `y`, if the pointer is over the lanes.
+    pub fn slot_at(self, y: f32, scroll: f32) -> Option<Row> {
+        if !self.lanes.y_range().contains(y) {
+            return None;
+        }
+        self.layout.at(y - self.lanes.top() + scroll)
+    }
+
+    /// The channel whose lane is under `y`.
     fn row_at(self, y: f32, scroll: f32) -> Option<usize> {
-        self.lanes
-            .y_range()
-            .contains(y)
-            .then(|| ((y - self.lanes.top() + scroll) / t::ROW_HEIGHT) as usize)
+        match self.slot_at(y, scroll)?.slot {
+            Slot::Channel(index) => Some(index),
+            Slot::Add => None,
+        }
     }
 
-    fn max_scroll(self, count: usize) -> f32 {
-        ((count + 1) as f32 * t::ROW_HEIGHT - self.lanes.height()).max(0.0)
+    fn max_scroll(self) -> f32 {
+        (self.layout.total() - self.lanes.height()).max(0.0)
     }
 
     pub fn volume_y(self, volume: f64) -> f32 {
@@ -528,7 +564,7 @@ pub(crate) struct WheelArea<'a> {
 pub(super) struct Canvas<'a> {
     pub view: &'a ProjectView,
     pub clock: &'a Clock,
-    pub geometry: Geometry,
+    pub geometry: Geometry<'a>,
     pub ready: bool,
     pub reduced: bool,
     pub all_muted: bool,
@@ -829,8 +865,10 @@ impl Timeline {
         self.object = issue.target;
         if let Some(channel) = issue.channel {
             self.channel = Some(channel);
-            if let Some(&row) = view.layer.rows.get(&channel) {
-                self.scroll = row as f32 * t::ROW_HEIGHT;
+            if let Some(&row) = view.layer.rows.get(&channel)
+                && let Some(row) = Rows::new(&view.project, None).channel(row)
+            {
+                self.scroll = row.top;
             }
         }
         if issue.kind == IssueKind::MissingKey {
@@ -1106,7 +1144,8 @@ impl Timeline {
             ui.ctx().copy_text(text);
         }
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-        let geometry = Geometry::new(rect, objects_strip(view), self.show_wave);
+        let layout = Rows::new(&view.project, self.rail.resizing());
+        let geometry = Geometry::new(rect, objects_strip(view), self.show_wave, &layout);
         let canvas = Canvas {
             view,
             clock,
@@ -1120,7 +1159,7 @@ impl Timeline {
             WidgetInfo::labeled(WidgetType::Other, ready, i18n::t("canvas-editing-timeline"))
         });
         self.width = geometry.plot.width().max(1.0);
-        let max_scroll = geometry.max_scroll(view.project.channels.len());
+        let max_scroll = geometry.max_scroll();
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let now = ui.input(|input| input.time);
         self.advance(ui.ctx(), view, clock, reduced);
@@ -1298,7 +1337,7 @@ impl Timeline {
         );
     }
 
-    fn scrollbar(&mut self, ui: &mut Ui, geo: Geometry, max_scroll: f32) {
+    fn scrollbar(&mut self, ui: &mut Ui, geo: Geometry<'_>, max_scroll: f32) {
         let rect = Rect::from_min_max(pos2(geo.plot.right(), geo.lanes.top()), geo.body.max);
         if rect.height() <= 0.0 {
             return;
@@ -1473,8 +1512,7 @@ impl Timeline {
             emit,
         );
         if rail != 0.0 {
-            self.scroll =
-                (self.scroll - rail).clamp(0.0, g.max_scroll(canvas.view.project.channels.len()));
+            self.scroll = (self.scroll - rail).clamp(0.0, g.max_scroll());
         }
     }
 
@@ -1962,7 +2000,7 @@ impl Timeline {
         } else if g.volume.contains(point) {
             self.begin_volume(view, g, point, time, ctrl);
         } else if g.lanes.contains(point) {
-            let row = g.row_at(point.y, self.scroll).unwrap_or(0);
+            let row = g.row_at(point.y, self.scroll).unwrap_or(usize::MAX);
             let Some(channel) = view.project.channels.get(row).map(|c| c.id) else {
                 if !mods.shift && !ctrl {
                     self.selection.clear();
@@ -2250,7 +2288,15 @@ impl Timeline {
                 rows,
             } => {
                 let by = point - *start;
-                let moved = (by.y / t::ROW_HEIGHT).round() as i32;
+                // The rows are of their own heights (D-176): the move is to the channel
+                // under the pointer, counted from the one the drag began on.
+                let from = view.layer.rows.get(&anchor.0).copied().unwrap_or(0) as i32;
+                let moved = match g.slot_at(point.y, self.scroll).map(|row| row.slot) {
+                    Some(Slot::Channel(index)) => index as i32 - from,
+                    Some(Slot::Add) => view.project.channels.len() as i32 - 1 - from,
+                    None if point.y < g.lanes.top() => -from,
+                    None => view.project.channels.len() as i32 - 1 - from,
+                };
                 let mut earliest = Ms::MAX;
                 let mut row_min = i32::MAX;
                 let mut row_max = 0;
@@ -2399,7 +2445,7 @@ impl Timeline {
                 }
                 let from = self.viewport.time(g.plot, rect.left());
                 let until = self.viewport.time(g.plot, rect.right());
-                for row in g.rows(view.layer.lanes.len(), self.scroll) {
+                for row in g.rows(self.scroll) {
                     if !g.row(row, self.scroll).intersects(rect) {
                         continue;
                     }
@@ -2717,10 +2763,7 @@ impl Timeline {
                 .key(i18n::t("key-wheel"), i18n::t("canvas-do-step-by-snap"))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
                 .key(keys::t("key-ctrl-wheel"), i18n::t("canvas-do-change-snap"))
-        } else if g
-            .row_at(point.y, self.scroll)
-            .is_none_or(|row| row >= canvas.view.project.channels.len())
-        {
+        } else if g.row_at(point.y, self.scroll).is_none() {
             Hint::new(i18n::t("canvas-below-last-channel"))
                 .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))

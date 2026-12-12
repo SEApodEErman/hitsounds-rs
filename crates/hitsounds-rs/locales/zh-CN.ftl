@@ -1404,6 +1404,9 @@ rail-legend-matched = 已匹配：有音效点落在此物件上
 
 rail-reorder = 调整 { $channel } 顺序
 rail-reorder-hint = 拖动以调整优先级，同一时间点重叠时上方通道优先
+rail-row-height = 行高
+rail-do-resize = 调整行高
+rail-do-reset-height = 恢复默认行高
 rail-mute-channel = 静音 { $channel }
 rail-muted-hint = 监听时静音，不影响导出
 rail-audible = 正常发声

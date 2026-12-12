@@ -1375,6 +1375,9 @@ rail-legend-matched = 一致: ヒットが配置されています
 
 rail-reorder = { $channel } を並び替え
 rail-reorder-hint = ドラッグして優先度を変更します。同じヒットで重なると上の行が優先されます
+rail-row-height = 行の高さ
+rail-do-resize = 行の高さを変更
+rail-do-reset-height = 既定の高さに戻す
 rail-mute-channel = { $channel } をミュート
 rail-muted-hint = リスニング時にミュート中 (エクスポートには影響しません)
 rail-audible = 再生中

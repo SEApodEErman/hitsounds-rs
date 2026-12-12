@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{i18n, keys, theme as t, worker::ProjectView};
 use eframe::egui::{
-    Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
+    self, Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
 use hs_core::{Curve, EdgeKind, HitKind, Ms, Target, VolumeEnvelope};
@@ -32,9 +32,9 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
 
     let from = state.viewport.time(g.plot, g.plot.left());
     let until = state.viewport.time(g.plot, g.plot.right());
-    let rows = g.rows(view.project.channels.len(), state.scroll);
+    let rows = g.rows(state.scroll);
     let lanes = painter.with_clip_rect(g.lanes);
-    for row in rows.clone() {
+    for &row in &rows {
         let channel = &view.project.channels[row];
         let area = g.row(row, state.scroll);
         // D-175: the whole row leans toward the channel's colour.
@@ -54,7 +54,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         );
     }
     let steps = ruler(&painter, g, state, view, from, until);
-    pads(&lanes, g, state, view, &steps, rows.clone());
+    pads(&lanes, g, state, view, &steps, &rows);
     if state.show_wave {
         waveform(&painter, g, state.viewport, view, from, until);
     } else {
@@ -101,7 +101,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         }
     }
     let hovered = hover.and_then(|point| state.hovered_hit(canvas, point));
-    for row in rows {
+    for &row in &rows {
         if view.project.channels[row].is_instrument() {
             note_row(&lanes, g, state, canvas, row, (from, until), hovered);
         } else {
@@ -112,15 +112,13 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     if let Some(point) = hover
         && let Some((row, time)) = state.ghost(view, g, point)
     {
-        let pos = pos2(
-            state.viewport.x(g.plot, f64::from(time)),
-            g.row(row, state.scroll).center().y,
-        );
+        let area = g.row(row, state.scroll);
+        let pos = pos2(state.viewport.x(g.plot, f64::from(time)), area.center().y);
         let color = t::channel_color(&view.project.channels[row].color);
         hit(
             &lanes,
             pos,
-            width(time),
+            vec2(width(time), pad_height(area)),
             color.gamma_multiply(0.55),
             Look::Outline,
             0.0,
@@ -128,14 +126,15 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     }
     if let Some((row, times)) = state.painting() {
         let color = t::channel_color(&view.project.channels[row].color);
-        let y = g.row(row, state.scroll).center().y;
+        let area = g.row(row, state.scroll);
+        let y = area.center().y;
         for &time in times {
             let x = state.viewport.x(g.plot, f64::from(time));
             if g.plot.x_range().contains(x) {
                 hit(
                     &lanes,
                     pos2(x, y),
-                    width(time),
+                    vec2(width(time), pad_height(area)),
                     color.gamma_multiply(0.7),
                     Look::Solid,
                     0.0,
@@ -157,7 +156,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
             hit(
                 &lanes,
                 pos2(x, rect.center().y),
-                width(time),
+                vec2(width(time), pad_height(rect)),
                 t::ACCENT,
                 Look::Selected,
                 0.0,
@@ -416,7 +415,7 @@ fn pads(
     state: &Timeline,
     view: &ProjectView,
     steps: &[Step],
-    rows: std::ops::Range<usize>,
+    rows: &[usize],
 ) {
     let mut mesh = Mesh::default();
     for step in steps {
@@ -425,9 +424,9 @@ fn pads(
         };
         let pad = if step.alternate { t::PAD_ALT } else { t::PAD };
         // An instrument lane has no steps to light: its notes are drawn by pitch.
-        for row in rows
-            .clone()
-            .filter(|&row| !view.project.channels[row].is_instrument())
+        for &row in rows
+            .iter()
+            .filter(|&&row| !view.project.channels[row].is_instrument())
         {
             let channel = &view.project.channels[row];
             let selected = Some(channel.id) == state.channel;
@@ -442,7 +441,7 @@ fn pads(
             mesh.add_colored_rect(
                 Rect::from_center_size(
                     pos2(step.x, area.center().y),
-                    vec2(width, area.height() - t::PAD_INSET * 2.0),
+                    vec2(width, pad_height(area)),
                 ),
                 color,
             );
@@ -1055,7 +1054,9 @@ fn hit_row(
     let view = canvas.view;
     let channel = &view.project.channels[row];
     let lane = &view.layer.lanes[row];
-    let y = g.row(row, state.scroll).center().y;
+    let area = g.row(row, state.scroll);
+    let y = area.center().y;
+    let pad_height = pad_height(area);
     let color = t::channel_color(&channel.color);
     let monitor_color = if channel.muted {
         color.gamma_multiply(0.35)
@@ -1082,7 +1083,7 @@ fn hit_row(
                 hit(
                     painter,
                     pos2(x, y),
-                    width(time),
+                    vec2(width(time), pad_height),
                     ghost_color,
                     Look::Outline,
                     0.0,
@@ -1092,7 +1093,6 @@ fn hit_row(
         }
     }
     last_x = f32::NEG_INFINITY;
-    let pad_height = t::ROW_HEIGHT - t::PAD_INSET * 2.0;
     for &time in &lane.hits[grid::visible(&lane.hits, from, until, |t| *t)] {
         let x = x(time);
         let key = (channel.id, time);
@@ -1133,7 +1133,7 @@ fn hit_row(
                 } else {
                     Look::Solid
                 };
-                hit(painter, pos2(x, y), w, color, look, pulse);
+                hit(painter, pos2(x, y), vec2(w, pad_height), color, look, pulse);
             }
         }
         if view.layer.orphans.contains(&key) {
@@ -1355,8 +1355,21 @@ enum Look {
     Doomed,
 }
 
-fn hit(painter: &Painter, position: Pos2, width: f32, color: Color32, look: Look, pulse: f32) {
-    let rect = Rect::from_center_size(position, vec2(width, t::ROW_HEIGHT - t::PAD_INSET * 2.0));
+/// The height of the pads and lit hits in a lane `area` tall (D-176).
+fn pad_height(area: Rect) -> f32 {
+    (area.height() - t::PAD_INSET * 2.0).max(1.0)
+}
+
+fn hit(
+    painter: &Painter,
+    position: Pos2,
+    size: egui::Vec2,
+    color: Color32,
+    look: Look,
+    pulse: f32,
+) {
+    let width = size.x;
+    let rect = Rect::from_center_size(position, size);
     if pulse > 0.0 {
         painter.rect_filled(
             rect.expand(1.0 + pulse * 4.0),

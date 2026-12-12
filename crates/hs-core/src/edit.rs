@@ -8,6 +8,7 @@ use crate::diff::{Override, TickPolicy};
 use crate::instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
 use crate::mute::SliderEndMute;
 use crate::project::{ExportSettings, StemOrigin};
+use crate::channel::ROW_HEIGHTS;
 use crate::{Channel, ChannelId, Ms, Project, SampleSource, VolumeEnvelope, VolumePoint};
 use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
@@ -131,6 +132,12 @@ pub enum Edit {
     RemoveChannel {
         id: ChannelId,
     },
+    /// Sets a channel's row height in the editor (D-176), `None` for the default row.
+    /// Layout only, like monitoring: never undoable and never affects export.
+    SetRowHeight {
+        id: ChannelId,
+        height: Option<u16>,
+    },
     /// Moves a channel to position `to` in the priority order (D-09).
     MoveChannel {
         id: ChannelId,
@@ -238,7 +245,7 @@ impl Edit {
     /// Monitoring edits are not recorded in the undo history.
     pub fn undoable(&self) -> bool {
         match self {
-            Edit::SetMonitor { .. } => false,
+            Edit::SetMonitor { .. } | Edit::SetRowHeight { .. } => false,
             Edit::Batch { edits } => edits.iter().any(Edit::undoable),
             _ => true,
         }
@@ -404,6 +411,10 @@ impl Project {
                 let channel = self.channel_mut(*id).ok_or(EditError::NoChannel(*id))?;
                 channel.muted = *muted;
                 channel.solo = *solo;
+            }
+            Edit::SetRowHeight { id, height } => {
+                let channel = self.channel_mut(*id).ok_or(EditError::NoChannel(*id))?;
+                channel.row_height = height.map(|h| h.clamp(*ROW_HEIGHTS.start(), *ROW_HEIGHTS.end()));
             }
             Edit::RemoveChannel { id } => {
                 if self.channel(*id).is_none() {
@@ -1017,6 +1028,23 @@ mod tests {
         assert_eq!(p.apply(&Edit::RemoveDiff { file: "hard.osu".into() }), Err(EditError::NoDiff("hard.osu".into())));
         assert!(h.undo(&mut p));
         assert_eq!(p, original);
+    }
+
+    #[test]
+    fn row_heights_clamp_and_are_not_undoable() {
+        // D-176: layout only, kept within the rack's range.
+        let mut p = project();
+        let id = p.channels[0].id;
+        assert!(!Edit::SetRowHeight { id, height: Some(60) }.undoable());
+        p.apply(&Edit::SetRowHeight { id, height: Some(60) }).unwrap();
+        assert_eq!(p.channels[0].row_height, Some(60));
+        p.apply(&Edit::SetRowHeight { id, height: Some(4) }).unwrap();
+        assert_eq!(p.channels[0].row_height, Some(*ROW_HEIGHTS.start()));
+        p.apply(&Edit::SetRowHeight { id, height: Some(u16::MAX) }).unwrap();
+        assert_eq!(p.channels[0].row_height, Some(*ROW_HEIGHTS.end()));
+        p.apply(&Edit::SetRowHeight { id, height: None }).unwrap();
+        assert_eq!(p.channels[0].row_height, None);
+        assert_eq!(p.apply(&Edit::SetRowHeight { id: 999, height: None }), Err(EditError::NoChannel(999)));
     }
 
     #[test]

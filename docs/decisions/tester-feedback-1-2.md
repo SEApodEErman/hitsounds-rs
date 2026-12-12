@@ -26,3 +26,4 @@ Spec: [design/channel-rows.md](../design/channel-rows.md) (§19).
 | ID | Decision |
 |---|---|
 | D-175 | **Each channel's whole row is tinted in its colour** (user, 2026-12-12, from tester feedback; refines D-60). The lane, its unlit pads and the rack row move 7 % toward the channel's colour (12 % when selected, half as much when muted). *Claude's call:* the amounts, and tinting the pads too, so the quiet palette holds and text keeps AA contrast (tested). A drop target keeps the accent surface. |
+| D-176 | **Channel rows are resizable** (user, 2026-12-12, from tester feedback; extends D-61). Drag the bottom edge of a channel's rack row; double-click resets it. *Claude's call:* the height is **per channel, saved in the project** (`Channel::row_height`, 30–120 pt, `None` = the default 30 pt), and like monitoring (D-14a) it is never undoable and never affects export. Only the rack row's edge resizes; the lanes keep their drag-to-select. |

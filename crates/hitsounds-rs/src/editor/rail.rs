@@ -6,6 +6,7 @@ use super::{
     canvas::{Canvas, edit},
     grid::timecode,
     presets::PresetFor,
+    rows::{self, Slot},
 };
 use crate::{
     app::Intent,
@@ -64,7 +65,33 @@ pub struct Rail {
     pub soundfonts: SoundFonts,
     /// The library listing, whose kits the *Add channel* menu offers (D-115).
     pub library: Option<std::sync::Arc<Vec<hs_session::library::LibraryFolder>>>,
+    /// A row being resized by its bottom edge (D-176).
+    resize: Option<Resize>,
 }
+
+/// A drag on a row's bottom edge (D-176). The row shows `start + offset` while the
+/// pointer is down, and keeps it after release until the project has the new height.
+struct Resize {
+    id: ChannelId,
+    start: f32,
+    offset: f32,
+    /// Released: the edit is sent and the project should have the height soon.
+    sent: Option<f64>,
+}
+
+impl Resize {
+    fn height(&self) -> f32 {
+        let range = hs_core::channel::ROW_HEIGHTS;
+        (self.start + self.offset)
+            .round()
+            .clamp(f32::from(*range.start()), f32::from(*range.end()))
+    }
+}
+
+/// How much of a row's bottom edge grabs to resize it, in points (D-176).
+const RESIZE_EDGE: f32 = 4.0;
+/// How long a released resize waits for the project to catch up before letting go.
+const RESIZE_SETTLE_SECONDS: f64 = 1.0;
 
 struct Rename {
     id: ChannelId,
@@ -91,6 +118,106 @@ pub(super) struct RailState {
 }
 
 impl Rail {
+    /// The row being resized and the height it shows (D-176).
+    pub fn resizing(&self) -> Option<(ChannelId, f32)> {
+        self.resize.as_ref().map(|r| (r.id, r.height()))
+    }
+
+    /// Lets go of a released resize once the project has its height, or the channel is
+    /// gone, or the edit never arrived.
+    fn settle_resize(&mut self, project: &hs_core::Project, now: f64) {
+        let Some(resize) = &self.resize else {
+            return;
+        };
+        let Some(sent) = resize.sent else {
+            return;
+        };
+        let height = resize.height();
+        let caught_up = project
+            .channel(resize.id)
+            .is_none_or(|c| (rows::channel_height(c.row_height) - height).abs() < 0.5);
+        if caught_up || now - sent > RESIZE_SETTLE_SECONDS {
+            self.resize = None;
+        }
+    }
+
+    /// The bottom edge of a channel's rack row, which drags to resize the row and
+    /// double-clicks back to the default height (D-176).
+    fn resize_edge(
+        &mut self,
+        ui: &mut Ui,
+        channel: &Channel,
+        rect: Rect,
+        bounds: Rect,
+        emit: Emit<'_>,
+    ) {
+        let edge = Rect::from_min_max(pos2(rect.left(), rect.bottom() - RESIZE_EDGE), rect.max);
+        let response = ui.interact(
+            edge.intersect(bounds),
+            Id::new(("rail-row-height", channel.id)),
+            Sense::click_and_drag(),
+        );
+        let active = self
+            .resize
+            .as_ref()
+            .is_some_and(|r| r.id == channel.id && r.sent.is_none());
+        if response.hovered() || active {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+            ui.painter().with_clip_rect(bounds).hline(
+                rect.x_range(),
+                rect.bottom() - t::HAIRLINE,
+                t::stroke(t::EDGE_STRONG),
+            );
+        }
+        if response.hovered() && !active {
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(i18n::t("rail-row-height"))
+                    .key(i18n::t("key-drag"), i18n::t("rail-do-resize"))
+                    .key(i18n::t("key-double-click"), i18n::t("rail-do-reset-height")),
+            );
+        }
+        if response.drag_started() {
+            self.resize = Some(Resize {
+                id: channel.id,
+                start: rect.height(),
+                offset: 0.0,
+                sent: None,
+            });
+        }
+        if response.dragged()
+            && let Some(resize) = self.resize.as_mut().filter(|r| r.id == channel.id)
+        {
+            resize.offset += response.drag_delta().y;
+        }
+        if response.drag_stopped()
+            && let Some(resize) = self
+                .resize
+                .as_mut()
+                .filter(|r| r.id == channel.id && r.sent.is_none())
+        {
+            let height = resize.height() as u16;
+            resize.sent = Some(ui.input(|i| i.time));
+            let default = t::ROW_HEIGHT as u16;
+            edit(
+                emit,
+                Edit::SetRowHeight {
+                    id: channel.id,
+                    height: (height != default).then_some(height),
+                },
+            );
+        } else if response.double_clicked() && channel.row_height.is_some() {
+            self.resize = None;
+            edit(
+                emit,
+                Edit::SetRowHeight {
+                    id: channel.id,
+                    height: None,
+                },
+            );
+        }
+    }
+
     pub fn start_rename(&mut self, channel: &Channel) {
         self.rename = Some(Rename {
             id: channel.id,
@@ -110,16 +237,21 @@ impl Rail {
     ) -> Option<Option<String>> {
         let g = canvas.geometry;
         let view = canvas.view;
+        self.settle_resize(&view.project, ui.input(|i| i.time));
         ui.painter().rect_filled(g.rail, 0, t::CHROME);
         let guide_pick = self.header(ui, canvas, state, emit);
         let bounds = Rect::from_min_max(pos2(g.rail.left(), g.lanes.top()), g.rail.max);
         let any_solo = view.project.channels.iter().any(|channel| channel.solo);
-        for row in g.rows(view.project.channels.len() + 1, state.scroll) {
-            let rect = g.row(row, state.scroll);
+        for slot in g.slots(state.scroll) {
+            let rect = g.place(*slot, state.scroll);
             let rect = Rect::from_min_max(
                 pos2(g.rail.left(), rect.top()),
                 pos2(g.rail.right() - t::HAIRLINE, rect.bottom()),
             );
+            let row = match slot.slot {
+                Slot::Channel(index) => index,
+                Slot::Add => usize::MAX,
+            };
             if let Some(channel) = view.project.channels.get(row) {
                 let pending = view.pending_channel(channel.id);
                 let row_ready = canvas.ready && !pending;
@@ -226,6 +358,9 @@ impl Rail {
                         });
                     });
                 });
+                if row_ready {
+                    self.resize_edge(ui, channel, rect, bounds, emit);
+                }
             } else {
                 ui.scope_builder(
                     UiBuilder::new()
@@ -312,7 +447,7 @@ impl Rail {
         // §12.9, §13.5: channels a pending import would create are dimmed and marked new.
         if view.import.is_some() || view.hs_import.is_some() {
             let p = ui.painter().with_clip_rect(bounds);
-            for row in g.rows(view.project.channels.len(), state.scroll) {
+            for row in g.rows(state.scroll) {
                 if !view.pending_channel(view.project.channels[row].id) {
                     continue;
                 }

@@ -91,7 +91,8 @@ This example builds its channels from samples instead:
 
 Give sounds that need to play together different columns in the slot grid. When
 channels compete for the same sound, the higher row has priority. Use the handle at
-the left of a row to reorder it.
+the left of a row to reorder it, and drag a row's bottom edge in the rack to make it
+taller (double-click the edge to reset it).
 
 ## 3. Use the top difficulty to build Base
 

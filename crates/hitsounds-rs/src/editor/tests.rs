@@ -295,11 +295,15 @@ impl Fixture {
         }
     }
 
-    fn geometry(&self) -> Geometry {
+    /// The timeline's geometry as the last frame laid it out. Its rows are leaked so
+    /// a test can hold the geometry across frames; a test leaks a few small layouts.
+    fn geometry(&self) -> Geometry<'static> {
+        let layout = Box::leak(Box::new(super::rows::Rows::new(&self.view.project, None)));
         Geometry::new(
             self.body,
             super::canvas::objects_strip(&self.view),
             self.timeline.show_wave,
+            layout,
         )
     }
     fn x(&self, time: f64) -> f32 {
@@ -1030,6 +1034,43 @@ fn follow_fit_priority_and_sample_drop() {
     pointer(&h, second, PointerButton::Primary, false, Modifiers::NONE);
     h.step();
     assert_eq!(h.state().imported, [(Some(1), path)]);
+}
+
+#[test]
+fn a_rows_bottom_edge_drags_its_height_and_a_double_click_resets_it() {
+    // D-176: the rack row's bottom edge resizes the row; rows below follow, and the
+    // lane's hits sit in the taller row's middle.
+    let mut h = harness(Fixture::new(2));
+    let g = h.state().geometry();
+    let x = g.rail.center().x;
+    let edge = g.row(0, 0.0).bottom() - 1.5;
+    let below = g.row(1, 0.0);
+    drag_with(&mut h, pos2(x, edge), pos2(x, edge + 30.0));
+    let id = h.state().view.project.channels[0].id;
+    assert_eq!(
+        h.state().edits.last(),
+        Some(&Edit::SetRowHeight {
+            id,
+            height: Some(60)
+        })
+    );
+    assert_eq!(h.state().view.project.channels[0].row_height, Some(60));
+    h.step();
+    let g = h.state().geometry();
+    assert_eq!(g.row(0, 0.0).height(), 60.0);
+    assert_eq!(g.row(1, 0.0).top(), below.top() + 30.0);
+    // Past the range, the row stops at four default rows.
+    let edge = g.row(0, 0.0).bottom() - 1.5;
+    drag_with(&mut h, pos2(x, edge), pos2(x, edge + 400.0));
+    assert_eq!(h.state().view.project.channels[0].row_height, Some(120));
+    h.step();
+    let edge = h.state().geometry().row(0, 0.0).bottom() - 1.5;
+    double_click(&mut h, pos2(x, edge));
+    assert_eq!(h.state().view.project.channels[0].row_height, None);
+    assert_eq!(
+        h.state().edits.last(),
+        Some(&Edit::SetRowHeight { id, height: None })
+    );
 }
 
 #[test]

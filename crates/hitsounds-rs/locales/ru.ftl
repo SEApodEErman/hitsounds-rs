@@ -1596,6 +1596,9 @@ rail-legend-matched = Совпало: на объект попал удар
 
 rail-reorder = Переместить «{ $channel }»
 rail-reorder-hint = Перетащите, чтобы изменить приоритет. Верхние строки побеждают при совпадении ударов
+rail-row-height = Высота строки
+rail-do-resize = Изменить высоту строки
+rail-do-reset-height = Вернуть высоту по умолчанию
 rail-mute-channel = Заглушить «{ $channel }»
 rail-muted-hint = Заглушён при прослушивании. На экспорт не влияет
 rail-audible = Слышен

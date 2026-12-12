@@ -103,6 +103,10 @@ pub fn infer_slot(path: &Path) -> (SampleSet, Hitsound) {
 /// Stable identifier; never reused within a project so overrides stay valid.
 pub type ChannelId = u32;
 
+/// The heights a channel's row may take in the editor, in points (D-176). The low end
+/// is the default row, which the rack's controls need; the high end is four rows.
+pub const ROW_HEIGHTS: std::ops::RangeInclusive<u16> = 30..=120;
+
 /// Where a channel's audio comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -145,6 +149,10 @@ pub struct Channel {
     /// An instrument channel's notes, sorted by time, then key; unique per time and key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Note>,
+    /// The row's height in the editor, in points, within [`ROW_HEIGHTS`]; `None` is the
+    /// default row (D-176). Layout only: it never affects export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_height: Option<u16>,
 }
 
 impl Channel {
@@ -163,6 +171,7 @@ impl Channel {
             kind: ChannelKind::Sample,
             instrument: None,
             notes: Vec::new(),
+            row_height: None,
         }
     }
 

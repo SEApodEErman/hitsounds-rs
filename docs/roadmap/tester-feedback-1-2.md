@@ -13,8 +13,8 @@ Decisions: [decisions/tester-feedback-1-2.md](../decisions/tester-feedback-1-2.m
 Each needs a spec in `docs/design/` and decisions before it is built. The user's answers
 so far (2026-12-12) are noted; don't ask them again.
 
-- [ ] **Resizable channel rows**: drag a row's bottom edge. Rows are a fixed
-  `theme::ROW_HEIGHT` (30 pt) today.
+- [x] **Resizable channel rows**: drag a row's bottom edge. Rows were a fixed
+  `theme::ROW_HEIGHT` (30 pt); each channel now keeps its own height (D-176, §19.2).
 - [x] **Tint the whole row in the channel's colour**, so channels are easy to tell
   apart. Only the name button and the pads used the colour (D-175, design §19.1).
 - [ ] **Channel groups**: collapsible folders (main drums, other instruments, song

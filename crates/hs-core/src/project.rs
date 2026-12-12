@@ -432,6 +432,10 @@ impl Project {
             } else {
                 channel.volume = channel.volume.clamp(0.0, 1.0);
             }
+            let heights = crate::channel::ROW_HEIGHTS;
+            channel.row_height = channel
+                .row_height
+                .map(|h| h.clamp(*heights.start(), *heights.end()));
             if channel.is_instrument() {
                 channel.notes = channel.notes.iter().map(|n| n.normalized()).collect();
                 channel.notes.sort_by_key(crate::Note::id);
@@ -658,6 +662,25 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn row_heights_round_trip_and_clamp_on_load() {
+        // D-176: written only when set, read back within the rack's range.
+        let mut p = Project::new("t", "m");
+        let mut c = Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal);
+        c.row_height = Some(60);
+        p.add_channel(c);
+        p.add_channel(Channel::new(0, "Hat", SampleSet::Soft, Hitsound::Whistle));
+        let mut json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["channels"][0]["row_height"], 60);
+        assert!(json["channels"][1].get("row_height").is_none());
+        assert_eq!(Project::from_value(json.clone()).unwrap(), p);
+        json["channels"][0]["row_height"] = 9000.into();
+        json["channels"][1]["row_height"] = 2.into();
+        let loaded = Project::from_value(json).unwrap();
+        assert_eq!(loaded.channels[0].row_height, Some(120));
+        assert_eq!(loaded.channels[1].row_height, Some(30));
     }
 
     #[test]

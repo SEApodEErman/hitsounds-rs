@@ -13,6 +13,7 @@ mod paint;
 pub(crate) mod piano_roll;
 pub(crate) mod presets;
 mod rail;
+mod rows;
 
 #[cfg(test)]
 mod tests;

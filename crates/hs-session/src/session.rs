@@ -768,7 +768,8 @@ impl Session {
             self.history.undo(&mut self.project)
         };
         if changed {
-            // Disk discoveries, exports, and monitor controls live outside edit history.
+            // Disk discoveries, exports, monitor controls and row heights (D-176) live
+            // outside edit history.
             self.project.audio.monitor = before.audio.monitor;
             self.project.schema.clone_from(&before.schema);
             self.project.next_channel_id = self.project.next_channel_id.max(before.next_channel_id);
@@ -776,6 +777,7 @@ impl Session {
                 if let Some(current) = before.channels.iter().find(|c| c.id == channel.id) {
                     channel.muted = current.muted;
                     channel.solo = current.solo;
+                    channel.row_height = current.row_height;
                 }
             }
             if self.project.mapset_dir != before.mapset_dir {

@@ -1690,6 +1690,9 @@ rail-legend-matched = Matched: a hit lands on this object
 # Screen reader names; $channel is the channel's name.
 rail-reorder = Reorder { $channel }
 rail-reorder-hint = Drag to change priority. Higher rows win when channels share a hit
+rail-row-height = Row height
+rail-do-resize = Resize the row
+rail-do-reset-height = Reset to the default height
 rail-mute-channel = Mute { $channel }
 rail-muted-hint = Muted while listening. Export is not affected
 rail-audible = Audible
