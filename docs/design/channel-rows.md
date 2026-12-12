@@ -1,6 +1,6 @@
 # Design: Channel rows — tint, height and groups (§19)
 
-Status: in progress. Decisions: [D-175 onward](../decisions/tester-feedback-1-2.md).
+Status: built. Decisions: [D-175 onward](../decisions/tester-feedback-1-2.md).
 Checklist: [roadmap/tester-feedback-1-2.md](../roadmap/tester-feedback-1-2.md).
 
 Testers after v1.2.0 found the channel rack hard to read once a project has many
@@ -55,6 +55,50 @@ notes by pitch and make a busy channel easier to hit; they never change export.
   (now the channel under the pointer, not a count of fixed-height rows) agree. Pads
   and lit hits fill the row's height less the usual inset.
 
+## 19.3 Channel groups (D-177)
+
+A group is a named, foldable folder over a **run of neighbouring channels**: main
+drums, other instruments, a song section. It is an editor tool for finding your way in
+a big rack. Export never sees it.
+
+**Groups and priority (D-09).** Priority stays the flat channel order, top to bottom,
+exactly as without groups. A group only names a contiguous stretch of that order, so
+its members are always neighbours, and its header sits above its first member:
+
+- A group never reorders anything by itself. Folding, unfolding, renaming and
+  ungrouping leave the order, and so every merge, as it was.
+- **Moving a group** (drag its header's grip onto a channel row or another header)
+  moves its whole run as one block, which changes priority the same way moving each of
+  its channels would. A spot inside another group's run moves to that run's end, so
+  groups never split or nest.
+- **Moving a channel** (drag its grip, or *Move up* / *Move down*) follows its new
+  neighbours: it **joins** a group it lands strictly inside, **stays** in its group
+  while a member is still next to it, and otherwise **leaves** it.
+- **Putting a channel in a group** (drop it on the header, or *Move to group*) moves it
+  to the end of the group's run; **Remove from group** moves it to just below the run.
+  Both change its priority, and both say so by where the row goes.
+- `Project::tidy_groups` restores the invariants after every edit and on load: a
+  channel's group exists, members are contiguous (gathered under the first of them),
+  and an empty group is gone. Ids are never reused.
+
+**The header row** is 24 pt (`GROUP_ROW_HEIGHT`) in the rack and across the lanes, in
+the chrome colour so it reads as a label, not a channel. In the rack, left to right: a
+grip that drags the group, the fold caret, a folder icon, the name, and the member
+count. A click anywhere on it folds or unfolds; right-click offers Fold / Unfold,
+Rename (an inline field, as for a channel) and Ungroup. A channel dragged over it lights
+it as a drop target.
+
+**Folding** hides the members' rack rows and lanes (`Rows` leaves them out) and
+nothing else: they still play, export and count in every merge. A folded group's lane
+band keeps a quiet summary of its members' hits, one thin tick each in the member's
+colour, so the song's shape stays visible; the ticks can't be edited. Jumping to an
+issue on a folded channel unfolds its group. Folding is layout, like a row's height
+(D-176): not undoable, and undo keeps the current folds.
+
+**Making groups**: a channel's menu has *New group from this channel* (named
+*Group N*), *Move to group* (any other group) and *Remove from group*. More channels go
+in by dropping them on the header.
+
 ## 19.4 Settled in planning
 
 | Question | Answer |
@@ -67,3 +111,9 @@ notes by pitch and make a busy channel easier to hit; they never change export.
 | Undoable? | *Claude's call:* **no**, it is layout, like mute and solo. |
 | Range | *Claude's call:* 30–120 pt; rows don't shrink below the size the rack's controls need. |
 | Resize from the lane's edge too? | *Claude's call:* **no**, only the rack row's: a drag in the lanes selects hits. |
+| Channel groups? | **Yes** (user, 2026-12-12, from tester feedback): collapsible folders such as main drums, other instruments, song sections. |
+| How do groups relate to priority (D-09)? | *Claude's call:* **they don't change it.** Priority is still the flat row order; a group is a contiguous run of it, moving a group moves the run, and a moved channel joins or leaves by where it lands. No group-level priority, no nesting. |
+| Does folding change export or what you hear? | *Claude's call:* **no**, it only hides rows. Mute and solo stay per channel. |
+| Click on the header | *Claude's call:* folds or unfolds; rename is in its menu, so a double-click never folds twice. |
+| Undoable? | Making, renaming, ungrouping and moving: **yes**. *Claude's call:* folding **no**, as row heights. |
+| A colour of its own? | *Claude's call:* **no**: the header stays neutral so channel colours carry the meaning. |

@@ -74,6 +74,8 @@ pub const EDITOR_PANEL_MIN: f32 = 220.0;
 pub const LIBRARY_WIDTH: f32 = 248.0;
 pub const INSPECTOR_WIDTH: f32 = 300.0;
 pub const ROW_HEIGHT: f32 = 30.0;
+/// A channel group's header row in the rack and the lanes (D-177).
+pub const GROUP_ROW_HEIGHT: f32 = 24.0;
 pub const RAIL_WIDTH: f32 = 304.0;
 pub const COMPACT_RAIL_WIDTH: f32 = 236.0;
 pub const RULER_HEIGHT: f32 = 24.0;

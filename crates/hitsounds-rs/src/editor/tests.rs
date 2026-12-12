@@ -1073,6 +1073,111 @@ fn a_rows_bottom_edge_drags_its_height_and_a_double_click_resets_it() {
     );
 }
 
+/// The screen rect of the first group header the timeline lays out (D-177).
+fn group_header(h: &Harness<'_, Fixture>) -> Rect {
+    let g = h.state().geometry();
+    let row = g
+        .layout
+        .all()
+        .iter()
+        .find(|row| matches!(row.slot, super::rows::Slot::Group(_)))
+        .copied()
+        .expect("a group header");
+    let lane = g.place(row, h.state().timeline.scroll);
+    Rect::from_min_max(
+        pos2(g.rail.left(), lane.top()),
+        pos2(g.rail.right(), lane.bottom()),
+    )
+}
+
+#[test]
+fn a_channel_menu_makes_a_group_and_its_header_folds_it() {
+    // D-177: New group from a channel, then a click on the header folds the members away.
+    let mut h = harness(Fixture::new(3));
+    let second = h.state().lane(1, 0.0);
+    let name = pos2(h.state().geometry().rail.center().x + 40.0, second.y);
+    click(&mut h, name, PointerButton::Secondary, Modifiers::NONE);
+    h.get_by_label("New group from this channel").click();
+    h.step();
+    let id = h.state().view.project.channels[1].id;
+    assert_eq!(
+        h.state().edits.last(),
+        Some(&Edit::AddGroup {
+            name: "Group 1".into(),
+            channels: vec![id]
+        })
+    );
+    assert_eq!(h.state().view.project.channels[1].group, Some(1));
+    h.step();
+    let header = group_header(&h);
+    let below = h.state().geometry().row(2, 0.0).top();
+    click(
+        &mut h,
+        header.center(),
+        PointerButton::Primary,
+        Modifiers::NONE,
+    );
+    assert_eq!(
+        h.state().edits.last(),
+        Some(&Edit::FoldGroup {
+            id: 1,
+            folded: true
+        })
+    );
+    h.step();
+    let g = h.state().geometry();
+    assert_eq!(g.row(1, 0.0), Rect::NOTHING, "a folded member has no row");
+    assert_eq!(g.row(2, 0.0).top(), below - 30.0);
+    assert_eq!(g.rows(0.0), vec![0, 2]);
+    // The folded group's lane is no place to put a hit.
+    let at = pos2(h.state().x(2_000.0), header.center().y);
+    click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
+    assert!(
+        !h.state()
+            .edits
+            .iter()
+            .any(|e| matches!(e, Edit::AddEvents { .. }))
+    );
+}
+
+#[test]
+fn dropping_a_channel_on_a_group_header_moves_it_into_the_group() {
+    let mut fixture = Fixture::new(3);
+    let first = fixture.view.project.channels[0].id;
+    fixture
+        .view
+        .project
+        .apply(&Edit::AddGroup {
+            name: "Drums".into(),
+            channels: vec![first],
+        })
+        .unwrap();
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    let mut h = harness(fixture);
+    let last = h.state().view.project.channels[2].id;
+    let header = group_header(&h).center();
+    egui::DragAndDrop::set_payload(&h.ctx, DragItem::Channel(last));
+    h.hover_at(header);
+    pointer(&h, header, PointerButton::Primary, false, Modifiers::NONE);
+    h.step();
+    assert_eq!(
+        h.state().edits.last(),
+        Some(&Edit::SetChannelGroup {
+            channel: last,
+            group: Some(1)
+        })
+    );
+    let names: Vec<&str> = h
+        .state()
+        .view
+        .project
+        .channels
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, ["Track 1", "Track 3", "Track 2"]);
+}
+
 #[test]
 fn files_dropped_from_explorer_load_into_a_row_or_become_channels() {
     let dir = tempfile::tempdir().unwrap();

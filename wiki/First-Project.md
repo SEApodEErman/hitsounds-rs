@@ -94,6 +94,12 @@ channels compete for the same sound, the higher row has priority. Use the handle
 the left of a row to reorder it, and drag a row's bottom edge in the rack to make it
 taller (double-click the edge to reset it).
 
+In a big rack, right-click a channel and pick **New group from this channel** to start
+a folder, then drop more channels on the group's header. Click the header to fold the
+group away; folded channels still play and export. A group is only a label over
+neighbouring rows: the row order still decides priority, so moving a group moves all
+its channels up or down together.
+
 ## 3. Use the top difficulty to build Base
 
 ### Find the rhythm

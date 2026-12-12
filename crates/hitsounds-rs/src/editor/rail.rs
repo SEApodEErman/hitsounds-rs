@@ -26,8 +26,8 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icons;
 use hs_core::{
-    Channel, ChannelId, ChannelProps, Edit, InstrumentSource, Override, SampleSource, Target,
-    TimeRange, project::Monitor,
+    Channel, ChannelId, ChannelProps, Edit, GroupId, InstrumentSource, Override, Project,
+    SampleSource, Target, TimeRange, project::Monitor,
 };
 use osu_format::{Hitsound, SampleSet};
 use std::path::PathBuf;
@@ -37,6 +37,8 @@ pub const SETS: [SampleSet; 3] = [SampleSet::Normal, SampleSet::Soft, SampleSet:
 #[derive(Clone)]
 pub enum DragItem {
     Channel(ChannelId),
+    /// A channel group's header, which moves the group's whole run (D-177).
+    Group(GroupId),
     Sample(PathBuf),
     /// A keysound kit folder from the Browser (D-99).
     Kit(PathBuf),
@@ -48,6 +50,7 @@ impl DragItem {
     fn fits(&self, channel: &Channel) -> bool {
         match self {
             Self::Channel(id) => *id != channel.id,
+            Self::Group(id) => channel.group != Some(*id),
             Self::Sample(_) => !channel.is_instrument(),
             Self::Kit(_) => channel.is_instrument(),
         }
@@ -67,6 +70,9 @@ pub struct Rail {
     pub library: Option<std::sync::Arc<Vec<hs_session::library::LibraryFolder>>>,
     /// A row being resized by its bottom edge (D-176).
     resize: Option<Resize>,
+    /// A group whose header is being renamed (D-177): its id, the draft, and whether
+    /// the field still has to take focus.
+    group_rename: Option<(GroupId, String, bool)>,
 }
 
 /// A drag on a row's bottom edge (D-176). The row shows `start + offset` while the
@@ -218,6 +224,237 @@ impl Rail {
         }
     }
 
+    /// A group's header row in the rack (D-177): a grip that drags the whole group, the
+    /// fold caret, the name and the member count. A click folds or unfolds it; a
+    /// channel dropped on it joins the group.
+    fn group_row(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &Canvas<'_>,
+        id: GroupId,
+        rect: Rect,
+        bounds: Rect,
+        emit: Emit<'_>,
+    ) {
+        let view = canvas.view;
+        let Some(group) = view.project.group(id) else {
+            return;
+        };
+        let ready = canvas.ready;
+        let area = rect.intersect(bounds);
+        let p = ui.painter().with_clip_rect(bounds);
+        if let Some((_, draft, focus)) = self.group_rename.as_mut().filter(|r| r.0 == id) {
+            let field = rect.shrink2(vec2(t::GAP, 1.0));
+            let response = ui.put(
+                field,
+                TextEdit::singleline(draft)
+                    .id(Id::new(("rail-group-rename", id)))
+                    .desired_width(field.width()),
+            );
+            if *focus {
+                *focus = false;
+                response.request_focus();
+            } else {
+                let escape = ui.input(|i| i.key_pressed(Key::Escape));
+                let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                if escape || enter || response.lost_focus() {
+                    let name = draft.trim().to_string();
+                    if !escape && !name.is_empty() && name != group.name {
+                        edit(emit, Edit::RenameGroup { id, name });
+                    }
+                    self.group_rename = None;
+                }
+            }
+            return;
+        }
+        let response = ui.interact(
+            area,
+            Id::new(("rail-group", id)),
+            if ready {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let label = if group.folded {
+            i18n::tf(
+                "rail-group-unfold",
+                &[("group", group.name.as_str().into())],
+            )
+        } else {
+            i18n::tf("rail-group-fold", &[("group", group.name.as_str().into())])
+        };
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ready, &label));
+        let droppable = |item: &DragItem| match item {
+            DragItem::Channel(c) => view
+                .project
+                .channel(*c)
+                .is_some_and(|c| c.group != Some(id)),
+            DragItem::Group(g) => *g != id,
+            DragItem::Sample(_) | DragItem::Kit(_) => false,
+        };
+        let lit = ready
+            && response
+                .dnd_hover_payload::<DragItem>()
+                .is_some_and(|item| droppable(&item));
+        let fill = if lit {
+            t::ACCENT_SURFACE
+        } else if response.hovered() {
+            t::RAISED
+        } else {
+            t::CHROME
+        };
+        p.rect_filled(rect, 0, fill);
+        p.hline(rect.x_range(), rect.top(), t::stroke(t::EDGE));
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - t::HAIRLINE,
+            t::stroke(t::GRID),
+        );
+        let y = rect.center().y;
+        let grip_rect =
+            Rect::from_center_size(pos2(rect.left() + t::SMALL + 7.0, y), vec2(14.0, 20.0));
+        let caret = pos2(grip_rect.right() + 10.0, y);
+        p.text(
+            caret,
+            Align2::CENTER_CENTER,
+            if group.folded {
+                icons::CARET_RIGHT
+            } else {
+                icons::CARET_DOWN
+            },
+            FontId::new(12.0, t::icon_family()),
+            t::MUTED,
+        );
+        p.text(
+            pos2(caret.x + 10.0, y),
+            Align2::LEFT_CENTER,
+            icons::FOLDER_SIMPLE,
+            FontId::new(13.0, t::icon_family()),
+            t::DIM,
+        );
+        let count = view.project.group_run(id).len().to_string();
+        let count = p.layout_no_wrap(count, FontId::monospace(t::META_SIZE), t::DIM);
+        let count_at = pos2(
+            rect.right() - t::GAP - count.size().x,
+            y - count.size().y / 2.0,
+        );
+        let left = caret.x + 28.0;
+        let mut job = LayoutJob::simple_singleline(
+            group.name.clone(),
+            FontId::proportional(t::BODY_SIZE),
+            t::TEXT,
+        );
+        job.wrap = TextWrapping::truncate_at_width((count_at.x - left - t::GAP).max(0.0));
+        let name = p.layout_job(job);
+        p.galley(pos2(left, y - name.size().y / 2.0), name, t::TEXT);
+        p.galley(count_at, count, t::DIM);
+        if !ready {
+            return;
+        }
+        let grip = ui.interact(grip_rect, Id::new(("rail-group-grip", id)), Sense::drag());
+        grip.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Other,
+                true,
+                i18n::tf("rail-reorder", &[("channel", group.name.as_str().into())]),
+            )
+        });
+        p.text(
+            grip.rect.center(),
+            Align2::CENTER_CENTER,
+            icons::DOTS_SIX_VERTICAL,
+            FontId::new(14.0, t::icon_family()),
+            if grip.hovered() {
+                t::MUTED
+            } else {
+                t::EDGE_STRONG
+            },
+        );
+        grip.dnd_set_drag_payload(DragItem::Group(id));
+        widgets::describe(
+            grip.on_hover_cursor(CursorIcon::Grab),
+            &i18n::t("rail-group-reorder-hint"),
+            "",
+        );
+        if response.clicked() {
+            edit(
+                emit,
+                Edit::FoldGroup {
+                    id,
+                    folded: !group.folded,
+                },
+            );
+        }
+        if let Some(item) = response.dnd_release_payload::<DragItem>()
+            && droppable(&item)
+        {
+            match *item {
+                DragItem::Channel(channel) => edit(
+                    emit,
+                    Edit::SetChannelGroup {
+                        channel,
+                        group: Some(id),
+                    },
+                ),
+                DragItem::Group(other) => {
+                    let first = view.project.group_run(id).start;
+                    edit(
+                        emit,
+                        Edit::MoveGroup {
+                            id: other,
+                            to: group_drop_index(&view.project, other, first),
+                        },
+                    );
+                }
+                DragItem::Sample(_) | DragItem::Kit(_) => {}
+            }
+        }
+        if response.contains_pointer() {
+            let hint = match response.dnd_hover_payload::<DragItem>().as_deref() {
+                Some(DragItem::Channel(_)) if lit => Hint::new(i18n::tf(
+                    "rail-drop-into-group",
+                    &[("group", group.name.as_str().into())],
+                )),
+                _ => Hint::new(i18n::t("rail-group-hint"))
+                    .key(i18n::t("key-click"), i18n::t("rail-do-fold"))
+                    .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
+            };
+            widgets::hint(ui.ctx(), hint);
+        }
+        let folded = group.folded;
+        let mut rename = false;
+        response.context_menu(|ui| {
+            ui.set_min_width(t::MENU_WIDTH - 40.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if ui
+                .button(i18n::t(if folded { "rail-unfold" } else { "rail-fold" }))
+                .clicked()
+            {
+                edit(
+                    emit,
+                    Edit::FoldGroup {
+                        id,
+                        folded: !folded,
+                    },
+                );
+                ui.close();
+            }
+            if ui.button(i18n::t("rail-rename")).clicked() {
+                rename = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(i18n::t("rail-ungroup")).clicked() {
+                edit(emit, Edit::RemoveGroup { id });
+                ui.close();
+            }
+        });
+        if rename {
+            self.group_rename = Some((id, group.name.clone(), true));
+        }
+    }
+
     pub fn start_rename(&mut self, channel: &Channel) {
         self.rename = Some(Rename {
             id: channel.id,
@@ -250,6 +487,10 @@ impl Rail {
             );
             let row = match slot.slot {
                 Slot::Channel(index) => index,
+                Slot::Group(group) => {
+                    self.group_row(ui, canvas, group, rect, bounds, emit);
+                    continue;
+                }
                 Slot::Add => usize::MAX,
             };
             if let Some(channel) = view.project.channels.get(row) {
@@ -326,6 +567,13 @@ impl Rail {
                             DragItem::Channel(id) => {
                                 edit(emit, Edit::MoveChannel { id: *id, to: row })
                             }
+                            DragItem::Group(id) => edit(
+                                emit,
+                                Edit::MoveGroup {
+                                    id: *id,
+                                    to: group_drop_index(&view.project, *id, row),
+                                },
+                            ),
                             DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
                                 channel: Some(channel.id),
                                 path: Some(path.clone()),
@@ -338,7 +586,7 @@ impl Rail {
                     }
                     if let Some(item) = response.dnd_hover_payload::<DragItem>()
                         && !item.fits(channel)
-                        && !matches!(*item, DragItem::Channel(_))
+                        && !matches!(*item, DragItem::Channel(_) | DragItem::Group(_))
                     {
                         widgets::hint(
                             ui.ctx(),
@@ -436,6 +684,13 @@ impl Rail {
                                     channel: None,
                                     path: Some(path.clone()),
                                 })),
+                                DragItem::Group(id) => edit(
+                                    emit,
+                                    Edit::MoveGroup {
+                                        id: *id,
+                                        to: usize::MAX,
+                                    },
+                                ),
                                 DragItem::Channel(_) => {}
                             }
                         }
@@ -1880,6 +2135,7 @@ fn channel_menu(
             ui.close();
         }
     }
+    group_items(ui, &view.project, channel, emit);
     if let Some(file) = view.layer.file.as_deref() {
         let label = view.project.diff(file).map_or_else(
             || i18n::t("rail-this-difficulty"),
@@ -1929,6 +2185,74 @@ fn channel_menu(
     {
         edit(emit, Edit::RemoveChannel { id: channel.id });
         ui.close();
+    }
+}
+
+/// A channel's group entries (D-177): a new group from it, another group to move it
+/// into, or out of the one it is in.
+fn group_items(ui: &mut Ui, project: &Project, channel: &Channel, emit: Emit<'_>) {
+    ui.separator();
+    if channel.group.is_none() {
+        if ui.button(i18n::t("rail-new-group")).clicked() {
+            let name = i18n::tf(
+                "rail-new-group-name",
+                &[("number", project.next_group_id.into())],
+            );
+            edit(
+                emit,
+                Edit::AddGroup {
+                    name,
+                    channels: vec![channel.id],
+                },
+            );
+            ui.close();
+        }
+    } else if ui.button(i18n::t("rail-remove-from-group")).clicked() {
+        edit(
+            emit,
+            Edit::SetChannelGroup {
+                channel: channel.id,
+                group: None,
+            },
+        );
+        ui.close();
+    }
+    let others: Vec<_> = project
+        .groups
+        .iter()
+        .filter(|g| channel.group != Some(g.id))
+        .collect();
+    if !others.is_empty() {
+        ui.menu_button(i18n::t("rail-move-to-group"), |ui| {
+            for group in others {
+                if ui.button(&group.name).clicked() {
+                    edit(
+                        emit,
+                        Edit::SetChannelGroup {
+                            channel: channel.id,
+                            group: Some(group.id),
+                        },
+                    );
+                    ui.close();
+                }
+            }
+        });
+    }
+}
+
+/// Where a group dragged onto the channel at `target` goes (D-177), as
+/// [`Edit::MoveGroup`] counts: above that channel when moving up, below it when moving
+/// down, as a dragged channel lands.
+fn group_drop_index(project: &Project, group: GroupId, target: usize) -> usize {
+    let run = project.group_run(group);
+    if run.contains(&target) {
+        return run.start;
+    }
+    if target < run.start {
+        target
+    } else {
+        // Without the group's members the target sits `run.len()` higher.
+        target + 1 - run.len()
     }
 }
 

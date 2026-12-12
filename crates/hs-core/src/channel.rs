@@ -153,6 +153,10 @@ pub struct Channel {
     /// default row (D-176). Layout only: it never affects export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_height: Option<u16>,
+    /// The group whose folder the channel sits in (D-177). Layout only: priority is
+    /// still the channel order, and a group's members are always neighbours in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<crate::GroupId>,
 }
 
 impl Channel {
@@ -172,6 +176,7 @@ impl Channel {
             instrument: None,
             notes: Vec::new(),
             row_height: None,
+            group: None,
         }
     }
 

@@ -46,6 +46,10 @@ pub enum EditError {
     KeyOutOfRange,
     #[error("MIDI link {0} does not exist")]
     NoLink(usize),
+    #[error("channel group {0} does not exist")]
+    NoGroup(crate::GroupId),
+    #[error("a group needs at least one channel")]
+    EmptyGroup,
 }
 
 /// The editable properties of a channel (everything except its id, events and notes).
@@ -138,9 +142,38 @@ pub enum Edit {
         id: ChannelId,
         height: Option<u16>,
     },
-    /// Moves a channel to position `to` in the priority order (D-09).
+    /// Moves a channel to position `to` in the priority order (D-09). It joins a group
+    /// it lands inside and leaves one none of whose members it is next to (D-177).
     MoveChannel {
         id: ChannelId,
+        to: usize,
+    },
+    /// Makes a group of `channels`, gathered under the highest of them (D-177).
+    AddGroup {
+        name: String,
+        channels: Vec<ChannelId>,
+    },
+    RenameGroup {
+        id: crate::GroupId,
+        name: String,
+    },
+    /// Folds or unfolds a group's rows. Layout only: never undoable (D-177).
+    FoldGroup {
+        id: crate::GroupId,
+        folded: bool,
+    },
+    /// Ungroups: the channels stay where they are, out of any group.
+    RemoveGroup {
+        id: crate::GroupId,
+    },
+    /// Puts a channel at the end of a group's run, or takes it out to just below it.
+    SetChannelGroup {
+        channel: ChannelId,
+        group: Option<crate::GroupId>,
+    },
+    /// Moves a group's whole run to start at `to` of the order without its members.
+    MoveGroup {
+        id: crate::GroupId,
         to: usize,
     },
     AddEvents {
@@ -245,7 +278,7 @@ impl Edit {
     /// Monitoring edits are not recorded in the undo history.
     pub fn undoable(&self) -> bool {
         match self {
-            Edit::SetMonitor { .. } | Edit::SetRowHeight { .. } => false,
+            Edit::SetMonitor { .. } | Edit::SetRowHeight { .. } | Edit::FoldGroup { .. } => false,
             Edit::Batch { edits } => edits.iter().any(Edit::undoable),
             _ => true,
         }
@@ -277,6 +310,7 @@ impl Project {
     pub fn apply(&mut self, edit: &Edit) -> Result<(), EditError> {
         let mut next = self.clone();
         next.apply_in_place(edit)?;
+        next.tidy_groups();
         next.drop_removals_of_deleted_hits(self);
         debug_assert!(
             next.channels.iter().all(Channel::moments_in_sync),
@@ -398,6 +432,9 @@ impl Project {
                 let id = self.add_channel(channel);
                 if let Some(to) = index {
                     self.move_channel(id, *to);
+                    if let Some(at) = self.priority(id) {
+                        self.settle_moved_channel(at);
+                    }
                 }
             }
             Edit::SetChannel { id, props } => {
@@ -437,6 +474,39 @@ impl Project {
                     return Err(EditError::NoChannel(*id));
                 }
                 self.move_channel(*id, *to);
+                if let Some(at) = self.priority(*id) {
+                    self.settle_moved_channel(at);
+                }
+            }
+            Edit::AddGroup { name, channels } => {
+                if channels.is_empty() {
+                    return Err(EditError::EmptyGroup);
+                }
+                for &id in channels {
+                    self.channel(id).ok_or(EditError::NoChannel(id))?;
+                }
+                self.add_group(name, channels);
+            }
+            Edit::RenameGroup { id, name } => {
+                self.group_mut(*id).ok_or(EditError::NoGroup(*id))?.name = name.clone();
+            }
+            Edit::FoldGroup { id, folded } => {
+                self.group_mut(*id).ok_or(EditError::NoGroup(*id))?.folded = *folded;
+            }
+            Edit::RemoveGroup { id } => {
+                self.group(*id).ok_or(EditError::NoGroup(*id))?;
+                self.groups.retain(|g| g.id != *id);
+            }
+            Edit::SetChannelGroup { channel, group } => {
+                self.channel(*channel).ok_or(EditError::NoChannel(*channel))?;
+                if let Some(g) = group {
+                    self.group(*g).ok_or(EditError::NoGroup(*g))?;
+                }
+                self.set_channel_group(*channel, *group);
+            }
+            Edit::MoveGroup { id, to } => {
+                self.group(*id).ok_or(EditError::NoGroup(*id))?;
+                self.move_group(*id, *to);
             }
             Edit::AddEvents { diff: None, events } => {
                 for &(id, t) in events {

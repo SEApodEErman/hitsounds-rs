@@ -131,6 +131,8 @@ toolbar, a channel rack whose lanes are step pads, and docked panels.
 One 30 px row per channel, left to right: reorder handle, **mute light**, solo, volume
 **knob**, the coloured **name button**, and the osu! slot (`Drum Clap`). Drag a row's
 bottom edge to make it taller (D-176, [channel-rows.md](channel-rows.md) §19.2).
+Neighbouring channels can share a foldable **group** header; priority is still the row
+order (D-177, §19.3).
 
 - The mute light is lit while the channel is audible and flashes as its hits play. Click
   it to mute, right-click it to solo (FL's shortcut); the `S` button also solos. Both are

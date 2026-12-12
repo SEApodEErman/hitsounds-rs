@@ -780,6 +780,12 @@ impl Session {
                     channel.row_height = current.row_height;
                 }
             }
+            // A group's fold is layout too (D-177).
+            for group in &mut self.project.groups {
+                if let Some(current) = before.groups.iter().find(|g| g.id == group.id) {
+                    group.folded = current.folded;
+                }
+            }
             if self.project.mapset_dir != before.mapset_dir {
                 // D-67: the mapset folder is part of the history, so follow it on disk.
                 match Mapset::read(&self.project.mapset_dir) {

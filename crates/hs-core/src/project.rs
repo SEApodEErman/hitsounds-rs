@@ -258,6 +258,11 @@ pub struct Project {
     /// MIDI files that stay linked for reload (D-104), in import order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_links: Vec<crate::midi::MidiLink>,
+    /// Channel groups, top to bottom (D-177). Their members say which group they are in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<crate::ChannelGroup>,
+    #[serde(default = "one")]
+    pub next_group_id: crate::GroupId,
 }
 
 impl Project {
@@ -276,6 +281,8 @@ impl Project {
             next_channel_id: 1,
             schema: Vec::new(),
             midi_links: Vec::new(),
+            groups: Vec::new(),
+            next_group_id: 1,
         }
     }
 
@@ -455,6 +462,7 @@ impl Project {
         }
         let last_id = self.channels.iter().map(|c| c.id).max().unwrap_or_default();
         self.next_channel_id = self.next_channel_id.max(last_id.saturating_add(1)).max(1);
+        self.tidy_groups();
     }
 
     /// Writes atomically (temp file + rename) so a crash never leaves a half project.

@@ -472,7 +472,7 @@ impl<'a> Geometry<'a> {
             .iter()
             .filter_map(|row| match row.slot {
                 Slot::Channel(index) => Some(index),
-                Slot::Add => None,
+                Slot::Group(_) | Slot::Add => None,
             })
             .collect()
     }
@@ -489,7 +489,7 @@ impl<'a> Geometry<'a> {
     fn row_at(self, y: f32, scroll: f32) -> Option<usize> {
         match self.slot_at(y, scroll)?.slot {
             Slot::Channel(index) => Some(index),
-            Slot::Add => None,
+            Slot::Group(_) | Slot::Add => None,
         }
     }
 
@@ -865,10 +865,22 @@ impl Timeline {
         self.object = issue.target;
         if let Some(channel) = issue.channel {
             self.channel = Some(channel);
-            if let Some(&row) = view.layer.rows.get(&channel)
-                && let Some(row) = Rows::new(&view.project, None).channel(row)
-            {
-                self.scroll = row.top;
+            if let Some(&row) = view.layer.rows.get(&channel) {
+                match Rows::new(&view.project, None).channel(row) {
+                    Some(row) => self.scroll = row.top,
+                    // A folded group opens to show the channel (D-177).
+                    None => {
+                        if let Some(group) = view.project.channels[row].group {
+                            edit(
+                                emit,
+                                Edit::FoldGroup {
+                                    id: group,
+                                    folded: false,
+                                },
+                            );
+                        }
+                    }
+                }
             }
         }
         if issue.kind == IssueKind::MissingKey {
@@ -2293,6 +2305,8 @@ impl Timeline {
                 let from = view.layer.rows.get(&anchor.0).copied().unwrap_or(0) as i32;
                 let moved = match g.slot_at(point.y, self.scroll).map(|row| row.slot) {
                     Some(Slot::Channel(index)) => index as i32 - from,
+                    // A group's header keeps the last channel the pointer was over.
+                    Some(Slot::Group(_)) => *rows,
                     Some(Slot::Add) => view.project.channels.len() as i32 - 1 - from,
                     None if point.y < g.lanes.top() => -from,
                     None => view.project.channels.len() as i32 - 1 - from,

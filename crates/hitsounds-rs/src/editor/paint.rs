@@ -5,6 +5,7 @@ use super::{
     canvas::{Canvas, Geometry, Timeline, Tool, Viewport, VolumeBubble, bubble_place, envelope},
     grid::{self, Ticks},
     model::{IssueKind, Lane, Objects},
+    rows::Slot,
 };
 use crate::{i18n, keys, theme as t, worker::ProjectView};
 use eframe::egui::{
@@ -52,6 +53,18 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
             area.bottom() - t::HAIRLINE,
             t::stroke(t::GRID),
         );
+    }
+    for slot in g.slots(state.scroll) {
+        if let Slot::Group(id) = slot.slot {
+            group_lane(
+                &lanes,
+                g.place(*slot, state.scroll),
+                state,
+                view,
+                id,
+                (from, until),
+            );
+        }
     }
     let steps = ruler(&painter, g, state, view, from, until);
     pads(&lanes, g, state, view, &steps, &rows);
@@ -189,6 +202,54 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
             accent,
             Stroke::NONE,
         ));
+    }
+}
+
+/// A group's header band across the lanes (D-177). Folded, it keeps a quiet summary of
+/// its members' hits, one tick each in the member's colour, so the song's shape stays
+/// visible; the ticks are not editable.
+fn group_lane(
+    painter: &Painter,
+    area: Rect,
+    state: &Timeline,
+    view: &ProjectView,
+    id: hs_core::GroupId,
+    (from, until): (f64, f64),
+) {
+    painter.rect_filled(area, 0, t::CHROME);
+    painter.hline(area.x_range(), area.top(), t::stroke(t::EDGE));
+    painter.hline(
+        area.x_range(),
+        area.bottom() - t::HAIRLINE,
+        t::stroke(t::GRID),
+    );
+    if !view.project.group(id).is_some_and(|g| g.folded) {
+        return;
+    }
+    let mut mesh = Mesh::default();
+    let height = (area.height() - t::PAD_INSET * 4.0).max(4.0);
+    for row in view.project.group_run(id) {
+        let (Some(channel), Some(lane)) =
+            (view.project.channels.get(row), view.layer.lanes.get(row))
+        else {
+            continue;
+        };
+        let color = t::channel_color(&channel.color).gamma_multiply(0.7);
+        let mut last_x = f32::NEG_INFINITY;
+        for &time in &lane.hits[grid::visible(&lane.hits, from, until, |t| *t)] {
+            let x = state.viewport.x(area, f64::from(time));
+            if x - last_x < 2.0 {
+                continue;
+            }
+            last_x = x;
+            mesh.add_colored_rect(
+                Rect::from_center_size(pos2(x, area.center().y), vec2(1.5, height)),
+                color,
+            );
+        }
+    }
+    if !mesh.is_empty() {
+        painter.add(Shape::mesh(mesh));
     }
 }
 

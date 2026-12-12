@@ -12,6 +12,7 @@ pub mod channel;
 pub mod diff;
 pub mod edit;
 pub mod grid;
+pub mod group;
 pub mod import;
 pub mod instrument;
 pub mod kit;
@@ -27,6 +28,7 @@ pub mod volume;
 
 pub use channel::{Channel, ChannelId, SampleSource};
 pub use diff::{DiffProfile, Override, TickPolicy, TimeRange};
+pub use group::{ChannelGroup, GroupId};
 pub use edit::{ChannelProps, DiffProps, Edit, EditError, History};
 pub use instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
 pub use project::{Project, ProjectError, StemOrigin};

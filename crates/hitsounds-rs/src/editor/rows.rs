@@ -1,13 +1,15 @@
-//! The timeline's rows from the top: one per channel at its own height (D-176), then the
-//! *Add channel* row. The rack and the lanes both lay out from here, so they always line
-//! up.
+//! The timeline's rows from the top: one per channel at its own height (D-176), a header
+//! above each group's members, whose rows a folded group hides (D-177), then the *Add
+//! channel* row. The rack and the lanes both lay out from here, so they always line up.
 
 use crate::theme as t;
-use hs_core::{ChannelId, Project};
+use hs_core::{ChannelId, GroupId, Project};
 
 /// What a row holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
+    /// The header of a group, above its members (D-177).
+    Group(GroupId),
     /// The channel at this index of the priority order (D-09).
     Channel(usize),
     /// The *Add channel* row under the last channel.
@@ -49,6 +51,21 @@ impl Rows {
         let mut of_channel = Vec::with_capacity(project.channels.len());
         let mut top = 0.0;
         for (index, channel) in project.channels.iter().enumerate() {
+            let group = channel.group.and_then(|g| project.group(g));
+            if let Some(group) = group
+                && (index == 0 || project.channels[index - 1].group != Some(group.id))
+            {
+                rows.push(Row {
+                    slot: Slot::Group(group.id),
+                    top,
+                    height: t::GROUP_ROW_HEIGHT,
+                });
+                top += t::GROUP_ROW_HEIGHT;
+            }
+            if group.is_some_and(|g| g.folded) {
+                of_channel.push(None);
+                continue;
+            }
             let height = match resizing {
                 Some((id, height)) if id == channel.id => height,
                 _ => channel_height(channel.row_height),
@@ -158,6 +175,53 @@ mod tests {
         assert_eq!(rows.at(-1.0), None);
         let seen: Vec<Slot> = rows.within(35.0, 95.0).iter().map(|r| r.slot).collect();
         assert_eq!(seen, vec![Slot::Channel(1), Slot::Channel(2)]);
+    }
+
+    #[test]
+    fn a_group_has_a_header_and_folding_hides_its_members() {
+        let mut p = project(&[None, None, None, None]);
+        let members = vec![p.channels[1].id, p.channels[2].id];
+        p.apply(&hs_core::Edit::AddGroup {
+            name: "G".into(),
+            channels: members,
+        })
+        .unwrap();
+        let g = t::GROUP_ROW_HEIGHT;
+        let slots = |p: &Project| -> Vec<(Slot, f32)> {
+            Rows::new(p, None)
+                .all()
+                .iter()
+                .map(|r| (r.slot, r.top))
+                .collect()
+        };
+        assert_eq!(
+            slots(&p),
+            vec![
+                (Slot::Channel(0), 0.0),
+                (Slot::Group(1), 30.0),
+                (Slot::Channel(1), 30.0 + g),
+                (Slot::Channel(2), 60.0 + g),
+                (Slot::Channel(3), 90.0 + g),
+                (Slot::Add, 120.0 + g),
+            ]
+        );
+        p.apply(&hs_core::Edit::FoldGroup {
+            id: 1,
+            folded: true,
+        })
+        .unwrap();
+        assert_eq!(
+            slots(&p),
+            vec![
+                (Slot::Channel(0), 0.0),
+                (Slot::Group(1), 30.0),
+                (Slot::Channel(3), 30.0 + g),
+                (Slot::Add, 60.0 + g),
+            ]
+        );
+        let rows = Rows::new(&p, None);
+        assert_eq!(rows.channel(1), None);
+        assert_eq!(rows.channel(3).unwrap().top, 30.0 + g);
     }
 
     #[test]
