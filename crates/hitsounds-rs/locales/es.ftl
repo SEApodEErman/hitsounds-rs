@@ -1307,7 +1307,6 @@ canvas-do-open-piano = Abrir piano roll
 canvas-do-paint = Pintar golpes en cada snap
 canvas-do-place-hit = Colocar golpe
 canvas-do-ramp-or-step = Rampa o escalón
-canvas-do-scroll = Desplazar
 canvas-do-seek = Saltar
 canvas-do-select = Seleccionar
 canvas-do-select-and-seek = Seleccionar y saltar

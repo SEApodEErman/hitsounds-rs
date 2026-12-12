@@ -1064,7 +1064,6 @@ canvas-do-open-piano = 打开钢琴卷帘
 canvas-do-paint = 在每个吸附步进格涂抹音效点
 canvas-do-place-hit = 放置音效点
 canvas-do-ramp-or-step = 渐变或阶跃
-canvas-do-scroll = 滚动
 canvas-do-seek = 跳转
 canvas-do-select = 选择
 canvas-do-select-and-seek = 选择并跳转

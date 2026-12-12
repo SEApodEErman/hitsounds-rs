@@ -35,6 +35,8 @@ const LEAD: f64 = 18.0;
 /// Where a followed playhead sits, as a fraction of the plot's width: a seek with
 /// Follow on puts it here, and playback keeps it here (D-122).
 const PLAYHEAD_ANCHOR: f64 = 0.35;
+/// How far the song overview's track sits in from each end of the bar, in points (D-172).
+const OVERVIEW_INSET: f32 = 3.0;
 /// While scrubbing the playhead, the view scrolls once the pointer is this close to an edge.
 const EDGE_ZONE: f32 = 32.0;
 /// Edge scroll speed in points per second for each point the pointer is into the zone.
@@ -309,9 +311,6 @@ pub(crate) enum Gesture {
         hits: BTreeSet<Hit>,
         last: Pos2,
     },
-    Scroll {
-        grab: f32,
-    },
     Move {
         start: Pos2,
         anchor: Hit,
@@ -337,8 +336,12 @@ pub(crate) enum Gesture {
     /// does not loop a frame-long slice under a stationary pointer, and resumes on release.
     Seek {
         resume: bool,
-        /// The last time sent, so a held pointer seeks only when it moves.
+        /// The last time sent, so a held pointer seeks only when it moves. On the
+        /// overview, the pointer's time, which a bookmark seek differs from (D-172).
         last: f64,
+        /// Pressed on the song overview (D-172): the pointer maps onto the whole song
+        /// and the view follows each seek, instead of scrubbing the plot.
+        overview: bool,
     },
 }
 
@@ -403,7 +406,7 @@ impl Geometry {
                 0.0
             },
         );
-        let foot = (plot.bottom() - t::TIMELINE_SCROLLBAR).max(objects.bottom());
+        let foot = (plot.bottom() - t::OVERVIEW_HEIGHT).max(objects.bottom());
         let lanes = Rect::from_min_max(
             pos2(plot.left(), objects.bottom()),
             pos2(plot.right(), foot),
@@ -420,6 +423,13 @@ impl Geometry {
             lanes,
             hscroll,
         }
+    }
+
+    /// The song overview's track: the bar inset at both ends, so the playhead and a
+    /// bookmark at 0 ms or at the song's end draw whole (D-172).
+    pub fn overview_track(self) -> Rect {
+        let inset = OVERVIEW_INSET.min(self.hscroll.width() / 4.0);
+        self.hscroll.shrink2(vec2(inset, 0.0))
     }
 
     pub fn row(self, row: usize, scroll: f32) -> Rect {
@@ -734,6 +744,14 @@ impl Timeline {
 
     /// Scrolls so `time` sits at [`PLAYHEAD_ANCHOR`] of the plot's width, or as near as
     /// the song's ends allow.
+    /// Seeks to `time` and brings the view along, the playhead at [`PLAYHEAD_ANCHOR`],
+    /// with Follow on or off: the song overview's seek (D-172).
+    fn seek_into_view(&mut self, view: &ProjectView, time: f64, emit: Emit<'_>) {
+        self.tween = None;
+        self.pin(view, time);
+        seek(emit, time);
+    }
+
     fn pin(&mut self, view: &ProjectView, time: f64) {
         self.viewport.left =
             (time * self.viewport.scale + LEAD - f64::from(self.width) * PLAYHEAD_ANCHOR).max(0.0);
@@ -1180,52 +1198,97 @@ impl Timeline {
         self.viewport = self.viewport.bounded(view.length_ms, self.width);
     }
 
-    fn overview_span(&self, canvas: &Canvas<'_>) -> (f32, f64) {
-        let total = ((canvas.view.length_ms + END_PAD_MS) * self.viewport.scale + LEAD).max(1.0);
-        let fraction = (f64::from(self.width) / total).clamp(0.04, 1.0) as f32;
-        (
-            fraction * canvas.geometry.hscroll.width(),
-            (total - f64::from(self.width)).max(0.0),
-        )
+    /// The song time under `x` on the song overview, which spans the whole song, 0 at
+    /// its track's left end and the song's length at its right (D-172).
+    fn overview_time(canvas: &Canvas<'_>, x: f32) -> f64 {
+        let track = canvas.geometry.overview_track();
+        let at = ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+        f64::from(at) * canvas.view.length_ms.max(0.0)
     }
 
-    /// The horizontal scrollbar under the lanes: where the view sits in the song.
-    fn overview(&mut self, ui: &mut Ui, canvas: &Canvas<'_>) {
+    /// Where `time` sits on the song overview (D-172).
+    fn overview_x(canvas: &Canvas<'_>, time: f64) -> f32 {
+        let track = canvas.geometry.overview_track();
+        let at = (time / canvas.view.length_ms.max(1.0)).clamp(0.0, 1.0);
+        track.left() + at as f32 * track.width()
+    }
+
+    /// The bookmark whose overview tick is within 4 pt of `x`, a seek target like its
+    /// ruler tick (D-172, D-159).
+    fn overview_bookmark(&self, canvas: &Canvas<'_>, x: f32) -> Option<Ms> {
+        let (marks, _) = self.cues(canvas.view);
+        let width = canvas.geometry.overview_track().width();
+        if marks.is_empty() || width <= 0.0 {
+            return None;
+        }
+        let limit = 4.0 * canvas.view.length_ms.max(1.0) / f64::from(width);
+        let time = Self::overview_time(canvas, x);
+        grid::nearest(marks, time, |mark| *mark, limit).map(|index| marks[index])
+    }
+
+    /// The song overview under the lanes (D-172): the whole song with its Kiai and
+    /// bookmarks (the ruler's cues, D-159), an outline of the part on screen, and the
+    /// playhead. A click or drag on it seeks.
+    fn overview(&self, ui: &Ui, canvas: &Canvas<'_>) {
         let rect = canvas.geometry.hscroll;
         if rect.height() <= 0.0 || rect.width() <= 0.0 {
             return;
         }
-        let (width, max_left) = self.overview_span(canvas);
-        let span = (rect.width() - width).max(1.0);
-        let at = if max_left > 0.0 {
-            (self.viewport.left / max_left) as f32
-        } else {
-            0.0
-        };
-        let handle = Rect::from_min_size(
-            pos2(rect.left() + at * span, rect.top() + 2.0),
-            vec2(width, rect.height() - 4.0),
-        );
-        let grabbed = matches!(self.gesture, Some(Gesture::Scroll { .. }));
-        let hovered = ui.rect_contains_pointer(rect);
+        let view = canvas.view;
+        let x = |time: f64| Self::overview_x(canvas, time);
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, 0, t::CHROME);
         p.hline(rect.x_range(), rect.top(), t::stroke(t::EDGE));
-        p.rect_filled(
-            handle,
+        let band = (rect.top() + 1.0)..=rect.bottom();
+        let (marks, kiai_ranges) = self.cues(view);
+        for &(start, end) in kiai_ranges {
+            let (left, right) = (x(f64::from(start)), x(super::paint::kiai_end(view, end)));
+            if right > left {
+                // The ruler's Kiai look: a warm tint with a firmer foot.
+                p.rect_filled(
+                    Rect::from_x_y_ranges(left..=right, band.clone()),
+                    0,
+                    t::WARNING.gamma_multiply(0.16),
+                );
+                p.rect_filled(
+                    Rect::from_x_y_ranges(left..=right, (rect.bottom() - 3.0)..=rect.bottom()),
+                    0,
+                    t::WARNING.gamma_multiply(0.6),
+                );
+            }
+        }
+        // The part of the song on screen, for orientation only: it can't be grabbed.
+        let plot = canvas.geometry.plot;
+        let left = x(self.viewport.time(plot, plot.left()).max(0.0));
+        let right = x(self.viewport.time(plot, plot.right())).max(left + 3.0);
+        let window =
+            Rect::from_x_y_ranges(left..=right, (rect.top() + 3.0)..=(rect.bottom() - 2.0));
+        p.rect_filled(window, t::SMALL, t::EDGE.gamma_multiply(0.35));
+        p.rect_stroke(
+            window,
             t::SMALL,
-            if grabbed {
-                t::DIM
-            } else if hovered {
-                t::EDGE_STRONG
-            } else {
-                t::EDGE
-            },
+            t::stroke(t::EDGE_STRONG),
+            egui::StrokeKind::Inside,
         );
-        let song = (canvas.view.length_ms + END_PAD_MS).max(1.0);
-        let frac = (canvas.clock.position_ms / song).clamp(0.0, 1.0) as f32;
-        let x = rect.left() + frac * rect.width();
-        p.vline(x, rect.y_range(), t::stroke(t::ACCENT.gamma_multiply(0.8)));
+        for &mark in marks {
+            p.vline(
+                x(f64::from(mark)),
+                band.clone(),
+                egui::Stroke::new(2.0_f32, t::BOOKMARK),
+            );
+        }
+        let seeking = matches!(self.gesture, Some(Gesture::Seek { overview: true, .. }));
+        if !seeking
+            && ui.rect_contains_pointer(rect)
+            && let Some(pointer) = ui.ctx().pointer_hover_pos()
+        {
+            p.vline(pointer.x, band.clone(), t::stroke(t::DIM));
+        }
+        p.vline(
+            x(canvas.clock.position_ms),
+            rect.y_range(),
+            egui::Stroke::new(2.0_f32, t::ACCENT),
+        );
     }
 
     fn scrollbar(&mut self, ui: &mut Ui, geo: Geometry, max_scroll: f32) {
@@ -1307,7 +1370,13 @@ impl Timeline {
             self.begin(canvas, origin, pointer.4, now, emit);
         }
         if let Some(position) = pointer.3 {
-            if matches!(self.gesture, Some(Gesture::Seek { .. })) {
+            if matches!(
+                self.gesture,
+                Some(Gesture::Seek {
+                    overview: false,
+                    ..
+                })
+            ) {
                 let dt = ui.input(|input| input.stable_dt).min(0.1);
                 if self.edge_scroll(canvas, position.x, dt) {
                     ui.ctx().request_repaint();
@@ -1364,9 +1433,9 @@ impl Timeline {
             self.hover = self.readout(canvas, point);
             let on_hit = g.lanes.contains(point) && self.hit_at(canvas, point).is_some();
             let cursor = match (&self.gesture, self.tool) {
-                (Some(Gesture::Move { .. } | Gesture::Scroll { .. }), _) => CursorIcon::Grabbing,
+                (Some(Gesture::Move { .. }), _) => CursorIcon::Grabbing,
                 (Some(Gesture::Seek { .. }), _) => CursorIcon::ResizeHorizontal,
-                _ if g.hscroll.contains(point) => CursorIcon::Grab,
+                _ if g.hscroll.contains(point) => CursorIcon::ResizeHorizontal,
                 _ if !g.lanes.contains(point) => CursorIcon::PointingHand,
                 (_, Tool::Paint) => CursorIcon::Crosshair,
                 (_, Tool::Delete) => CursorIcon::NotAllowed,
@@ -1835,17 +1904,25 @@ impl Timeline {
             Self::send_toggle(pending, view, emit);
         }
         if g.hscroll.contains(point) {
-            let (width, max_left) = self.overview_span(canvas);
-            let span = (g.hscroll.width() - width).max(1.0);
-            let left = g.hscroll.left() + (self.viewport.left / max_left.max(1.0)) as f32 * span;
-            // Grab the handle where it was pressed, or centre it under the pointer.
-            let grab = if (left..=left + width).contains(&point.x) {
-                point.x - left
-            } else {
-                width / 2.0
-            };
-            self.tween = None;
-            self.gesture = Some(Gesture::Scroll { grab });
+            // D-172: the song overview seeks, like the ruler, and brings the view along.
+            self.object = None;
+            self.issue = None;
+            let resume = canvas.clock.playing;
+            if resume {
+                emit(Intent::Transport(Transport::Pause));
+            }
+            let under = Self::overview_time(canvas, point.x);
+            // `last` is the pointer's time, so a press on a bookmark tick keeps the
+            // bookmark's exact time until the pointer moves.
+            self.gesture = Some(Gesture::Seek {
+                resume,
+                last: under,
+                overview: true,
+            });
+            let time = self
+                .overview_bookmark(canvas, point.x)
+                .map_or(under, f64::from);
+            self.seek_into_view(view, time, emit);
         } else if g.volume.contains(point) {
             self.begin_volume(view, g, point, time, ctrl);
         } else if g.lanes.contains(point) {
@@ -1986,7 +2063,11 @@ impl Timeline {
                 emit(Intent::Transport(Transport::Pause));
             }
             let time = time.clamp(0.0, view.length_ms);
-            self.gesture = Some(Gesture::Seek { resume, last: time });
+            self.gesture = Some(Gesture::Seek {
+                resume,
+                last: time,
+                overview: false,
+            });
             seek(emit, time);
         }
     }
@@ -2125,12 +2206,6 @@ impl Timeline {
                 }
                 *last = point;
             }
-            Gesture::Scroll { grab } => {
-                let (width, max_left) = self.overview_span(canvas);
-                let span = (g.hscroll.width() - width).max(1.0);
-                let at = ((point.x - *grab - g.hscroll.left()) / span).clamp(0.0, 1.0);
-                self.viewport.left = f64::from(at) * max_left;
-            }
             Gesture::Move {
                 start,
                 anchor,
@@ -2195,6 +2270,18 @@ impl Timeline {
                         .clamp(before.min(after), after);
                     value.volume = g.volume_at(point.y);
                     *changed = true;
+                }
+            }
+            Gesture::Seek {
+                last,
+                overview: true,
+                ..
+            } => {
+                // D-172: the whole song under the bar, past its ends 0 or the song's end.
+                let time = Self::overview_time(canvas, point.x);
+                if (time - *last).abs() >= 1.0 {
+                    *last = time;
+                    self.seek_into_view(view, time, emit);
                 }
             }
             Gesture::Seek { last, .. } => {
@@ -2518,7 +2605,7 @@ impl Timeline {
         let line = Hint::new(self.hover.clone());
         if g.hscroll.contains(point) {
             Hint::new(i18n::t("canvas-song-overview"))
-                .key(i18n::t("key-drag"), i18n::t("canvas-do-scroll"))
+                .key(i18n::t("key-click-or-drag"), i18n::t("canvas-do-seek"))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.volume.contains(point) {
             let on_point = self.volume_point(g, envelope(canvas.view), point).is_some();
@@ -2658,6 +2745,16 @@ impl Timeline {
                     ("time", grid::timecode(f64::from(node.time)).into()),
                 ],
             );
+        }
+        if g.hscroll.contains(point) {
+            // D-172: where a click on the song overview would seek.
+            return match self.overview_bookmark(canvas, point.x) {
+                Some(mark) => i18n::tf(
+                    "canvas-bookmark-at",
+                    &[("time", grid::timecode(f64::from(mark)).into())],
+                ),
+                None => grid::timecode(Self::overview_time(canvas, point.x)),
+            };
         }
         if g.volume.contains(point) {
             return i18n::tf(

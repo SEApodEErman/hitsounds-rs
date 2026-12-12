@@ -30,6 +30,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
 | Milestone | Decisions | Checklist |
 |---|---|---|
 | macOS and Linux | [D-163 to D-170](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
+| Song overview seek bar (issue #3) | [D-172](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
 
 **The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
 user's choice). The macOS title bar and packaging are built too; they go out in a

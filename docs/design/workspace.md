@@ -97,7 +97,8 @@ toolbar, a channel rack whose lanes are step pads, and docked panels.
 - **Channel rack and lanes**: see §5.1 and §5.2. The rack cells beside the top lanes
   label them and hold their controls: zoom, fit and follow beside the ruler, Song/Stem
   beside the waveform, *Use shared* beside the volume lane, the legend beside Objects. A
-  horizontal scrollbar under the lanes shows where the view sits in the song.
+  song overview under the lanes seeks on click or drag, and shows Kiai, bookmarks and
+  the part of the song on screen (D-172, §18).
 - **Browser** (left, F8), **Channel settings** and **Difficulty review** (right, two tabs,
   F6 and F7), **Mixer** (bottom, F9). All docked, closable, and remembered between runs.
 - **Status bar**: save state, warnings, hover readout, selection count, tool and snap.

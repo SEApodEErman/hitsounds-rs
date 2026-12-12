@@ -307,12 +307,7 @@ fn kiai_tint(
     let x = |time: f64| state.viewport.x(g.plot, time);
     let (_, kiai_ranges) = state.cues(view);
     for &(start, end) in kiai_ranges {
-        // An open range runs to the song's end.
-        let end = if end == Ms::MAX {
-            view.length_ms
-        } else {
-            f64::from(end)
-        };
+        let end = kiai_end(view, end);
         if f64::from(start) > until || end < from {
             continue;
         }
@@ -335,6 +330,16 @@ fn kiai_tint(
                 t::WARNING.gamma_multiply(0.6),
             );
         }
+    }
+}
+
+/// Where a Kiai range ends: an open one runs to the song's end (D-159). The ruler and
+/// the song overview (D-172) share it.
+pub(super) fn kiai_end(view: &ProjectView, end: Ms) -> f64 {
+    if end == Ms::MAX {
+        view.length_ms
+    } else {
+        f64::from(end)
     }
 }
 

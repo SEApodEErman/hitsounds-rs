@@ -22,6 +22,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-154 to D-162 | UX & onboarding pass: Base reference objects (drawn osu!-style), starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |
 | D-163 to D-170 | macOS and Linux (on `main` since 2026-12-12; hand checks on a Mac and a Linux desktop to come): replaces D-58, platform layer, Windows-style stored paths, case-insensitive osu! names, osu! under Wine, per-OS ONNX Runtime, no paid signing (ad-hoc `.app`, AppImage), notify-only updates | [decisions/cross-platform.md](decisions/cross-platform.md) |
 | D-171 | Integer times as stable keeps them: truncated snaps and slider edges, hits read the volume envelope at `+5 ms` | [decisions/stable-times.md](decisions/stable-times.md) |
+| D-172 | Song overview seek bar: click or drag seeks and the view follows, Kiai and bookmark cues, 20 pt (issue #3) | [decisions/song-overview.md](decisions/song-overview.md) |
 
 ## Answered questions
 

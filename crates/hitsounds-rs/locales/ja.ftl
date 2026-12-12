@@ -1039,7 +1039,6 @@ canvas-do-open-piano = ピアノロールを開く
 canvas-do-paint = 各スナップに連続配置
 canvas-do-place-hit = ヒットを配置
 canvas-do-ramp-or-step = ランプ / ステップ切替
-canvas-do-scroll = スクロール
 canvas-do-seek = シーク
 canvas-do-select = 選択
 canvas-do-select-and-seek = 選択してシーク

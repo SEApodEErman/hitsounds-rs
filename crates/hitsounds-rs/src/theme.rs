@@ -87,6 +87,9 @@ pub const BUBBLE_OFFSET: f32 = 10.0;
 /// The height of the field a double-click on a volume point opens (D-93).
 pub const ENTRY_HEIGHT: f32 = 28.0;
 pub const TIMELINE_SCROLLBAR: f32 = 10.0;
+/// The song overview under the lanes (D-172). In points, so the interface scale (D-68)
+/// scales it with everything else.
+pub const OVERVIEW_HEIGHT: f32 = 20.0;
 pub const HIT_RADIUS: f32 = 7.0;
 pub const DRAG_THRESHOLD: f32 = 4.0;
 pub const HIT_PULSE_MS: f64 = 150.0;

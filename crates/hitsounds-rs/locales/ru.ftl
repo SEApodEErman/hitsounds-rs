@@ -1217,7 +1217,6 @@ canvas-do-open-piano = Открыть пиано-ролл
 canvas-do-paint = Заполнять ударами каждый шаг
 canvas-do-place-hit = Поставить удар
 canvas-do-ramp-or-step = Плавно / ступенькой
-canvas-do-scroll = Прокрутка
 canvas-do-seek = Перемотка
 canvas-do-select = Выбрать
 canvas-do-select-and-seek = Выбрать и перемотать

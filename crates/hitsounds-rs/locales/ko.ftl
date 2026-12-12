@@ -1031,7 +1031,6 @@ canvas-do-open-piano = 피아노 롤 열기
 canvas-do-paint = 모든 스냅 스텝에 히트 페인트
 canvas-do-place-hit = 히트 배치
 canvas-do-ramp-or-step = 기울기 / 계단
-canvas-do-scroll = 스크롤
 canvas-do-seek = 탐색
 canvas-do-select = 선택
 canvas-do-select-and-seek = 선택 및 탐색
