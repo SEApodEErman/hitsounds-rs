@@ -261,15 +261,19 @@ impl Rail {
         let p = ui.painter().with_clip_rect(bounds);
         if let Some((_, draft, focus)) = self.group_rename.as_mut().filter(|r| r.0 == id) {
             let field = rect.shrink2(vec2(t::GAP, 1.0));
-            let response = ui.put(
-                field,
-                TextEdit::singleline(draft)
-                    .id(Id::new(("rail-group-rename", id)))
-                    .desired_width(field.width()),
-            );
+            let field_id = Id::new(("rail-group-rename", id));
+            let mut output = TextEdit::singleline(draft)
+                .id(field_id)
+                .desired_width(field.width())
+                .show(&mut ui.new_child(UiBuilder::new().max_rect(field)));
+            let response = output.response.clone();
             if *focus {
                 *focus = false;
                 response.request_focus();
+                // The whole name is selected, so typing replaces it (D-191).
+                let all = egui::text::CCursorRange::select_all(&output.galley);
+                output.state.cursor.set_char_range(Some(all));
+                output.state.store(ui.ctx(), field_id);
             } else {
                 let escape = ui.input(|i| i.key_pressed(Key::Escape));
                 let enter = ui.input(|i| i.key_pressed(Key::Enter));
@@ -504,6 +508,21 @@ impl Rail {
         }
     }
 
+    /// Opens a group made from the channel menu for renaming once the project has it
+    /// (D-191).
+    fn name_new_group(&mut self, ctx: &egui::Context, project: &Project) {
+        let Some(id) = ctx.data(|d| d.get_temp::<GroupId>(new_group_id())) else {
+            return;
+        };
+        if let Some(group) = project.group(id) {
+            self.group_rename = Some((id, group.name.clone(), true));
+            ctx.data_mut(|d| d.remove::<GroupId>(new_group_id()));
+        } else if project.next_group_id > id {
+            // Made and gone again before it showed.
+            ctx.data_mut(|d| d.remove::<GroupId>(new_group_id()));
+        }
+    }
+
     pub fn start_rename(&mut self, channel: &Channel) {
         self.rename = Some(Rename {
             id: channel.id,
@@ -524,6 +543,7 @@ impl Rail {
         let g = canvas.geometry;
         let view = canvas.view;
         self.settle_resize(&view.project, ui.input(|i| i.time));
+        self.name_new_group(ui.ctx(), &view.project);
         ui.painter().rect_filled(g.rail, 0, t::CHROME);
         let guide_pick = self.header(ui, canvas, state, emit);
         let bounds = Rect::from_min_max(pos2(g.rail.left(), g.lanes.top()), g.rail.max);
@@ -634,6 +654,45 @@ impl Rail {
                                 channel: Some(channel.id),
                                 path: Some(path.clone()),
                             })),
+                        }
+                    }
+                    // D-191: a channel dragged over a row shows where it lands, and
+                    // whether that puts it into a group or out of one.
+                    if let Some(item) = response.dnd_hover_payload::<DragItem>()
+                        && let DragItem::Channel(dragged) = *item
+                        && dragged != channel.id
+                        && let Some(from) = view.project.priority(dragged)
+                    {
+                        let y = if from > row {
+                            rect.top()
+                        } else {
+                            rect.bottom()
+                        };
+                        ui.painter().with_clip_rect(bounds).hline(
+                            rect.x_range(),
+                            y,
+                            egui::Stroke::new(2.0_f32, t::ACCENT),
+                        );
+                        let own = view.project.channels[from].group;
+                        let lands = view.project.group_after_move(dragged, row);
+                        let group_name = |id| {
+                            view.project
+                                .group(id)
+                                .map_or_else(String::new, |g| g.name.clone())
+                        };
+                        let note = match (own, lands) {
+                            (_, Some(g)) if lands != own => Some(i18n::tf(
+                                "rail-drop-to-join",
+                                &[("group", group_name(g).into())],
+                            )),
+                            (Some(g), None) => Some(i18n::tf(
+                                "rail-drop-to-leave",
+                                &[("group", group_name(g).into())],
+                            )),
+                            _ => None,
+                        };
+                        if let Some(note) = note {
+                            widgets::hint(ui.ctx(), Hint::new(note));
                         }
                     }
                     if let Some(item) = response.dnd_hover_payload::<DragItem>()
@@ -1668,7 +1727,9 @@ impl Rail {
         response.context_menu(|ui| {
             channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
         });
-        if response.contains_pointer() && !on_badge {
+        // While something is dragged, the row's drop hint speaks instead (D-191).
+        let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
+        if response.contains_pointer() && !on_badge && !dragging {
             let mut line = format!(
                 "{}  ·  {}  ·  {}",
                 channel.name,
@@ -2372,6 +2433,9 @@ fn group_items(ui: &mut Ui, project: &Project, channel: &Channel, emit: Emit<'_>
                 "rail-new-group-name",
                 &[("number", project.next_group_id.into())],
             );
+            // D-191: the rack opens the new group's name for typing once it exists.
+            let id = project.next_group_id.max(1);
+            ui.ctx().data_mut(|d| d.insert_temp(new_group_id(), id));
             edit(
                 emit,
                 Edit::AddGroup {
@@ -2423,6 +2487,11 @@ fn group_items(ui: &mut Ui, project: &Project, channel: &Channel, emit: Emit<'_>
             }
         });
     }
+}
+
+/// Where the channel menu leaves the id of a group it just made (D-191).
+fn new_group_id() -> Id {
+    Id::new("rail-new-group-id")
 }
 
 /// Where a group dragged onto the channel at `target` goes (D-177), as

@@ -1273,6 +1273,7 @@ canvas-do-slide-or-whistle = Slide или whistle
 canvas-do-step-by-snap = Шаг по привязке
 canvas-do-type-value = Ввести значение
 canvas-do-zoom = Масштаб
+canvas-do-expand-group = Развернуть группу
 
 ## Подсказки таймлайна, уведомления и выбор при сбросе на тело слайдера (D-147)
 
@@ -1733,6 +1734,8 @@ rail-group-unfold = Развернуть «{ $group }»
 rail-group-hint = Группы только скрывают строки: звук, приоритет и экспорт не меняются
 rail-group-reorder-hint = Перетащите, чтобы переместить всю группу. Верхние строки побеждают при совпадении ударов
 rail-drop-into-group = Отпустите, чтобы переместить канал в «{ $group }»
+rail-drop-to-join = Отпустите, чтобы добавить в «{ $group }»
+rail-drop-to-leave = Отпустите, чтобы вынести из «{ $group }»
 rail-do-fold = Свернуть или развернуть
 rail-fold = Свернуть
 rail-unfold = Развернуть

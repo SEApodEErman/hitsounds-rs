@@ -1087,6 +1087,7 @@ canvas-do-slide-or-whistle = 슬라이드 또는 휘슬
 canvas-do-step-by-snap = 스냅 단위 이동
 canvas-do-type-value = 값 입력
 canvas-do-zoom = 확대/축소
+canvas-do-expand-group = 그룹 펼치기
 
 ## Timeline readouts, notices and the slider body drop choice (D-147)
 
@@ -1489,6 +1490,8 @@ rail-group-unfold = { $group } 펼치기
 rail-group-hint = 그룹은 행만 숨깁니다. 오디오, 우선순위, 내보내기는 그대로입니다
 rail-group-reorder-hint = 드래그해 그룹 전체를 옮깁니다. 같은 히트를 공유할 때 위쪽 행이 우선합니다
 rail-drop-into-group = 놓으면 채널을 { $group }(으)로 옮깁니다
+rail-drop-to-join = 놓으면 { $group }에 들어갑니다
+rail-drop-to-leave = 놓으면 { $group }에서 나옵니다
 rail-do-fold = 접기 또는 펼치기
 rail-fold = 접기
 rail-unfold = 펼치기

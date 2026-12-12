@@ -1095,6 +1095,7 @@ canvas-do-slide-or-whistle = Slide / Whistle
 canvas-do-step-by-snap = スナップ移動
 canvas-do-type-value = 値を入力
 canvas-do-zoom = 拡大縮小
+canvas-do-expand-group = グループを展開
 
 ## Timeline readouts, notices and the slider body drop choice (D-147)
 
@@ -1495,6 +1496,8 @@ rail-group-unfold = { $group } を展開
 rail-group-hint = グループは行を隠すだけです。音、優先度、エクスポートは変わりません
 rail-group-reorder-hint = ドラッグしてグループ全体を移動します。同じヒットで重なると上の行が優先されます
 rail-drop-into-group = ドロップしてチャンネルを { $group } に移動
+rail-drop-to-join = ドロップで { $group } に入れる
+rail-drop-to-leave = ドロップで { $group } から出す
 rail-do-fold = 折りたたむ／展開
 rail-fold = 折りたたむ
 rail-unfold = 展開

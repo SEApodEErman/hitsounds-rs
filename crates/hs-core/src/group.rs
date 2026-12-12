@@ -81,6 +81,27 @@ impl Project {
 
     /// The group a channel at `index` belongs to after it moved there (D-177): the group
     /// it sits strictly inside, else its own if a member is still next to it, else none.
+    /// The group a channel would be in after [`crate::Edit::MoveChannel`] to `to`, as
+    /// [`Project::settle_moved_channel`] decides it, without moving it: for the rack's
+    /// drop hint (D-191).
+    pub fn group_after_move(&self, id: ChannelId, to: usize) -> Option<GroupId> {
+        let from = self.priority(id)?;
+        let mut groups: Vec<Option<GroupId>> = self.channels.iter().map(|c| c.group).collect();
+        let own = groups.remove(from);
+        let at = to.min(groups.len());
+        let above = at
+            .checked_sub(1)
+            .and_then(|i| groups.get(i).copied().flatten());
+        let below = groups.get(at).copied().flatten();
+        if above.is_some() && above == below {
+            above
+        } else if own.is_some() && (above == own || below == own) {
+            own
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn settle_moved_channel(&mut self, index: usize) {
         let group_at =
             |i: Option<usize>| i.and_then(|i| self.channels.get(i)).and_then(|c| c.group);
@@ -219,6 +240,34 @@ mod tests {
             }),
             Err(EditError::EmptyGroup)
         );
+    }
+
+    /// D-191: the drop hint's guess is what the move then does, for every channel and
+    /// every place, around two groups.
+    #[test]
+    fn group_after_move_predicts_the_move() {
+        let mut p = project(6);
+        for (name, members) in [("G", ["b", "c"]), ("H", ["e", "f"])] {
+            let channels = members.iter().map(|n| id(&p, n)).collect();
+            p.apply(&Edit::AddGroup {
+                name: name.into(),
+                channels,
+            })
+            .unwrap();
+        }
+        let ids: Vec<u32> = p.channels.iter().map(|c| c.id).collect();
+        for &channel in &ids {
+            for to in 0..=ids.len() {
+                let guess = p.group_after_move(channel, to);
+                let mut moved = p.clone();
+                moved.apply(&Edit::MoveChannel { id: channel, to }).unwrap();
+                assert_eq!(
+                    guess,
+                    moved.channel(channel).unwrap().group,
+                    "channel {channel} to {to}"
+                );
+            }
+        }
     }
 
     #[test]

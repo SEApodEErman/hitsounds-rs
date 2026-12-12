@@ -1558,6 +1558,15 @@ impl Timeline {
         if pointer.1 {
             opened_piano = self.finish(canvas, now, emit);
         }
+        // D-191: a double-click on a collapsed group's lane band expands it.
+        if response.double_clicked()
+            && let Some(point) = pointer.3
+            && g.lanes.contains(point)
+            && let Some(Slot::Group(id)) = g.slot_at(point.y, self.scroll).map(|row| row.slot)
+            && view.project.group(id).is_some_and(|group| group.folded)
+        {
+            edit(emit, Edit::FoldGroup { id, folded: false });
+        }
         // design.md §12.4: a double-click on an instrument lane opens the piano roll there.
         if !opened_piano
             && response.double_clicked()
@@ -2914,9 +2923,22 @@ impl Timeline {
             g.slot_at(point.y, self.scroll).map(|row| row.slot),
             Some(Slot::Group(_))
         ) {
-            // A group header's lane is a summary, not a channel (D-177).
-            Hint::new(i18n::t("rail-group-hint"))
-                .key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
+            // A group header's lane is a summary, not a channel (D-177); a collapsed
+            // one expands on a double-click (D-191).
+            let folded = match g.slot_at(point.y, self.scroll).map(|row| row.slot) {
+                Some(Slot::Group(id)) => canvas.view.project.group(id).is_some_and(|g| g.folded),
+                _ => false,
+            };
+            let hint = Hint::new(i18n::t("rail-group-hint"));
+            let hint = if folded {
+                hint.key(
+                    i18n::t("key-double-click"),
+                    i18n::t("canvas-do-expand-group"),
+                )
+            } else {
+                hint
+            };
+            hint.key(i18n::t("key-wheel"), i18n::t("canvas-do-seek"))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.row_at(point.y, self.scroll).is_none() {
             Hint::new(i18n::t("canvas-below-last-channel"))

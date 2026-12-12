@@ -1332,6 +1332,7 @@ canvas-do-slide-or-whistle = Slide or whistle
 canvas-do-step-by-snap = Step by snap
 canvas-do-type-value = Type value
 canvas-do-zoom = Zoom
+canvas-do-expand-group = Expand the group
 
 ## Timeline readouts, notices and the slider body drop choice (D-147)
 
@@ -1822,6 +1823,8 @@ rail-group-unfold = Expand { $group }
 rail-group-hint = Groups hide rows only: audio, priority and export stay the same
 rail-group-reorder-hint = Drag to move the whole group. Higher rows win when channels share a hit
 rail-drop-into-group = Drop to move the channel into { $group }
+rail-drop-to-join = Drop to join { $group }
+rail-drop-to-leave = Drop to leave { $group }
 rail-do-fold = Collapse or expand
 rail-fold = Collapse
 rail-unfold = Expand

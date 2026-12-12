@@ -1363,6 +1363,7 @@ canvas-do-slide-or-whistle = Slide o whistle
 canvas-do-step-by-snap = Avanzar por snap
 canvas-do-type-value = Escribir valor
 canvas-do-zoom = Zoom
+canvas-do-expand-group = Expandir el grupo
 
 ## Lecturas de la línea de tiempo, avisos y elección al soltar en cuerpo de slider (D-147)
 
@@ -1856,6 +1857,8 @@ rail-group-unfold = Expandir { $group }
 rail-group-hint = Los grupos solo ocultan filas: el audio, la prioridad y la exportación no cambian
 rail-group-reorder-hint = Arrastra para mover el grupo entero. Las filas superiores ganan cuando varios canales comparten un golpe
 rail-drop-into-group = Suelta para mover el canal a { $group }
+rail-drop-to-join = Suelta para unirlo a { $group }
+rail-drop-to-leave = Suelta para sacarlo de { $group }
 rail-do-fold = Contraer o expandir
 rail-fold = Contraer
 rail-unfold = Expandir

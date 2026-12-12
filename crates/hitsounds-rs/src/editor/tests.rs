@@ -1211,7 +1211,11 @@ fn a_channel_menu_makes_a_group_and_its_header_folds_it() {
         })
     );
     assert_eq!(h.state().view.project.channels[1].group, Some(1));
-    h.step();
+    // D-191: the new group's name opens for typing; Escape keeps "Group 1".
+    h.run_steps(2);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().view.project.groups[0].name, "Group 1");
     let header = group_header(&h);
     let below = h.state().geometry().row(2, 0.0).top();
     click(
@@ -5704,4 +5708,74 @@ fn a_missing_difficultys_panel_removes_it() {
         i,
         Intent::Job(Job::Edit(Edit::RemoveDiff { file })) if file == "hard.osu"
     )));
+}
+
+/// D-191: a group made from the channel menu opens its name for typing, with the name
+/// selected so typing replaces it.
+#[test]
+fn a_new_group_opens_its_name_for_typing() {
+    let mut h = harness(Fixture::new(3));
+    let second = h.state().lane(1, 0.0);
+    let name = pos2(h.state().geometry().rail.center().x + 40.0, second.y);
+    click(&mut h, name, PointerButton::Secondary, Modifiers::NONE);
+    h.get_by_label("Put in new group").click();
+    h.run_steps(3);
+    h.event(Event::Text("Drums".into()));
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().view.project.groups[0].name, "Drums");
+}
+
+/// D-191: a double-click on a collapsed group's lane band expands it.
+#[test]
+fn double_clicking_a_collapsed_groups_lane_expands_it() {
+    let mut h = harness(with_folded_group());
+    h.step();
+    let header = group_header(&h);
+    let band = pos2(h.state().x(3_000.0), header.center().y);
+    double_click(&mut h, band);
+    assert!(
+        h.state().edits.contains(&Edit::FoldGroup {
+            id: 1,
+            folded: false
+        }),
+        "{:?}",
+        h.state().edits
+    );
+}
+
+/// D-191: dragging a channel over a group's member says it will join the group.
+#[test]
+fn dragging_a_channel_into_a_group_says_it_joins() {
+    let mut fixture = Fixture::new(4);
+    let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
+    fixture.apply(&Edit::AddGroup {
+        name: "Hats".into(),
+        channels: vec![ids[1], ids[2], ids[3]],
+    });
+    let mut h = harness(fixture);
+    h.step();
+    let grip = h.get_by_label("Reorder Track 1").rect().center();
+    // The middle member: Track 1 lands between Track 3 and Track 4, inside the group.
+    let target = h.get_by_label("Track 3").rect().center();
+    pointer(&h, grip, PointerButton::Primary, true, Modifiers::NONE);
+    h.run_steps(2);
+    for i in 1..=6 {
+        let t = i as f32 / 6.0;
+        h.event(Event::PointerMoved(grip + (target - grip) * t));
+        h.run_steps(1);
+    }
+    // The harness never clears the hint bar's offer: start from nothing over the target.
+    h.ctx
+        .data_mut(|d| d.remove::<crate::widgets::Hint>(egui::Id::new("hint-next")));
+    h.event(Event::PointerMoved(target + vec2(1.0, 0.0)));
+    h.run_steps(2);
+    let hint = h.ctx.data(|d| {
+        d.get_temp::<crate::widgets::Hint>(egui::Id::new("hint-next"))
+            .map(|hint| hint.text)
+    });
+    pointer(&h, target, PointerButton::Primary, false, Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(hint.as_deref(), Some("Drop to join Hats"));
+    assert_eq!(h.state().view.project.channels[2].group, Some(1));
 }

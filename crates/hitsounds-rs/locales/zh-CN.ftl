@@ -1120,6 +1120,7 @@ canvas-do-slide-or-whistle = 滑动或哨音
 canvas-do-step-by-snap = 按吸附步进
 canvas-do-type-value = 输入数值
 canvas-do-zoom = 缩放
+canvas-do-expand-group = 展开分组
 
 ## 时间轴读数、提示与滑条体拖放选择（D-147）
 
@@ -1524,6 +1525,8 @@ rail-group-unfold = 展开 { $group }
 rail-group-hint = 分组只隐藏行：音频、优先级和导出都不变
 rail-group-reorder-hint = 拖动以移动整个分组，同一时间点重叠时上方通道优先
 rail-drop-into-group = 松开以将通道移入 { $group }
+rail-drop-to-join = 松开以加入 { $group }
+rail-drop-to-leave = 松开以移出 { $group }
 rail-do-fold = 折叠或展开
 rail-fold = 折叠
 rail-unfold = 展开

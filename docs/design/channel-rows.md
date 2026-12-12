@@ -121,6 +121,17 @@ curve*). A collapsed group's header shows a solo tag when a member is soloed and
 mute icon when one is muted (brighter when all are), and its summary lane fades the
 ticks of members that aren't heard.
 
+## 19.3b Groups by hand (D-191)
+
+- *Put in new group* opens the new group's name for typing at once, the whole name
+  selected so typing replaces it; Escape keeps *Group 1*.
+- A double-click on a collapsed group's lane band expands it, and its hover line says
+  so.
+- Dragging a channel over a row draws an accent insertion line where it will land
+  (above the row when moving up, below it when moving down), and the hint bar says
+  *Drop to join Hats* or *Drop to leave Hats* when the drop changes its group, worked
+  out by `Project::group_after_move`, which is checked against the move itself.
+
 ## 19.3a In the menus (D-185)
 
 View has *Collapse all groups*, *Expand all groups* and *Reset all row heights*, each
