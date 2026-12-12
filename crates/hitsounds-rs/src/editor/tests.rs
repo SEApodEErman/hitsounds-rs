@@ -2892,6 +2892,40 @@ fn a_step_in_the_pattern_editor_changes_every_clip() {
     );
 }
 
+/// Typing a longer length must not pass through a shorter one on the way: `16` over a
+/// 4-beat pattern goes through `1`, which would drop beats 2 to 4 in every clip.
+#[test]
+fn typing_a_pattern_length_keeps_its_steps_until_enter() {
+    let mut fixture = with_clip();
+    let mut pattern = fixture.view.project.patterns[0].clone();
+    let beat = hs_core::pattern::TICKS_PER_BEAT;
+    pattern.length = 4 * beat;
+    pattern.steps.push(hs_core::Step {
+        channel: 1,
+        at: 3 * beat,
+    });
+    let edit = super::clips::relaid(&fixture.view, pattern.clone());
+    fixture.apply(&edit);
+    fixture.edits.clear();
+    fixture.timeline.clips.open(&pattern);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    h.get_by_label("Length").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("1".into()));
+    h.run_steps(2);
+    assert!(h.state().edits.is_empty(), "nothing applies while typing");
+    h.event(Event::Text("6".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let project = &h.state().view.project;
+    assert_eq!(project.patterns[0].length, 16 * beat);
+    assert_eq!(project.patterns[0].steps.len(), 3, "no step was lost");
+    assert_eq!(h.state().edits.len(), 1, "one undo step");
+}
+
 /// D-125: a merge of sample sets is listed on the merged channel, with words for why.
 #[test]
 fn the_issue_list_says_where_sample_sets_merge() {

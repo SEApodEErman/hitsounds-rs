@@ -597,18 +597,33 @@ impl Clips {
                     }
                     let length_label = i18n::t("pattern-length");
                     widgets::field(ui, &length_label, |ui| {
-                        let mut beats = (pattern.length / TICKS_PER_BEAT).max(1);
-                        let response = ui.add(
-                            DragValue::new(&mut beats)
-                                .range(1..=MAX_BEATS)
-                                .custom_formatter(|n, _| {
-                                    i18n::tf("pattern-beats", &[("count", (n as u32).into())])
-                                }),
+                        // Applied once typing ends or a drag lets go: a shorter pattern
+                        // drops the steps past its end, so typing `16` must not pass
+                        // through `1` on the way, and one drag is one undo step.
+                        let beats = (pattern.length / TICKS_PER_BEAT).max(1);
+                        let committed = super::inspector::committed(
+                            ui,
+                            "pattern-length",
+                            beats,
+                            |ui, beats| {
+                                let response = ui.add(
+                                    DragValue::new(beats)
+                                        .range(1..=MAX_BEATS)
+                                        .update_while_editing(false)
+                                        .custom_formatter(|n, _| {
+                                            i18n::tf(
+                                                "pattern-beats",
+                                                &[("count", (n as u32).into())],
+                                            )
+                                        }),
+                                );
+                                response.widget_info(|| {
+                                    WidgetInfo::labeled(WidgetType::DragValue, true, &length_label)
+                                });
+                                response
+                            },
                         );
-                        response.widget_info(|| {
-                            WidgetInfo::labeled(WidgetType::DragValue, true, &length_label)
-                        });
-                        if response.changed() {
+                        if let Some(beats) = committed {
                             next.length = beats * TICKS_PER_BEAT;
                         }
                     });
