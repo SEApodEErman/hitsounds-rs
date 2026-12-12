@@ -33,7 +33,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
   (D-172, issue #3). Project format unchanged (3). A `1.1.0` install picks it up, and
   it is the first release macOS and Linux builds are told about (unit test in
   `update.rs`).
-- [ ] Push `main` and tag `v1.2.0`; review the drafted notes, publish, run
+- [x] Push `main` and tag `v1.2.0`; review the drafted notes, publish, run
   `tools/publish-wiki.ps1`, and close issue #3.
 - [ ] After the release (user, 2026-12-12: ship without waiting for them): the macOS
   and Linux hand checks under *Resume here* in
