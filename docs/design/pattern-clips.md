@@ -59,13 +59,21 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
     right after*, *Make unique* (its own copy of the pattern), *Convert to hits* (D-186; remove the clip,
     keep its hits as ordinary hits), *Delete clip* (with its hits).
   - Right-click empty strip: *Place pattern* lists the patterns; the clip starts at the
-    snapped time and is one pattern long.
-- **The pattern editor** is a small window: the name, the length in beats (1–64), the
-  snap of its grid (1/1 to 1/16, opened at the finest the steps need, at least 1/4),
-  and a row of step cells per sample channel, shaded by beat as the rack's pads are and
-  lit in the channel's colour. Each click lays every clip of the pattern again and is
-  one undo step. It says how many clips use the pattern and can delete the pattern with
-  its clips.
+    snapped time and is one pattern long. A pattern no clip uses is listed first, under
+    *Not placed yet*, to edit or delete (D-183). *Make unique* is left out on a pattern
+    with one clip.
+- **The pattern editor** is a resizable window, 680 pt wide at first (D-183): the name,
+  the length in beats (1–64, applied when typing ends or a drag lets go, so a shorter
+  value on the way never drops steps), the snap of its grid (1/1 to 1/16, opened at the
+  finest the steps need, at least 1/4), a beat-number ruler, and a row of step cells
+  per sample channel, shaded by beat as the rack's pads are and lit in the channel's
+  colour. The channel names stay put while the ruler and cells scroll sideways. A
+  click toggles a cell and a right-click clears it; a drag paints every cell it passes
+  as the first became, or clears them with the right button. A step turning on plays
+  its channel. Steps on a finer snap than shown are kept and named in a note. Each
+  change lays every clip of the pattern again and is one undo step. It says how many
+  clips use the pattern (none: how to place it) and can delete the pattern with its
+  clips.
 
 ## 23.4 The project file: format 4
 

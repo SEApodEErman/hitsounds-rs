@@ -1750,6 +1750,7 @@ clips-clip-hint = Clip of { $pattern }
 clips-do-move = Move it, or drag its end to stretch it
 clips-do-edit = Edit the pattern
 clips-edit-pattern = Edit pattern…
+clips-edit-named = Edit { $pattern }…
 clips-duplicate = Duplicate right after
 clips-make-unique = Make unique
 clips-copy-name = { $pattern } (copy)
@@ -1757,6 +1758,8 @@ clips-unlink = Convert to hits
 clips-unlink-hint = Remove the clip but keep its hits as ordinary hits
 clips-delete = Delete clip
 clips-place = Place pattern
+clips-unused = Not placed yet
+clips-delete-named = Delete { $pattern }
 pattern-default-name = Pattern { $number }
 pattern-title = Pattern
 pattern-name = Name
@@ -1770,11 +1773,17 @@ pattern-snap = Snap
 pattern-no-channels = A pattern holds hits of sample channels. Add one first.
 pattern-used-by =
     { $count ->
+        [0] No clip uses it yet. Right-click the Clips strip to place it.
         [one] Used by 1 clip. A change here changes it.
        *[other] Used by { $count } clips. A change here changes all of them.
     }
 pattern-delete = Delete pattern and all its clips
 pattern-cell = { $channel }, beat { $beat }, step { $step }
+pattern-hidden-steps =
+    { $count ->
+        [one] 1 step sits on a finer snap than { $snap } and is hidden. Choose a finer snap to see it.
+       *[other] { $count } steps sit on a finer snap than { $snap } and are hidden. Choose a finer snap to see them.
+    }
 rail-objects = Objects
 rail-legend-tick = Slider tick with a custom sound
 rail-legend-empty = Empty: no hitsound lands here

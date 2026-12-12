@@ -1436,6 +1436,7 @@ clips-clip-hint = { $pattern } のクリップ
 clips-do-move = 移動します。端をドラッグすると伸ばせます
 clips-do-edit = パターンを編集
 clips-edit-pattern = パターンを編集…
+clips-edit-named = { $pattern } を編集…
 clips-duplicate = すぐ後ろに複製
 clips-make-unique = 独立させる
 clips-copy-name = { $pattern }（コピー）
@@ -1443,6 +1444,8 @@ clips-unlink = ヒットに変換
 clips-unlink-hint = クリップを削除し、ヒットは通常のヒットとして残します
 clips-delete = クリップを削除
 clips-place = パターンを配置
+clips-unused = 未配置
+clips-delete-named = { $pattern } を削除
 pattern-default-name = パターン { $number }
 pattern-title = パターン
 pattern-name = 名前
@@ -1450,9 +1453,17 @@ pattern-length = 長さ
 pattern-beats = { $count } 拍
 pattern-snap = スナップ
 pattern-no-channels = パターンにはサンプルチャンネルのヒットが入ります。先にチャンネルを追加してください。
-pattern-used-by = { $count } 個のクリップで使用中。ここでの変更はそのすべてに反映されます。
+pattern-used-by =
+    { $count ->
+        [0] まだどのクリップも使っていません。クリップ欄を右クリックして配置します。
+       *[other] { $count } 個のクリップが使用中です。ここでの変更はすべてに反映されます。
+    }
 pattern-delete = パターンとそのクリップをすべて削除
 pattern-cell = { $channel }、{ $beat } 拍目、{ $step } ステップ目
+pattern-hidden-steps =
+    { $count ->
+       *[other] { $count } 個のステップが { $snap } より細かいスナップにあり、表示されていません。細かいスナップを選ぶと表示されます。
+    }
 rail-objects = オブジェクト
 rail-legend-tick = カスタムサウンド付きスライダーティック
 rail-legend-empty = 空: ヒットサウンドが配置されていません

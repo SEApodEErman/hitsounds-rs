@@ -1430,6 +1430,7 @@ clips-clip-hint = { $pattern }의 클립
 clips-do-move = 옮기거나 끝을 드래그해 늘립니다
 clips-do-edit = 패턴 편집
 clips-edit-pattern = 패턴 편집…
+clips-edit-named = { $pattern } 편집…
 clips-duplicate = 바로 뒤에 복제
 clips-make-unique = 독립시키기
 clips-copy-name = { $pattern } (사본)
@@ -1437,6 +1438,8 @@ clips-unlink = 히트로 변환
 clips-unlink-hint = 클립을 지우고 히트는 일반 히트로 남깁니다
 clips-delete = 클립 삭제
 clips-place = 패턴 놓기
+clips-unused = 아직 놓지 않음
+clips-delete-named = { $pattern } 삭제
 pattern-default-name = 패턴 { $number }
 pattern-title = 패턴
 pattern-name = 이름
@@ -1444,9 +1447,17 @@ pattern-length = 길이
 pattern-beats = { $count }박
 pattern-snap = 스냅
 pattern-no-channels = 패턴에는 샘플 채널의 히트가 들어갑니다. 먼저 채널을 추가하세요.
-pattern-used-by = 클립 { $count }개가 사용 중입니다. 여기서 바꾸면 모두 바뀝니다.
+pattern-used-by =
+    { $count ->
+        [0] 아직 이 패턴을 쓰는 클립이 없습니다. 클립 줄을 우클릭해 놓으세요.
+       *[other] 클립 { $count }개가 사용 중입니다. 여기서 바꾸면 모두 바뀝니다.
+    }
 pattern-delete = 패턴과 모든 클립 삭제
 pattern-cell = { $channel }, { $beat }박, { $step }번째 스텝
+pattern-hidden-steps =
+    { $count ->
+       *[other] 스텝 { $count }개가 { $snap }보다 촘촘한 스냅에 있어 숨겨져 있습니다. 더 촘촘한 스냅을 고르면 보입니다.
+    }
 rail-objects = 오브젝트
 rail-legend-tick = 커스텀 사운드가 있는 슬라이더 틱
 rail-legend-empty = 비어 있음: 히트사운드가 놓이지 않음

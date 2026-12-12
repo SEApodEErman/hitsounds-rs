@@ -47,6 +47,8 @@ struct Fixture {
     piano_rect: Rect,
     /// Keys played: (channel, key, length).
     auditions: Vec<(u32, u8, hs_core::Ms)>,
+    /// Channels whose sample was played on its own, as a pattern step turning on does.
+    channel_auditions: Vec<u32>,
     notices: Vec<String>,
     acts: Vec<Act>,
     /// Files dropped on Add channel to become a channel each (D-124).
@@ -133,6 +135,7 @@ impl Fixture {
             piano: None,
             piano_rect: Rect::NOTHING,
             auditions: Vec::new(),
+            channel_auditions: Vec::new(),
             notices: Vec::new(),
             new_channels: Vec::new(),
             slider_body_samples: Vec::new(),
@@ -241,6 +244,7 @@ impl Fixture {
                     key,
                     length,
                 }) => self.auditions.push((channel, key, length)),
+                Intent::Job(Job::AuditionChannel(channel)) => self.channel_auditions.push(channel),
                 Intent::Notice(text) => self.notices.push(text),
                 Intent::Job(Job::NewChannels(files)) => self.new_channels.push(files),
                 Intent::Job(Job::UseSliderBodySample {
@@ -5367,4 +5371,112 @@ fn the_palette_offers_patterns_groups_rows_and_the_volume_curve() {
         .map(|(_, act)| act)
         .collect();
     assert!(!acts.contains(&Act::NewPattern));
+}
+
+/// D-183: a drag across the pattern editor's cells paints them as the first one became,
+/// a right-click clears a cell, and a step turning on is heard.
+#[test]
+fn pattern_cells_paint_by_drag_and_erase_by_right_click() {
+    let mut fixture = with_clip();
+    let pattern = fixture.view.project.patterns[0].clone();
+    fixture.timeline.clips.open(&pattern);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let cell = |h: &Harness<'_, Fixture>, step: u32| {
+        h.get_by_label(&format!("Track 1, beat 1, step {step}"))
+            .rect()
+            .center()
+    };
+    // Track 1 has its step 1 lit: a drag from step 2 to step 4 paints 2, 3 and 4.
+    let from = cell(&h, 2);
+    let to = cell(&h, 4);
+    pointer(&h, from, PointerButton::Primary, true, Modifiers::NONE);
+    h.run_steps(2);
+    for x in [from.x + 8.0, cell(&h, 3).x, to.x] {
+        h.event(Event::PointerMoved(pos2(x, from.y)));
+        h.run_steps(2);
+    }
+    pointer(&h, to, PointerButton::Primary, false, Modifiers::NONE);
+    h.run_steps(2);
+    let steps = |h: &Harness<'_, Fixture>| -> Vec<u32> {
+        h.state().view.project.patterns[0]
+            .steps
+            .iter()
+            .filter(|s| s.channel == 1)
+            .map(|s| s.at)
+            .collect()
+    };
+    assert_eq!(steps(&h), vec![0, 12, 24, 36]);
+    assert!(
+        h.state().channel_auditions.contains(&1),
+        "a new step is heard"
+    );
+    // A right-click clears one.
+    let third = cell(&h, 3);
+    click(&mut h, third, PointerButton::Secondary, Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(steps(&h), vec![0, 12, 36]);
+}
+
+/// D-183: steps on a finer snap than the one shown are named, and a pattern no clip
+/// uses says so.
+#[test]
+fn the_pattern_editor_names_hidden_steps_and_unused_patterns() {
+    let mut fixture = Fixture::new(2);
+    for channel in &mut fixture.view.project.channels {
+        channel.events.clear();
+    }
+    fixture.apply(&Edit::PutPattern {
+        pattern: hs_core::Pattern {
+            id: 0,
+            name: "Fine".into(),
+            length: hs_core::pattern::TICKS_PER_BEAT,
+            steps: vec![hs_core::Step { channel: 1, at: 6 }],
+        },
+        clips: Vec::new(),
+    });
+    let id = fixture.view.project.patterns[0].id;
+    fixture.timeline.clips.editing = Some((id, 4));
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let _ = h.get_by_label_contains("finer snap than 1/4");
+    let _ = h.get_by_label_contains("No clip uses it yet");
+}
+
+/// D-183: an unused pattern can be opened or deleted from the empty Clips strip, and a
+/// pattern with one clip offers no *Make unique*.
+#[test]
+fn the_empty_strip_offers_unused_patterns_and_one_clip_is_already_unique() {
+    let mut fixture = with_clip();
+    fixture.apply(&Edit::PutPattern {
+        pattern: hs_core::Pattern {
+            id: 0,
+            name: "Spare".into(),
+            length: hs_core::pattern::TICKS_PER_BEAT,
+            steps: Vec::new(),
+        },
+        clips: Vec::new(),
+    });
+    let mut h = harness(fixture);
+    h.step();
+    let y = h.state().geometry().clips.center().y;
+    let empty = pos2(h.state().x(3_000.0), y);
+    click(&mut h, empty, PointerButton::Secondary, Modifiers::NONE);
+    h.run_steps(2);
+    h.get_by_label("Delete Spare").click();
+    h.run_steps(2);
+    let clip = pos2(h.state().x(1_500.0), y);
+    click(&mut h, clip, PointerButton::Secondary, Modifiers::NONE);
+    h.run_steps(2);
+    let _ = h.get_by_label("Edit pattern…");
+    assert!(h.query_by_label("Make unique").is_none());
+    let names: Vec<&str> = h
+        .state()
+        .view
+        .project
+        .patterns
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["Groove"]);
 }

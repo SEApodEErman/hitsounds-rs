@@ -1784,6 +1784,7 @@ clips-clip-hint = Clip de { $pattern }
 clips-do-move = Moverlo, o arrastrar su final para estirarlo
 clips-do-edit = Editar el patrón
 clips-edit-pattern = Editar patrón…
+clips-edit-named = Editar { $pattern }…
 clips-duplicate = Duplicar justo después
 clips-make-unique = Hacer único
 clips-copy-name = { $pattern } (copia)
@@ -1791,6 +1792,8 @@ clips-unlink = Convertir en golpes
 clips-unlink-hint = Quitar el clip pero dejar sus golpes como golpes normales
 clips-delete = Eliminar clip
 clips-place = Colocar patrón
+clips-unused = Sin colocar
+clips-delete-named = Eliminar { $pattern }
 pattern-default-name = Patrón { $number }
 pattern-title = Patrón
 pattern-name = Nombre
@@ -1804,11 +1807,17 @@ pattern-snap = Ajuste
 pattern-no-channels = Un patrón contiene golpes de canales de sample. Añade uno primero.
 pattern-used-by =
     { $count ->
+        [0] Ningún clip lo usa todavía. Haz clic derecho en la franja de Clips para colocarlo.
         [one] Lo usa 1 clip. Un cambio aquí lo cambia.
        *[other] Lo usan { $count } clips. Un cambio aquí los cambia todos.
     }
 pattern-delete = Eliminar el patrón y todos sus clips
 pattern-cell = { $channel }, tiempo { $beat }, paso { $step }
+pattern-hidden-steps =
+    { $count ->
+        [one] 1 paso está en un snap más fino que { $snap } y queda oculto. Elige un snap más fino para verlo.
+       *[other] { $count } pasos están en un snap más fino que { $snap } y quedan ocultos. Elige un snap más fino para verlos.
+    }
 rail-objects = Objetos
 rail-legend-tick = Tick de slider con sonido personalizado
 rail-legend-empty = Vacío: ningún hitsound cae aquí

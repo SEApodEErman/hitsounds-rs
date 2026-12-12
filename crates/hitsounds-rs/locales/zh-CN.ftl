@@ -1465,6 +1465,7 @@ clips-clip-hint = { $pattern } 的片段
 clips-do-move = 移动它，或拖动末端拉长
 clips-do-edit = 编辑样式
 clips-edit-pattern = 编辑样式…
+clips-edit-named = 编辑 { $pattern }…
 clips-duplicate = 紧接着复制一份
 clips-make-unique = 独立
 clips-copy-name = { $pattern }（副本）
@@ -1472,6 +1473,8 @@ clips-unlink = 转换为音效点
 clips-unlink-hint = 移除片段，但把它的音效点保留为普通音效点
 clips-delete = 删除片段
 clips-place = 放置样式
+clips-unused = 尚未放置
+clips-delete-named = 删除 { $pattern }
 pattern-default-name = 样式 { $number }
 pattern-title = 样式
 pattern-name = 名称
@@ -1479,9 +1482,17 @@ pattern-length = 长度
 pattern-beats = { $count } 拍
 pattern-snap = 吸附
 pattern-no-channels = 样式只包含采样通道的音效点，请先添加一个通道。
-pattern-used-by = 有 { $count } 个片段在使用。此处的修改会改变所有片段。
+pattern-used-by =
+    { $count ->
+        [0] 还没有片段使用它。右键点击片段条来放置。
+       *[other] 有 { $count } 个片段在使用。这里的更改会改变所有片段。
+    }
 pattern-delete = 删除样式及其所有片段
 pattern-cell = { $channel }，第 { $beat } 拍，第 { $step } 步
+pattern-hidden-steps =
+    { $count ->
+       *[other] 有 { $count } 个步位于比 { $snap } 更细的吸附上，已隐藏。选择更细的吸附即可看到。
+    }
 rail-objects = 物件
 rail-legend-tick = 带自定义音效的滑条点
 rail-legend-empty = 无音效：没有音效点落在此处

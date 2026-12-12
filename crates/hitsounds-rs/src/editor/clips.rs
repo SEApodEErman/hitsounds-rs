@@ -27,6 +27,10 @@ const MAX_BEATS: u32 = 64;
 const CELL: f32 = 18.0;
 /// The width of a pattern editor row's channel name, in points.
 const ROW_LABEL: f32 = 96.0;
+/// The pattern editor's first width, wide enough for a 4-beat pattern at 1/4 (D-183).
+const EDITOR_WIDTH: f32 = 680.0;
+/// The height of the pattern editor's beat ruler, in points.
+const RULER: f32 = 16.0;
 
 /// Whether the Clips strip is shown: on Base, once the project has a pattern.
 pub(crate) fn strip_shown(view: &ProjectView) -> bool {
@@ -195,6 +199,16 @@ pub(crate) struct Clips {
     pub editing: Option<(PatternId, u32)>,
     /// A pattern just asked for, opened in the editor once the project has it (D-183).
     pub opening: Option<PatternId>,
+    /// A drag across the pattern editor's cells (D-183).
+    stroke: Stroke,
+}
+
+/// A drag across step cells: the cell it began on, and once it reaches another cell,
+/// whether it turns cells on or off. A press that never leaves its cell is a click.
+#[derive(Clone, Copy, Default)]
+struct Stroke {
+    origin: Option<(ChannelId, u32, bool)>,
+    paint: Option<bool>,
 }
 
 impl Clips {
@@ -517,7 +531,14 @@ impl Clips {
                     }
                     ui.close();
                 }
-                if ui.button(i18n::t("clips-make-unique")).clicked() {
+                // D-183: a pattern with one clip is already unique.
+                let siblings = view
+                    .project
+                    .clips
+                    .iter()
+                    .filter(|c| c.pattern == pattern.id)
+                    .count();
+                if siblings > 1 && ui.button(i18n::t("clips-make-unique")).clicked() {
                     // Its own copy of the pattern, so editing it changes only this clip.
                     let name = i18n::tf(
                         "clips-copy-name",
@@ -585,6 +606,45 @@ impl Clips {
                 }
             }
             Menu::Empty(at) => {
+                // D-183: a pattern no clip uses can still be opened or deleted here.
+                let unused: Vec<&Pattern> = view
+                    .project
+                    .patterns
+                    .iter()
+                    .filter(|p| view.project.clips.iter().all(|c| c.pattern != p.id))
+                    .collect();
+                if !unused.is_empty() {
+                    ui.label(t::meta(i18n::t("clips-unused"), t::MUTED));
+                    for pattern in unused {
+                        ui.horizontal(|ui| {
+                            let edit_label = i18n::tf(
+                                "clips-edit-named",
+                                &[("pattern", pattern.name.as_str().into())],
+                            );
+                            if ui.button(edit_label).clicked() {
+                                self.open(pattern);
+                                ui.close();
+                            }
+                            let delete = ui.add(egui::Button::new(
+                                t::icon(egui_phosphor::regular::TRASH)
+                                    .size(13.0)
+                                    .color(t::ERROR),
+                            ));
+                            let label = i18n::tf(
+                                "clips-delete-named",
+                                &[("pattern", pattern.name.as_str().into())],
+                            );
+                            delete.widget_info(|| {
+                                WidgetInfo::labeled(WidgetType::Button, true, &label)
+                            });
+                            if widgets::describe(delete, &label, "").clicked() {
+                                edit(emit, Edit::RemovePattern { id: pattern.id });
+                                ui.close();
+                            }
+                        });
+                    }
+                    ui.separator();
+                }
                 ui.label(t::meta(i18n::t("clips-place"), t::MUTED));
                 for pattern in &view.project.patterns {
                     if ui.button(&pattern.name).clicked() {
@@ -624,15 +684,21 @@ impl Clips {
         let mut divisor = divisor;
         let mut next = pattern.clone();
         let mut remove = false;
+        let mut audition = None;
+        // A drag ends when every button is up.
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.stroke = Stroke::default();
+        }
+        let stroke = &mut self.stroke;
         egui::Window::new(i18n::t("pattern-title"))
             .id(Id::new("pattern-editor"))
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
-            .default_width(t::MODAL_WIDTH)
+            .resizable(true)
+            .default_width(EDITOR_WIDTH)
+            .min_width(t::MODAL_WIDTH * 0.75)
             .show(ctx, |ui| {
                 ui.add_enabled_ui(ready, |ui| {
-                    ui.set_max_width(t::MODAL_WIDTH);
                     if let Some(name) = super::inspector::text_field(
                         ui,
                         "pattern-name",
@@ -699,14 +765,30 @@ impl Clips {
                     if channels.is_empty() {
                         widgets::help(ui, &i18n::t("pattern-no-channels"));
                     }
-                    egui::ScrollArea::both()
-                        .max_height(320.0)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            for channel in channels {
-                                step_row(ui, &mut next, channel, divisor);
-                            }
-                        });
+                    // Steps on a finer snap than the one shown are kept, but not drawn.
+                    let size = TICKS_PER_BEAT / divisor.max(1);
+                    let hidden = next.steps.iter().filter(|s| s.at % size != 0).count();
+                    if hidden > 0 {
+                        widgets::help(
+                            ui,
+                            &i18n::tf(
+                                "pattern-hidden-steps",
+                                &[
+                                    ("count", hidden.into()),
+                                    ("snap", format!("1/{divisor}").into()),
+                                ],
+                            ),
+                        );
+                    }
+                    if !channels.is_empty() {
+                        egui::ScrollArea::vertical()
+                            .id_salt("pattern-rows")
+                            .max_height(320.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                step_grid(ui, &mut next, &channels, divisor, stroke, &mut audition);
+                            });
+                    }
                     ui.add_space(t::GAP);
                     let uses = view
                         .project
@@ -728,6 +810,11 @@ impl Clips {
             self.editing = None;
             return;
         }
+        if let Some(channel) = audition {
+            emit(crate::app::Intent::Job(
+                crate::worker::Job::AuditionChannel(channel),
+            ));
+        }
         let next = next.normalized();
         if next != *pattern {
             edit(emit, relaid(view, next));
@@ -736,30 +823,100 @@ impl Clips {
     }
 }
 
+/// The pattern editor's grid (D-183): the channel names stay put on the left while the
+/// beat ruler and the step rows scroll sideways together.
+fn step_grid(
+    ui: &mut Ui,
+    pattern: &mut Pattern,
+    channels: &[&Channel],
+    divisor: u32,
+    stroke: &mut Stroke,
+    audition: &mut Option<ChannelId>,
+) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.allocate_exact_size(vec2(ROW_LABEL, RULER), Sense::hover());
+            for channel in channels {
+                let (label, _) = ui.allocate_exact_size(vec2(ROW_LABEL, CELL), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(
+                    Rect::from_min_size(label.min + vec2(0.0, 3.0), vec2(4.0, CELL - 6.0)),
+                    1,
+                    t::channel_color(&channel.color),
+                );
+                widgets::fitted_text(
+                    p,
+                    pos2(label.left() + 9.0, label.center().y),
+                    Align2::LEFT_CENTER,
+                    &channel.name,
+                    FontId::proportional(t::META_SIZE + 1.0),
+                    t::TEXT,
+                    ROW_LABEL - 12.0,
+                );
+            }
+        });
+        egui::ScrollArea::horizontal()
+            .id_salt("pattern-steps")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ruler(ui, pattern.length, divisor);
+                    for channel in channels {
+                        step_row(ui, pattern, channel, divisor, stroke, audition);
+                    }
+                });
+            });
+    });
+}
+
+/// Beat numbers over the step cells, one at each beat's first cell (D-183).
+fn ruler(ui: &mut Ui, length: u32, divisor: u32) {
+    let size = TICKS_PER_BEAT / divisor.max(1);
+    let cells = length / size;
+    let step = CELL - 4.0 + 2.0;
+    let width = (cells as f32 * step - 2.0).max(0.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, RULER), Sense::hover());
+    let p = ui.painter();
+    for beat in 0..length / TICKS_PER_BEAT {
+        let x = rect.left() + (beat * divisor) as f32 * step;
+        p.vline(x, rect.y_range(), t::stroke(t::EDGE_STRONG));
+        p.text(
+            pos2(x + 3.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            (beat + 1).to_string(),
+            FontId::proportional(t::META_SIZE),
+            t::MUTED,
+        );
+    }
+}
+
 /// One channel's row of step cells: a cell per snap step across the pattern, shaded by
-/// beat as the rack's pads are, lit in the channel's colour where it has a step.
-fn step_row(ui: &mut Ui, pattern: &mut Pattern, channel: &Channel, divisor: u32) {
+/// beat as the rack's pads are, lit in the channel's colour where it has a step. A click
+/// toggles a cell and a right-click clears it; a drag paints every cell it passes over
+/// as the first one became, or clears them with the right button (D-183).
+fn step_row(
+    ui: &mut Ui,
+    pattern: &mut Pattern,
+    channel: &Channel,
+    divisor: u32,
+    stroke: &mut Stroke,
+    audition: &mut Option<ChannelId>,
+) {
     let colour = t::channel_color(&channel.color);
     let size = TICKS_PER_BEAT / divisor.max(1);
     let cells = pattern.length / size;
+    let (pointer, primary, secondary) = ui.input(|i| {
+        (
+            i.pointer.interact_pos(),
+            i.pointer.primary_down(),
+            i.pointer.secondary_down(),
+        )
+    });
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let (label, _) = ui.allocate_exact_size(vec2(ROW_LABEL, CELL), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(
-            Rect::from_min_size(label.min + vec2(0.0, 3.0), vec2(4.0, CELL - 6.0)),
-            1,
-            colour,
-        );
-        widgets::fitted_text(
-            p,
-            pos2(label.left() + 9.0, label.center().y),
-            Align2::LEFT_CENTER,
-            &channel.name,
-            FontId::proportional(t::META_SIZE + 1.0),
-            t::TEXT,
-            ROW_LABEL - 12.0,
-        );
         for cell in 0..cells {
             let at = cell * size;
             let step = hs_core::Step {
@@ -767,7 +924,9 @@ fn step_row(ui: &mut Ui, pattern: &mut Pattern, channel: &Channel, divisor: u32)
                 at,
             };
             let lit = pattern.steps.contains(&step);
-            let (rect, response) = ui.allocate_exact_size(vec2(CELL - 4.0, CELL), Sense::click());
+            // A drag over the cells paints them rather than moving the window.
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(CELL - 4.0, CELL), Sense::click_and_drag());
             let beat = at / TICKS_PER_BEAT;
             let label = i18n::tf(
                 "pattern-cell",
@@ -778,6 +937,41 @@ fn step_row(ui: &mut Ui, pattern: &mut Pattern, channel: &Channel, divisor: u32)
                 ],
             );
             response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, lit, &label));
+            if response.is_pointer_button_down_on() && stroke.origin.is_none() {
+                stroke.origin = Some((channel.id, at, lit));
+            }
+            let over = pointer.is_some_and(|p| rect.contains(p));
+            if (primary || secondary) && over {
+                if let Some((origin_channel, origin_at, origin_lit)) = stroke.origin
+                    && (origin_channel, origin_at) != (channel.id, at)
+                    && stroke.paint.is_none()
+                {
+                    // The drag has left its first cell: it paints from now on, and the
+                    // first cell takes the same change.
+                    let on = primary && !origin_lit;
+                    stroke.paint = Some(on);
+                    let first = hs_core::Step {
+                        channel: origin_channel,
+                        at: origin_at,
+                    };
+                    set_step(&mut pattern.steps, first, on);
+                }
+                if let Some(on) = stroke.paint
+                    && set_step(&mut pattern.steps, step, on)
+                {
+                    *audition = Some(channel.id);
+                }
+            }
+            if stroke.paint.is_none() {
+                if response.clicked() {
+                    if set_step(&mut pattern.steps, step, !lit) {
+                        *audition = Some(channel.id);
+                    }
+                } else if response.secondary_clicked() {
+                    set_step(&mut pattern.steps, step, false);
+                }
+            }
+            let lit = pattern.steps.contains(&step);
             let pad = if beat % 2 == 1 { t::PAD_ALT } else { t::PAD };
             let fill = if lit {
                 colour
@@ -787,13 +981,20 @@ fn step_row(ui: &mut Ui, pattern: &mut Pattern, channel: &Channel, divisor: u32)
                 pad
             };
             ui.painter().rect_filled(rect, 2, fill);
-            if response.clicked() {
-                if lit {
-                    pattern.steps.retain(|s| *s != step);
-                } else {
-                    pattern.steps.push(step);
-                }
-            }
         }
     });
+}
+
+/// Turns a step on or off; true when it was off and is now on, so it can be heard.
+fn set_step(steps: &mut Vec<hs_core::Step>, step: hs_core::Step, on: bool) -> bool {
+    let had = steps.contains(&step);
+    if on && !had {
+        steps.push(step);
+        true
+    } else {
+        if !on {
+            steps.retain(|s| *s != step);
+        }
+        false
+    }
 }
