@@ -63,6 +63,18 @@ is marked `TODO(port 3a)`, `TODO(port 3b)` or `TODO(port 4)` in `other.rs`.
 `macos.rs` and `linux.rs`. Still on the stock frame (`TODO(port 3b)`). *Decided
 2026-12-12 (D-164 amended):* Linux keeps the stock frame for good, so the Linux column
 of the table above is not built; only macOS gets its title bar.
+
+*Built 2026-12-12 (macOS title bar):* `platform::window_style` asks eframe for a
+full-size content view, a transparent title bar and no title, so the top bar runs to
+the window's top edge. Each frame `platform::place_top_bar` gives the AppKit title
+bar container the top bar's height and centres the close, minimize and zoom buttons
+in it, writing only what AppKit moved back on a resize, and returns the room they
+take (the zoom button's right edge plus 12 pt; 73 pt if AppKit can't be asked; none
+in full screen), divided by the UI scale (D-68). The menus start after it. With
+`BAR_MOVES_WINDOW`, the empty part of the bar starts `ViewportCommand::StartDrag`
+and a double-click zooms. **Unverified** on a real Mac: the button placement at
+80 % to 150 % UI scale and after leaving full screen, menu clicks near the top edge,
+and drops under the pointer.
 - **File dialogs** run on the UI thread off Windows (`file_dialog.rs`, 17.9).
 - **Quit:** `take_quit_request` (macOS) reports Cmd+Q and the app, Dock or menu Quit,
   which `app.rs` routes through `request_exit` (17.9).
@@ -316,7 +328,7 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
   resolves `<exe_dir>/onnxruntime.dll` (Windows), `<exe_dir>/libonnxruntime.so`
   (Linux), `<app>/Contents/Frameworks/libonnxruntime.dylib` inside a macOS `.app`
   bundle, and `<exe_dir>/libonnxruntime.dylib` for unpackaged macOS binaries (`cargo
-  run` / `cargo test`). `tools/make-test-app.sh` places `libonnxruntime.dylib` in
+  run` / `cargo test`). `tools/package.sh` places `libonnxruntime.dylib` in
   `Contents/Frameworks/` (and licenses in `Contents/Resources/`) before ad-hoc signing
   with `codesign --force --deep --sign -` and `codesign --verify --deep --strict`,
   and includes `libonnxruntime.so` and licenses in the Linux tarball. `ci.yml` runs
@@ -494,8 +506,23 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
     checks the folder, needs no download folder, picks the newest release that has
     the signed `SHA256SUMS.txt`, verifies it, and reports `Status::Available` with
     the release page (`update-status-available`, and the *What's new* button opens
-    it). `apply_on_exit` does nothing. The `.dmg` and `.AppImage` asset and the
-    startup toast are Phase 7 (`TODO(port 7)`).
+    it). `apply_on_exit` does nothing.
+  - *Built in Phase 7 (2026-12-12):* the notice needs this OS's package in the
+    release (`notice_asset`) and its line in the signed list, and a toast
+    (`ToastAction::Available`, *What's new* or *Later*) announces it once per run.
+- *Built in Phase 7 (2026-12-12):* `tools/package.sh` beside `package.ps1`.
+  - **macOS:** the `.app` (with `Info.plist`, `.icns` and the dylib in
+    `Contents/Frameworks/`), signed ad hoc, in a UDZO `.dmg` with a link to
+    `/Applications`, plus a `.dSYM` zipped as a build file. Apple Silicon only.
+  - **Linux:** an AppDir with `usr/bin/hitsounds-rs`, `libonnxruntime.so` beside it,
+    the licenses, `dev.hitsounds-rs.app.desktop` (`StartupWMClass` is the app id) and
+    its icon, packed by appimagetool 1.9.1 on the static type 2 runtime
+    `20251108`, both pinned by SHA-256 and run from the cache folder. Built on
+    ubuntu-22.04, so glibc 2.35 is the floor. The binary keeps its line tables.
+  - **CI:** `test-build` uploads both packages on every run. A release runs
+    `release` (Windows), `release-unix` (macOS, Linux) and `publish`, which writes
+    one `SHA256SUMS.txt` over the four files, signs it for a tag (D-128), and drafts
+    the release with `tools/release-notes.md` in front of the generated notes.
   - *Backlog cleanup (2026-12-09):* `zip`, which unpacks the portable archive, is a
     Windows-only dependency of `hitsounds-rs` and a dev-dependency elsewhere, where
     only the tests use it. `update::tidy` scans the exe folder for `.old` files and the

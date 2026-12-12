@@ -15,11 +15,15 @@ your `.osu` files, with backups.
 Follow along with the [hitsounds-rs video tutorial](https://youtu.be/Sqws6Muv4F4) on YouTube.
 
 1. **Download** the latest build from [Releases](../../releases):
-   - `hitsounds-rs-<version>-setup.exe` installs for your user (no admin), or
-   - `hitsounds-rs-<version>-portable.zip`: unzip it to any folder you can write to.
+   - Windows: `hitsounds-rs-<version>-setup.exe` installs for your user (no admin), or
+     `hitsounds-rs-<version>-portable.zip`: unzip it to any folder you can write to.
+   - macOS (Apple Silicon): `hitsounds-rs-<version>-macos-arm64.dmg`. Drag the app to
+     Applications.
+   - Linux: `hitsounds-rs-<version>-linux-x86_64.AppImage`. Make it executable and run it.
 
-   Builds aren't code signed, so Windows SmartScreen asks once. Choose
-   **More info** > **Run anyway**.
+   Builds aren't code signed, so the OS asks once. On Windows, choose **More info** >
+   **Run anyway**. On macOS, open **System Settings** > **Privacy & Security** and
+   choose **Open Anyway**.
 2. **Get set up** on the home screen. Pick a skin folder for the default hitsounds;
    your osu! Songs folder is usually found for you.
 3. **New project from mapset**: choose a mapset from your Songs folder.

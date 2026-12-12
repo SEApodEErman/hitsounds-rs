@@ -1,7 +1,6 @@
 //! The part of the platform layer (D-164) that macOS and Linux share. What differs
-//! between them is in `macos.rs` and `linux.rs`. Linux keeps the stock window frame
-//! (D-164). macOS runs on it too until its title bar is built: each
-//! `TODO(port 3b)` is for that (design §17.3, §17.13).
+//! between them is in `macos.rs` and `linux.rs`. Linux keeps the stock window frame,
+//! and macOS draws the top bar under its traffic lights (D-164, design §17.3).
 
 use eframe::egui::{Context, Event, Key, Rect, Vec2};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle};
@@ -30,9 +29,9 @@ impl Owner {
     }
 }
 
-/// Where the top bar's drag area and maximize button are. The stock frame needs
-/// neither.
-// TODO(port 3b): on macOS, drive `StartDrag` from the drag area.
+/// Where the top bar's drag area and maximize button are, for a window procedure.
+/// Neither OS needs it: Linux has the stock frame, and on macOS the top bar starts
+/// the drag through egui ([`BAR_MOVES_WINDOW`](super::BAR_MOVES_WINDOW)).
 pub fn layout(_drag: Rect, _max: Rect, _pixels_per_point: f32) {}
 
 /// `false`: the caller sets the minimum size through eframe, which is right for the
@@ -58,7 +57,7 @@ pub fn maximize_hovered() -> bool {
 
 /// Alt+Space as a transport key (D-46). Not on Linux, where most window managers
 /// open their window menu with it.
-// TODO(port 3b): on macOS, read Alt+Space from egui input.
+// TODO(port backlog): on macOS, read Option+Space from egui input.
 pub fn take_alt_space() -> bool {
     false
 }

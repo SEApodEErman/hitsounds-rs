@@ -98,6 +98,8 @@ pub enum ToastAction {
     Separate,
     /// A downloaded update is ready to install (D-84).
     Update,
+    /// A newer release is out, on macOS and Linux, where the app only tells (D-170).
+    Available,
     /// Linked MIDI files changed (D-104): Reload them all, or Review this link.
     MidiChanged(usize),
     /// A project wasn't saved when the app last ended (D-131): Restore or Discard.
@@ -604,8 +606,9 @@ impl Studio {
         pending.told();
     }
 
-    /// D-84: one check after startup, and a toast once an update is downloaded. The
-    /// toast waits for a quiet moment: no other toast, dialog or separation.
+    /// D-84: one check after startup, and a toast once an update is downloaded, or on
+    /// macOS and Linux once a newer release is found (D-170). The toast waits for a
+    /// quiet moment: no other toast, dialog or separation.
     fn watch_updates(&mut self, ctx: &Context, now: f64) {
         let Some(enabled) = self.state.as_ref().map(|s| s.settings.checks_for_updates()) else {
             return;
@@ -622,17 +625,22 @@ impl Studio {
             && self.toast.is_none()
             && self.dialog.is_none()
             && self.separation.is_none()
-            && let Some(ready) = update::status().ready()
         {
+            let (key, version, action) = match update::status() {
+                update::Status::Ready(ready) => {
+                    ("app-update-ready", ready.version, ToastAction::Update)
+                }
+                update::Status::Available { version, .. } => {
+                    ("update-status-available", version, ToastAction::Available)
+                }
+                _ => return,
+            };
             self.update_announced = true;
             self.toast = Some(Toast {
-                message: i18n::tf(
-                    "app-update-ready",
-                    &[("version", ready.version.to_string().into())],
-                ),
+                message: i18n::tf(key, &[("version", version.into())]),
                 error: false,
                 since: now,
-                action: Some(ToastAction::Update),
+                action: Some(action),
             });
         }
     }

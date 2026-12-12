@@ -12,14 +12,18 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
 - **Phase 4 is closed by decision** (D-167 amended): no Wine prefix search. Only the
   osu! app for macOS is found; every other setup chooses the Songs folder by hand.
 - **Phase 3b is closed for Linux by decision** (D-164 amended): it keeps the stock frame.
-- **Next, for a patch release once confirmed on a Mac:**
-  1. **Phase 3b, macOS:** the full-size content view with the traffic lights. Watch
-     three things: below 100 % UI scale the 34 px top bar shrinks but the traffic
-     lights don't; clicks on the menus near the top edge must not become window drags;
-     and drops must still land under the pointer (`cursor_point`).
-  2. **Phase 7:** packaging and the notify-only updater's asset lookup.
-  3. **The hand checks below.**
+- **Phase 3b (macOS) and Phase 7 are built** (2026-12-12): the traffic lights in the
+  top bar, the `.dmg`, the AppImage, the release jobs and the update notice. The
+  AppImage was built and started under WSLg. Nothing of the macOS side has run on a
+  real Mac yet, and the release jobs run in full only on a tag.
+- **Next, for the patch release:** the hand checks below, then a tag.
 - **Hand checks still owed:**
+  - **The macOS title bar:** the traffic lights sit centred in the top bar at 80 %,
+    100 % and 150 % UI scale, and after resizing and leaving full screen; the menus
+    still open from a click near the top edge; the empty bar drags the window and a
+    double-click zooms it; files dropped on a row land under the pointer.
+  - **The `.dmg`:** it opens, the app drags to Applications, and *Open Anyway* in
+    Privacy & Security lets it start (unverified on macOS 15 and later).
   - **Quit on macOS with unsaved changes:** Cmd+Q, Quit from the menu bar and the Dock,
     and a logout, answering *Cancel*, *Discard changes* and *Save and continue*
     (`NSTerminateLater`, §17.9). Never run on a real Mac yet.
@@ -260,10 +264,11 @@ and §17.15 lists what is settled.
     Go → Go to Folder…, paste that path).
   - Your macOS version and Mac model (Apple menu → About This Mac).
 
-- [ ] **Phase 3b, chrome polish (§17.3, D-164).** After the 3a feedback.
+- [x] **Phase 3b, chrome polish (§17.3, D-164).** After the 3a feedback.
   - **Closed for Linux by decision** (2026-12-12, D-164 amended): the stock frame,
-    `wayland-csd-adwaita` and the window manager's Alt+Space stay. Only the macOS
-    items below remain.
+    `wayland-csd-adwaita` and the window manager's Alt+Space stay.
+  - **Built for macOS** (2026-12-12): see §17.3. **Unverified** on a real Mac
+    (*Resume here*). Option+Space moved to the Backlog. The plan as written:
   - The shared egui title bar on every OS.
   - macOS: full-size content view with the native traffic lights.
   - Linux: frameless window with edge zones for resize.
@@ -306,14 +311,15 @@ and §17.15 lists what is settled.
   Non-blocking items are in the [Backlog](#backlog). **Unverified until a real
   machine (Phase 8):** running `make-drums-model.sh` end-to-end and separating drums
   on Apple Silicon and Linux aarch64.
-- [ ] **Phase 7, packaging and updates (§17.11, D-169, D-170).**
+- [x] **Phase 7, packaging and updates (§17.11, D-169, D-170).** Built 2026-12-12
+  (§17.11): every item below. The `.dmg` and a tagged release run are unverified.
   - An ad-hoc-signed `.app` in a `.dmg`, with `Info.plist`/`.icns`.
   - An AppImage (static runtime, glibc 2.35 floor) with a `.desktop` file.
   - `package.sh` and debug symbols for each OS.
   - Release jobs for each OS, with the new files in the signed `SHA256SUMS.txt`.
   - Notify-only updater on macOS and Linux: Phase 2 built the check
-    (`Install::Notify`, `Status::Available`). Still to do: look for the `.dmg` or
-    `.AppImage` asset, and announce a new release with a toast (`TODO(port 7)`).
+    (`Install::Notify`, `Status::Available`); Phase 7 looks for the `.dmg` or
+    `.AppImage` asset and announces a new release with a toast.
   - *Open Anyway* steps in the release notes and wiki.
 - [ ] **Phase 8, hands-on QA (§17.12).** Export, then play in osu! under Wine on
   macOS and Linux, plus the manual checklist. ~~Then update `CLAUDE.md`, the crate
@@ -324,6 +330,13 @@ and §17.15 lists what is settled.
 ## Backlog
 Edge cases that don't block a phase (see *How a phase closes*). Each needs a real
 setup, or is safe as it is.
+
+From Phase 3b and 7 (2026-12-12):
+- **Option+Space on macOS** (D-46): read it from egui input (`take_alt_space` in
+  `unix.rs`). Option+Space types a non-breaking space, so check it in text fields.
+- **Intel Macs:** no package until ONNX Runtime ships an `osx-x64` build again.
+- **Linux on ARM:** the updater names `…-linux-aarch64.AppImage`, which no release
+  has, so such a build is never told about updates.
 
 From the Phase 6 review, round 1 (2026-12-08), none of them blocking:
 - ~~**Test runtime lookup under a `build/` ancestor** (`main.rs`

@@ -290,6 +290,19 @@ pub fn maximize_hovered() -> bool {
     STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.max_hover))
 }
 
+/// The window as eframe opens it: the D-57 frame comes from the window procedure.
+pub fn window_style(builder: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
+    builder
+}
+
+/// No window buttons of the OS sit in the top bar on Windows: it draws its own.
+pub fn place_top_bar(_ctx: &Context, _bar: Rect) -> f32 {
+    0.0
+}
+
+/// The window procedure moves the window from the top bar (`WM_NCHITTEST`), not egui.
+pub const BAR_MOVES_WINDOW: bool = false;
+
 pub fn take_alt_space() -> bool {
     STATE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| std::mem::take(&mut s.alt_space)))
 }

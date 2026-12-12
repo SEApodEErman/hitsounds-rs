@@ -72,10 +72,24 @@ impl Install {
         match self {
             Self::Installed => format!("hitsounds-rs-{version}-setup.exe"),
             Self::Portable => format!("hitsounds-rs-{version}-portable.zip"),
-            // Every release has the signed list (D-128), which is all a notice needs.
-            // TODO(port 7): the `.dmg` or `.AppImage` for this OS (D-169).
-            Self::Notify => SUMS.into(),
+            // A notice downloads nothing, but a release without a package for this OS
+            // has nothing to offer here, so it isn't announced (D-169, D-170).
+            Self::Notify => notice_asset(std::env::consts::OS, std::env::consts::ARCH, version),
         }
+    }
+}
+
+/// The package the release workflow builds for `os` and `arch` (`std::env::consts`):
+/// `hitsounds-rs-<version>-macos-arm64.dmg` or
+/// `hitsounds-rs-<version>-linux-x86_64.AppImage` (D-169).
+fn notice_asset(os: &str, arch: &str, version: &Version) -> String {
+    let arch = match arch {
+        "aarch64" if os == "macos" => "arm64",
+        arch => arch,
+    };
+    match os {
+        "macos" => format!("hitsounds-rs-{version}-macos-{arch}.dmg"),
+        _ => format!("hitsounds-rs-{version}-linux-{arch}.AppImage"),
     }
 }
 
@@ -368,13 +382,6 @@ fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Stat
     // D-128: the checksum comes from the signed list, never from GitHub alone. GitHub's
     // own digest, when there is one, must agree with it.
     let sums = signed_sums(&agent, release, &prefix, &version)?;
-    if install == Install::Notify {
-        // D-170: tell, never download.
-        return Ok(Status::Available {
-            version: version.to_string(),
-            notes: release.html_url.clone(),
-        });
-    }
     let expected =
         parse_sums(&sums, &asset.name).ok_or(UpdateError::new("update-error-unlisted"))?;
     if let Some(digest) = asset
@@ -384,6 +391,14 @@ fn run(repo: &str, install: Install, cache: &Path, ctx: &Context) -> Result<Stat
         && !digest.eq_ignore_ascii_case(&expected)
     {
         return Err(UpdateError::new("update-error-digest"));
+    }
+    if install == Install::Notify {
+        // D-170: tell, never download. The package was checked against the signed
+        // list all the same, so a notice never points at a release that wasn't signed.
+        return Ok(Status::Available {
+            version: version.to_string(),
+            notes: release.html_url.clone(),
+        });
     }
     let dir = cache.join(version.to_string());
     remove_others(cache, &dir);
@@ -1120,11 +1135,17 @@ mod tests {
     }
 
     #[test]
-    fn a_notice_needs_only_the_signed_list() {
-        // D-170. TODO(port 7): the `.dmg` or `.AppImage` asset.
+    fn a_notice_needs_a_package_for_this_os() {
+        // D-169, D-170: a release with only Windows files isn't announced on macOS or
+        // Linux, and one with this OS's package is.
+        let package = notice_asset(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            &Version::parse("0.3.0").unwrap(),
+        );
         let releases = [
-            release("v0.4.0", false, &["hitsounds-rs-0.4.0-setup.exe"]),
-            release("v0.3.0", false, &[SUMS, SUMS_SIGNATURE]),
+            release("v0.4.0", false, &["hitsounds-rs-0.4.0-setup.exe", SUMS]),
+            release("v0.3.0", false, &[&package, SUMS, SUMS_SIGNATURE]),
         ];
         assert_eq!(
             pick(&releases, "0.2.0", Install::Notify).as_deref(),
@@ -1137,6 +1158,19 @@ mod tests {
         };
         assert_eq!(available.notes(), Some(releases[1].html_url.as_str()));
         assert!(available.ready().is_none() && !available.busy());
+    }
+
+    #[test]
+    fn notice_packages_are_named_as_the_release_workflow_names_them() {
+        let v = Version::parse("1.1.1").unwrap();
+        assert_eq!(
+            notice_asset("macos", "aarch64", &v),
+            "hitsounds-rs-1.1.1-macos-arm64.dmg"
+        );
+        assert_eq!(
+            notice_asset("linux", "x86_64", &v),
+            "hitsounds-rs-1.1.1-linux-x86_64.AppImage"
+        );
     }
 
     #[test]

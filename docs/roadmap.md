@@ -32,8 +32,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
 | macOS and Linux | [D-163 to D-170](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
 
 **The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
-user's choice). What is left, the macOS title bar, packaging and a few hand checks,
-goes out in a patch release once confirmed on a Mac: start at *Resume here* in
+user's choice). The macOS title bar and packaging are built too; they go out in a
+patch release once a few hand checks pass on a Mac: start at *Resume here* in
 [roadmap/cross-platform.md](roadmap/cross-platform.md).
 
 ## Later (post-v1)

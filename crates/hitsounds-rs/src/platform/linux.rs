@@ -207,6 +207,19 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
     })
 }
 
+/// The window as eframe opens it: Linux keeps the stock frame (D-164).
+pub fn window_style(builder: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
+    builder
+}
+
+/// No window buttons sit in the top bar on Linux: they are in the stock frame above it.
+pub fn place_top_bar(_ctx: &Context, _bar: eframe::egui::Rect) -> f32 {
+    0.0
+}
+
+/// The stock frame moves the window, not the top bar.
+pub const BAR_MOVES_WINDOW: bool = false;
+
 /// None on Linux: osu! under Wine has no one place (Wine, osu-winello, Lutris, Bottles
 /// and others each keep their own prefix), so the user chooses the Songs folder once
 /// (D-167).

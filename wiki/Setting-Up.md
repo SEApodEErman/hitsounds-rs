@@ -1,13 +1,15 @@
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
+- Windows 10 or 11 (64-bit), macOS 11 or later on Apple Silicon, or 64-bit Linux
+  (x86-64) with glibc 2.35 or later.
 - osu!stable with at least one mapset in its Songs folder.
 - A skin folder with osu!'s default hitsound files (see [Skin samples](#skin-samples)).
 
 ## Install
 
 Download the latest build from
-[Releases](https://github.com/SEApodEErman/hitsounds-rs/releases). There are two kinds:
+[Releases](https://github.com/SEApodEErman/hitsounds-rs/releases). On Windows there
+are two kinds:
 
 | File | What it does |
 |---|---|
@@ -16,11 +18,37 @@ Download the latest build from
 
 Both kinds keep their settings in the same place, so you can switch between them.
 
+| File | What it does |
+|---|---|
+| `hitsounds-rs-<version>-macos-arm64.dmg` | macOS on Apple Silicon (M1 or later). Open it and drag **hitsounds-rs** to **Applications**. |
+| `hitsounds-rs-<version>-linux-x86_64.AppImage` | Linux on x86-64. Make it executable (`chmod +x`, or **Allow executing** in its Properties) and run it. It needs no install. |
+
+Windows installs updates itself. On macOS and Linux, hitsounds-rs tells you when a new
+version is out, and you download it from Releases.
+
 ### "Windows protected your PC"
 
 Builds aren't code signed, so Microsoft Defender SmartScreen doesn't know
 them. The first time you run the setup or the exe, choose **More info** >
 **Run anyway**. Updates that hitsounds-rs downloads itself don't ask again.
+
+### "hitsounds-rs" can't be opened (macOS)
+
+The app isn't notarized by Apple, so macOS stops it the first time. Open
+**System Settings** > **Privacy & Security**, scroll down to the message about
+hitsounds-rs, and choose **Open Anyway**. macOS asks once more; after that it opens
+normally.
+
+### The AppImage won't start (Linux)
+
+If it says FUSE is missing, run it with `--appimage-extract-and-run`. It needs no
+`libfuse2`.
+
+### osu! under Wine
+
+hitsounds-rs finds the osu! app for macOS by itself. For any other Wine setup, choose
+the Songs folder inside its Wine prefix once, under **App settings** > **osu! Songs folder**
+(on macOS, press **Cmd+Shift+G** in the folder dialog to type a path).
 
 ## First run
 

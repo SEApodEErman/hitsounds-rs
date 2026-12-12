@@ -2,13 +2,17 @@
 # version tag (D-85). One workflow, so a release always passes the same checks.
 #
 #   check    clippy and the tests, on every run, on Windows, Linux and macOS.
-#   test-build  a macOS .app and a Linux tarball to test by hand, on every run (port 3a).
+#   test-build  the macOS .dmg and the Linux AppImage to test by hand, on every run.
 #   audit    cargo audit against the RustSec advisories, on every run (D-129).
-#   release  only for a tag `v<version>` or a run by hand, and only once check and
-#            audit have passed. Builds the release, packages the installer and portable zip,
-#            and for a tag creates a *draft* GitHub release with generated notes.
-#            Review the notes and press Publish; only published releases reach the
-#            in-app updater (D-84). A version with a `-` suffix is marked prerelease.
+#   release, release-unix
+#            only for a tag `v<version>` or a run by hand, and only once check and
+#            audit have passed. Build the release on each OS: the installer and portable
+#            zip on Windows (D-85), the .dmg on macOS and the AppImage on Linux (D-169).
+#   publish  gathers every OS's files, writes SHA256SUMS.txt over all of them, signs it
+#            for a tag (D-128), and for a tag creates a *draft* GitHub release with
+#            tools/release-notes.md in front of the generated notes. Review the notes and
+#            press Publish; only published releases reach the in-app updater (D-84,
+#            D-170). A version with a `-` suffix is marked prerelease.
 #
 # Run it by hand (Actions > CI > Run workflow) to build the files without a
 # release; they are kept as a workflow artifact.
@@ -65,9 +69,8 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-  # Port Phase 3a: a test download for macOS (Apple Silicon) and Linux on every run,
-  # kept as a workflow artifact. Not a release (Phase 7). tools/make-test-app.sh
-  # packs it; the roadmap has the tester's checklist.
+  # The macOS and Linux packages on every run, to test by hand before a release. Kept
+  # as a workflow artifact; tools/package.sh builds them as the release does (D-169).
   test-build:
     strategy:
       fail-fast: false
@@ -89,14 +92,14 @@ jobs:
         run: bash tools/fetch-onnxruntime.sh
       - name: Build
         run: cargo build --release -p hitsounds-rs --locked
-      - name: Pack
-        run: bash tools/make-test-app.sh
+      - name: Package
+        run: bash tools/package.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hitsounds-rs-test-${{ runner.os == 'macOS' && 'macos-arm64' || 'linux-x86_64' }}
           path: |
-            dist/*.zip
-            dist/*.tar.gz
+            dist/*.dmg
+            dist/*.AppImage
           if-no-files-found: error
 
   audit:
@@ -114,8 +117,6 @@ jobs:
     needs: [check, audit]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -133,7 +134,6 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match the workspace version $version"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          "prerelease=$($version.Contains('-'))".ToLower() >> $env:GITHUB_OUTPUT
 
       - name: Fetch ONNX Runtime (D-74)
         shell: pwsh
@@ -158,56 +158,175 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: ./tools/package.ps1 -Version $env:VERSION
 
-      # D-128: the updater installs only a release whose SHA256SUMS.txt is signed by the
+      # The publish job writes and signs the checksums over every OS's files.
+      - name: Stage the release files
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force release/symbols | Out-Null
+          Copy-Item "dist/hitsounds-rs-$env:VERSION-setup.exe", "dist/hitsounds-rs-$env:VERSION-portable.zip" release/
+          Copy-Item target/release/hitsounds_rs.pdb release/symbols/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-windows
+          path: release/
+          if-no-files-found: error
+
+  # D-169: the .dmg (Apple Silicon) and the AppImage, built as the Windows files are.
+  release-unix:
+    needs: [check, audit]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # No rust-cache here: a cache another run wrote must not end up in a release.
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libxkbcommon-dev libwayland-dev
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the workspace version $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch ONNX Runtime (D-74, D-168)
+        run: bash tools/fetch-onnxruntime.sh
+
+      - name: Build
+        run: cargo build --release -p hitsounds-rs --locked
+        env:
+          # Turns on the update notice for this repository (D-84, D-170).
+          HITSOUNDS_RS_UPDATE_REPO: ${{ github.repository }}
+
+      - name: Package
+        run: bash tools/package.sh
+
+      - name: Stage the release files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p release/symbols
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp "dist/hitsounds-rs-$VERSION-macos-arm64.dmg" release/
+            cp dist/symbols/*.dSYM.zip release/symbols/
+          else
+            cp "dist/hitsounds-rs-$VERSION-linux-x86_64.AppImage" release/
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ runner.os == 'macOS' && 'macos' || 'linux' }}
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    needs: [release, release-unix]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      # D-128: one list over every OS's files, in the format package.ps1 writes and the
+      # updater reads: `<sha256>  <name>`, sorted by name, LF line ends.
+      - name: Write the checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          for name in \
+            "hitsounds-rs-$VERSION-setup.exe" \
+            "hitsounds-rs-$VERSION-portable.zip" \
+            "hitsounds-rs-$VERSION-macos-arm64.dmg" \
+            "hitsounds-rs-$VERSION-linux-x86_64.AppImage"
+          do
+            cp "artifacts/$name" dist/
+          done
+          (cd dist && sha256sum -- * | LC_ALL=C sort -k 2) > SHA256SUMS.txt
+          mv SHA256SUMS.txt dist/
+          cat dist/SHA256SUMS.txt
+
+      # D-128: the updater trusts only a release whose SHA256SUMS.txt is signed by the
       # key in crates/hitsounds-rs/update-key.pub, with the trusted comment
       # "hitsounds-rs <version>". The secret key is the UPDATE_SIGNING_KEY secret and
       # is only used on tag builds, not ad-hoc workflow_dispatch runs.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: github.ref_type == 'tag'
       - name: Install rsign2
         if: github.ref_type == 'tag'
         run: cargo install rsign2 --locked --version 0.6.7
 
       - name: Sign the checksums
         if: github.ref_type == 'tag'
-        shell: pwsh
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if (-not $env:UPDATE_SIGNING_KEY) { throw 'The UPDATE_SIGNING_KEY secret is not set, so the release cannot be signed.' }
-          $key = Join-Path $env:RUNNER_TEMP 'update.key'
-          try {
-            [System.IO.File]::WriteAllText($key, $env:UPDATE_SIGNING_KEY)
-            rsign sign -W -s $key -t "hitsounds-rs $env:VERSION" -x dist/SHA256SUMS.txt.minisig dist/SHA256SUMS.txt
-            if ($LASTEXITCODE -ne 0) { throw "rsign sign failed with exit code $LASTEXITCODE" }
-          }
-          finally {
-            Remove-Item -Force $key -ErrorAction SilentlyContinue
-          }
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo 'The UPDATE_SIGNING_KEY secret is not set, so the release cannot be signed.' >&2
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$UPDATE_SIGNING_KEY" > "$key"
+          rsign sign -W -s "$key" -t "hitsounds-rs $VERSION" -x dist/SHA256SUMS.txt.minisig dist/SHA256SUMS.txt
           rsign verify -p crates/hitsounds-rs/update-key.pub -x dist/SHA256SUMS.txt.minisig dist/SHA256SUMS.txt
-          if ($LASTEXITCODE -ne 0) { throw 'The signature does not match the update key the app checks.' }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hitsounds-rs-${{ steps.version.outputs.version }}
           path: |
-            dist/*.exe
-            dist/*.zip
-            dist/SHA256SUMS.txt*
-            target/release/hitsounds_rs.pdb
+            dist/
+            artifacts/symbols/
 
       - name: Draft the release
         if: github.ref_type == 'tag'
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          $version = $env:VERSION
-          $flags = @('--draft', '--generate-notes', '--verify-tag', '--title', "hitsounds-rs $version")
-          if ($env:PRERELEASE -eq 'true') { $flags += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME @flags `
-            "dist/hitsounds-rs-$version-setup.exe" `
-            "dist/hitsounds-rs-$version-portable.zip" `
-            dist/SHA256SUMS.txt `
+          flags=(--draft --generate-notes --verify-tag --title "hitsounds-rs $VERSION"
+            --notes-file tools/release-notes.md --repo "$GITHUB_REPOSITORY")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
+            "dist/hitsounds-rs-$VERSION-setup.exe" \
+            "dist/hitsounds-rs-$VERSION-portable.zip" \
+            "dist/hitsounds-rs-$VERSION-macos-arm64.dmg" \
+            "dist/hitsounds-rs-$VERSION-linux-x86_64.AppImage" \
+            dist/SHA256SUMS.txt \
             dist/SHA256SUMS.txt.minisig

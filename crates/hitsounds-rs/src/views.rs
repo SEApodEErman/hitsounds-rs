@@ -58,6 +58,9 @@ pub fn title_bar(ctx: &Context, logo: &TextureHandle, shell: &Shell<'_>, emit: E
                 bar.bottom() - t::HAIRLINE,
                 t::stroke(t::EDGE),
             );
+            // Room for the OS's own window buttons at the left: the traffic lights on
+            // macOS, nothing elsewhere (D-164).
+            let inset = platform::place_top_bar(ctx, bar);
             let left = ui
                 .scope_builder(
                     UiBuilder::new()
@@ -65,7 +68,7 @@ pub fn title_bar(ctx: &Context, logo: &TextureHandle, shell: &Shell<'_>, emit: E
                         .layout(Layout::left_to_right(Align::Center)),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.add_space(t::GAP + 2.0);
+                        ui.add_space(inset + t::GAP + 2.0);
                         ui.image((logo.id(), vec2(18.0, 18.0)));
                         ui.add_space(t::SMALL + 2.0);
                         menus(ui, shell, emit);
@@ -169,6 +172,19 @@ pub fn title_bar(ctx: &Context, logo: &TextureHandle, shell: &Shell<'_>, emit: E
             }
             if shell.custom_frame {
                 platform::layout(drag, max, ctx.pixels_per_point());
+            }
+            if platform::BAR_MOVES_WINDOW {
+                // macOS has no title bar left above the app, so the empty part of the top
+                // bar moves the window, and a double-click zooms it, as a title bar does
+                // (D-164). The hint bar and the name are painted, so they take part.
+                let response =
+                    ui.interact(drag, ui.id().with("window-drag"), Sense::click_and_drag());
+                if response.double_clicked() {
+                    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                    ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                } else if response.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
             }
         });
 }
@@ -3219,6 +3235,17 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
                                 emit(Intent::RestartToUpdate);
                             }
                             if ui.button(i18n::t("toast-whats-new")).clicked() {
+                                emit(Intent::UpdateNotes);
+                            }
+                            if ui.button(i18n::t("toast-later")).clicked() {
+                                emit(Intent::DismissToast);
+                            }
+                        });
+                    }
+                    if toast.action == Some(ToastAction::Available) {
+                        ui.horizontal(|ui| {
+                            if t::primary(ui, i18n::t("toast-whats-new")).clicked() {
+                                emit(Intent::DismissToast);
                                 emit(Intent::UpdateNotes);
                             }
                             if ui.button(i18n::t("toast-later")).clicked() {

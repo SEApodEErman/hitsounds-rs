@@ -43,11 +43,14 @@ fn main() {
         })
         .unwrap_or(size);
     let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_app_id("dev.hitsounds-rs.app")
-            .with_inner_size(size)
-            .with_min_inner_size(vec2(theme::MIN_WIDTH, theme::MIN_HEIGHT))
-            .with_icon(icon.clone()),
+        // D-164: on macOS the top bar runs under the traffic lights.
+        viewport: platform::window_style(
+            ViewportBuilder::default()
+                .with_app_id("dev.hitsounds-rs.app")
+                .with_inner_size(size)
+                .with_min_inner_size(vec2(theme::MIN_WIDTH, theme::MIN_HEIGHT))
+                .with_icon(icon.clone()),
+        ),
         centered: true,
         persistence_path: worker::config_folder().map(|dir| dir.join("window.ron")),
         ..Default::default()

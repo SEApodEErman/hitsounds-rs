@@ -2,13 +2,15 @@
 //! thread, where the window lives.
 
 use super::Owner;
-use eframe::egui::{Context, Pos2, pos2};
+use eframe::egui::{Context, Pos2, Rect, ViewportBuilder, pos2};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::sel;
-use objc2_app_kit::{NSApplication, NSEvent, NSView, NSWorkspace};
-use objc2_foundation::NSLocale;
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWorkspace,
+};
+use objc2_foundation::{NSLocale, NSPoint};
 use raw_window_handle::RawWindowHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -34,9 +36,8 @@ static REPLY_OWED: AtomicBool = AtomicBool::new(false);
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 
 /// Keeps the window for [`cursor_point`] and routes Quit through the save prompt
-/// (D-131). `false`: the window keeps the stock frame, so the top bar draws no caption
-/// buttons of its own.
-// TODO(port 3b): the full-size content view with the native traffic lights (D-164).
+/// (D-131). `false`: the traffic lights are the window's buttons, so the top bar draws
+/// none of its own ([`window_style`], D-164).
 pub fn install(owner: Owner, ctx: Context) -> bool {
     let _ = CONTEXT.set(ctx);
     if let Some(RawWindowHandle::AppKit(handle)) = owner.window
@@ -223,6 +224,80 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
         unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
     let len = usize::try_from(written).ok().filter(|&n| n > 0)?;
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..len])))
+}
+
+/// The full-size content view (D-164): the window has no title bar of its own, so the
+/// app's top bar runs to the top edge with the native traffic lights in it.
+pub fn window_style(builder: ViewportBuilder) -> ViewportBuilder {
+    builder
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false)
+}
+
+/// The top bar moves the window: there is no title bar left to drag (D-164).
+pub const BAR_MOVES_WINDOW: bool = true;
+
+/// Space between the zoom button and the app's logo, in OS points.
+const LIGHTS_PADDING: f64 = 12.0;
+/// The room the traffic lights take when AppKit can't be asked, in OS points: three
+/// 14 pt buttons 6 pt apart from x = 7, plus the padding.
+const LIGHTS_ROOM: f64 = 73.0;
+
+/// Centres the traffic lights in the top bar `bar` and returns the room they take at
+/// its left, in points, so the logo and menus start after them (D-164). In full screen
+/// the title bar slides in over the app, so nothing is reserved.
+pub fn place_top_bar(ctx: &Context, bar: Rect) -> f32 {
+    if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+        return 0.0;
+    }
+    let zoom = f64::from(ctx.zoom_factor());
+    let room = VIEW
+        .with_borrow(|view| {
+            let window = view.as_ref()?.window()?;
+            MainThreadMarker::new()?;
+            if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                return Some(0.0);
+            }
+            centre_traffic_lights(&window, f64::from(bar.height()) * zoom)
+        })
+        .unwrap_or(LIGHTS_ROOM);
+    // egui points are OS points scaled by the app's UI scale (D-68).
+    (room / zoom) as f32
+}
+
+/// Centres the close, minimize and zoom buttons vertically in a top bar `height` OS
+/// points tall, and returns how far from the window's left edge they reach, padding
+/// included. AppKit lays the title bar out again when the window resizes or leaves full
+/// screen, so this runs every frame and writes only what moved. On the main thread.
+fn centre_traffic_lights(window: &NSWindow, height: f64) -> Option<f64> {
+    let [Some(close), Some(minimize), Some(zoom)] = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .map(|button| window.standardWindowButton(button)) else {
+        return None;
+    };
+    // SAFETY: on the main thread (the caller checks); the buttons sit in AppKit's title
+    // bar view, which sits in the title bar container.
+    let container = unsafe { close.superview()?.superview()? };
+    let top = window.frame().size.height - height;
+    let mut frame = container.frame();
+    if frame.size.height != height || frame.origin.y != top {
+        frame.size.height = height;
+        frame.origin.y = top;
+        container.setFrame(frame);
+    }
+    for button in [&close, &minimize, &zoom] {
+        let button_frame = button.frame();
+        let y = ((height - button_frame.size.height) / 2.0).round();
+        if button_frame.origin.y != y {
+            button.setFrameOrigin(NSPoint::new(button_frame.origin.x, y));
+        }
+    }
+    let zoom_frame = zoom.frame();
+    Some(zoom_frame.origin.x + zoom_frame.size.width + LIGHTS_PADDING)
 }
 
 /// The osu!stable install inside the official osu! app for macOS, which runs it under
