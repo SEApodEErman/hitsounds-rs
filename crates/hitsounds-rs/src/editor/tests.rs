@@ -235,6 +235,16 @@ impl Fixture {
             .filter(|i| matches!(i, Intent::Job(_)))
             .count();
         self.most_jobs_at_once = self.most_jobs_at_once.max(jobs);
+        // As the app does: the piano roll's key goes once a pass sent no other job.
+        if jobs == 0
+            && let Some(Job::AuditionNote {
+                channel,
+                key,
+                length,
+            }) = self.piano.as_mut().and_then(PianoRoll::take_audition)
+        {
+            self.auditions.push((channel, key, length));
+        }
         for intent in intents {
             match intent {
                 Intent::Job(Job::Edit(edit)) => {
@@ -2459,6 +2469,9 @@ fn draw_places_a_note_plays_it_and_the_next_note_takes_the_last_length() {
         h.state().notes()
     );
     assert_eq!(h.state().auditions.last(), Some(&(2, 62, 500)));
+    // The app runs one job at a time and drops the rest of a frame's jobs: the note's
+    // edit goes alone and the key plays on a later frame, or the key would never sound.
+    assert_eq!(h.state().most_jobs_at_once, 1);
     assert_eq!(h.state().roll().selection, [(2000, 62)].into());
     // Draw resizes from the right edge, and the next note takes that length.
     let edge = h.state().key_at(1250.0, 67) - vec2(2.0, 0.0);

@@ -77,6 +77,11 @@ pub struct PianoRoll {
     menu: bool,
     /// How much of the header's right-hand group is folded away (§15.3).
     header: HeaderFit,
+    /// A key to play: (channel, key, length). The app runs one job at a time and drops
+    /// a job sent while another runs, so a key played with the edit that placed its
+    /// note would drop one of the two. The app sends it after a frame's jobs, while
+    /// still free ([`PianoRoll::take_audition`]).
+    audition: Option<(ChannelId, u8, Ms)>,
 }
 
 /// How much of the piano roll header's right-hand group is folded away, fewest words
@@ -140,6 +145,7 @@ impl Default for PianoRoll {
             layout: None,
             menu: false,
             header: HeaderFit::default(),
+            audition: None,
         }
     }
 }
@@ -962,7 +968,7 @@ impl PianoRoll {
             && let Some(point) = keys.interact_pointer_pos()
             && let Some(key) = frame.key_at(point.y, self.scroll)
         {
-            audition(emit, frame.channel.id, key, AUDITION_MS);
+            self.hear(frame.channel.id, key, AUDITION_MS);
         }
         if let Some(point) = keys.hover_pos()
             && let Some(key) = frame.key_at(point.y, self.scroll)
@@ -1018,10 +1024,10 @@ impl PianoRoll {
             && let Some(origin) = pointer.2.or(pointer.3)
         {
             response.request_focus();
-            self.begin(timeline, frame, origin, pointer.4, emit);
+            self.begin(timeline, frame, origin, pointer.4);
         }
         if let Some(point) = pointer.3 {
-            self.drag(timeline, frame, point, emit);
+            self.drag(timeline, frame, point);
         }
         if pointer.1 {
             self.finish(timeline, frame, emit);
@@ -1138,14 +1144,7 @@ impl PianoRoll {
         }
     }
 
-    fn begin(
-        &mut self,
-        timeline: &Timeline,
-        frame: &Frame<'_>,
-        point: Pos2,
-        mods: Modifiers,
-        emit: Emit<'_>,
-    ) {
+    fn begin(&mut self, timeline: &Timeline, frame: &Frame<'_>, point: Pos2, mods: Modifiers) {
         let layout = frame.layout;
         let ctrl = mods.ctrl || mods.command;
         let view = frame.view;
@@ -1209,7 +1208,7 @@ impl PianoRoll {
                 };
                 self.selection.clear();
                 let first = timeline.snap(view, time);
-                audition(emit, frame.channel.id, key, self.length(view, first));
+                self.hear(frame.channel.id, key, self.length(view, first));
                 self.gesture = Some(Gesture::Paint {
                     key,
                     times: BTreeSet::from([first]),
@@ -1272,7 +1271,7 @@ impl PianoRoll {
         }
     }
 
-    fn drag(&mut self, timeline: &Timeline, frame: &Frame<'_>, point: Pos2, emit: Emit<'_>) {
+    fn drag(&mut self, timeline: &Timeline, frame: &Frame<'_>, point: Pos2) {
         let Some(mut gesture) = self.gesture.take() else {
             return;
         };
@@ -1360,7 +1359,7 @@ impl PianoRoll {
                     if let Some(note) = frame.channel.note(*anchor)
                         && let Ok(key) = u8::try_from(i32::from(anchor.1) + wanted)
                     {
-                        audition(emit, frame.channel.id, key, note.length);
+                        self.hear(frame.channel.id, key, note.length);
                     }
                 }
             }
@@ -1460,7 +1459,7 @@ impl PianoRoll {
                                 notes: vec![note],
                             },
                         );
-                        audition(emit, channel, key, note.length);
+                        self.hear(channel, key, note.length);
                         self.last_key = key;
                         self.selection = BTreeSet::from([note.id()]);
                     } else if !additive {
@@ -1910,7 +1909,7 @@ impl PianoRoll {
                         notes: vec![note],
                     },
                 );
-                audition(emit, channel.id, note.key, note.length);
+                self.hear(channel.id, note.key, note.length);
                 self.selection = BTreeSet::from([note.id()]);
             }
             Some(
@@ -2001,7 +2000,7 @@ impl PianoRoll {
             let length = channel
                 .note((time, (i32::from(key) - keys) as u8))
                 .map_or(AUDITION_MS, |n| n.length);
-            audition(emit, channel.id, key, length);
+            self.hear(channel.id, key, length);
         }
     }
 
@@ -2089,7 +2088,7 @@ impl PianoRoll {
                 notes: vec![note],
             },
         );
-        audition(emit, channel.id, note.key, note.length);
+        self.hear(channel.id, note.key, note.length);
         self.selection = BTreeSet::from([note.id()]);
     }
 
@@ -2210,12 +2209,27 @@ fn toggle(selection: &mut BTreeSet<NoteKey>, id: NoteKey) {
     }
 }
 
-fn audition(emit: Emit<'_>, channel: ChannelId, key: u8, length: Ms) {
-    emit(Intent::Job(Job::AuditionNote {
-        channel,
-        key,
-        length: length.max(1),
-    }));
+impl PianoRoll {
+    /// Plays `key` once the app is free (see [`PianoRoll::audition`]). A later key
+    /// replaces one not yet sent.
+    fn hear(&mut self, channel: ChannelId, key: u8, length: Ms) {
+        self.audition = Some((channel, key, length.max(1)));
+    }
+
+    /// The waiting key as a job. The app takes it after a frame's own jobs have gone
+    /// and only while it is still free, so the key never takes the place of an edit.
+    pub fn take_audition(&mut self) -> Option<Job> {
+        let (channel, key, length) = self.audition.take()?;
+        Some(Job::AuditionNote {
+            channel,
+            key,
+            length,
+        })
+    }
+
+    pub fn audition_waiting(&self) -> bool {
+        self.audition.is_some()
+    }
 }
 
 /// The body when the selected channel isn't an instrument: it says so and lists the

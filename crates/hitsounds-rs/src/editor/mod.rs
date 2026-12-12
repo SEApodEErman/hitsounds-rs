@@ -961,6 +961,17 @@ impl Editor {
         }
     }
 
+    /// The piano roll's waiting key, for the app to send once a frame's jobs are under
+    /// way and it is still free (see [`piano_roll::PianoRoll::take_audition`]).
+    pub fn take_audition(&mut self) -> Option<Job> {
+        self.piano.take_audition()
+    }
+
+    /// Whether a piano roll key waits for the app to be free.
+    pub fn audition_waiting(&self) -> bool {
+        self.piano.audition_waiting()
+    }
+
     /// Transport, time, speed, snap, tools, history, panel switches and Export.
     fn toolbar(
         &mut self,

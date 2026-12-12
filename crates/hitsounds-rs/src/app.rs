@@ -1681,6 +1681,16 @@ impl eframe::App for Studio {
             self.dispatch(intent, ctx, now);
             ctx.request_repaint();
         }
+        // A piano roll key goes only once this frame's jobs have started and the app is
+        // still free: it runs one job at a time and drops a job sent while another runs.
+        // Until then it waits, and the frame that frees the app sends it.
+        if self.ready()
+            && let Some(job) = self.editor.take_audition()
+        {
+            self.dispatch(Intent::Job(job), ctx, now);
+        } else if self.editor.audition_waiting() {
+            ctx.request_repaint();
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
