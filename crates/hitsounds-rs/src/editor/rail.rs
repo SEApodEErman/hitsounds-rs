@@ -2227,6 +2227,18 @@ fn sample_items(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
         }));
         ui.close();
     }
+    // D-189: a load trims silence; a sound whose quiet start or tail was wanted can be
+    // chosen again and kept whole.
+    if widgets::describe(
+        ui.button(i18n::t("rail-choose-sample-whole")),
+        &i18n::t("rail-choose-sample-whole-hint"),
+        "",
+    )
+    .clicked()
+    {
+        emit(Intent::Job(Job::UseSampleWhole(channel.id)));
+        ui.close();
+    }
     if channel.sample != SampleSource::SkinDefault
         && ui.button(i18n::t("rail-use-skin-sample")).clicked()
     {

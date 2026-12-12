@@ -1538,6 +1538,8 @@ rail-presets = 프리셋 { $count }개
 rail-add-soundfont = SoundFont 추가…
 rail-preview-sample = 샘플 미리 듣기
 rail-choose-sample = 샘플 파일 선택…
+rail-choose-sample-whole = 자르지 않고 다시 고르기…
+rail-choose-sample-whole-hint = 무음을 남긴 채 샘플을 불러옵니다. 조용한 시작이나 잔향이 중요한 소리에 씁니다
 rail-use-skin-sample = 스킨 샘플 사용
 rail-rename = 이름 바꾸기
 rail-open-piano = 피아노 롤 열기
@@ -1977,11 +1979,16 @@ worker-stem-separated-quieter = 드럼 스템이 분리되었습니다. 클리�
 worker-stem-reused-quieter = 이 곡의 이전 분리 결과에서 드럼 스템을 복원했습니다. 클리핑을 막기 위해 { $db } dB 낮췄습니다
 worker-channel-name = 채널 { $id }
 worker-dialog-channel-sample = 채널 샘플 선택
+worker-dialog-channel-sample-whole = 자르지 않고 불러올 샘플 선택
 worker-channel-gone = 이 채널은 더 이상 존재하지 않습니다.
 worker-dialog-kit = 키사운드 키트 폴더 선택
 worker-kit-loaded = { $kit }에서 { $count }키 불러옴
 worker-kit-loaded-variants = { $kit }에서 { $count }키(길이 변형 { $variants }종) 불러옴
 worker-kit-duplicates = { $loaded }. 파일 { $count }개가 다른 파일과 같은 키 이름을 사용했습니다
+worker-kit-untrimmed =
+    { $count ->
+       *[other] { $loaded } 키 { $count }개는 MP3나 FLAC이라 앞부분의 무음이 그대로 남습니다.
+    }
 worker-dialog-midi = MIDI 파일 가져오기
 worker-map-needs-name = 매핑 이름을 입력하세요.
 worker-no-midi-import = 열려 있는 MIDI 가져오기가 없습니다.
@@ -2005,6 +2012,11 @@ worker-skipped-not-audio = 오디오가 아닌 파일 { $count }개를 건너뛰
 worker-nothing-to-copy = 복사할 항목이 없습니다
 worker-no-project = 먼저 프로젝트를 열거나 만드세요.
 worker-folder-unreadable = 폴더 { $folder }을(를) 읽을 수 없습니다. { $detail }
+worker-sample-trimmed = { $file } 불러옴 (시작 { $start } ms, 끝 { $end } ms 잘라냄)
+worker-samples-trimmed =
+    { $count ->
+       *[other] 샘플 { $count }개의 무음을 잘라냈습니다
+    }
 
 ## App shell: startup lines (D-56), toasts, recovery (D-131), drum separation card (D-72)
 

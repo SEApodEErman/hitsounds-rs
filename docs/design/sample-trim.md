@@ -40,6 +40,21 @@ song; they are not even decoded for it), **slider body samples** (`sliderslide` 
 `sliderwhistle` loop, so their ends set the loop's length and phase, D-145), SoundFont renders (they start at note-on), copies already in a project (only new
 loads are trimmed), and the export's auto-fix, which still runs on mixes.
 
+## 22.1a Saying what was cut (D-189)
+
+- **A toast names the cut**: loading a sample onto a channel says *Loaded kick.wav
+  (trimmed 14 ms start, 120 ms tail)*; several files dropped at once say how many were
+  trimmed. `Session::take_trimmed` hands the app the last load's cut, once.
+- **Under 1 ms at both ends** is left alone: the file is copied as it is rather than
+  encoded again (an OGG would lose quality for nothing anyone could hear).
+- **Choose again without trimming…** in the channel's sample menu loads a sample
+  whole, its silence kept (`Session::import_audio_whole`). It asks for the file again:
+  a channel keeps only the project's copy, not where it came from, so there is nothing
+  to reload by itself.
+- **MP3 and FLAC kit keys** keep their names (D-106), so they can't become trimmed
+  WAVs: loading such a kit adds *N keys are MP3 or FLAC, so they keep any silence they
+  start with* to its toast.
+
 ## 22.2 Settled in planning
 
 | Question | Answer |

@@ -1898,6 +1898,8 @@ rail-presets =
 rail-add-soundfont = Add SoundFont…
 rail-preview-sample = Preview sample
 rail-choose-sample = Choose sample file…
+rail-choose-sample-whole = Choose again without trimming…
+rail-choose-sample-whole-hint = Load a sample with its silence kept, for a sound whose quiet start or tail matters
 rail-use-skin-sample = Use the skin's sample
 rail-rename = Rename
 rail-open-piano = Open piano roll
@@ -2539,6 +2541,7 @@ worker-stem-reused-quieter = Drum stem restored from the earlier separation of t
 # The default name of a new channel.
 worker-channel-name = Channel { $id }
 worker-dialog-channel-sample = Choose a channel sample
+worker-dialog-channel-sample-whole = Choose a sample to load whole
 worker-channel-gone = This channel no longer exists.
 worker-dialog-kit = Choose a keysound kit folder
 worker-kit-loaded =
@@ -2556,6 +2559,11 @@ worker-kit-duplicates =
     { $count ->
         [one] { $loaded }. { $count } file named a key another file had
        *[other] { $loaded }. { $count } files named a key another file had
+    }
+worker-kit-untrimmed =
+    { $count ->
+        [one] { $loaded } 1 key is MP3 or FLAC, so it keeps any silence it starts with.
+       *[other] { $loaded } { $count } keys are MP3 or FLAC, so they keep any silence they start with.
     }
 worker-dialog-midi = Import a MIDI file
 worker-map-needs-name = Give the mapping a name.
@@ -2585,6 +2593,12 @@ worker-skipped-not-audio =
 worker-nothing-to-copy = Nothing to copy
 worker-no-project = Open or create a project first.
 worker-folder-unreadable = Could not read the folder { $folder }. { $detail }
+worker-sample-trimmed = Loaded { $file } (trimmed { $start } ms start, { $end } ms tail)
+worker-samples-trimmed =
+    { $count ->
+        [one] Trimmed silence from 1 sample
+       *[other] Trimmed silence from { $count } samples
+    }
 
 ## App shell: startup lines (D-56), toasts, recovery (D-131), drum separation card (D-72)
 

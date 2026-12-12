@@ -280,6 +280,8 @@ pub enum Job {
         channel: Option<ChannelId>,
         path: Option<PathBuf>,
     },
+    /// Choose a sample for a channel and load it whole, its silence kept (D-189).
+    UseSampleWhole(ChannelId),
     AuditionFile(PathBuf),
     /// Play a kit folder from the Browser: a few notes around middle C (D-114).
     AuditionKit(PathBuf),
@@ -462,6 +464,7 @@ impl Job {
             Self::Edit(_) => Busy::UpdatingTimeline,
             Self::AddChannel => Busy::AddingChannel,
             Self::UseSample { .. }
+            | Self::UseSampleWhole(_)
             | Self::UseSliderDefaultSample { .. }
             | Self::UseSliderBodySample { .. } => Busy::LoadingSample,
             Self::AuditionFile(_)
@@ -2587,6 +2590,7 @@ impl State {
                     .transpose()?;
                 // D-45: only copy a library file when it is assigned to a channel.
                 let path = session.import_audio(&file, false)?;
+                let trimmed = session.take_trimmed();
                 let sample = SampleSource::File { path };
                 let id = if let Some((id, mut props)) = target {
                     props.sample = sample;
@@ -2603,6 +2607,36 @@ impl State {
                     session.edit(&new_channel(id, name, sample, slot))?;
                     id
                 };
+                // D-189: a trim is said, so a sound that lost a wanted tail can be
+                // chosen again whole.
+                return Ok(Some(match trimmed {
+                    Some(trimmed) => Outcome::Selected {
+                        id,
+                        notice: Some(trimmed_notice(&trimmed)),
+                    },
+                    None => Outcome::SelectChannel(id),
+                }));
+            }
+            Job::UseSampleWhole(id) => {
+                let Some(file) = self
+                    .dialog(&i18n::t("worker-dialog-channel-sample-whole"))
+                    .add_filter(
+                        i18n::t("worker-filter-audio"),
+                        &["wav", "ogg", "mp3", "flac"],
+                    )
+                    .pick_file()
+                else {
+                    return Ok(None);
+                };
+                let session = active(slot)?;
+                let mut props = session
+                    .project
+                    .channel(id)
+                    .map(ChannelProps::from)
+                    .ok_or_else(|| i18n::t("worker-channel-gone"))?;
+                let path = session.import_audio_whole(&file)?;
+                props.sample = SampleSource::File { path };
+                session.edit(&Edit::SetChannel { id, props })?;
                 return Ok(Some(Outcome::SelectChannel(id)));
             }
             Job::AuditionFile(path) => {
@@ -2663,6 +2697,24 @@ impl State {
                             ("loaded", text.into()),
                             ("count", scan.duplicates.len().into()),
                         ],
+                    );
+                }
+                // D-189: an MP3 or FLAC key keeps its name, so it can't become a
+                // trimmed WAV and is copied with any silence it has (D-180).
+                let whole = scan
+                    .kit
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.keys.values())
+                    .filter(|name| {
+                        let name = name.to_ascii_lowercase();
+                        name.ends_with(".mp3") || name.ends_with(".flac")
+                    })
+                    .count();
+                if whole > 0 {
+                    text = i18n::tf(
+                        "worker-kit-untrimmed",
+                        &[("loaded", text.into()), ("count", whole.into())],
                     );
                 }
                 return Ok(Some(Outcome::Selected {
@@ -2923,9 +2975,11 @@ impl State {
                 let session = active(slot)?;
                 let first = session.project.next_channel_id;
                 let mut edits = Vec::new();
+                let mut trimmed = Vec::new();
                 for (offset, file) in audio_files.iter().enumerate() {
                     // D-45: a sample is copied into the project when a channel uses it.
                     let path = session.import_audio(file, false)?;
+                    trimmed.extend(session.take_trimmed());
                     let id = first + offset as u32;
                     let name = file.file_stem().map_or_else(
                         || i18n::tf("worker-channel-name", &[("id", id.into())]),
@@ -2935,7 +2989,22 @@ impl State {
                     edits.push(new_channel(id, name, SampleSource::File { path }, slot));
                 }
                 session.edit(&Edit::Batch { edits })?;
-                return Ok(Some(Outcome::SelectChannel(first)));
+                // D-189: what the loads trimmed, named when it was one file.
+                let notice = match trimmed.as_slice() {
+                    [] => None,
+                    [one] => Some(trimmed_notice(one)),
+                    many => Some(i18n::tf(
+                        "worker-samples-trimmed",
+                        &[("count", many.len().into())],
+                    )),
+                };
+                return Ok(Some(match notice {
+                    Some(notice) => Outcome::Selected {
+                        id: first,
+                        notice: Some(notice),
+                    },
+                    None => Outcome::SelectChannel(first),
+                }));
             }
             Job::UseSliderDefaultSample { sound, set, path } => {
                 let file = match path {
@@ -3219,6 +3288,20 @@ fn added_notice(added: &library::Added, folder: &Path) -> String {
 }
 
 /// A new sample channel with the default look.
+/// What a sample load trimmed, in words (D-189): `Loaded kick.wav (trimmed 14 ms start,
+/// 120 ms tail)`.
+fn trimmed_notice(trimmed: &hs_session::Trimmed) -> String {
+    let ms = |ms: f64| ms.round() as u64;
+    i18n::tf(
+        "worker-sample-trimmed",
+        &[
+            ("file", trimmed.name.as_str().into()),
+            ("start", ms(trimmed.cut.start_ms).into()),
+            ("end", ms(trimmed.cut.end_ms).into()),
+        ],
+    )
+}
+
 fn new_channel(id: u32, name: String, sample: SampleSource, slot: (SampleSet, Hitsound)) -> Edit {
     Edit::AddChannel {
         props: ChannelProps {
@@ -3532,6 +3615,52 @@ mod tests {
         let copy = recovery::path_for(&recovery_dir, &file);
         assert!(copy.is_file(), "recovery copy should be written on edit");
         (worker, file, copy)
+    }
+
+    /// D-189: loading a sample with silence at its ends names what was cut.
+    #[test]
+    fn a_trimmed_sample_load_says_what_it_cut() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, _) = start_dirty_worker(root.path());
+        // A 16-bit mono WAV at 44.1 kHz: 10 ms of silence, 100 ms of sound, 20 ms more.
+        let mut frames = vec![0_i16; 441];
+        frames.extend(vec![16_000_i16; 4410]);
+        frames.extend(vec![0_i16; 882]);
+        let data: Vec<u8> = frames.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16_u32.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(44_100_u32.to_le_bytes());
+        wav.extend((44_100_u32 * 2).to_le_bytes());
+        wav.extend(2_u16.to_le_bytes());
+        wav.extend(16_u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(&data);
+        let file = root.path().join("kick.wav");
+        std::fs::write(&file, wav).unwrap();
+        worker
+            .jobs
+            .send(Job::UseSample {
+                channel: None,
+                path: Some(file),
+            })
+            .unwrap();
+        let reply = worker
+            .replies
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        match reply.result {
+            Ok(Some(Outcome::Selected {
+                notice: Some(text), ..
+            })) => assert_eq!(text, "Loaded kick.wav (trimmed 10 ms start, 20 ms tail)"),
+            Ok(_) => panic!("the trim is named"),
+            Err(e) => panic!("{e}"),
+        }
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub struct Session {
     keysounds: Keysounds,
     /// What instrument notes still lack after the last edit.
     pub instruments: InstrumentStatus,
+    /// The silence the last sample load cut, for the app to say so (D-189).
+    trimmed: Option<crate::trim::Trimmed>,
     /// A MIDI import waiting in the import tab (D-101).
     pub import: Option<PendingImport>,
     /// A hitsound import waiting in its tab (D-139). Only one import is pending at a
@@ -416,6 +418,7 @@ impl Session {
             hs_import: None,
             shown: None,
             import_status: ImportStatus::default(),
+            trimmed: None,
             import_colour: |_| "#4dd6c8",
             link_watcher: None,
             watched_links: Vec::new(),
@@ -2056,11 +2059,24 @@ impl Session {
     }
 
     /// Copies a channel sample (trimmed, D-180) or a stem (as it is) into the project.
+    /// [`Session::take_trimmed`] then says what a trim cut (D-189).
     pub fn import_audio(&mut self, path: &Path, stem: bool) -> Result<PathBuf, String> {
         self.copy_audio(path, stem, !stem)
     }
 
+    /// Copies a channel sample into the project whole, its silence kept: for a sound
+    /// whose quiet start or tail was wanted (D-189).
+    pub fn import_audio_whole(&mut self, path: &Path) -> Result<PathBuf, String> {
+        self.copy_audio(path, false, false)
+    }
+
+    /// What the last sample load trimmed, once (D-189).
+    pub fn take_trimmed(&mut self) -> Option<crate::trim::Trimmed> {
+        self.trimmed.take()
+    }
+
     fn copy_audio(&mut self, path: &Path, stem: bool, trim: bool) -> Result<PathBuf, String> {
+        self.trimmed = None;
         let extension = path
             .extension()
             .and_then(|s| s.to_str())
@@ -2082,7 +2098,18 @@ impl Session {
             crate::trim::Loaded::Unchanged
         };
         let (content, extension) = match trimmed {
-            crate::trim::Loaded::Trimmed { bytes, extension } => {
+            crate::trim::Loaded::Trimmed {
+                bytes,
+                extension,
+                cut,
+            } => {
+                self.trimmed = Some(crate::trim::Trimmed {
+                    name: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    cut,
+                });
                 (Some(bytes), extension.to_owned())
             }
             crate::trim::Loaded::Unchanged => (None, extension),
@@ -3156,6 +3183,30 @@ Bookmarks: {bookmarks}
             })
             .unwrap();
         assert!(!session.dirty(), "a fold is layout");
+    }
+
+    /// D-189: a load says what it trimmed, once; a whole load keeps the file as it is.
+    #[test]
+    fn sample_loads_report_trims_and_can_keep_the_whole_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = mapset(root.path(), "1 A - B", &["Hard"]);
+        let mut session =
+            Session::create(Arc::new(|_| {}), &dir, &root.path().join("p"), None).unwrap();
+        let mut buf = hs_audio::AudioBuffer::silent(1000, 1, 100);
+        buf.samples
+            .extend((0..200).map(|i| 0.8 * (1.0 - i as f32 / 200.0)));
+        buf.samples.extend(vec![0.0; 300]);
+        let src = root.path().join("hat.wav");
+        let bytes = hs_export::wav::encode_pcm16(&buf);
+        std::fs::write(&src, &bytes).unwrap();
+        session.import_audio(&src, false).unwrap();
+        let trimmed = session.take_trimmed().expect("the load trimmed");
+        assert_eq!(trimmed.name, "hat.wav");
+        assert_eq!((trimmed.cut.start_ms, trimmed.cut.end_ms), (100.0, 300.0));
+        assert!(session.take_trimmed().is_none(), "said once");
+        let whole = session.import_audio_whole(&src).unwrap();
+        assert!(session.take_trimmed().is_none());
+        assert_eq!(std::fs::read(session.root().join(whole)).unwrap(), bytes);
     }
 
     #[test]

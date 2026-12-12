@@ -1936,6 +1936,8 @@ rail-presets =
 rail-add-soundfont = Añadir SoundFont…
 rail-preview-sample = Escuchar sample
 rail-choose-sample = Elegir archivo de sample…
+rail-choose-sample-whole = Elegir de nuevo sin recortar…
+rail-choose-sample-whole-hint = Carga un sample con su silencio, para un sonido cuyo inicio o cola suave importa
 rail-use-skin-sample = Usar sample de skin
 rail-rename = Renombrar
 rail-open-piano = Abrir piano roll
@@ -2603,6 +2605,7 @@ worker-stem-reused-quieter = Stem de batería restaurado de la separación anter
 # Nombre predeterminado de un nuevo canal.
 worker-channel-name = Canal { $id }
 worker-dialog-channel-sample = Elegir un sample para el canal
+worker-dialog-channel-sample-whole = Elige un sample para cargarlo entero
 worker-channel-gone = Este canal ya no existe.
 worker-dialog-kit = Elegir una carpeta de kit de keysounds
 worker-kit-loaded =
@@ -2623,6 +2626,11 @@ worker-kit-duplicates =
     { $count ->
         [one] { $loaded }. { $count } archivo tenía la misma tecla que otro
        *[other] { $loaded }. { $count } archivos tenían la misma tecla que otros
+    }
+worker-kit-untrimmed =
+    { $count ->
+        [one] { $loaded } 1 tecla es MP3 o FLAC, así que conserva el silencio con que empiece.
+       *[other] { $loaded } { $count } teclas son MP3 o FLAC, así que conservan el silencio con que empiecen.
     }
 worker-dialog-midi = Importar un archivo MIDI
 worker-map-needs-name = Dale un nombre al mapeo.
@@ -2652,6 +2660,12 @@ worker-skipped-not-audio =
 worker-nothing-to-copy = Nada que copiar
 worker-no-project = Abre o crea un proyecto primero.
 worker-folder-unreadable = No se pudo leer la carpeta { $folder }. { $detail }
+worker-sample-trimmed = Cargado { $file } (recortados { $start } ms al inicio, { $end } ms al final)
+worker-samples-trimmed =
+    { $count ->
+        [one] Silencio recortado de 1 sample
+       *[other] Silencio recortado de { $count } samples
+    }
 
 ## Shell de la app: frases de inicio (D-56), avisos, recuperación (D-131), tarjeta de separación (D-72)
 

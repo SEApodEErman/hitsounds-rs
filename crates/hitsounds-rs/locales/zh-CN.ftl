@@ -1573,6 +1573,8 @@ rail-presets = { $count } 个预设
 rail-add-soundfont = 添加 SoundFont…
 rail-preview-sample = 试听采样
 rail-choose-sample = 选择采样文件…
+rail-choose-sample-whole = 不裁剪重新选择…
+rail-choose-sample-whole-hint = 保留静音载入采样，适合开头轻柔或尾音重要的声音
 rail-use-skin-sample = 使用皮肤采样
 rail-rename = 重命名
 rail-open-piano = 打开钢琴卷帘
@@ -2012,11 +2014,16 @@ worker-stem-separated-quieter = 鼓组分轨已分离。已降低 { $db } dB 以
 worker-stem-reused-quieter = 已从此歌曲先前的分离结果恢复鼓组分轨。已降低 { $db } dB 以防削波
 worker-channel-name = 通道 { $id }
 worker-dialog-channel-sample = 选择通道采样
+worker-dialog-channel-sample-whole = 选择要完整载入的采样
 worker-channel-gone = 此通道已不存在。
 worker-dialog-kit = 选择键音套件文件夹
 worker-kit-loaded = 从 { $kit } 载入了 { $count } 个键
 worker-kit-loaded-variants = 从 { $kit } 载入了 { $count } 个键（{ $variants } 种时长变体）
 worker-kit-duplicates = { $loaded }。有 { $count } 个文件的键名与其他文件重复
+worker-kit-untrimmed =
+    { $count ->
+       *[other] { $loaded } 有 { $count } 个键是 MP3 或 FLAC，开头的静音会保留。
+    }
 worker-dialog-midi = 导入 MIDI 文件
 worker-map-needs-name = 请为映射输入名称。
 worker-no-midi-import = 当前没有打开的 MIDI 导入。
@@ -2040,6 +2047,11 @@ worker-skipped-not-audio = 已跳过 { $count } 个非音频文件
 worker-nothing-to-copy = 没有可复制的文件
 worker-no-project = 请先打开或创建一个项目。
 worker-folder-unreadable = 无法读取文件夹 { $folder }。{ $detail }
+worker-sample-trimmed = 已载入 { $file }（裁掉开头 { $start } ms、结尾 { $end } ms）
+worker-samples-trimmed =
+    { $count ->
+       *[other] 已裁掉 { $count } 个采样的静音
+    }
 
 ## 应用外壳：启动文案（D-56）、提示条、崩溃恢复（D-131）、鼓组分离卡片（D-72）
 

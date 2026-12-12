@@ -81,7 +81,7 @@ bugs, fixed without asking once each is confirmed.
   custom index cost as the volume curve does; the top channel's rule is disabled with
   a note that nothing sits above it; the volume curve cost line becomes a short delta
   (`+3 custom indices (4 → 7)`).
-- [ ] **B7. Silence trimming is silent.** A toast naming what was cut
+- [x] **B7. Silence trimming is silent.** A toast naming what was cut
   (`Loaded kick.wav (trimmed 14 ms start, 120 ms tail)`), *Reload without trimming* in
   the channel's sample menu, no OGG re-encode when almost nothing is cut, and a notice
   for MP3 or FLAC kit keys left untrimmed.

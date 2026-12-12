@@ -10,11 +10,31 @@ use std::path::Path;
 pub(crate) enum Loaded {
     /// The file as it is: nothing to trim.
     Unchanged,
-    /// The trimmed sound, encoded, with the extension the copy takes.
+    /// The trimmed sound, encoded, with the extension the copy takes, and what went.
     Trimmed {
         bytes: Vec<u8>,
         extension: &'static str,
+        cut: Cut,
     },
+}
+
+/// How much silence a load cut from a sample's start and end (D-189).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cut {
+    pub start_ms: f64,
+    pub end_ms: f64,
+}
+
+/// Less than this is cut at either end, and the file is copied as it is rather than
+/// encoded again for nothing anyone could hear (D-189).
+const LEAST_CUT_MS: f64 = 1.0;
+
+/// A sample a load just trimmed, for the app to say so (D-189).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trimmed {
+    /// The file's name, as the user picked it.
+    pub name: String,
+    pub cut: Cut,
 }
 
 /// Trims `audio`, decoded from `path`. A WAV stays a WAV in its own width (16-bit PCM,
@@ -22,6 +42,17 @@ pub(crate) enum Loaded {
 /// MP3 or FLAC becomes a 16-bit WAV when `rename` allows a new extension; otherwise (a
 /// kit key, whose copy keeps its file name) it is left as it is.
 pub(crate) fn trim(path: &Path, audio: &AudioBuffer, rename: bool) -> Result<Loaded, String> {
+    let Some((head, tail)) = audio.silent_ends() else {
+        return Ok(Loaded::Unchanged);
+    };
+    let rate = f64::from(audio.sample_rate.max(1));
+    let cut = Cut {
+        start_ms: head as f64 * 1000.0 / rate,
+        end_ms: tail as f64 * 1000.0 / rate,
+    };
+    if cut.start_ms < LEAST_CUT_MS && cut.end_ms < LEAST_CUT_MS {
+        return Ok(Loaded::Unchanged);
+    }
     let Some(trimmed) = audio.without_silence() else {
         return Ok(Loaded::Unchanged);
     };
@@ -49,7 +80,11 @@ pub(crate) fn trim(path: &Path, audio: &AudioBuffer, rename: bool) -> Result<Loa
         _ if rename => (hs_export::wav::encode_pcm16(&trimmed), "wav"),
         _ => return Ok(Loaded::Unchanged),
     };
-    Ok(Loaded::Trimmed { bytes, extension })
+    Ok(Loaded::Trimmed {
+        bytes,
+        extension,
+        cut,
+    })
 }
 
 #[cfg(test)]
@@ -76,8 +111,20 @@ mod tests {
         let narrow = dir.path().join("narrow.wav");
         std::fs::write(&narrow, hs_export::wav::encode_pcm16(&audio)).unwrap();
         let trimmed = |path: &Path| match trim(path, &audio, false).unwrap() {
-            Loaded::Trimmed { bytes, extension } => {
+            Loaded::Trimmed {
+                bytes,
+                extension,
+                cut,
+            } => {
                 assert_eq!(extension, "wav");
+                // D-189: 100 frames of silence before it and 300 after, at 1 kHz.
+                assert_eq!(
+                    cut,
+                    Cut {
+                        start_ms: 100.0,
+                        end_ms: 300.0
+                    }
+                );
                 bytes
             }
             Loaded::Unchanged => panic!("a padded sound is trimmed"),
@@ -109,6 +156,25 @@ mod tests {
         let tight = audio.without_silence().unwrap();
         assert!(matches!(
             trim(Path::new("kick.wav"), &tight, true).unwrap(),
+            Loaded::Unchanged
+        ));
+    }
+
+    /// D-189: under 1 ms of silence at both ends is not worth encoding the file again.
+    #[test]
+    fn a_hair_of_silence_leaves_the_file_as_it_is() {
+        // 44.1 kHz: 40 silent frames (0.9 ms) at each end.
+        let mut samples = vec![0.0; 40];
+        samples.extend(vec![0.5; 4410]);
+        samples.extend(vec![0.0; 40]);
+        let audio = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples,
+        };
+        assert!(audio.silent_ends().is_some());
+        assert!(matches!(
+            trim(Path::new("kick.wav"), &audio, true).unwrap(),
             Loaded::Unchanged
         ));
     }

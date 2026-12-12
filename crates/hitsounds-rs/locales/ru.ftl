@@ -1807,6 +1807,8 @@ rail-presets =
 rail-add-soundfont = Добавить SoundFont…
 rail-preview-sample = Прослушать сэмпл
 rail-choose-sample = Выбрать файл сэмпла…
+rail-choose-sample-whole = Выбрать снова без обрезки…
+rail-choose-sample-whole-hint = Загрузить сэмпл вместе с тишиной, для звука, у которого важны тихое начало или хвост
 rail-use-skin-sample = Использовать сэмпл скина
 rail-rename = Переименовать
 rail-open-piano = Открыть пиано-ролл
@@ -2476,6 +2478,7 @@ worker-stem-separated-quieter = Дорожка ударных отделена. 
 worker-stem-reused-quieter = Дорожка ударных восстановлена из прошлого отделения. Уровень снижен на { $db } дБ для защиты от клиппинга
 worker-channel-name = Канал { $id }
 worker-dialog-channel-sample = Выберите сэмпл для канала
+worker-dialog-channel-sample-whole = Выберите сэмпл, чтобы загрузить его целиком
 worker-channel-gone = Этот канал больше не существует.
 worker-dialog-kit = Выберите папку набора кисаундов
 worker-kit-loaded =
@@ -2495,6 +2498,12 @@ worker-kit-duplicates =
         [one] { $loaded }. { $count } файл дублировал уже занятую клавишу
         [few] { $loaded }. { $count } файла дублировали уже занятые клавиши
        *[many] { $loaded }. { $count } файлов дублировали уже занятые клавиши
+    }
+worker-kit-untrimmed =
+    { $count ->
+        [one] { $loaded } { $count } клавиша в MP3 или FLAC, поэтому тишина в её начале остаётся.
+        [few] { $loaded } { $count } клавиши в MP3 или FLAC, поэтому тишина в их начале остаётся.
+       *[other] { $loaded } { $count } клавиш в MP3 или FLAC, поэтому тишина в их начале остаётся.
     }
 worker-dialog-midi = Импорт MIDI-файла
 worker-map-needs-name = Укажите название схемы.
@@ -2524,6 +2533,12 @@ worker-skipped-not-audio =
 worker-nothing-to-copy = Нечего копировать
 worker-no-project = Сначала откройте или создайте проект.
 worker-folder-unreadable = Не удалось прочитать папку { $folder }. { $detail }
+worker-sample-trimmed = Загружен { $file } (обрезано { $start } мс в начале, { $end } мс в конце)
+worker-samples-trimmed =
+    { $count ->
+        [one] Тишина обрезана у { $count } сэмпла
+       *[other] Тишина обрезана у { $count } сэмплов
+    }
 
 ## Оболочка приложения: фразы запуска (D-56), уведомления, восстановление (D-131), карточка отделения (D-72)
 

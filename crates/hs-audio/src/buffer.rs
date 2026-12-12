@@ -76,6 +76,19 @@ impl AudioBuffer {
     /// own peak (-60 dB under it), so only what can't be heard goes. A sound that is
     /// silent throughout is left as it is.
     pub fn without_silence(&self) -> Option<AudioBuffer> {
+        let (first, tail) = self.silent_ends()?;
+        let last = self.frames() - tail - 1;
+        let ch = self.channels.max(1) as usize;
+        Some(AudioBuffer {
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+            samples: self.samples[first * ch..(last + 1) * ch].to_vec(),
+        })
+    }
+
+    /// How many frames of silence the sound starts and ends with (D-180), as
+    /// [`AudioBuffer::without_silence`] would cut them; `None` when it would cut nothing.
+    pub fn silent_ends(&self) -> Option<(usize, usize)> {
         let peak = self.peak();
         if peak == 0.0 {
             return None;
@@ -86,12 +99,7 @@ impl AudioBuffer {
         if first == 0 && last + 1 == self.frames() {
             return None;
         }
-        let ch = self.channels.max(1) as usize;
-        Some(AudioBuffer {
-            sample_rate: self.sample_rate,
-            channels: self.channels,
-            samples: self.samples[first * ch..(last + 1) * ch].to_vec(),
-        })
+        Some((first, self.frames() - last - 1))
     }
 
     /// Drops the first `frames` frames.

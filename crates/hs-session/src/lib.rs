@@ -20,6 +20,7 @@ pub mod session;
 pub mod settings;
 pub mod songs;
 mod trim;
+pub use trim::{Cut, Trimmed};
 
 pub use notice::Notice;
 pub use playback::{Clock, Waveform};

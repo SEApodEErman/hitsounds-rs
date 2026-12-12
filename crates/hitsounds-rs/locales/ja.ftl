@@ -1544,6 +1544,8 @@ rail-presets = プリセット { $count } 件
 rail-add-soundfont = SoundFont を追加…
 rail-preview-sample = サンプルを試聴
 rail-choose-sample = サンプルファイルを選択…
+rail-choose-sample-whole = カットせずに選び直す…
+rail-choose-sample-whole-hint = 無音を残したままサンプルを読み込みます。静かな頭や余韻が大事な音に
 rail-use-skin-sample = スキンのサンプルを使用
 rail-rename = 名前を変更
 rail-open-piano = ピアノロールを開く
@@ -1983,11 +1985,16 @@ worker-stem-separated-quieter = ドラムステムを分離しました (クリ�
 worker-stem-reused-quieter = 以前の分離結果からドラムステムを復元しました (クリップ防止のため { $db } dB 下げました)
 worker-channel-name = チャンネル { $id }
 worker-dialog-channel-sample = チャンネルのサンプルを選択
+worker-dialog-channel-sample-whole = カットせずに読み込むサンプルを選択
 worker-channel-gone = このチャンネルはすでに存在しません。
 worker-dialog-kit = キーサウンドキットフォルダーを選択
 worker-kit-loaded = { $kit } から { $count } キーを読み込みました
 worker-kit-loaded-variants = { $kit } から { $count } キー ({ $variants } 種類の長さ) を読み込みました
 worker-kit-duplicates = { $loaded } (重複キーのファイル { $count } 件あり)
+worker-kit-untrimmed =
+    { $count ->
+       *[other] { $loaded } { $count } 個のキーは MP3 か FLAC のため、先頭の無音がそのまま残ります。
+    }
 worker-dialog-midi = MIDI ファイルをインポート
 worker-map-needs-name = マッピングに名前を付けてください。
 worker-no-midi-import = 開いている MIDI インポートがありません。
@@ -2011,6 +2018,11 @@ worker-skipped-not-audio = 音声ファイルではない { $count } 件をス�
 worker-nothing-to-copy = コピーするファイルがありません
 worker-no-project = 先にプロジェクトを開くか作成してください。
 worker-folder-unreadable = フォルダー { $folder } を読み込めませんでした。{ $detail }
+worker-sample-trimmed = { $file } を読み込みました（先頭 { $start } ms、末尾 { $end } ms をカット）
+worker-samples-trimmed =
+    { $count ->
+       *[other] { $count } 個のサンプルの無音をカットしました
+    }
 
 ## App shell: startup lines (D-56), toasts, recovery (D-131), drum separation card (D-72)
 
