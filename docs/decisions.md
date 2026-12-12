@@ -24,6 +24,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-171 | Integer times as stable keeps them: truncated snaps and slider edges, hits read the volume envelope at `+5 ms` | [decisions/stable-times.md](decisions/stable-times.md) |
 | D-172 | Song overview seek bar: click or drag seeks and the view follows, Kiai and bookmark cues, 20 pt (issue #3) | [decisions/song-overview.md](decisions/song-overview.md) |
 | D-173 to D-181 | Tester feedback after v1.2.0: missing difficulties can be left out and removed, Left and Right step a snap, channel rows tinted in their colour and resizable, channel groups, a *when stacked* rule per channel, a channel's volume over time, samples trimmed of silence when loaded, linked pattern clips (project format 4) | [decisions/tester-feedback-1-2.md](decisions/tester-feedback-1-2.md) |
+| D-182 to D-191 | UX pass on that round: open calls confirmed, patterns easy to find and edit, tall rows, menus and `?` sheet coverage, mapper-facing names (*On shared hits*, *Volume curve*), state badges, costs where chosen, trim feedback, missing-difficulty removal, smaller follow-ups | [decisions/tester-feedback-1-2-ux.md](decisions/tester-feedback-1-2-ux.md) |
 
 ## Answered questions
 

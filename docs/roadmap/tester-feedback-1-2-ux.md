@@ -9,19 +9,15 @@ specs and strings, not from the running app. **No finding has been checked again
 code yet**, and none are applied. File and line references are from the review at
 `a6cad56` and may have moved. Before fixing one, read the code and confirm it.
 
-The user has **not yet picked** which UX changes to make (part B). Part A is bugs, and
-the plan is to fix those without asking, once each is confirmed.
+Decisions: [decisions/tester-feedback-1-2-ux.md](../decisions/tester-feedback-1-2-ux.md)
+(D-182 to D-191). **The user took all of part B and the smaller suggestions**
+(2026-12-12), and kept the implementer's three open calls as built (D-182). Part A is
+bugs, fixed without asking once each is confirmed.
 
 ## Resume here
 1. Confirm and fix part A, one commit per fix, with a test each.
-2. Ask the user which of part B to take. The suggestion they were given: all of B1 to
-   B6, plus the trim toast from B7. Record their picks as decisions (D-182 onward)
-   before building.
-3. Still open from the implementer (ask with part B):
-   - Should *Mix in* go into the highest channel sounding at the moment, not the
-     nearest higher one?
-   - Should pattern clips stay Base-only and sample-channel-only?
-   - Should a hit deleted in a lane come back the next time its pattern is edited?
+2. Build part B (D-183 to D-190) and the smaller suggestions (D-191), one commit per
+   item, updating the specs in `docs/design/` §19 to §23 and all six locales.
 
 ## A. Bugs: fix without asking (after confirming)
 - [ ] **Pattern Length field deletes steps while you type** (blocker). `clips.rs` about
