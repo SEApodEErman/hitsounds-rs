@@ -1159,7 +1159,7 @@ fn a_channel_menu_makes_a_group_and_its_header_folds_it() {
     let second = h.state().lane(1, 0.0);
     let name = pos2(h.state().geometry().rail.center().x + 40.0, second.y);
     click(&mut h, name, PointerButton::Secondary, Modifiers::NONE);
-    h.get_by_label("New group from this channel").click();
+    h.get_by_label("Put in new group").click();
     h.step();
     let id = h.state().view.project.channels[1].id;
     assert_eq!(
@@ -5082,7 +5082,7 @@ fn volume_over_time_opens_the_channels_level_curve() {
     editor.set_panel(Panel::Channel, true);
     let mut h = workspace(fixture, editor);
     h.run_steps(3);
-    h.get_by_label_contains("Volume over time").click();
+    h.get_by_label_contains("Volume curve").click();
     h.run_steps(3);
     let opened = h
         .state()

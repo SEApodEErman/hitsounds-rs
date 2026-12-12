@@ -35,7 +35,7 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
   the next layout of the clip uses the new grid.
 - **A hit edited in a lane** (deleted, moved) is the user's own from then on: the clip
   forgets it. The pattern lays it again on its next edit, so an exception that should
-  last belongs in its own pattern (*Make unique*) or outside a clip (*Unlink*).
+  last belongs in its own pattern (*Make unique*) or outside a clip (*Convert to hits*).
 - A clip owns every hit it lays, including one that was already there; deleting the
   clip removes it. Steps on a channel that is gone, or on an instrument channel (a
   moment needs a pitch, D-96), are skipped. Patterns live on the **Base layer** only.
@@ -52,7 +52,7 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
   - Drag a clip to move it, by whole snaps of the current divisor; drag its right end
     to stretch it (at least one step long). Both lay it again on release.
   - Double-click opens the pattern editor. Right-click: *Edit pattern…*, *Duplicate
-    after it*, *Make unique* (its own copy of the pattern), *Unlink* (remove the clip,
+    right after*, *Make unique* (its own copy of the pattern), *Convert to hits* (D-186; remove the clip,
     keep its hits as ordinary hits), *Delete clip* (with its hits).
   - Right-click empty strip: *Place pattern* lists the patterns; the clip starts at the
     snapped time and is one pattern long.
@@ -83,6 +83,6 @@ lists only hits that are on the base layer. Tests: `hs-core`
 | How are clip hits stored? | *Claude's call:* **as ordinary base events**, with each clip listing the hits it laid, so nothing downstream changes and a pattern edit can take exactly those back out. |
 | Pattern resolution | *Claude's call:* 1/48 beat, so every editor snap divisor fits; a pattern is whole beats long (1–64). |
 | Where can patterns be used? | *Claude's call:* **Base only, sample channels only** (instrument moments need notes). |
-| A hit edited in a lane | *Claude's call:* it leaves the clip; the pattern lays it again on its next edit. *Make unique* and *Unlink* keep exceptions. |
+| A hit edited in a lane | *Claude's call:* it leaves the clip; the pattern lays it again on its next edit. *Make unique* and *Convert to hits* keep exceptions. |
 | Moving and stretching | *Claude's call:* by the current snap; a moved clip keeps its length in beats. |
 | Timing changes | *Claude's call:* clip hits stay put like any hit (D-32); the next layout uses the new grid. |

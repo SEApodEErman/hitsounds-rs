@@ -84,7 +84,7 @@ its members are always neighbours, and its header sits above its first member:
 **The header row** is 24 pt (`GROUP_ROW_HEIGHT`) in the rack and across the lanes, in
 the chrome colour so it reads as a label, not a channel. In the rack, left to right: a
 grip that drags the group, the fold caret, a folder icon, the name, and the member
-count. A click anywhere on it folds or unfolds; right-click offers Fold / Unfold,
+count. A click anywhere on it collapses or expands; right-click offers Collapse / Expand (D-186),
 Rename (an inline field, as for a channel) and Ungroup. A channel dragged over it lights
 it as a drop target.
 

@@ -70,7 +70,7 @@ bugs, fixed without asking once each is confirmed.
   sheet). Add row resize, groups and patterns to the sheet, and *Collapse/Expand all
   groups*, *Reset all row heights* and *Edit volume curve* to the menus and
   `palette.rs`.
-- [ ] **B4. Renames**, with Neon's rewrites for most new help strings (see below):
+- [x] **B4. Renames**, with Neon's rewrites for most new help strings (see below):
   "When stacked" → "On shared hits" (to a mapper, "stacked" means hit circles); Fold /
   Unfold → Collapse / Expand; clip *Unlink* → *Convert to hits*; "Volume over time" and
   "level curve" → one name, "Volume curve".

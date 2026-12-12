@@ -1,4 +1,4 @@
-# Design: When stacked — a channel's rule under a higher channel (§20)
+# Design: On shared hits (was *When stacked*) — a channel's rule under a higher channel (§20)
 
 Status: built. Decisions: [D-178](../decisions/tester-feedback-1-2.md).
 Checklist: [roadmap/tester-feedback-1-2.md](../roadmap/tester-feedback-1-2.md).
@@ -17,7 +17,7 @@ The user chose a **per-channel option** over a rule graph (2026-12-12).
 
 ## 20.2 The rule (D-178)
 
-Each channel has **When stacked**, in Channel settings under *Hitsound in osu!*:
+Each channel has **On shared hits** (named *When stacked* until D-186), in Channel settings under *Hitsound in osu!*:
 
 | Choice | Where a higher channel plays too | Alone |
 |---|---|---|
