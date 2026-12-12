@@ -2982,6 +2982,11 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-step-one-snap"),
                     both(Action::SeekBack, Action::SeekForward),
                 ),
+                // D-191
+                (
+                    i18n::t("help-sheet-step-four-snaps"),
+                    both(Action::SeekBackFar, Action::SeekForwardFar),
+                ),
                 // D-159
                 (
                     i18n::t("help-sheet-previous-next-bookmark"),

@@ -1219,6 +1219,13 @@ impl Studio {
             if pressed(i, Action::SeekForward) {
                 return Some(Intent::Editor(Act::StepSnap(1)));
             }
+            // D-191: four snaps at once, as Shift+wheel steps.
+            if pressed(i, Action::SeekBackFar) {
+                return Some(Intent::Editor(Act::StepSnap(-4)));
+            }
+            if pressed(i, Action::SeekForwardFar) {
+                return Some(Intent::Editor(Act::StepSnap(4)));
+            }
             if project.layer.file.is_some() {
                 if pressed(i, Action::NextIssue) {
                     return Some(Intent::StepIssue { backwards: false });

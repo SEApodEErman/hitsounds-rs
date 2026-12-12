@@ -28,6 +28,8 @@ pub enum Action {
     NextBookmark,
     SeekBack,
     SeekForward,
+    SeekBackFar,
+    SeekForwardFar,
     ToolSelect,
     ToolDraw,
     ToolPaint,
@@ -65,7 +67,7 @@ pub enum Action {
 
 impl Action {
     /// In the order App settings lists them.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 42] = [
         Self::PlayPause,
         Self::GoToStart,
         Self::ToggleMonitor,
@@ -73,6 +75,8 @@ impl Action {
         Self::NextBookmark,
         Self::SeekBack,
         Self::SeekForward,
+        Self::SeekBackFar,
+        Self::SeekForwardFar,
         Self::ToolSelect,
         Self::ToolDraw,
         Self::ToolPaint,
@@ -117,6 +121,8 @@ impl Action {
             Self::NextBookmark => "next_bookmark",
             Self::SeekBack => "seek_back",
             Self::SeekForward => "seek_forward",
+            Self::SeekBackFar => "seek_back_far",
+            Self::SeekForwardFar => "seek_forward_far",
             Self::ToolSelect => "tool_select",
             Self::ToolDraw => "tool_draw",
             Self::ToolPaint => "tool_paint",
@@ -178,7 +184,9 @@ impl Action {
             | Self::PreviousBookmark
             | Self::NextBookmark
             | Self::SeekBack
-            | Self::SeekForward => "keys-group-playback",
+            | Self::SeekForward
+            | Self::SeekBackFar
+            | Self::SeekForwardFar => "keys-group-playback",
             Self::ToolSelect | Self::ToolDraw | Self::ToolPaint | Self::ToolDelete => {
                 "keys-group-tools"
             }
@@ -241,6 +249,9 @@ impl Action {
             // D-174: osu!'s editor steps the playhead a snap with the arrows.
             Self::SeekBack => vec![plain(Key::ArrowLeft)],
             Self::SeekForward => vec![plain(Key::ArrowRight)],
+            // D-191: four snaps, as Shift+wheel steps.
+            Self::SeekBackFar => vec![plain(Key::ArrowLeft).with_shift()],
+            Self::SeekForwardFar => vec![plain(Key::ArrowRight).with_shift()],
             // D-86: number keys for the tools.
             Self::ToolSelect => vec![plain(Key::Num1)],
             Self::ToolDraw => vec![plain(Key::Num2)],
@@ -301,6 +312,8 @@ impl Action {
                 | Self::Redo
                 | Self::SeekBack
                 | Self::SeekForward
+                | Self::SeekBackFar
+                | Self::SeekForwardFar
                 | Self::NextIssue
                 | Self::PreviousIssue
                 | Self::NoteUp
@@ -993,6 +1006,18 @@ mod tests {
         let mut i = input(vec![press(Key::Z, ctrl_shift, false)]);
         assert!(!map.pressed(&mut i, Action::Undo));
         assert!(map.pressed(&mut i, Action::Redo));
+    }
+
+    /// D-191: Shift+arrows step four snaps, plain arrows one, and both repeat.
+    #[test]
+    fn shift_arrows_step_four_snaps() {
+        let map = Keymap::default();
+        let mut i = input(vec![press(Key::ArrowLeft, Modifiers::SHIFT, true)]);
+        assert!(!map.pressed(&mut i, Action::SeekBack));
+        assert!(map.pressed(&mut i, Action::SeekBackFar));
+        let mut i = input(vec![press(Key::ArrowRight, Modifiers::NONE, false)]);
+        assert!(!map.pressed(&mut i, Action::SeekForwardFar));
+        assert!(map.pressed(&mut i, Action::SeekForward));
     }
 
     #[test]
