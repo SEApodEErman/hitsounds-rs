@@ -15,4 +15,4 @@ Fixes issue #3 (D-172).
   from every locale.
 - [x] Tests in `editor/tests.rs`: seek and view follow, pause and resume while playing,
   the ends of the song, bookmark targets, Follow off, and the bar's height.
-- [ ] Close issue #3 once the fix ships in a release.
+- [ ] Close issue #3 once v1.2.0 is published.

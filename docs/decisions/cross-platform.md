@@ -4,7 +4,7 @@ Index: [decisions.md](../decisions.md) · Spec: [design/cross-platform.md](../de
 
 ## Planning the macOS and Linux port (2026-12-06)
 
-The full spec is design.md §17. **Merged into `main` on 2026-12-12** (user). The macOS title bar of D-164 and the packaging of D-169 and D-170 were built the same day and go out in a patch release once checked on a Mac.
+The full spec is design.md §17. **Merged into `main` on 2026-12-12** (user). The macOS title bar of D-164 and the packaging of D-169 and D-170 were built the same day and go out in v1.2.0 (user, 2026-12-12) once checked on a Mac.
 
 | ID | Decision |
 |---|---|

@@ -588,7 +588,7 @@ None. OQ-14 to OQ-17 are answered in 17.15.
 | Should hitsounds-rs run on macOS and Linux? | **Yes**, with Windows unchanged as the reference (D-163) |
 | Window frame | **One shared egui top bar on every OS, no stock frame anywhere** (OQ-14, D-164). Windows keeps `chrome.rs`. macOS: full-size content view with the native traffic lights. Linux: no decorations, egui drag and resize, X11 and Wayland natively. *Amended 2026-12-12: Linux keeps the stock frame* (D-164) |
 | osu! under Wine | **Choose the Songs folder by hand**; only the osu! app for macOS is found, by its fixed place (user, 2026-12-12, D-167 amended) |
-| When to merge into `main` | **Before packaging** (user, 2026-12-12), once Phases 1 to 6 were done and a tester had used the Mac build. The macOS title bar, packaging and the hand checks follow in a patch release |
+| When to merge into `main` | **Before packaging** (user, 2026-12-12), once Phases 1 to 6 were done and a tester had used the Mac build. The macOS title bar, packaging and the hand checks follow in a patch release, since made v1.2.0 (user, 2026-12-12) |
 | Paid Apple Developer account, notarization? | **No, and none wanted**, as with SmartScreen on Windows. Ad-hoc-signed `.app` in a `.dmg`, *Open Anyway* on first launch (OQ-15, D-169) |
 | Linux packages | **AppImage only**, no per-distro packages. It doesn't affect Wine users: the AppImage is not sandboxed and only reads and writes files in the prefix (OQ-16, D-169) |
 | Updates on macOS and Linux | **Notify only:** check, verify, open the release page (OQ-17, D-170) |

@@ -22,8 +22,21 @@ Active and planned milestones live here; each larger planned feature gets its ow
   [roadmap/ux-and-onboarding.md](roadmap/ux-and-onboarding.md)) and its polish
   follow-ups, the wiki pages and screenshots for it. Project format unchanged (3). A
   `1.0.0` install picks it up (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.1.0`; review the drafted notes, publish, and run
+- [x] Push `main` and tag `v1.1.0`; review the drafted notes, publish, and run
   `tools/publish-wiki.ps1`.
+
+## v1.2.0 release
+- [x] Version `1.2.0` (user, 2026-12-12; replaces the planned 1.1.1 patch): the app in
+  six languages (D-150 to D-153), the Base Guide drawn osu!-style (D-162), macOS and
+  Linux with the `.dmg` and the AppImage (D-163 to D-170), times truncated as stable
+  keeps them with hit volume read at `+5 ms` (D-171), and the song overview seek bar
+  (D-172, issue #3). Project format unchanged (3). A `1.1.0` install picks it up, and
+  it is the first release macOS and Linux builds are told about (unit test in
+  `update.rs`).
+- [ ] The macOS and Linux hand checks under *Resume here* in
+  [roadmap/cross-platform.md](roadmap/cross-platform.md).
+- [ ] Push `main` and tag `v1.2.0`; review the drafted notes, publish, run
+  `tools/publish-wiki.ps1`, and close issue #3.
 
 ## Planned milestones
 
@@ -33,8 +46,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
 | Song overview seek bar (issue #3) | [D-172](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
 
 **The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
-user's choice). The macOS title bar and packaging are built too; they go out in a
-patch release once a few hand checks pass on a Mac: start at *Resume here* in
+user's choice). The macOS title bar and packaging are built too; they go out in
+v1.2.0 once a few hand checks pass on a Mac: start at *Resume here* in
 [roadmap/cross-platform.md](roadmap/cross-platform.md).
 
 ## Later (post-v1)

@@ -16,7 +16,7 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
   top bar, the `.dmg`, the AppImage, the release jobs and the update notice. The
   AppImage was built and started under WSLg. Nothing of the macOS side has run on a
   real Mac yet, and the release jobs run in full only on a tag.
-- **Next, for the patch release:** the hand checks below, then a tag.
+- **Next, for v1.2.0** (user, 2026-12-12; was a 1.1.1 patch): the hand checks below, then the `v1.2.0` tag.
 - **Hand checks still owed:**
   - **The macOS title bar:** the traffic lights sit centred in the top bar at 80 %,
     100 % and 150 % UI scale, and after resizing and leaving full screen; the menus

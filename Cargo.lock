@@ -1678,7 +1678,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hitsounds-rs"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -1725,7 +1725,7 @@ dependencies = [
 
 [[package]]
 name = "hs-audio"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "cpal",
  "rubato",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "hs-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "midly",
  "osu-format",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "hs-export"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "hs-audio",
  "hs-core",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "hs-separate"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "hs-audio",
  "ort",
@@ -1775,7 +1775,7 @@ dependencies = [
 
 [[package]]
 name = "hs-session"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "hs-audio",
  "hs-core",
@@ -2856,7 +2856,7 @@ checksum = "cf211e3776eea6aec988552fa118dd746d70e1b1e5e244058d1c98015f3e5872"
 
 [[package]]
 name = "osu-format"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",

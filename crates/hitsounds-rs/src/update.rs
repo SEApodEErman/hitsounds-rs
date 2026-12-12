@@ -1091,6 +1091,36 @@ mod tests {
         }
     }
 
+    /// v1.2.0 (D-150 to D-172): a 1.1.0 install, installed or portable, updates to it.
+    /// It is the first release with a macOS and a Linux package, so a build there
+    /// hears about it too (D-169, D-170).
+    #[test]
+    fn a_v1_1_install_moves_on_to_v1_2() {
+        let v1_2 = both("1.2.0");
+        let v1_1 = both("1.1.0");
+        let version = Version::parse("1.2.0").unwrap();
+        let (mac, linux) = (
+            notice_asset("macos", "aarch64", &version),
+            notice_asset("linux", "x86_64", &version),
+        );
+        let releases = [
+            release(
+                "v1.2.0",
+                false,
+                &[&v1_2[0], &v1_2[1], &mac, &linux, SUMS, SUMS_SIGNATURE],
+            ),
+            release("v1.1.0", false, &[&v1_1[0], &v1_1[1]]),
+        ];
+        for install in [Install::Installed, Install::Portable, Install::Notify] {
+            assert_eq!(
+                pick(&releases, "1.1.0", install).as_deref(),
+                Some("1.2.0"),
+                "{install:?}"
+            );
+            assert_eq!(pick(&releases, "1.2.0", install), None, "{install:?}");
+        }
+    }
+
     #[test]
     fn a_stable_install_never_gets_a_prerelease() {
         let a = both("0.2.0-alpha.1");
@@ -1162,14 +1192,14 @@ mod tests {
 
     #[test]
     fn notice_packages_are_named_as_the_release_workflow_names_them() {
-        let v = Version::parse("1.1.1").unwrap();
+        let v = Version::parse("1.2.0").unwrap();
         assert_eq!(
             notice_asset("macos", "aarch64", &v),
-            "hitsounds-rs-1.1.1-macos-arm64.dmg"
+            "hitsounds-rs-1.2.0-macos-arm64.dmg"
         );
         assert_eq!(
             notice_asset("linux", "x86_64", &v),
-            "hitsounds-rs-1.1.1-linux-x86_64.AppImage"
+            "hitsounds-rs-1.2.0-linux-x86_64.AppImage"
         );
     }
 
