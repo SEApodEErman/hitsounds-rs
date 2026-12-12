@@ -462,6 +462,13 @@ impl Editor {
         }
     }
 
+    /// Selects a channel picked away from its row (the mixer, the command palette) and
+    /// brings the row into view, opening its folded group (D-177).
+    pub fn pick_channel(&mut self, view: &ProjectView, id: ChannelId, emit: Emit<'_>) {
+        self.select_channel(id);
+        self.timeline.reveal(view, id, false, emit);
+    }
+
     pub fn show_difficulty(&mut self) {
         self.inspector.tab = Tab::Review;
     }

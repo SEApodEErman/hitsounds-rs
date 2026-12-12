@@ -1142,6 +1142,61 @@ fn a_channel_menu_makes_a_group_and_its_header_folds_it() {
     );
 }
 
+/// A fixture of three channels whose second sits alone in a folded group (D-177).
+fn with_folded_group() -> Fixture {
+    let mut fixture = Fixture::new(3);
+    let second = fixture.view.project.channels[1].id;
+    for edit in [
+        Edit::AddGroup {
+            name: "Drums".into(),
+            channels: vec![second],
+        },
+        Edit::FoldGroup {
+            id: 1,
+            folded: true,
+        },
+    ] {
+        fixture.apply(&edit);
+    }
+    fixture.edits.clear();
+    fixture
+}
+
+#[test]
+fn select_all_leaves_out_the_hits_of_a_folded_group() {
+    let mut h = harness(with_folded_group());
+    let at = h.state().lane(0, 3_000.0);
+    click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
+    h.key_press_modifiers(Modifiers::CTRL, Key::A);
+    h.step();
+    let second = h.state().view.project.channels[1].id;
+    let selection = &h.state().timeline.selection;
+    assert!(!selection.is_empty());
+    assert!(
+        selection.iter().all(|&(channel, _)| channel != second),
+        "{selection:?}"
+    );
+}
+
+#[test]
+fn picking_a_folded_channel_opens_its_group() {
+    let fixture = with_folded_group();
+    let second = fixture.view.project.channels[1].id;
+    let mut editor = super::Editor::new(None);
+    let mut intents = Vec::new();
+    editor.pick_channel(&fixture.view, second, &mut |i| intents.push(i));
+    assert_eq!(editor.timeline.channel, Some(second));
+    assert!(intents.iter().any(|i| matches!(
+        i,
+        Intent::Job(Job::Edit(Edit::FoldGroup { id: 1, folded: false }))
+    )));
+    // A channel already in view needs nothing.
+    let mut intents = Vec::new();
+    let first = fixture.view.project.channels[0].id;
+    editor.pick_channel(&fixture.view, first, &mut |i| intents.push(i));
+    assert!(intents.is_empty());
+}
+
 #[test]
 fn dropping_a_channel_on_a_group_header_moves_it_into_the_group() {
     let mut fixture = Fixture::new(3);

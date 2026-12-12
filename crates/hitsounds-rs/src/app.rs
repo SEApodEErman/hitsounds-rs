@@ -945,7 +945,18 @@ impl Studio {
             Intent::Job(Job::ImportStem) if self.separation.is_some() => {
                 self.announce(i18n::t("app-separation-wait"), false, now);
             }
-            Intent::SelectChannel(id) => self.editor.select_channel(id),
+            Intent::SelectChannel(id) => match self.state.as_ref().and_then(|s| s.active.clone()) {
+                // A channel picked in the mixer or the palette may sit in a folded group.
+                Some(view) => {
+                    let mut intents = Vec::new();
+                    self.editor
+                        .pick_channel(&view, id, &mut |intent| intents.push(intent));
+                    for intent in intents {
+                        self.dispatch(intent, ctx, now);
+                    }
+                }
+                None => self.editor.select_channel(id),
+            },
             Intent::ShowDifficulty => self.editor.show_difficulty(),
             Intent::Editor(act) => {
                 if self.export.is_none()

@@ -160,6 +160,8 @@ pub struct Timeline {
     /// The last wheel seek: where it went (ms) and when (UI seconds), D-92.
     wheel_seek: Option<(f64, f64)>,
     width: f32,
+    /// The height of the lanes last frame, to tell whether a channel's row is in view.
+    lanes_height: f32,
     gesture: Option<Gesture>,
     context: Option<ContextTarget>,
     /// The playhead position of the previous frame, to tell a seek from a scroll.
@@ -255,6 +257,7 @@ impl Default for Timeline {
             wheel_carry: 0.0,
             wheel_seek: None,
             width: 400.0,
+            lanes_height: 0.0,
             gesture: None,
             context: None,
             last_position: 0.0,
@@ -908,28 +911,7 @@ impl Timeline {
         self.object = issue.target;
         if let Some(channel) = issue.channel {
             self.channel = Some(channel);
-            if let Some(&row) = view.layer.rows.get(&channel) {
-                match Rows::new(&view.project, None).channel(row) {
-                    Some(row) => self.scroll = row.top,
-                    // A folded group opens to show the channel (D-177).
-                    None => {
-                        if let Some(group) = view.project.channels[row].group {
-                            let open = Edit::FoldGroup {
-                                id: group,
-                                folded: false,
-                            };
-                            // Scroll to where the channel will be once it is open.
-                            let mut unfolded = view.project.clone();
-                            if unfolded.apply(&open).is_ok()
-                                && let Some(row) = Rows::new(&unfolded, None).channel(row)
-                            {
-                                self.scroll = row.top;
-                            }
-                            edit(emit, open);
-                        }
-                    }
-                }
-            }
+            self.reveal(view, channel, true, emit);
         }
         if issue.kind == IssueKind::MissingKey {
             self.selection = issue.channel.map(|c| (c, issue.time)).into_iter().collect();
@@ -944,6 +926,45 @@ impl Timeline {
         }
         self.jump(view, issue.time);
         seek(emit, f64::from(issue.time));
+    }
+
+    /// Brings a channel's row into view: a folded group opens to show it (D-177), and
+    /// the lanes scroll to it: to its top when `to_top` (an issue jump), otherwise only
+    /// as far as it takes, so picking a row that shows never moves the lanes.
+    pub fn reveal(&mut self, view: &ProjectView, channel: ChannelId, to_top: bool, emit: Emit<'_>) {
+        let Some(&index) = view.layer.rows.get(&channel) else {
+            return;
+        };
+        let row = match Rows::new(&view.project, None).channel(index) {
+            Some(row) => row,
+            None => {
+                let Some(group) = view.project.channels[index].group else {
+                    return;
+                };
+                let open = Edit::FoldGroup {
+                    id: group,
+                    folded: false,
+                };
+                // Scroll to where the channel will be once it is open.
+                let mut unfolded = view.project.clone();
+                let row = unfolded
+                    .apply(&open)
+                    .ok()
+                    .and_then(|_| Rows::new(&unfolded, None).channel(index));
+                edit(emit, open);
+                if let Some(row) = row {
+                    self.scroll = row.top;
+                }
+                return;
+            }
+        };
+        // Out of view below: scroll just far enough to show the whole row.
+        let below = row.bottom() - self.lanes_height;
+        if to_top || row.top < self.scroll || below > row.top {
+            self.scroll = row.top;
+        } else if below > self.scroll {
+            self.scroll = below;
+        }
     }
 
     pub fn zoom(&mut self, view: &ProjectView, factor: f64, anchor: f32, now: f64, reduced: bool) {
@@ -1033,12 +1054,20 @@ impl Timeline {
         }
     }
 
+    /// Selects every hit that shows: a folded group's hits stay out, as in a box
+    /// select, so Delete or a drag never changes hits that can't be seen (D-177).
     pub fn select_all(&mut self, view: &ProjectView) {
-        self.selection = view
-            .project
+        let project = &view.project;
+        self.selection = project
             .channels
             .iter()
             .zip(&view.layer.lanes)
+            .filter(|(channel, _)| {
+                !channel
+                    .group
+                    .and_then(|id| project.group(id))
+                    .is_some_and(|group| group.folded)
+            })
             .flat_map(|(channel, lane)| lane.hits.iter().map(move |&time| (channel.id, time)))
             .collect();
     }
@@ -1225,6 +1254,7 @@ impl Timeline {
             WidgetInfo::labeled(WidgetType::Other, ready, i18n::t("canvas-editing-timeline"))
         });
         self.width = geometry.plot.width().max(1.0);
+        self.lanes_height = geometry.lanes.height();
         let max_scroll = geometry.max_scroll();
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let now = ui.input(|input| input.time);
