@@ -308,7 +308,7 @@ impl Fixture {
         Geometry::new(
             self.body,
             super::canvas::objects_strip(&self.view),
-            super::clips::strip_shown(&self.view),
+            super::clips::strip_shown(&self.view) && self.timeline.show_clips,
             self.timeline.show_wave,
             layout,
         )
@@ -5778,4 +5778,19 @@ fn dragging_a_channel_into_a_group_says_it_joins() {
     h.run_steps(2);
     assert_eq!(hint.as_deref(), Some("Drop to join Hats"));
     assert_eq!(h.state().view.project.channels[2].group, Some(1));
+}
+
+/// D-191: View can hide the Clips strip, and making a pattern shows it again.
+#[test]
+fn the_clips_strip_hides_and_a_new_pattern_brings_it_back() {
+    let mut fixture = with_clip();
+    let mut editor = super::Editor::new(None);
+    act(&mut fixture, &mut editor, Act::ClipsStrip);
+    assert!(!editor.status().clips);
+    fixture.timeline.show_clips = editor.timeline.show_clips;
+    let h = harness(fixture);
+    assert_eq!(h.state().geometry().clips.height(), 0.0, "hidden");
+    let mut fixture = with_clip();
+    act(&mut fixture, &mut editor, Act::NewPattern);
+    assert!(editor.status().clips, "a new pattern is seen");
 }

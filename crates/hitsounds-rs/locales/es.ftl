@@ -87,6 +87,7 @@ menu-fit-the-whole-song = Ajustar toda la canción
 menu-follow-the-playhead = Seguir el cabezal
 menu-keep-the-playhead-in-place = Mantener el cabezal fijo
 menu-show-the-waveform = Mostrar forma de onda
+menu-show-clips-strip = Mostrar la franja de Clips
 # La capa base o una dificultad, tal como la muestra el editor.
 menu-layer = Capa
 menu-base-all-difficulties = Base (todas las dificultades)
@@ -723,6 +724,8 @@ palette-make-pattern = Crear patrón con la selección
 palette-collapse-groups = Contraer todos los grupos
 palette-expand-groups = Expandir todos los grupos
 palette-reset-row-heights = Restablecer la altura de todas las filas
+palette-show-clips-strip = Mostrar la franja de Clips
+palette-hide-clips-strip = Ocultar la franja de Clips
 
 ## Selector de mapsets (D-87): Nuevo proyecto, Cambiar mapset y Buscar el mapset
 

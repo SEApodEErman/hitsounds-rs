@@ -103,6 +103,7 @@ menu-fit-the-whole-song = 适配整首歌曲
 menu-follow-the-playhead = 跟随播放头
 menu-keep-the-playhead-in-place = 固定播放头位置
 menu-show-the-waveform = 显示波形
+menu-show-clips-strip = 显示片段条
 menu-layer = 图层
 menu-base-all-difficulties = 基础层（所有难度）
 menu-interface-scale = 界面缩放
@@ -672,6 +673,8 @@ palette-make-pattern = 用所选内容创建样式
 palette-collapse-groups = 折叠所有分组
 palette-expand-groups = 展开所有分组
 palette-reset-row-heights = 重置所有行高
+palette-show-clips-strip = 显示片段条
+palette-hide-clips-strip = 隐藏片段条
 
 ## 谱面集选择器（D-87）：新建项目、更换谱面集与查找谱面集
 

@@ -63,6 +63,7 @@ menu-fit-the-whole-song = Fit the whole song
 menu-follow-the-playhead = Follow the playhead
 menu-keep-the-playhead-in-place = Keep the playhead in place
 menu-show-the-waveform = Show the waveform
+menu-show-clips-strip = Show the Clips strip
 # The base layer or one difficulty, as the editor shows it.
 menu-layer = Layer
 menu-base-all-difficulties = Base (all difficulties)
@@ -695,6 +696,8 @@ palette-make-pattern = Make pattern from selection
 palette-collapse-groups = Collapse all groups
 palette-expand-groups = Expand all groups
 palette-reset-row-heights = Reset all row heights
+palette-show-clips-strip = Show the Clips strip
+palette-hide-clips-strip = Hide the Clips strip
 
 ## Mapset picker (D-87): New project, Change mapset and Find the mapset
 

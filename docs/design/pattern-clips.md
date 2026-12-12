@@ -51,7 +51,9 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
   the beat at or before the playhead, and opens the pattern editor on it once the
   project has it (D-183).
 - **The Clips strip** (26 pt, labelled *Clips* in the rack) sits between the Objects
-  strip and the lanes on Base once the project has a pattern. Each clip is a block
+  strip and the lanes on Base once the project has a pattern. *Show the Clips strip*
+  in View (and the palette) hides it to give the lanes its height; the choice is kept
+  between runs, and making a pattern shows the strip again (D-191). Each clip is a block
   with the pattern's name and a faint line at each repeat, tinted in its pattern's
   colour (from the channel palette by pattern id) with a stripe of it down its left
   edge; the selected clip's other clips are tinted stronger and outlined in it. Where

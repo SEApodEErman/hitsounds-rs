@@ -77,6 +77,7 @@ menu-fit-the-whole-song = 曲全体を表示
 menu-follow-the-playhead = 再生ヘッドを追従
 menu-keep-the-playhead-in-place = 再生ヘッドを固定
 menu-show-the-waveform = 波形を表示
+menu-show-clips-strip = クリップ欄を表示
 menu-layer = レイヤー
 menu-base-all-difficulties = ベース (すべての難易度)
 menu-interface-scale = インターフェース倍率
@@ -646,6 +647,8 @@ palette-make-pattern = 選択からパターンを作成
 palette-collapse-groups = すべてのグループを折りたたむ
 palette-expand-groups = すべてのグループを展開
 palette-reset-row-heights = すべての行の高さをリセット
+palette-show-clips-strip = クリップ欄を表示
+palette-hide-clips-strip = クリップ欄を隠す
 
 ## Mapset picker (D-87): New project, Change mapset and Find the mapset
 

@@ -414,6 +414,20 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Editor(Act::EditLevel(Some(channel.id))),
         ));
     }
+    // D-191: the Clips strip, when there is one to show or hide.
+    if !project.project.patterns.is_empty() {
+        let shown = cx.editor.is_none_or(|status| status.clips);
+        list.push(Command::text(
+            if shown {
+                "palette-hide-clips-strip"
+            } else {
+                "palette-show-clips-strip"
+            },
+            "",
+            icons::REPEAT,
+            Intent::Editor(Act::ClipsStrip),
+        ));
+    }
     // D-183: patterns, on Base.
     if layer.is_none() {
         if cx.editor.is_some_and(|status| status.selected > 0) {

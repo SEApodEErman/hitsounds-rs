@@ -144,6 +144,8 @@ pub enum Act {
     KeepPlayhead,
     /// Show or hide the song waveform (D-92).
     Waveform,
+    /// Show or hide the Clips strip (D-191).
+    ClipsStrip,
     SelectAll,
     Deselect,
     DeleteSelection,
@@ -189,6 +191,8 @@ pub struct Status {
     pub follow: bool,
     pub keep_playhead: bool,
     pub waveform: bool,
+    /// The Clips strip isn't hidden (D-191).
+    pub clips: bool,
     pub browser: bool,
     pub inspector: Option<Tab>,
     pub mixer: bool,
@@ -359,6 +363,7 @@ impl Editor {
             timeline: {
                 let mut timeline = Timeline::default();
                 timeline.show_wave = flag("waveform-shown", true);
+                timeline.show_clips = flag("clips-shown", true);
                 timeline.keep_playhead = flag("keep-playhead", true);
                 timeline
             },
@@ -383,6 +388,7 @@ impl Editor {
         storage.set_string("mixer-open", self.mixer_open.to_string());
         storage.set_string("piano-open", self.piano_open.to_string());
         storage.set_string("waveform-shown", self.timeline.show_wave.to_string());
+        storage.set_string("clips-shown", self.timeline.show_clips.to_string());
         storage.set_string("keep-playhead", self.timeline.keep_playhead.to_string());
     }
 
@@ -419,14 +425,16 @@ impl Editor {
     }
 
     pub fn new_project(&mut self) {
-        let (tool, show_wave, keep_playhead) = (
+        let (tool, show_wave, show_clips, keep_playhead) = (
             self.timeline.tool,
             self.timeline.show_wave,
+            self.timeline.show_clips,
             self.timeline.keep_playhead,
         );
         self.timeline = Timeline::default();
         self.timeline.tool = tool;
         self.timeline.show_wave = show_wave;
+        self.timeline.show_clips = show_clips;
         self.timeline.keep_playhead = keep_playhead;
         self.inspector = inspector::Inspector::default();
         self.piano = piano_roll::PianoRoll::default();
@@ -537,6 +545,7 @@ impl Editor {
             follow: self.timeline.follow,
             keep_playhead: self.timeline.keep_playhead,
             waveform: self.timeline.show_wave,
+            clips: self.timeline.show_clips,
             browser: self.browser_open,
             inspector: self.inspector_open.then_some(self.inspector.tab),
             mixer: self.mixer_open,
@@ -584,6 +593,7 @@ impl Editor {
             Act::Follow => self.timeline.follow = !self.timeline.follow,
             Act::KeepPlayhead => self.timeline.keep_playhead = !self.timeline.keep_playhead,
             Act::Waveform => self.timeline.show_wave = !self.timeline.show_wave,
+            Act::ClipsStrip => self.timeline.show_clips = !self.timeline.show_clips,
             Act::SelectAll => match piano_channel {
                 Some(ch) => self.piano.select_all(view, ch),
                 None => self.timeline.select_all(view),
@@ -628,6 +638,8 @@ impl Editor {
                     Some(change) => {
                         canvas::edit(emit, change);
                         self.timeline.selection.clear();
+                        // The new clip must be seen (D-191).
+                        self.timeline.show_clips = true;
                     }
                     None => emit(Intent::Notice(i18n::t("notice-pattern-needs-hits"))),
                 }
@@ -636,6 +648,7 @@ impl Editor {
                 Some((change, id)) => {
                     canvas::edit(emit, change);
                     self.timeline.clips.opening = Some(id);
+                    self.timeline.show_clips = true;
                 }
                 None => emit(Intent::Notice(i18n::t("notice-pattern-needs-base"))),
             },

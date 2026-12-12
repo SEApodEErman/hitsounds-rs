@@ -599,6 +599,17 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) {
             emit(Intent::Editor(Act::Waveform));
         }
+        // D-191: the Clips strip takes height on small windows; hide it here.
+        let patterns = project.is_some_and(|p| !p.project.patterns.is_empty());
+        if check(
+            ui,
+            editor.is_some_and(|status| status.clips),
+            &i18n::t("menu-show-clips-strip"),
+            "",
+            editing && patterns,
+        ) {
+            emit(Intent::Editor(Act::ClipsStrip));
+        }
         ui.separator();
         // D-185: layout for every row at once.
         let groups = project.map_or(&[][..], |p| p.project.groups.as_slice());

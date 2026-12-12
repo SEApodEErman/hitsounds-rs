@@ -139,6 +139,9 @@ pub struct Timeline {
     pub plain_click_adds: bool,
     /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch (D-92).
     pub show_wave: bool,
+    /// The Clips strip shows on Base once there is a pattern (D-181); View can hide it
+    /// to give the lanes its height (D-191).
+    pub show_clips: bool,
     /// Which difficulty's objects the Base layer's read-only Guide strip shows (D-154):
     /// `None` picks the one with the most objects, `Some("")` hides the guide, and
     /// `Some(file)` pins that difficulty. It lasts for the session.
@@ -241,6 +244,7 @@ impl Default for Timeline {
             keep_playhead: true,
             plain_click_adds: false,
             show_wave: true,
+            show_clips: true,
             guide_diff: None,
             model_ready: false,
             runtime_ready: false,
@@ -1256,7 +1260,7 @@ impl Timeline {
         let geometry = Geometry::new(
             rect,
             objects_strip(view),
-            super::clips::strip_shown(view),
+            super::clips::strip_shown(view) && self.show_clips,
             self.show_wave,
             &layout,
         );

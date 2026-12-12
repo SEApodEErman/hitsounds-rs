@@ -70,6 +70,7 @@ menu-fit-the-whole-song = 전체 곡 맞추기
 menu-follow-the-playhead = 재생 헤드 따라가기
 menu-keep-the-playhead-in-place = 재생 헤드 위치 고정
 menu-show-the-waveform = 파형 표시
+menu-show-clips-strip = 클립 줄 표시
 menu-layer = 레이어
 menu-base-all-difficulties = 베이스 (모든 난이도)
 menu-interface-scale = 인터페이스 배율
@@ -639,6 +640,8 @@ palette-make-pattern = 선택으로 패턴 만들기
 palette-collapse-groups = 모든 그룹 접기
 palette-expand-groups = 모든 그룹 펼치기
 palette-reset-row-heights = 모든 행 높이 초기화
+palette-show-clips-strip = 클립 줄 표시
+palette-hide-clips-strip = 클립 줄 숨기기
 
 ## Mapset picker (D-87): New project, Change mapset and Find the mapset
 

@@ -90,7 +90,7 @@ bugs, fixed without asking once each is confirmed.
   difficulty's own panel, or keep the missing tab in the layer strip from opening into
   an empty layer. Make `notice-missing-diff` say where to remove it.
 
-### Smaller suggestions in the review
+### Smaller suggestions in the review (all built, D-191)
 - Shift+Left and Shift+Right step 4 snaps, like Shift+wheel (D-174 left them unbound).
 - `help-sheet-step-one-snap` → "Step back / forward one snap (a beat while playing)".
 - Tint the mixer strips like the rack (D-175), perhaps at 9 % and 15 %, and soften the

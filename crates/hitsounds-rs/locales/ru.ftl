@@ -88,6 +88,7 @@ menu-fit-the-whole-song = Показать всю песню
 menu-follow-the-playhead = Следовать за курсором
 menu-keep-the-playhead-in-place = Держать курсор на месте
 menu-show-the-waveform = Показать волновую форму
+menu-show-clips-strip = Показывать полосу клипов
 menu-layer = Слой
 menu-base-all-difficulties = Базовый (все сложности)
 menu-interface-scale = Масштаб интерфейса
@@ -667,6 +668,8 @@ palette-make-pattern = Сделать паттерн из выделения
 palette-collapse-groups = Свернуть все группы
 palette-expand-groups = Развернуть все группы
 palette-reset-row-heights = Сбросить высоту всех строк
+palette-show-clips-strip = Показать полосу клипов
+palette-hide-clips-strip = Скрыть полосу клипов
 
 ## Выбор мапсета (D-87): Новый проект, Сменить мапсет и Найти мапсет
 
