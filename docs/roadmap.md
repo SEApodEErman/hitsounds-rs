@@ -40,6 +40,21 @@ Active and planned milestones live here; each larger planned feature gets its ow
   [roadmap/cross-platform.md](roadmap/cross-platform.md). A problem they find goes in a
   1.2.1.
 
+## v1.3.0 release
+- [x] Version `1.3.0` (2026-12-13): the tester-feedback round after v1.2.0 (D-173 to
+  D-181: a missing difficulty can leave the project, Left and Right step a snap, row
+  tints and heights, channel groups, On shared hits, per-channel volume curves, silence
+  trimmed on load, linked pattern clips), its UX pass (D-182 to D-191), keysound
+  folding on hitsound import (D-192) and the song audio chooser with per-difficulty
+  playback (D-193), with wiki pages and screenshots for them. **Project format 4**
+  (D-181): 1.2.0 and older can't open a project saved by 1.3.0. A `1.2.0` install
+  picks it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.3.0`; the user reviews the drafted notes and publishes,
+  then run `tools/publish-wiki.ps1`.
+- [ ] The hand checks under *Before release* in
+  [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) (the user may ship
+  before them, as for v1.2.0).
+
 ## Planned milestones
 
 | Milestone | Decisions | Checklist |

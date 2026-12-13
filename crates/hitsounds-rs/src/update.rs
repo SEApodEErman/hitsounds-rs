@@ -1121,6 +1121,42 @@ mod tests {
         }
     }
 
+    /// v1.3.0 (D-173 to D-193): a 1.2.0 install on any OS, installed, portable or
+    /// told only, moves on to it.
+    #[test]
+    fn a_v1_2_install_moves_on_to_v1_3() {
+        let v1_3 = both("1.3.0");
+        let v1_2 = both("1.2.0");
+        let assets = |v: &str| {
+            let version = Version::parse(v).unwrap();
+            (
+                notice_asset("macos", "aarch64", &version),
+                notice_asset("linux", "x86_64", &version),
+            )
+        };
+        let ((mac3, linux3), (mac2, linux2)) = (assets("1.3.0"), assets("1.2.0"));
+        let releases = [
+            release(
+                "v1.3.0",
+                false,
+                &[&v1_3[0], &v1_3[1], &mac3, &linux3, SUMS, SUMS_SIGNATURE],
+            ),
+            release(
+                "v1.2.0",
+                false,
+                &[&v1_2[0], &v1_2[1], &mac2, &linux2, SUMS, SUMS_SIGNATURE],
+            ),
+        ];
+        for install in [Install::Installed, Install::Portable, Install::Notify] {
+            assert_eq!(
+                pick(&releases, "1.2.0", install).as_deref(),
+                Some("1.3.0"),
+                "{install:?}"
+            );
+            assert_eq!(pick(&releases, "1.3.0", install), None, "{install:?}");
+        }
+    }
+
     #[test]
     fn a_stable_install_never_gets_a_prerelease() {
         let a = both("0.2.0-alpha.1");
@@ -1192,14 +1228,14 @@ mod tests {
 
     #[test]
     fn notice_packages_are_named_as_the_release_workflow_names_them() {
-        let v = Version::parse("1.2.0").unwrap();
+        let v = Version::parse("1.3.0").unwrap();
         assert_eq!(
             notice_asset("macos", "aarch64", &v),
-            "hitsounds-rs-1.2.0-macos-arm64.dmg"
+            "hitsounds-rs-1.3.0-macos-arm64.dmg"
         );
         assert_eq!(
             notice_asset("linux", "x86_64", &v),
-            "hitsounds-rs-1.2.0-linux-x86_64.AppImage"
+            "hitsounds-rs-1.3.0-linux-x86_64.AppImage"
         );
     }
 
