@@ -236,9 +236,26 @@ impl Session {
         path: &Path,
         skin_dir: Option<PathBuf>,
     ) -> Result<Self, String> {
+        Self::create_with_reference(on_change, mapset_dir, path, skin_dir, None)
+    }
+
+    /// Creates a new project, optionally locking its song audio and base timing to
+    /// `reference_diff` (chosen by the user when the mapset has multiple song audio files).
+    pub fn create_with_reference(
+        on_change: OnMapsetChange,
+        mapset_dir: &Path,
+        path: &Path,
+        skin_dir: Option<PathBuf>,
+        reference_diff: Option<String>,
+    ) -> Result<Self, String> {
         let mapset_dir = directory(mapset_dir)?;
         let mapset = read_targets(&mapset_dir)?;
-        let reference = mapset.reference().expect("read_targets found a difficulty");
+        let reference_diff = reference_diff
+            .filter(|f| is_filename(f) && is_osu(Path::new(f)))
+            .and_then(|f| mapset.reference_file(Some(&f)).map(str::to_owned));
+        let reference = mapset
+            .reference_for(reference_diff.as_deref())
+            .expect("read_targets found a difficulty");
         let parent = directory(path.parent().ok_or("Choose a project location.")?)?;
         outside_mapset(&parent, &mapset_dir)?;
         let mut folder = path
@@ -260,6 +277,7 @@ impl Session {
                 .map_or_else(|| "Untitled".into(), |n| n.to_string_lossy().into_owned())
         });
         let mut project = Project::new(name, mapset_dir);
+        project.audio.reference_diff = reference_diff;
         mapset.update_profiles(&mut project);
         std::fs::create_dir(&project_dir).map_err(|e| format!("{}: {e}", project_dir.display()))?;
         if let Err(e) = project.save(&file) {
@@ -370,6 +388,13 @@ impl Session {
             return Err(format!(
                 "Invalid difficulty filename in project: {}",
                 invalid.file
+            ));
+        }
+        if let Some(ref_diff) = &project.audio.reference_diff
+            && (!is_filename(ref_diff) || !is_osu(Path::new(ref_diff)))
+        {
+            return Err(format!(
+                "Invalid reference difficulty filename in project: {ref_diff}"
             ));
         }
         let mapset = Mapset::read(&project.mapset_dir)?;
@@ -563,7 +588,7 @@ impl Session {
             .active
             .as_deref()
             .and_then(|file| self.mapset.diffs.get(file));
-        let reference = self.mapset.reference();
+        let reference = self.reference();
         let timing = difficulty.or(reference);
         let events = profile.map(|p| p.apply_overrides(shown.base_events()));
         let last_event = shown
@@ -575,7 +600,9 @@ impl Session {
         let last_object = timing
             .and_then(|d| d.timeline.edges.last())
             .map_or(0, |e| e.time);
-        let mut warnings = self.mapset.warnings.clone();
+        let mut warnings = self
+            .mapset
+            .warnings_for(self.project.audio.reference_diff.as_deref());
         warnings.extend(self.watch_warning.iter().cloned());
         warnings.extend(self.playback.warnings());
         warnings.extend(self.instruments.warnings(shown));
@@ -620,13 +647,33 @@ impl Session {
         }
     }
 
+    /// The project's reference difficulty: `audio.reference_diff` when present in the
+    /// mapset, else the mapset's majority-audio reference difficulty.
+    fn reference(&self) -> Option<&crate::mapset::Difficulty> {
+        self.mapset
+            .reference_for(self.project.audio.reference_diff.as_deref())
+    }
+
+    /// Distinct song audio files in the open mapset (for Project settings when a mapset
+    /// has rate-changed or alternate-audio diffs).
+    pub fn audio_choices(&self) -> Vec<crate::mapset::AudioChoice> {
+        self.mapset
+            .audio_choices(self.project.audio.reference_diff.as_deref())
+    }
+
+    /// The reference difficulty's filename currently in use.
+    pub fn reference_file(&self) -> Option<&str> {
+        self.mapset
+            .reference_file(self.project.audio.reference_diff.as_deref())
+    }
+
     /// The difficulty whose timing the timeline shows: the active one, or the
     /// reference difficulty on `Base` (D-159). An active difficulty missing from the
     /// mapset has none, rather than showing another difficulty's cues.
     fn timing_difficulty(&self) -> Option<&crate::mapset::Difficulty> {
         match self.active.as_deref() {
             Some(file) => self.mapset.diffs.get(file),
-            None => self.mapset.reference(),
+            None => self.reference(),
         }
     }
 
@@ -749,6 +796,14 @@ impl Session {
         project
             .diffs
             .retain(|d| crate::mapset::is_filename(&d.file) && is_osu(Path::new(&d.file)));
+        if project
+            .audio
+            .reference_diff
+            .as_deref()
+            .is_some_and(|f| !crate::mapset::is_filename(f) || !is_osu(Path::new(f)))
+        {
+            project.audio.reference_diff = None;
+        }
         self.mapset.update_profiles(&mut project);
         self.project = project;
         self.history = History::default();
@@ -783,6 +838,7 @@ impl Session {
             return Err("This difficulty is outside the project.".into());
         }
         self.active = file;
+        self.sync_tracks();
         self.sync_preview();
         Ok(())
     }
@@ -887,9 +943,17 @@ impl Session {
         // Runs on the worker thread, so a render shows as the app's busy state (§6).
         self.keysounds.forget_failures();
         let shown = self.shown.as_ref().unwrap_or(&self.project);
+        // While a hitsound import is open, its preview instrument kits are seeded
+        // directly in memory (D-141), so `keysounds.prepare` only touches the committed
+        // project's instruments until the user clicks Import.
+        let instruments_project = if self.hs_import.is_some() {
+            &self.project
+        } else {
+            shown
+        };
         self.instruments = self.keysounds.prepare(
             self.file.parent().expect("project file has a parent"),
-            shown,
+            instruments_project,
         );
         self.library.forget_failures();
         self.playback.forget_failures();
@@ -898,29 +962,51 @@ impl Session {
             self.playback.clear_samples();
         }
         self.hash_song();
-        let original = self.mapset.reference().and_then(|d| d.audio.as_deref());
-        let stem_matches_song = self
-            .stem_song_hashes(original)
-            .is_some_and(|(stem_hash, song_hash)| stem_hash == song_hash);
-        let stem = self
-            .project
-            .audio
-            .stem
-            .as_ref()
-            .map(|p| hs_core::paths::join_stored(self.root(), p))
-            .filter(|p| self.trust.allows(p));
+        self.sync_tracks();
+        self.sync_preview();
+    }
+
+    /// Loads the active layer's song audio track (and drum stem when the active layer
+    /// shares the project's reference song). Switching between difficulties that share
+    /// the same audio file is a no-op because `Track::load` caches by path and stamp.
+    fn sync_tracks(&mut self) {
+        let original = self.active_audio().map(Path::to_path_buf);
+        let same_song = original.as_deref() == self.song();
+        let stem_matches_song = same_song
+            && self
+                .stem_song_hashes(original.as_deref())
+                .is_some_and(|(stem_hash, song_hash)| stem_hash == song_hash);
+        let stem = same_song
+            .then(|| {
+                self.project
+                    .audio
+                    .stem
+                    .as_ref()
+                    .map(|p| hs_core::paths::join_stored(self.root(), p))
+                    .filter(|p| self.trust.allows(p))
+            })
+            .flatten();
         self.playback.sync_project_tracks(
-            original,
+            original.as_deref(),
             stem.as_deref(),
             self.project.audio.monitor,
             stem_matches_song,
         );
-        self.sync_preview();
     }
 
-    /// The song the stem is separated from and monitored against.
+    /// The song the stem is separated from and monitored against on `Base`.
     fn song(&self) -> Option<&Path> {
-        self.mapset.reference().and_then(|d| d.audio.as_deref())
+        self.reference().and_then(|d| d.audio.as_deref())
+    }
+
+    /// The audio track for the active layer: the active difficulty's own `AudioFilename`
+    /// when viewing a difficulty, else the project's reference song on `Base`.
+    fn active_audio(&self) -> Option<&Path> {
+        self.active
+            .as_deref()
+            .and_then(|file| self.mapset.diffs.get(file))
+            .and_then(|d| d.audio.as_deref())
+            .or_else(|| self.song())
     }
 
     /// Re-hashes the song when the stem is a separated one and the song file changed.
@@ -1443,7 +1529,7 @@ impl Session {
     /// Copies the needed samples into `samples/` (D-45), imports as one undo step and
     /// returns the base hits it added, to select.
     pub fn commit_hitsound_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
-        let (files, has_changes) = {
+        let (files, kit_files, has_changes) = {
             let pending = self
                 .hs_import
                 .as_ref()
@@ -1456,7 +1542,8 @@ impl Session {
                     (f, path)
                 })
                 .collect();
-            (files, pending.has_changes(&self.project))
+            let kit_files = pending.kit_files_to_copy(&self.project);
+            (files, kit_files, pending.has_changes(&self.project))
         };
         if !has_changes {
             return Err("Nothing to import: every sound is skipped or already there.".into());
@@ -1475,6 +1562,32 @@ impl Session {
                     }
                     failed.push((file, reason));
                 }
+            }
+        }
+        let root = self.root().to_path_buf();
+        for (dest_rel, src_path) in kit_files {
+            if !hs_core::paths::is_inside(&dest_rel) {
+                failed.push((
+                    dest_rel.display().to_string(),
+                    "not a file inside the project folder".into(),
+                ));
+                continue;
+            }
+            let target = root.join(&dest_rel);
+            let copy_res = (|| -> Result<(), String> {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(err)?;
+                }
+                let bytes = std::fs::read(&src_path).map_err(err)?;
+                let mut tmp = tempfile::NamedTempFile::new_in(target.parent().ok_or("no folder")?)
+                    .map_err(err)?;
+                std::io::Write::write_all(&mut tmp, &bytes).map_err(err)?;
+                tmp.as_file().sync_all().map_err(err)?;
+                tmp.persist(&target).map_err(|e| err(e.error))?;
+                Ok(())
+            })();
+            if let Err(reason) = copy_res {
+                failed.push((dest_rel.display().to_string(), reason));
             }
         }
         if !failed.is_empty() {
@@ -1540,6 +1653,60 @@ impl Session {
         self.playback.audition(&audio, volume)
     }
 
+    /// Plays a short rising preview of up to 4 keys from a folded keysound instrument.
+    pub fn audition_import_instrument(&self, id: usize) -> Result<(), String> {
+        const STEP_MS: usize = 160;
+        const RATE: u32 = 44_100;
+        let pending = self
+            .hs_import
+            .as_ref()
+            .ok_or("There's no hitsound import open.")?;
+        let inst = pending
+            .plan
+            .instruments
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or("That instrument row is gone.")?;
+        let keys: Vec<u8> = inst.keys.keys().copied().collect();
+        if keys.is_empty() {
+            return Err("This instrument has no keys to play.".into());
+        }
+        // Pick up to 4 evenly spaced keys across the range (or a rising triad near middle C).
+        let pick: Vec<u8> = if keys.len() <= 4 {
+            keys
+        } else {
+            let mid = keys
+                .iter()
+                .copied()
+                .min_by_key(|&k| k.abs_diff(60))
+                .unwrap_or(keys[0]);
+            let pos = keys.iter().position(|&k| k == mid).unwrap_or(0);
+            let start = pos.min(keys.len().saturating_sub(4));
+            keys[start..start + 4].to_vec()
+        };
+        let mut parts = Vec::new();
+        for (i, key) in pick.into_iter().enumerate() {
+            let Some((file, _)) = inst.keys.get(&key) else {
+                continue;
+            };
+            let Some(buf) = pending.buffer(file) else {
+                continue;
+            };
+            let audio = hs_audio::conform(buf, RATE, 2).map_err(err)?;
+            let lead = i * STEP_MS * RATE as usize / 1000;
+            let mut part = hs_audio::AudioBuffer::silent(RATE, 2, lead);
+            part.samples.extend_from_slice(&audio.samples);
+            parts.push(part);
+        }
+        if parts.is_empty() {
+            return Err("No readable keys to play.".into());
+        }
+        let inputs: Vec<(&hs_audio::AudioBuffer, f32)> =
+            parts.iter().map(|p| (p, inst.volume)).collect();
+        let mixed = hs_audio::mix::mix(&inputs).map_err(err)?;
+        self.playback.audition(&mixed, 1.0)
+    }
+
     /// Plays a mixed file of the import, or its rebuild from the parts.
     pub fn audition_import_mix(&self, file: &str, rebuilt: bool) -> Result<(), String> {
         let pending = self
@@ -1566,7 +1733,7 @@ impl Session {
             return;
         };
         pending.run(&self.project);
-        let preview = pending.preview_buffers();
+        let preview = pending.preview_buffers(&self.project);
         for (path, buf) in preview {
             self.library.insert(Source::File { path }, Arc::new(buf));
         }
@@ -1863,10 +2030,9 @@ impl Session {
         Ok(())
     }
 
-    /// The base layer's red lines: the first difficulty's by file name (D-95).
+    /// The base layer's red lines: from the project's reference difficulty (D-95).
     fn base_redlines(&self) -> Vec<hs_core::projection::Redline> {
-        self.mapset
-            .reference()
+        self.reference()
             .map(|d| d.timeline.redlines.clone())
             .unwrap_or_default()
     }

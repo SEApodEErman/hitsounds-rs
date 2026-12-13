@@ -2603,3 +2603,32 @@ app-restored = { $diffs ->
         [few] {" "}(удалено { $removed } созданных файла)
        *[many] {" "}(удалено { $removed } созданных файлов)
     }
+
+## Keysound folding in hitsound import & multi-audio mapset chooser
+
+hsimport-group-keysounds = Объединить найденные кейсаунды в пианоролл ({ $count })
+hsimport-group-keysounds-help = Сворачивает тональные кейсаунды на одном слоте в каналы инструментов вместо создания отдельного сэмпл-канала на каждую ноту.
+hsimport-play-instrument = Прослушать клавиши инструмента
+hsimport-include-channel = Включить этот канал в импорт
+hsimport-instrument-meta = { $keys } кл. · { $range } · { $notes } нот
+
+dialog-choose-song-audio = Выбор аудио песни
+audio-choice-warning = В этом мапсете используется несколько аудиофайлов песни (например, для тренировочных сложностей с изменённым темпом). Выберите аудио и базовый тайминг для проекта.
+audio-choice-from-imported = Из импортируемой сложности
+audio-choice-most-diffs = В большинстве сложностей
+audio-choice-used-by =
+    { $count ->
+        [one] Используется в { $count } сложности: { $diffs }
+        [few] Используется в { $count } сложностях: { $diffs }
+       *[other] Используется в { $count } сложностях: { $diffs }
+    }
+audio-choice-continue = Продолжить
+audio-choice-create = Создать проект
+audio-choice-combo-item =
+    { $count ->
+        [one] { $file } ({ $count } сложность)
+        [few] { $file } ({ $count } сложности)
+       *[other] { $file } ({ $count } сложностей)
+    }
+project-song-audio = Аудио песни
+project-song-audio-help = В этом мапсете несколько файлов AudioFilename. Выберите аудио и базовый тайминг для слоя Base; при переключении на другую сложность воспроизводится её собственное аудио.

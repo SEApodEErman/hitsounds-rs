@@ -1448,6 +1448,7 @@ pub fn dialog(
         Dialog::Confirm => i18n::t("dialog-save-your-changes"),
         Dialog::Palette => i18n::t("dialog-command-palette"),
         Dialog::Mapsets => i18n::t("dialog-choose-a-mapset"),
+        Dialog::ChooseAudio => i18n::t("dialog-choose-song-audio"),
     };
     // A stable id, whatever the title says in the active language (D-151). About
     // and its encore share one, so the encore swaps in place.
@@ -1542,8 +1543,8 @@ pub fn dialog(
                             }
                         }
                     }
-                    // Drawn by `Palette::show` and `Picker::show`, which have their own layout.
-                    Dialog::Palette | Dialog::Mapsets => {}
+                    // Drawn by `Palette::show`, `Picker::show`, and `choose_audio_dialog`.
+                    Dialog::Palette | Dialog::Mapsets | Dialog::ChooseAudio => {}
                     Dialog::Confirm => {
                         let name = state.and_then(|s| s.active.as_ref()).map_or_else(
                             || i18n::t("dialog-this-project"),
@@ -1569,6 +1570,160 @@ pub fn dialog(
                 });
         });
     if modal.should_close() {
+        emit(Intent::DismissDialog);
+    }
+}
+
+/// Modal warning that a mapset uses multiple song audio files (e.g. rate-changed
+/// practice diffs) and letting the user choose which one to use during project creation.
+pub fn choose_audio_dialog(
+    ctx: &Context,
+    prompt: &crate::worker::PendingAudioChoice,
+    selected: &mut usize,
+    available: bool,
+    emit: Emit<'_>,
+) {
+    let id = Id::new(("dialog", Dialog::ChooseAudio));
+    let width = (ctx.content_rect().width() - t::PAGE_MARGIN * 2.0).min(t::MODAL_WIDTH);
+    let max_h = (ctx.content_rect().height() * 0.67).max(160.0);
+    let frame = t::overlay();
+    let mut confirm = false;
+    let modal = egui::Modal::new(id)
+        .frame(frame)
+        .backdrop_color(t::SCRIM)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(t::icon(icons::WARNING).size(18.0).color(t::WARNING));
+                ui.label(t::display(
+                    i18n::t("dialog-choose-song-audio"),
+                    t::HEADING_SIZE,
+                ));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if t::icon_button(ui, icons::X, &i18n::t("dialog-close-dialog-esc")).clicked() {
+                        emit(Intent::DismissDialog);
+                    }
+                });
+            });
+            ui.add_space(t::GAP);
+            ui.label(t::muted(i18n::t("audio-choice-warning")));
+            ui.add_space(t::SPACE);
+
+            let has_clear_majority = prompt.choices.len() >= 2
+                && prompt.choices[0].diffs.len() > prompt.choices[1].diffs.len();
+            egui::ScrollArea::vertical()
+                .max_height((max_h - 140.0).max(120.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(available, |ui| {
+                        for (idx, choice) in prompt.choices.iter().enumerate() {
+                            let active = *selected == idx;
+                            let fill = if active { t::ACCENT_SURFACE } else { t::RAISED };
+                            let stroke = t::stroke(if active { t::ACCENT } else { t::EDGE });
+                            let resp = Frame::new()
+                                .fill(fill)
+                                .stroke(stroke)
+                                .corner_radius(t::CONTROL_RADIUS)
+                                .inner_margin(Margin::symmetric(t::SPACE as i8, t::GAP as i8))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        let glyph = if active {
+                                            icons::RADIO_BUTTON
+                                        } else {
+                                            icons::CIRCLE
+                                        };
+                                        ui.label(t::icon(glyph).size(15.0).color(if active {
+                                            t::ACCENT
+                                        } else {
+                                            t::DIM
+                                        }));
+                                        ui.label(
+                                            RichText::new(&choice.audio_name)
+                                                .strong()
+                                                .color(t::TEXT),
+                                        );
+                                        let badge = if prompt.import_osu.is_some()
+                                            && idx == prompt.default_index
+                                        {
+                                            Some(i18n::t("audio-choice-from-imported"))
+                                        } else if idx == 0 && has_clear_majority {
+                                            Some(i18n::t("audio-choice-most-diffs"))
+                                        } else {
+                                            None
+                                        };
+                                        if let Some(tag) = badge {
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(t::meta(tag, t::ACCENT));
+                                                },
+                                            );
+                                        }
+                                    });
+                                    ui.add_space(2.0);
+                                    let shown: Vec<&str> =
+                                        choice.diffs.iter().take(4).map(String::as_str).collect();
+                                    let mut names = shown.join(", ");
+                                    if choice.diffs.len() > 4 {
+                                        names.push_str(&format!(" +{}", choice.diffs.len() - 4));
+                                    }
+                                    ui.label(t::meta(
+                                        i18n::tf(
+                                            "audio-choice-used-by",
+                                            &[
+                                                ("count", choice.diffs.len().into()),
+                                                ("diffs", names.into()),
+                                            ],
+                                        ),
+                                        t::MUTED,
+                                    ));
+                                })
+                                .response
+                                .interact(Sense::click());
+                            if resp.clicked() {
+                                *selected = idx;
+                            }
+                            if resp.double_clicked() {
+                                *selected = idx;
+                                confirm = true;
+                            }
+                            ui.add_space(t::SMALL);
+                        }
+                    });
+                });
+
+            ui.add_space(t::SPACE);
+            ui.horizontal(|ui| {
+                let btn_label = if prompt.import_osu.is_some() {
+                    i18n::t("audio-choice-continue")
+                } else {
+                    i18n::t("audio-choice-create")
+                };
+                if ui
+                    .add_enabled_ui(available && *selected < prompt.choices.len(), |ui| {
+                        t::primary(ui, btn_label)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    confirm = true;
+                }
+                if ui.button(i18n::t("dialog-cancel")).clicked() {
+                    emit(Intent::DismissDialog);
+                }
+            });
+        });
+    if available && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        confirm = true;
+    }
+    if confirm && let Some(choice) = prompt.choices.get(*selected) {
+        emit(Intent::Pick(Job::CreateWithAudio {
+            mapset: prompt.mapset.clone(),
+            reference_diff: choice.reference_diff.clone(),
+            import_osu: prompt.import_osu.clone(),
+        }));
+    } else if modal.should_close() {
         emit(Intent::DismissDialog);
     }
 }
@@ -1612,6 +1767,48 @@ fn project_settings(
                 }
             });
         });
+        if project.audio_choices.len() > 1 {
+            widgets::section(ui, &i18n::t("project-song-audio"), |ui| {
+                let current_ref = project.reference_diff.as_deref();
+                let current_label = project
+                    .audio_choices
+                    .iter()
+                    .find(|c| {
+                        current_ref
+                            .is_some_and(|r| c.diff_files.iter().any(|f| f.eq_ignore_ascii_case(r)))
+                    })
+                    .or_else(|| project.audio_choices.first())
+                    .map(|c| c.audio_name.as_str())
+                    .unwrap_or("");
+                let mut chosen = project.reference_diff.clone();
+                egui::ComboBox::from_id_salt("project-song-audio")
+                    .selected_text(current_label)
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for choice in &project.audio_choices {
+                            let label = i18n::tf(
+                                "audio-choice-combo-item",
+                                &[
+                                    ("file", choice.audio_name.as_str().into()),
+                                    ("count", choice.diffs.len().into()),
+                                ],
+                            );
+                            let selected = current_ref.is_some_and(|r| {
+                                choice.diff_files.iter().any(|f| f.eq_ignore_ascii_case(r))
+                            });
+                            if ui.selectable_label(selected, label).clicked() && !selected {
+                                chosen = Some(choice.reference_diff.clone());
+                            }
+                        }
+                    });
+                if chosen != project.reference_diff {
+                    emit(Intent::Job(Job::Edit(Edit::SetReferenceDiff {
+                        file: chosen,
+                    })));
+                }
+                widgets::help(ui, &i18n::t("project-song-audio-help"));
+            });
+        }
         widgets::section(ui, &i18n::t("project-drum-stem"), |ui| {
             drum_stem(ui, state, project, separating, emit);
         });

@@ -2665,3 +2665,30 @@ app-restored = { $diffs ->
         [one] {" "}({ $removed } generated file removed)
        *[other] {" "}({ $removed } generated files removed)
     }
+
+## Keysound folding in hitsound import & multi-audio mapset chooser
+
+hsimport-group-keysounds = Group detected keysounds into piano roll ({ $count })
+hsimport-group-keysounds-help = Folds pitched keysounds on the same slot into instrument channels instead of creating one sample channel per key.
+hsimport-play-instrument = Preview this instrument's keys
+hsimport-include-channel = Include this channel in the import
+hsimport-instrument-meta = { $keys } keys · { $range } · { $notes } notes
+
+dialog-choose-song-audio = Choose song audio
+audio-choice-warning = This mapset uses more than one song audio file (for example, rate-changed or practice difficulties). Choose which song audio and base timing this project should use.
+audio-choice-from-imported = From imported difficulty
+audio-choice-most-diffs = Most difficulties
+audio-choice-used-by =
+    { $count ->
+        [one] Used by { $count } difficulty: { $diffs }
+       *[other] Used by { $count } difficulties: { $diffs }
+    }
+audio-choice-continue = Continue
+audio-choice-create = Create project
+audio-choice-combo-item =
+    { $count ->
+        [one] { $file } ({ $count } diff)
+       *[other] { $file } ({ $count } diffs)
+    }
+project-song-audio = Song audio
+project-song-audio-help = This mapset has multiple AudioFilename entries. Choose which song and base timing the Base layer uses; switching to another difficulty still plays its own audio.

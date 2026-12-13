@@ -11,6 +11,7 @@
 //! * [`soundfont`]: SoundFont notes rendered to samples (D-100).
 //! * [`guard`]: a decoder panic on a bad file becomes an error (D-130).
 //! * [`unmix`]: finding the parts merged hitsound files were mixed from (D-136).
+//! * [`pitch`]: monophonic pitch and tonality detection for keysound import.
 
 pub mod buffer;
 pub mod decode;
@@ -19,6 +20,7 @@ pub mod guard;
 pub mod mix;
 pub mod mixer;
 pub mod peaks;
+pub mod pitch;
 pub mod resample;
 pub mod soundfont;
 pub mod stretch;
@@ -26,7 +28,9 @@ pub mod transport;
 pub mod unmix;
 
 pub use buffer::AudioBuffer;
-pub use decode::{DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim, duration_ms};
+pub use decode::{
+    DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim, duration_ms,
+};
 pub use engine::{Engine, EngineError};
 pub use mixer::{Command, FILE_VOICES, Mixer, SKIN_DEFAULT_VOICES, Scheduled, cut_short};
 pub use resample::{conform, resample};

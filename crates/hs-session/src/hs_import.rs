@@ -7,12 +7,13 @@
 //! Committing is one `Batch` edit.
 
 use crate::midi_import::ColourFor;
-use hs_audio::{AudioBuffer, decode_bytes, decode_file, unmix};
+use hs_audio::{AudioBuffer, decode_bytes, decode_file, pitch, unmix};
 use hs_core::import::overrides::{self, OverridesPlan};
 use hs_core::import::plan::{
-    self, CheckContext, Choices, Composition, PartKey, PartSound, Plan, Row, RowKey,
+    self, CheckContext, Choices, Composition, DetectedPitch, PartKey, PartSound, Plan, Row, RowKey,
 };
 use hs_core::import::source::{self, Folder, SliderBodies, SlotSample, SourceDiff};
+use hs_core::instrument::{InstrumentSource, Kit, KitVariant, MiddleC, VariantRule};
 use hs_core::packing::SliderSound;
 use hs_core::{
     ChannelId, ChannelKind, ChannelProps, Curve, Edit, Ms, Override, Project, SampleSource,
@@ -28,6 +29,19 @@ use std::path::{Path, PathBuf};
 pub enum Target {
     New,
     Existing(ChannelId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Landed {
+    Row {
+        index: usize,
+        id: ChannelId,
+        new: bool,
+    },
+    Instrument {
+        index: usize,
+        id: ChannelId,
+    },
 }
 
 /// A change made in the import tab.
@@ -79,6 +93,28 @@ pub enum HsChange {
     ReplaceVolume(bool),
     /// Import custom slider body sounds (slides, whistles and uniform ticks, D-148).
     ImportSliderBodies(bool),
+    /// Fold detected pitched keysounds into instrument channels (piano roll).
+    GroupKeysounds(bool),
+    /// Skip or include a folded keysound instrument channel.
+    SkipInstrument {
+        id: usize,
+        skip: bool,
+    },
+    /// Rename a folded keysound instrument channel before importing.
+    RenameInstrument {
+        id: usize,
+        name: String,
+    },
+    /// Change a folded keysound instrument channel's sample set.
+    InstrumentSet {
+        id: usize,
+        set: SampleSet,
+    },
+    /// Set a folded keysound instrument channel's volume before importing (linear 0.05..=1.0).
+    InstrumentVolume {
+        id: usize,
+        volume: f32,
+    },
     /// The split's thresholds (§13.3); the files are analysed again.
     Settings(unmix::Settings),
 }
@@ -237,6 +273,8 @@ impl PendingHitsounds {
             overrides: OverridesPlan::default(),
             plan: Plan {
                 rows: Vec::new(),
+                instruments: Vec::new(),
+                detected_keysounds: 0,
                 broken: Vec::new(),
                 check: None,
             },
@@ -330,34 +368,88 @@ impl PendingHitsounds {
     }
 
     /// Decodes any files in `names` not yet decoded from `dir`; returns true if any new
-    /// buffer was added (requiring re-analysis).
+    /// buffer was added (requiring re-analysis). Reads, hashes and decodes in parallel so
+    /// keysounded mapsets with hundreds of `.ogg` files don't stall on one core.
     fn decode_names_in(&mut self, dir: &Path, names: Vec<String>) -> bool {
-        let mut added = false;
-        for name in names {
-            if self.file_index.contains_key(&name) || self.unreadable.contains(&name) {
-                continue;
-            }
-            let file = dir.join(&name);
+        let pending: Vec<String> = names
+            .into_iter()
+            .filter(|name| !self.file_index.contains_key(name) && !self.unreadable.contains(name))
+            .collect();
+        if pending.is_empty() {
+            return false;
+        }
+        enum Decoded {
+            Ok { hash: [u8; 32], audio: AudioBuffer },
+            Err,
+        }
+        let decode_one = |name: &str| -> Decoded {
+            let file = dir.join(name);
             let Ok(bytes) = std::fs::read(&file) else {
-                self.unreadable.push(name);
-                continue;
+                return Decoded::Err;
             };
             let hash: [u8; 32] = Sha256::digest(&bytes).into();
-            if let Some(&i) = self.by_hash.get(&hash) {
-                self.file_index.insert(name.clone(), i);
-                self.file_dirs.insert(name, dir.to_path_buf());
-                continue;
-            }
             let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
             match decode_bytes(bytes, ext) {
-                Ok(audio) => {
-                    self.by_hash.insert(hash, self.buffers.len());
-                    self.file_index.insert(name.clone(), self.buffers.len());
-                    self.file_dirs.insert(name, dir.to_path_buf());
-                    self.buffers.push(audio);
-                    added = true;
+                Ok(audio) => Decoded::Ok { hash, audio },
+                Err(_) => Decoded::Err,
+            }
+        };
+        let threads = if pending.len() < 8 {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(pending.len())
+        };
+        let results: Vec<(String, Decoded)> = if threads <= 1 {
+            pending
+                .into_iter()
+                .map(|name| {
+                    let res = decode_one(&name);
+                    (name, res)
+                })
+                .collect()
+        } else {
+            let chunk = pending.len().div_ceil(threads);
+            let mut out: Vec<Option<(String, Decoded)>> =
+                (0..pending.len()).map(|_| None).collect();
+            std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for (idx, slice) in pending.chunks(chunk).enumerate() {
+                    let offset = idx * chunk;
+                    handles.push(s.spawn(move || {
+                        slice
+                            .iter()
+                            .enumerate()
+                            .map(|(k, name)| (offset + k, name.clone(), decode_one(name)))
+                            .collect::<Vec<_>>()
+                    }));
                 }
-                Err(_) => self.unreadable.push(name),
+                for h in handles {
+                    for (i, name, res) in h.join().expect("decode worker") {
+                        out[i] = Some((name, res));
+                    }
+                }
+            });
+            out.into_iter().map(Option::unwrap).collect()
+        };
+        let mut added = false;
+        for (name, res) in results {
+            match res {
+                Decoded::Ok { hash, audio } => {
+                    if let Some(&i) = self.by_hash.get(&hash) {
+                        self.file_index.insert(name.clone(), i);
+                        self.file_dirs.insert(name, dir.to_path_buf());
+                    } else {
+                        self.by_hash.insert(hash, self.buffers.len());
+                        self.file_index.insert(name.clone(), self.buffers.len());
+                        self.file_dirs.insert(name, dir.to_path_buf());
+                        self.buffers.push(audio);
+                        added = true;
+                    }
+                }
+                Decoded::Err => self.unreadable.push(name),
             }
         }
         added
@@ -394,8 +486,72 @@ impl PendingHitsounds {
         self.part_label(target)
     }
 
-    /// The composition of every file from the analysis.
+    /// The composition of every file from the analysis, plus monophonic pitch detection
+    /// on every part so keysounds can fold into piano-roll instrument channels.
     fn split(&mut self) {
+        let part_indices: Vec<usize> = self
+            .analysis
+            .sounds
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.is_part())
+            .map(|(i, _)| i)
+            .collect();
+        let threads = if part_indices.len() < 8 {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(part_indices.len())
+        };
+        let detected: Vec<(usize, DetectedPitch)> = if threads <= 1 {
+            part_indices
+                .into_iter()
+                .filter_map(|i| {
+                    let buf = &self.buffers[self.analysis.sounds[i].reference];
+                    let p = pitch::detect(buf)?;
+                    Some((
+                        i,
+                        DetectedPitch {
+                            key: p.key,
+                            confidence: p.confidence,
+                            duration_ms: p.duration_ms,
+                        },
+                    ))
+                })
+                .collect()
+        } else {
+            let chunk = part_indices.len().div_ceil(threads);
+            let buffers = &self.buffers;
+            let sounds = &self.analysis.sounds;
+            let mut out = Vec::new();
+            std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for slice in part_indices.chunks(chunk) {
+                    handles.push(s.spawn(move || {
+                        slice
+                            .iter()
+                            .filter_map(|&i| {
+                                let p = pitch::detect(&buffers[sounds[i].reference])?;
+                                Some((
+                                    i,
+                                    DetectedPitch {
+                                        key: p.key,
+                                        confidence: p.confidence,
+                                        duration_ms: p.duration_ms,
+                                    },
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                for h in handles {
+                    out.extend(h.join().expect("pitch detect worker"));
+                }
+            });
+            out
+        };
         self.comp = Composition {
             files: self
                 .file_index
@@ -411,6 +567,7 @@ impl PendingHitsounds {
                 .filter(|(_, s)| matches!(s.kind, unmix::SoundKind::Unresolved { .. }))
                 .map(|(i, _)| i)
                 .collect(),
+            pitches: detected.into_iter().collect(),
         };
     }
 
@@ -499,22 +656,21 @@ impl PendingHitsounds {
 
         // Detect whether keeping reused existing channels in place inverts planned priority.
         let mut post_ids: Vec<ChannelId> = project.channels.iter().map(|c| c.id).collect();
-        let landing = self.landing(project);
-        for &(_, id, new) in &landing {
+        let landing = self.unified_landing(project);
+        let mut has_reused = false;
+        let mut planned_ids = Vec::with_capacity(landing.len());
+        for item in &landing {
+            let (id, new) = match *item {
+                Landed::Row { id, new, .. } => (id, new),
+                Landed::Instrument { id, .. } => (id, true),
+            };
             if new {
                 post_ids.push(id);
+            } else {
+                has_reused = true;
             }
+            planned_ids.push(id);
         }
-        let mut has_reused = false;
-        let planned_ids: Vec<ChannelId> = landing
-            .iter()
-            .map(|&(_, id, new)| {
-                if !new {
-                    has_reused = true;
-                }
-                id
-            })
-            .collect();
         let pos_of = |id: ChannelId| post_ids.iter().position(|&c| c == id).unwrap_or(usize::MAX);
         self.existing_order_conflict =
             has_reused && planned_ids.windows(2).any(|w| pos_of(w[0]) > pos_of(w[1]));
@@ -532,6 +688,7 @@ impl PendingHitsounds {
             .collect();
         self.overrides = overrides::plan_overrides(
             &self.plan.rows,
+            &self.plan.instruments,
             base_volume,
             &extras,
             &self.comp,
@@ -688,6 +845,32 @@ impl PendingHitsounds {
             }
             HsChange::ReplaceVolume(on) => self.replace_volume = on,
             HsChange::ImportSliderBodies(on) => self.import_slider_bodies = on,
+            HsChange::GroupKeysounds(on) => self.choices.group_keysounds = on,
+            HsChange::SkipInstrument { id, skip } => {
+                if skip {
+                    self.choices.skipped_instruments.insert(id);
+                } else {
+                    self.choices.skipped_instruments.remove(&id);
+                }
+            }
+            HsChange::RenameInstrument { id, name } => {
+                if name.trim().is_empty() {
+                    self.choices.instrument_names.remove(&id);
+                } else {
+                    self.choices.instrument_names.insert(id, name);
+                }
+            }
+            HsChange::InstrumentSet { id, set } => {
+                if set == SampleSet::Auto {
+                    return Err("A channel needs a sample set.".into());
+                }
+                self.choices.instrument_sets.insert(id, set);
+            }
+            HsChange::InstrumentVolume { id, volume } => {
+                self.choices
+                    .instrument_volumes
+                    .insert(id, volume.clamp(0.05, 1.0));
+            }
             HsChange::Settings(settings) => {
                 let analysis =
                     unmix::analyse(&self.buffers, &settings).map_err(|e| e.to_string())?;
@@ -742,9 +925,99 @@ impl PendingHitsounds {
         out
     }
 
-    /// Decoded buffers keyed by their original mapset paths, so preview playback reads
-    /// directly from memory without copying files into `samples/` before commit.
-    pub fn preview_buffers(&self) -> Vec<(PathBuf, AudioBuffer)> {
+    /// Builds the self-contained [`Kit`] descriptor for every non-skipped folded
+    /// instrument channel in `self.plan.instruments`, guaranteeing unique kit folder names
+    /// under `samples/kits/` relative to `project`.
+    pub fn instrument_kits(&self, project: &Project) -> Vec<(usize, Kit)> {
+        let mut used_names: Vec<String> = project
+            .channels
+            .iter()
+            .filter_map(|c| match &c.instrument {
+                Some(InstrumentSource::Kit(k)) => Some(k.name.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (idx, inst) in self.plan.instruments.iter().enumerate() {
+            if inst.skipped {
+                continue;
+            }
+            let base: String = inst
+                .name
+                .chars()
+                .map(|c| {
+                    if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let base = base.trim_end_matches(['.', ' ']).trim().to_owned();
+            let base = if base.is_empty() || !hs_core::paths::is_plain_name(&base) {
+                "Imported keysounds".to_owned()
+            } else {
+                base
+            };
+            let kit_name = (1..)
+                .map(|n| {
+                    if n == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base} ({n})")
+                    }
+                })
+                .find(|n| !used_names.contains(&n.to_ascii_lowercase()))
+                .expect("unused kit name");
+            used_names.push(kit_name.to_ascii_lowercase());
+            let mut keys = BTreeMap::new();
+            for (&midi_key, (src_file, _)) in &inst.keys {
+                let ext = Path::new(src_file)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or("wav");
+                let note = hs_core::kit::note_name(midi_key, Some(MiddleC::C4));
+                keys.insert(midi_key, format!("{note}.{ext}"));
+            }
+            let kit = Kit {
+                library_path: PathBuf::from("samples").join("kits").join(&kit_name),
+                name: kit_name,
+                middle_c: Some(MiddleC::C4),
+                variants: vec![KitVariant {
+                    name: String::new(),
+                    length_ms: inst.length_ms,
+                    keys,
+                }],
+                variant_rule: VariantRule::ByLength,
+                cut_at_note_end: false,
+            };
+            out.push((idx, kit));
+        }
+        out
+    }
+
+    /// `(project_relative_dest, source_file_path)` pairs to copy into `samples/kits/` at
+    /// commit time for all non-skipped folded instrument channels.
+    pub fn kit_files_to_copy(&self, project: &Project) -> Vec<(PathBuf, PathBuf)> {
+        let mut out = Vec::new();
+        for (idx, kit) in self.instrument_kits(project) {
+            let inst = &self.plan.instruments[idx];
+            let Some(variant) = kit.variants.first() else {
+                continue;
+            };
+            for (&midi_key, (src_file, _)) in &inst.keys {
+                if let Some(key_file) = variant.keys.get(&midi_key) {
+                    out.push((kit.copy_path(variant, key_file), self.sample_path(src_file)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Decoded buffers keyed by their preview paths, so preview playback reads directly
+    /// from memory without copying files into `samples/` before commit.
+    pub fn preview_buffers(&self, project: &Project) -> Vec<(PathBuf, AudioBuffer)> {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for row in self
@@ -761,6 +1034,19 @@ impl PendingHitsounds {
                 out.push((self.sample_path(file), buf.clone()));
             }
         }
+        for (idx, kit) in self.instrument_kits(project) {
+            let inst = &self.plan.instruments[idx];
+            let Some(variant) = kit.variants.first() else {
+                continue;
+            };
+            for (&midi_key, (src_file, _)) in &inst.keys {
+                if let Some(key_file) = variant.keys.get(&midi_key)
+                    && let Some(buf) = self.buffer(src_file)
+                {
+                    out.push((kit.copy_path(variant, key_file), buf.clone()));
+                }
+            }
+        }
         if self.import_slider_bodies {
             for (file, buf) in &self.slider_buffers {
                 if seen.insert(file.clone()) {
@@ -771,21 +1057,39 @@ impl PendingHitsounds {
         out
     }
 
-    /// The channel each Base row lands in, and whether it's new.
-    fn landing(&self, project: &Project) -> Vec<(usize, ChannelId, bool)> {
+    /// Unified rack-order landing across sample rows and folded keysound instruments so
+    /// assigned `ChannelId`s match `Edit::AddChannel` execution order identically.
+    fn unified_landing(&self, project: &Project) -> Vec<Landed> {
         let mut next = project.next_channel_id;
         let mut out = Vec::new();
-        for (i, row) in self
-            .plan
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| !r.skipped)
-        {
+        for i in 0..=self.plan.rows.len() {
+            for (inst_idx, inst) in self.plan.instruments.iter().enumerate() {
+                if !inst.skipped && inst.insert_at == i {
+                    out.push(Landed::Instrument {
+                        index: inst_idx,
+                        id: next,
+                    });
+                    next += 1;
+                }
+            }
+            let Some(row) = self.plan.rows.get(i) else {
+                continue;
+            };
+            if row.skipped {
+                continue;
+            }
             match self.target(row, project) {
-                Target::Existing(id) => out.push((i, id, false)),
+                Target::Existing(id) => out.push(Landed::Row {
+                    index: i,
+                    id,
+                    new: false,
+                }),
                 Target::New => {
-                    out.push((i, next, true));
+                    out.push(Landed::Row {
+                        index: i,
+                        id: next,
+                        new: true,
+                    });
                     next += 1;
                 }
             }
@@ -814,29 +1118,42 @@ impl PendingHitsounds {
 
     /// The channels that exist only once the import is done.
     pub fn new_ids(&self, project: &Project) -> Vec<ChannelId> {
-        let base = self.landing(project);
+        let base = self.unified_landing(project);
         let next = base
             .iter()
-            .filter(|l| l.2)
-            .map(|l| l.1 + 1)
+            .filter_map(|l| match *l {
+                Landed::Row { id, new: true, .. } | Landed::Instrument { id, .. } => Some(id + 1),
+                Landed::Row { new: false, .. } => None,
+            })
             .max()
             .unwrap_or(project.next_channel_id);
         let extra = self.extra_landing(project, next);
         base.into_iter()
-            .chain(extra)
-            .filter(|l| l.2)
-            .map(|l| l.1)
+            .filter_map(|l| match l {
+                Landed::Row { id, new: true, .. } | Landed::Instrument { id, .. } => Some(id),
+                Landed::Row { new: false, .. } => None,
+            })
+            .chain(extra.into_iter().filter(|l| l.2).map(|l| l.1))
             .collect()
     }
 
     /// The hits the import adds to the base layer, as (channel, time), for ghosts and selection.
     pub fn placed(&self, project: &Project) -> Vec<(ChannelId, Ms)> {
         let mut out = Vec::new();
-        for (i, id, new) in self.landing(project) {
-            let existing = (!new).then(|| project.channel(id)).flatten();
-            for &t in &self.plan.rows[i].events {
-                if existing.is_none_or(|c| c.events.binary_search(&t).is_err()) {
-                    out.push((id, t));
+        for item in self.unified_landing(project) {
+            match item {
+                Landed::Row { index, id, new } => {
+                    let existing = (!new).then(|| project.channel(id)).flatten();
+                    for &t in &self.plan.rows[index].events {
+                        if existing.is_none_or(|c| c.events.binary_search(&t).is_err()) {
+                            out.push((id, t));
+                        }
+                    }
+                }
+                Landed::Instrument { index, id } => {
+                    for t in self.plan.instruments[index].events() {
+                        out.push((id, t));
+                    }
                 }
             }
         }
@@ -862,7 +1179,7 @@ impl PendingHitsounds {
 
     fn build_edit(&self, project: &Project, colour: ColourFor, preview: bool) -> Option<Edit> {
         let mut edits = Vec::new();
-        let base_landing = self.landing(project);
+        let base_landing = self.unified_landing(project);
         let mut part_to_channel: BTreeMap<PartKey, ChannelId> = BTreeMap::new();
         let mut post_ids: Vec<ChannelId> = project.channels.iter().map(|c| c.id).collect();
         let mut participating: Vec<ChannelId> = Vec::new();
@@ -880,49 +1197,75 @@ impl PendingHitsounds {
                     path,
                 })
         };
-        for &(i, id, new) in &base_landing {
-            let row = &self.plan.rows[i];
-            part_to_channel.entry(row.key.part).or_insert(id);
-            if !participating.contains(&id) {
-                participating.push(id);
-            }
-            if new {
-                post_ids.push(id);
-                edits.push(Edit::AddChannel {
-                    props: ChannelProps {
-                        name: row.name.clone(),
-                        color: colour(id).into(),
-                        sample_set: row.set,
-                        hitsound: row.key.part.hitsound,
-                        sample: sample_for(row),
-                        volume: row.volume,
-                        stacked: Default::default(),
-                        kind: ChannelKind::Sample,
-                        instrument: None,
-                    },
-                    index: None,
-                    events: row.events.clone(),
-                    notes: Vec::new(),
-                });
-            } else {
-                let channel = project.channel(id)?;
-                let events: Vec<(ChannelId, Ms)> = row
-                    .events
-                    .iter()
-                    .filter(|t| channel.events.binary_search(t).is_err())
-                    .map(|&t| (id, t))
-                    .collect();
-                if !events.is_empty() {
-                    edits.push(Edit::AddEvents { diff: None, events });
+        let kits_by_idx: BTreeMap<usize, Kit> = self.instrument_kits(project).into_iter().collect();
+        let mut next = project.next_channel_id;
+        for &item in &base_landing {
+            match item {
+                Landed::Instrument { index, id } => {
+                    let inst = &self.plan.instruments[index];
+                    let Some(kit) = kits_by_idx.get(&index).cloned() else {
+                        continue;
+                    };
+                    next = next.max(id + 1);
+                    post_ids.push(id);
+                    participating.push(id);
+                    edits.push(Edit::AddChannel {
+                        props: ChannelProps {
+                            name: inst.name.clone(),
+                            color: colour(id).into(),
+                            sample_set: inst.set,
+                            hitsound: inst.hitsound,
+                            sample: SampleSource::SkinDefault,
+                            volume: inst.volume,
+                            stacked: Default::default(),
+                            kind: ChannelKind::Instrument,
+                            instrument: Some(InstrumentSource::Kit(kit)),
+                        },
+                        index: None,
+                        events: inst.events(),
+                        notes: inst.notes.clone(),
+                    });
+                }
+                Landed::Row { index, id, new } => {
+                    let row = &self.plan.rows[index];
+                    part_to_channel.entry(row.key.part).or_insert(id);
+                    if !participating.contains(&id) {
+                        participating.push(id);
+                    }
+                    if new {
+                        next = next.max(id + 1);
+                        post_ids.push(id);
+                        edits.push(Edit::AddChannel {
+                            props: ChannelProps {
+                                name: row.name.clone(),
+                                color: colour(id).into(),
+                                sample_set: row.set,
+                                hitsound: row.key.part.hitsound,
+                                sample: sample_for(row),
+                                volume: row.volume,
+                                stacked: Default::default(),
+                                kind: ChannelKind::Sample,
+                                instrument: None,
+                            },
+                            index: None,
+                            events: row.events.clone(),
+                            notes: Vec::new(),
+                        });
+                    } else {
+                        let channel = project.channel(id)?;
+                        let events: Vec<(ChannelId, Ms)> = row
+                            .events
+                            .iter()
+                            .filter(|t| channel.events.binary_search(t).is_err())
+                            .map(|&t| (id, t))
+                            .collect();
+                        if !events.is_empty() {
+                            edits.push(Edit::AddEvents { diff: None, events });
+                        }
+                    }
                 }
             }
         }
-        let next = base_landing
-            .iter()
-            .filter(|l| l.2)
-            .map(|l| l.1 + 1)
-            .max()
-            .unwrap_or(project.next_channel_id);
         for (i, id, new) in self.extra_landing(project, next) {
             let row = &self.overrides.extra_rows[i];
             part_to_channel.entry(row.key.part).or_insert(id);
@@ -1538,10 +1881,36 @@ mod tests {
             PendingHitsounds::new(&osu, &Project::new("p", "."), Path::new("."), &|_| false)
                 .unwrap();
         eprintln!(
-            "planned in {:?}; unreadable {:?}",
+            "planned in {:?}; rows={}, instruments={}, detected_keysounds={}, unreadable {:?}",
             started.elapsed(),
+            pending.plan.rows.len(),
+            pending.plan.instruments.len(),
+            pending.plan.detected_keysounds,
             pending.unreadable
         );
+        for inst in &pending.plan.instruments {
+            let low = inst
+                .keys
+                .keys()
+                .next()
+                .map(|&k| hs_core::kit::note_name(k, Some(MiddleC::C4)));
+            let high = inst
+                .keys
+                .keys()
+                .next_back()
+                .map(|&k| hs_core::kit::note_name(k, Some(MiddleC::C4)));
+            eprintln!(
+                "INSTRUMENT {:20} {:?}-{:?} keys {:2} ({:?}..{:?}) notes {:4} len {}ms",
+                inst.name,
+                inst.set,
+                inst.hitsound,
+                inst.keys.len(),
+                low,
+                high,
+                inst.notes.len(),
+                inst.length_ms,
+            );
+        }
         for row in &pending.plan.rows {
             eprintln!(
                 "{:28} {:?}-{:?} vol {:.2} hits {:4} mixes {} off {} {:?}",
@@ -1812,5 +2181,125 @@ SliderTickRate:1
                 from: hs_export::SliderSampleOrigin::Override,
             })
         );
+    }
+
+    #[test]
+    fn keysound_import_previews_in_memory_commits_instrument_kit_and_undoes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mapset = dir.path().join("set");
+        std::fs::create_dir_all(&mapset).unwrap();
+
+        // Synthesize 6 clean harmonic piano-like tones (C4..A4) and 1 noisy drum clap.
+        let piano = |midi: u8| -> AudioBuffer {
+            let rate = 44_100u32;
+            let hz = 440.0 * 2.0f32.powf((f32::from(midi) - 69.0) / 12.0);
+            let frames = (rate as usize * 350) / 1000;
+            let mut samples = Vec::with_capacity(frames * 2);
+            for i in 0..frames {
+                let t = i as f32 / rate as f32;
+                let env = (-t * 4.5).exp();
+                let v = 0.35
+                    * env
+                    * ((std::f32::consts::TAU * hz * t).sin()
+                        + 0.4 * (std::f32::consts::TAU * 2.0 * hz * t).sin());
+                samples.extend([v, v]);
+            }
+            AudioBuffer {
+                sample_rate: rate,
+                channels: 2,
+                samples,
+            }
+        };
+        let noise_clap = || -> AudioBuffer {
+            let rate = 44_100u32;
+            let frames = (rate as usize * 200) / 1000;
+            let mut samples = Vec::with_capacity(frames * 2);
+            let mut seed = 42u32;
+            for i in 0..frames {
+                let t = i as f32 / rate as f32;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let n = (seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0;
+                let v = 0.5 * n * (-t * 14.0).exp();
+                samples.extend([v, v]);
+            }
+            AudioBuffer {
+                sample_rate: rate,
+                channels: 2,
+                samples,
+            }
+        };
+
+        let keys = [60u8, 62, 64, 65, 67, 69];
+        for (i, &k) in keys.iter().enumerate() {
+            let wav = hs_export::wav::encode_pcm16(&piano(k));
+            std::fs::write(mapset.join(format!("soft-hitwhistle{}.wav", i + 2)), wav).unwrap();
+        }
+        std::fs::write(
+            mapset.join("drum-hitclap2.wav"),
+            hs_export::wav::encode_pcm16(&noise_clap()),
+        )
+        .unwrap();
+
+        let osu_text = "\
+osu file format v14
+
+[General]
+SampleSet: Soft
+Mode: 0
+
+[Metadata]
+Title:Keys
+Artist:Test
+Version:Normal
+
+[TimingPoints]
+0,500,4,2,1,100,1,0
+
+[HitObjects]
+256,192,1000,1,2,0:0:2:0:
+256,192,1500,1,2,0:0:3:0:
+256,192,2000,1,2,0:0:4:0:
+256,192,2500,1,2,0:0:5:0:
+256,192,3000,1,2,0:0:6:0:
+256,192,3500,1,2,0:0:7:0:
+256,192,4000,1,8,0:3:2:0:
+";
+        let osu = mapset.join("Test - Keys (me) [Normal].osu");
+        std::fs::write(&osu, osu_text).unwrap();
+
+        let proj_path = dir.path().join("keys.hsproj");
+        let mut session =
+            crate::Session::create(std::sync::Arc::new(|_| {}), &mapset, &proj_path, None).unwrap();
+        session.begin_hitsound_import(&osu, |_| "#4dd6c8").unwrap();
+
+        // Preview leaves `samples/kits` untouched on disk while showing the folded instrument.
+        assert!(!proj_path.join("samples").join("kits").exists());
+        let pending = session.hs_import.as_ref().unwrap();
+        assert_eq!(pending.plan.instruments.len(), 1);
+        assert_eq!(pending.plan.instruments[0].keys.len(), 6);
+        assert_eq!(pending.plan.rows.len(), 1);
+        assert!(session.shown().channels.iter().any(|c| c.is_instrument()));
+
+        // Commit writes the kit files under `samples/kits/` and creates 1 instrument + 1 drum.
+        session.commit_hitsound_import().unwrap();
+        let inst_ch = session
+            .project
+            .channels
+            .iter()
+            .find(|c| c.is_instrument())
+            .expect("instrument channel committed");
+        assert_eq!(inst_ch.notes.len(), 6);
+        let Some(InstrumentSource::Kit(kit)) = &inst_ch.instrument else {
+            panic!("expected Kit source");
+        };
+        assert_eq!(kit.variants[0].keys.len(), 6);
+        for file in kit.variants[0].keys.values() {
+            let p = proj_path.join(kit.copy_path(&kit.variants[0], file));
+            assert!(p.is_file(), "kit key file missing: {}", p.display());
+        }
+
+        // One undo step removes both imported channels cleanly.
+        session.step_history(false);
+        assert!(session.project.channels.is_empty());
     }
 }

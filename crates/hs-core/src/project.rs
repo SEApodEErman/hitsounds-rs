@@ -47,6 +47,11 @@ pub struct AudioSettings {
     /// Set only for a stem hitsounds-rs separated itself (D-73); an imported stem has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stem_origin: Option<StemOrigin>,
+    /// Reference difficulty `.osu` filename whose `AudioFilename` and redlines the
+    /// project uses when a mapset has multiple song audio files (e.g. rate-changed
+    /// practice diffs). `None` picks the mapset's majority audio file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_diff: Option<String>,
 }
 
 /// Where the project's stem came from (D-73), so a later run for the same song and

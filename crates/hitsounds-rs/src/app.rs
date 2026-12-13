@@ -38,6 +38,9 @@ pub enum Dialog {
     Palette,
     /// The mapset picker (D-82), drawn by [`Picker::show`].
     Mapsets,
+    /// Choose which song audio file to use when creating a project on a mapset with
+    /// multiple `AudioFilename`s (e.g. rate-changed practice difficulties).
+    ChooseAudio,
 }
 
 pub enum Decision {
@@ -172,6 +175,9 @@ pub struct Studio {
     /// The Songs folder list, kept between pickers (D-82).
     songs: Songs,
     picker: Option<Picker>,
+    /// Multi-audio mapset waiting for the user's song choice during project creation,
+    /// along with the currently selected index in `choices`.
+    audio_choice: Option<(crate::worker::PendingAudioChoice, usize)>,
     /// The startup update check has been started, or skipped by the setting (D-84).
     update_started: bool,
     /// The "update ready" toast has been shown.
@@ -286,6 +292,7 @@ impl Studio {
             separated: None,
             songs: Songs::default(),
             picker: None,
+            audio_choice: None,
             update_started: false,
             update_announced: false,
             crash_notice: None,
@@ -775,6 +782,11 @@ impl Studio {
                     Some(Outcome::MapsetMoved { file, moved }) => {
                         self.open_picker(Purpose::Relocate { file, moved }, ctx);
                     }
+                    Some(Outcome::ChooseAudio(prompt)) => {
+                        let selected = prompt.default_index;
+                        self.audio_choice = Some((prompt, selected));
+                        self.dialog = Some(Dialog::ChooseAudio);
+                    }
                     Some(Outcome::LibraryAdded { notice, show }) => {
                         self.announce(notice, false, now);
                         if let Some(path) = show {
@@ -888,6 +900,7 @@ impl Studio {
                 views::reset_modal_tabs(ctx);
                 self.dialog = None;
                 self.picker = None;
+                self.audio_choice = None;
                 if matches!(self.pending_departure.take(), Some(Departure::Exit)) {
                     // Staying open also cancels "Restart to update", and a quit the OS
                     // is waiting on (macOS Quit, logout, restart).
@@ -922,6 +935,7 @@ impl Studio {
             Intent::Pick(job) => {
                 self.dialog = None;
                 self.picker = None;
+                self.audio_choice = None;
                 if self.ready() {
                     if matches!(job, Job::SetMapset(_) | Job::ChangeMapset)
                         && let Some(export) = self.export.as_mut()
@@ -1642,6 +1656,11 @@ impl eframe::App for Studio {
                 available,
             };
             picker.show(ctx, &env, emit);
+        } else if self.dialog == Some(Dialog::ChooseAudio)
+            && let available = self.ready()
+            && let Some((prompt, selected)) = self.audio_choice.as_mut()
+        {
+            views::choose_audio_dialog(ctx, prompt, selected, available, emit);
         } else if let Some(dialog) = self.dialog {
             let updates = if dialog == Dialog::Settings {
                 update::status()

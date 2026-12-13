@@ -2102,3 +2102,22 @@ app-restored = { $diffs ->
         [0] {""}
        *[other] （已移除 { $removed } 个生成文件）
     }
+
+## Keysound folding in hitsound import & multi-audio mapset chooser
+
+hsimport-group-keysounds = 将检测到的音键合并为钢琴卷帘 ({ $count })
+hsimport-group-keysounds-help = 将同一槽位上带音高的音键合并为乐器通道，而不是为每个音高单独创建采样通道。
+hsimport-play-instrument = 试听该乐器的音键
+hsimport-include-channel = 导入时包含此通道
+hsimport-instrument-meta = { $keys } 个音键 · { $range } · { $notes } 个音符
+
+dialog-choose-song-audio = 选择歌曲音频
+audio-choice-warning = 此谱面集包含多个歌曲音频文件（例如变速或练习难度）。请选择此项目应使用的歌曲音频和基准时间轴。
+audio-choice-from-imported = 来自导入难度
+audio-choice-most-diffs = 最多难度使用
+audio-choice-used-by = 由 { $count } 个难度使用：{ $diffs }
+audio-choice-continue = 继续
+audio-choice-create = 创建项目
+audio-choice-combo-item = { $file }（{ $count } 个难度）
+project-song-audio = 歌曲音频
+project-song-audio-help = 此谱面集有多个 AudioFilename。选择 Base 层使用的歌曲音频和基准时间轴；切换到其他难度时仍会播放其各自的音频。

@@ -16,7 +16,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-96 to D-118 | Keysounds, instrument channels, piano roll, kits, SoundFonts, MIDI import, linked reload, format 2, Ogg decode fix, new-user pass | [decisions/keysounds-and-midi.md](decisions/keysounds-and-midi.md) |
 | D-119 to D-125 | Difficulty removals following moves/deletes, drums model script, kept playhead, step volume curve, Explorer drop/paste, set-merge review | [decisions/beta-feedback.md](decisions/beta-feedback.md) |
 | D-126 to D-133 | Security hardening: safe names, network trust, signed updates, pinned CI, unwind+catch, crash recovery, DLL search, hash-locked model script | [decisions/security.md](decisions/security.md) |
-| D-134 to D-141 | Editor merge marks and hitsound import with NNLS unmixing & per-diff overrides | [decisions/hitsound-import.md](decisions/hitsound-import.md) |
+| D-134 to D-141, D-192 to D-193 | Editor merge marks, hitsound import with NNLS unmixing, keysound piano-roll folding & multi-audio mapset chooser | [decisions/hitsound-import.md](decisions/hitsound-import.md) |
 | D-142 to D-149 | Custom slider ticks/slides/whistles, format 3, osu!-style Objects lane, slider import, in-app backup restore | [decisions/custom-sliders.md](decisions/custom-sliders.md) |
 | D-150 to D-153 | Localization: 6 languages, embedded Fluent `.ftl`, bundled CJK font, dual-language palette | [decisions/localization.md](decisions/localization.md) |
 | D-154 to D-162 | UX & onboarding pass: Base reference objects (drawn osu!-style), starter kit, smart slots, occupied matrix, direct cross-links, ruler cues & timecode jump, `Base hitsounds only` export polish, tabbed settings & `F1` guide | [decisions/ux-and-onboarding.md](decisions/ux-and-onboarding.md) |

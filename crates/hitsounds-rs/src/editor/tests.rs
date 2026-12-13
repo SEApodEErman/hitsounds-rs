@@ -120,6 +120,8 @@ impl Fixture {
             guide_objects: Arc::default(),
             level_costs: Default::default(),
             stacked_costs: Default::default(),
+            audio_choices: Vec::new(),
+            reference_diff: None,
         };
         Self {
             timeline: Timeline::default(),
@@ -3631,6 +3633,9 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
                 },
             ),
         ],
+        instruments: Vec::new(),
+        group_keysounds: true,
+        detected_keysounds: 0,
         broken: Vec::new(),
         check: Some(Check {
             total: 4,

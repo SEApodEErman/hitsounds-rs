@@ -2073,3 +2073,22 @@ app-restored = { $diffs ->
         [0] {""}
        *[other] {" "}(生成ファイル { $removed } 件を削除)
     }
+
+## Keysound folding in hitsound import & multi-audio mapset chooser
+
+hsimport-group-keysounds = 検出されたキーサウンドをピアノロールにまとめる ({ $count })
+hsimport-group-keysounds-help = 同じスロットの音程付きキーサウンドを、キーごとにチャンネルを増やさずインストゥルメントチャンネルにまとめます。
+hsimport-play-instrument = このインストゥルメントのキーをプレビュー
+hsimport-include-channel = このチャンネルをインポートに含める
+hsimport-instrument-meta = { $keys }キー · { $range } · { $notes }ノート
+
+dialog-choose-song-audio = 楽曲オーディオを選択
+audio-choice-warning = このマップセットには複数の楽曲オーディオファイルが含まれています（BPM変更・練習用難易度など）。このプロジェクトで使用する楽曲オーディオと基準タイミングを選んでください。
+audio-choice-from-imported = インポート元の難易度
+audio-choice-most-diffs = 最多の難易度で使用
+audio-choice-used-by = { $count } 個の難易度で使用: { $diffs }
+audio-choice-continue = 続行
+audio-choice-create = プロジェクトを作成
+audio-choice-combo-item = { $file } ({ $count } 難易度)
+project-song-audio = 楽曲オーディオ
+project-song-audio-help = このマップセットには複数の AudioFilename が含まれています。Base レイヤーで使用する楽曲と基準タイミングを選びます（他の難易度へ切り替えると、その難易度自身のオーディオが再生されます）。

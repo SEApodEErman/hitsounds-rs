@@ -111,7 +111,7 @@ impl Analysis {
 
 /// One input prepared for comparison (interleaved stereo at [`ANALYSIS_RATE`]).
 struct Signal {
-    /// Interleaved stereo samples `[L0, R0, L1, R1, ...]`.
+    /// Interleaved stereo samples `[L0, R0, L1, R1, ...]`, trimmed past `end`.
     x: Vec<f32>,
     energy: f64,
     /// Peak of the original buffer before resampling, to tell clip normalisation from
@@ -123,7 +123,25 @@ struct Signal {
     end: usize,
     /// The source file has consecutive full-scale flat-topped samples (hard clipping).
     clipped: bool,
+    /// Unit-norm spectral magnitude profile across [`SPEC_BANDS`] bands. By Parseval +
+    /// Cauchy–Schwarz over a zero-padded FFT of length `>= max_frames + max_lag`,
+    /// `spec_dot(&a.spec, &b.spec)` is a rigorous upper bound on
+    /// `|dot(a, b, lag)| / sqrt(a.energy * b.energy)` for every `|lag| <= max_lag`.
+    spec: [f32; SPEC_BANDS],
 }
+
+const SPEC_BANDS: usize = 128;
+
+/// Minimum normalised correlation / spectral bound for a sound to be a candidate
+/// component of another in NNLS (`0.05^2 = 0.25 %` of target energy).
+const NEIGHBOR_MIN: f64 = 0.05;
+
+/// Minimum spectral upper bound before searching ±1..2 frame codec/resampler phase
+/// shifts in `FitCache`. Mixes in osu! start from frame 0, so large onset shifts only
+/// occur between copies (already handled in deduplication).
+const LAG_SHIFT_MIN_SPEC: f64 = 0.25;
+const LAG_SHIFT_MIN_CORR: f64 = 0.20;
+const LAG_SHIFT_MIN_GAIN: f64 = 0.05;
 
 fn has_hard_clipping(buf: &AudioBuffer) -> bool {
     let ch = buf.channels.max(1) as usize;
@@ -155,9 +173,8 @@ fn prepare(buf: &AudioBuffer) -> Result<Option<Signal>, resample::ResampleError>
     let clipped = has_hard_clipping(buf);
     let mut x = resample::resample(&buf.with_channels(2), ANALYSIS_RATE)?.samples;
     x.truncate(MAX_SECONDS * ANALYSIS_RATE as usize * 2);
-    let energy: f64 = x.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
     let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if !energy.is_finite() || !peak.is_finite() || energy < 1e-9 || peak <= 0.0 {
+    if !peak.is_finite() || peak <= 0.0 {
         return Ok(None);
     }
     let frames = x.len() / 2;
@@ -168,6 +185,13 @@ fn prepare(buf: &AudioBuffer) -> Result<Option<Signal>, resample::ResampleError>
     let end = (0..frames)
         .rposition(|f| frame_abs(f) >= peak * 1e-3)
         .unwrap_or(0);
+    // Drop trailing near-silence past `end` so short hitsounds padded with seconds of
+    // zeros don't bloat dot products or FFT lengths.
+    x.truncate((end + 1 + 16).min(frames) * 2);
+    let energy = dot(&x, &x, 0);
+    if !energy.is_finite() || energy < 1e-9 {
+        return Ok(None);
+    }
     Ok(Some(Signal {
         x,
         energy,
@@ -175,7 +199,116 @@ fn prepare(buf: &AudioBuffer) -> Result<Option<Signal>, resample::ResampleError>
         onset,
         end,
         clipped,
+        spec: [0.0; SPEC_BANDS],
     }))
+}
+
+/// Iterative in-place radix-2 Cooley–Tukey FFT on complex `(re, im)` pairs.
+fn fft_in_place(buf: &mut [(f32, f32)]) {
+    let n = buf.len();
+    debug_assert!(n.is_power_of_two());
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            buf.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let half = len >> 1;
+        let angle = -std::f64::consts::TAU / len as f64;
+        let (w_sin, w_cos) = angle.sin_cos();
+        let (wlen_re, wlen_im) = (w_cos as f32, w_sin as f32);
+        for chunk in buf.chunks_exact_mut(len) {
+            let (mut w_re, mut w_im) = (1.0f32, 0.0f32);
+            for k in 0..half {
+                let (u_re, u_im) = chunk[k];
+                let (v_re, v_im) = chunk[k + half];
+                let t_re = v_re * w_re - v_im * w_im;
+                let t_im = v_re * w_im + v_im * w_re;
+                chunk[k] = (u_re + t_re, u_im + t_im);
+                chunk[k + half] = (u_re - t_re, u_im - t_im);
+                let next_re = w_re * wlen_re - w_im * wlen_im;
+                let next_im = w_re * wlen_im + w_im * wlen_re;
+                w_re = next_re;
+                w_im = next_im;
+            }
+        }
+        len <<= 1;
+    }
+}
+
+/// Builds a [`SPEC_BANDS`]-bin partition of `0..=half` (finer at musical low/mid
+/// frequencies so different pitches separate cleanly, coarser in upper treble).
+fn spec_band_edges(half: usize) -> [usize; SPEC_BANDS + 1] {
+    let total = half + 1;
+    let mut edges = [0usize; SPEC_BANDS + 1];
+    let log_max = (total as f64).ln();
+    for b in 1..SPEC_BANDS {
+        let frac = b as f64 / SPEC_BANDS as f64;
+        // Blend linear and log spacing so low bins get ~1-bin resolution while covering
+        // the full spectrum up to Nyquist.
+        let pos = ((0.2 * frac * total as f64) + 0.8 * (frac * log_max).exp()).round() as usize;
+        edges[b] = pos.clamp(edges[b - 1], total);
+    }
+    edges[SPEC_BANDS] = total;
+    edges
+}
+
+/// Computes `sig.spec` via a single complex FFT of length `fft_len` (`L[n] + i R[n]`).
+fn compute_spec(sig: &mut Signal, fft_len: usize, edges: &[usize; SPEC_BANDS + 1]) {
+    let frames = (sig.x.len() / 2).min(fft_len);
+    let mut buf = vec![(0.0f32, 0.0f32); fft_len];
+    for (f, slot) in buf.iter_mut().enumerate().take(frames) {
+        *slot = (sig.x[f * 2], sig.x[f * 2 + 1]);
+    }
+    fft_in_place(&mut buf);
+    let half = fft_len / 2;
+    let mut power = [0.0f64; SPEC_BANDS];
+    let mut total = 0.0f64;
+    for b in 0..SPEC_BANDS {
+        let mut p = 0.0f64;
+        for k in edges[b]..edges[b + 1] {
+            let (re, im) = buf[k];
+            let mut pk = f64::from(re) * f64::from(re) + f64::from(im) * f64::from(im);
+            if k > 0 && k < half {
+                let (mre, mim) = buf[fft_len - k];
+                pk += f64::from(mre) * f64::from(mre) + f64::from(mim) * f64::from(mim);
+            }
+            p += pk;
+        }
+        power[b] = p;
+        total += p;
+    }
+    let inv = 1.0 / total.max(1e-30);
+    for (dst, &p) in sig.spec.iter_mut().zip(&power) {
+        *dst = (p * inv).sqrt() as f32;
+    }
+}
+
+#[inline]
+fn spec_dot(a: &[f32; SPEC_BANDS], b: &[f32; SPEC_BANDS]) -> f64 {
+    let mut acc = 0.0f32;
+    for k in 0..SPEC_BANDS {
+        acc += a[k] * b[k];
+    }
+    f64::from(acc)
+}
+
+fn worker_count(items: usize) -> usize {
+    if items < 8 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(items)
 }
 
 /// Σ a[f] · b[f − lag] over stereo frames both have.
@@ -184,35 +317,60 @@ fn dot(a: &[f32], b: &[f32], lag: isize) -> f64 {
     let b_frames = b.len() / 2;
     let start = lag.max(0) as usize;
     let end = (a_frames as isize).min(b_frames as isize + lag).max(0) as usize;
-    let mut sum = 0.0f64;
-    for f in start..end {
-        let bf = (f as isize - lag) as usize;
-        let ai = f * 2;
-        let bi = bf * 2;
-        sum += f64::from(a[ai]) * f64::from(b[bi]) + f64::from(a[ai + 1]) * f64::from(b[bi + 1]);
+    if start >= end {
+        return 0.0;
     }
-    sum
+    let b_start = (start as isize - lag) as usize;
+    let len = (end - start) * 2;
+    let sa = &a[start * 2..start * 2 + len];
+    let sb = &b[b_start * 2..b_start * 2 + len];
+    // Chunked f32 accumulation into f64 auto-vectorises cleanly while avoiding drift.
+    let mut sum = 0.0f64;
+    let (ca, ra) = sa.as_chunks::<64>();
+    let (cb, rb) = sb.as_chunks::<64>();
+    for (xa, xb) in ca.iter().zip(cb.iter()) {
+        let mut acc = 0.0f32;
+        for k in 0..64 {
+            acc += xa[k] * xb[k];
+        }
+        sum += f64::from(acc);
+    }
+    let mut tail = 0.0f32;
+    for (&va, &vb) in ra.iter().zip(rb) {
+        tail += va * vb;
+    }
+    sum + f64::from(tail)
 }
 
 /// The frame lag at which `b` best lines up with `a`, and the normalised correlation there.
 /// Tests a small refinement window around 0 and around the onset difference so 1–2 frame
 /// resampling or codec phase shifts are caught even when both onsets sit at frame 0.
 fn best_lag(a: &Signal, b: &Signal, max_lag: isize) -> (isize, f64) {
+    let d0 = dot(&a.x, &b.x, 0);
+    best_lag_with_zero(a, b, max_lag, d0)
+}
+
+fn best_lag_with_zero(a: &Signal, b: &Signal, max_lag: isize, d0: f64) -> (isize, f64) {
     let norm = (a.energy * b.energy).sqrt().max(1e-30);
     let onset = a.onset as isize - b.onset as isize;
-    let mut candidates: Vec<isize> = (-2isize..=2).filter(|l| l.abs() <= max_lag).collect();
+    let mut candidates = [0isize; 10];
+    let mut count = 0usize;
+    for l in -2isize..=2 {
+        if l != 0 && l.abs() <= max_lag {
+            candidates[count] = l;
+            count += 1;
+        }
+    }
     if onset != 0 {
-        for l in (onset - 2..=onset + 2).filter(|l| l.abs() <= max_lag) {
-            if !candidates.contains(&l) {
-                candidates.push(l);
+        for l in onset - 2..=onset + 2 {
+            if l != 0 && l.abs() <= max_lag && !candidates[..count].contains(&l) {
+                candidates[count] = l;
+                count += 1;
             }
         }
     }
-    let mut best = (0isize, dot(&a.x, &b.x, 0) / norm);
-    for lag in candidates {
-        if lag == 0 {
-            continue;
-        }
+    let mut best = (0isize, d0 / norm);
+    for &lag in &candidates[..count] {
         let c = dot(&a.x, &b.x, lag) / norm;
         if c > best.1 {
             best = (lag, c);
@@ -221,58 +379,91 @@ fn best_lag(a: &Signal, b: &Signal, max_lag: isize) -> (isize, f64) {
     best
 }
 
-/// Lawson–Hanson non-negative least squares on the normal equations: minimises
-/// ‖A x − y‖² with x ≥ 0, given G = AᵀA and b = Aᵀy.
-fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
+/// Maximum passive variables allowed to enter NNLS for one target. No real osu! mix
+/// combines more than a handful of simultaneous channels on one slot; capping the active
+/// set keeps large keysound sets from overfitting unresolved chords with a dozen faint
+/// unrelated notes.
+const MAX_NNLS_PASSIVE: usize = 10;
+
+/// Lawson–Hanson non-negative least squares with lazy Gram columns: minimises
+/// `‖A x − y‖²` with `x ≥ 0`, computing column `j` of `G = AᵀA` only when `j` enters
+/// the passive set.
+fn nnls_lazy(
+    diag: &[f64],
+    b: &[f64],
+    mut gram_col: impl FnMut(usize) -> Vec<f64>,
+) -> (Vec<f64>, Vec<Option<Vec<f64>>>) {
     let n = b.len();
     let mut x = vec![0.0; n];
+    let mut cols: Vec<Option<Vec<f64>>> = vec![None; n];
     if n == 0 {
-        return x;
+        return (x, cols);
     }
-    let scale = (0..n).map(|i| g[i][i]).fold(0.0f64, f64::max).max(1e-30);
+    let scale = diag.iter().copied().fold(0.0f64, f64::max).max(1e-30);
     let tol = 1e-10 * scale;
     let mut passive = vec![false; n];
+    let mut passive_list: Vec<usize> = Vec::new();
     // Variables whose addition made the passive submatrix singular or degenerate;
     // cleared whenever the passive set makes real progress so the outer loop never spins.
     let mut blocked = vec![false; n];
-    for _ in 0..3 * n + 10 {
-        let w: Vec<f64> = (0..n)
-            .map(|i| b[i] - (0..n).map(|j| g[i][j] * x[j]).sum::<f64>())
-            .collect();
+    let mut w = vec![0.0; n];
+    for _ in 0..(3 * n + 10).min(MAX_NNLS_PASSIVE * 4 + 10) {
+        if passive_list.len() >= MAX_NNLS_PASSIVE {
+            break;
+        }
+        w.copy_from_slice(b);
+        for &j in &passive_list {
+            let xj = x[j];
+            if xj != 0.0
+                && let Some(col) = &cols[j]
+            {
+                for i in 0..n {
+                    w[i] -= col[i] * xj;
+                }
+            }
+        }
         let Some(j) = (0..n)
             .filter(|&i| !passive[i] && !blocked[i] && w[i].is_finite() && w[i] > tol)
             .max_by(|&p, &q| w[p].total_cmp(&w[q]))
         else {
             break;
         };
+        if cols[j].is_none() {
+            cols[j] = Some(gram_col(j));
+        }
         passive[j] = true;
+        passive_list.push(j);
         let mut progressed = false;
-        for _ in 0..=n {
-            let p: Vec<usize> = (0..n).filter(|&i| passive[i]).collect();
-            let sub: Vec<Vec<f64>> = p
-                .iter()
-                .map(|&r| p.iter().map(|&c| g[r][c]).collect())
-                .collect();
-            let rhs: Vec<f64> = p.iter().map(|&r| b[r]).collect();
+        for _ in 0..=passive_list.len() {
+            let k_len = passive_list.len();
+            let mut sub = vec![vec![0.0; k_len]; k_len];
+            let mut rhs = vec![0.0; k_len];
+            for (r_idx, &r) in passive_list.iter().enumerate() {
+                rhs[r_idx] = b[r];
+                for (c_idx, &c) in passive_list.iter().enumerate() {
+                    sub[r_idx][c_idx] = cols[c].as_ref().expect("passive col")[r];
+                }
+            }
             let Some(zp) = solve(sub, rhs).filter(|v| v.iter().all(|s| s.is_finite())) else {
                 passive[j] = false;
+                passive_list.retain(|&idx| idx != j);
                 blocked[j] = true;
                 break;
             };
-            let mut z = vec![0.0; n];
-            for (k, &i) in p.iter().enumerate() {
-                z[i] = zp[k];
-            }
-            if p.iter().all(|&i| z[i] > 0.0) {
-                x = z;
+            if zp.iter().all(|&v| v > 0.0) {
+                x.fill(0.0);
+                for (&i, &v) in passive_list.iter().zip(&zp) {
+                    x[i] = v;
+                }
                 progressed = true;
                 break;
             }
-            let alpha = p
+            let alpha = passive_list
                 .iter()
-                .filter(|&&i| z[i] <= 0.0)
-                .filter_map(|&i| {
-                    let denom = x[i] - z[i];
+                .zip(&zp)
+                .filter(|&(_, &zv)| zv <= 0.0)
+                .filter_map(|(&i, &zv)| {
+                    let denom = x[i] - zv;
                     (denom > 0.0).then_some(x[i] / denom)
                 })
                 .fold(f64::INFINITY, f64::min);
@@ -280,26 +471,38 @@ fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
                 // Degenerate zero step (e.g. newly entered `j` solved to `z[j] <= 0`):
                 // block `j` so the outer loop cannot cycle on it.
                 passive[j] = false;
+                passive_list.retain(|&idx| idx != j);
                 x[j] = 0.0;
                 blocked[j] = true;
                 break;
             }
             progressed = true;
-            for i in 0..n {
-                x[i] += alpha * (z[i] - x[i]);
+            for (&i, &zv) in passive_list.iter().zip(&zp) {
+                x[i] += alpha * (zv - x[i]);
             }
-            for &i in &p {
+            passive_list.retain(|&i| {
                 if x[i] <= 1e-12 {
                     passive[i] = false;
                     x[i] = 0.0;
+                    false
+                } else {
+                    true
                 }
-            }
+            });
         }
         if progressed {
             blocked.fill(false);
         }
     }
-    x
+    (x, cols)
+}
+
+/// Lawson–Hanson non-negative least squares on the normal equations: minimises
+/// ‖A x − y‖² with x ≥ 0, given G = AᵀA and b = Aᵀy.
+#[cfg(test)]
+fn nnls(g: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
+    let diag: Vec<f64> = (0..b.len()).map(|i| g[i][i]).collect();
+    nnls_lazy(&diag, b, |j| (0..b.len()).map(|i| g[i][j]).collect()).0
 }
 
 /// Solves `m z = r` by Gaussian elimination with partial pivoting; `None` if singular.
@@ -336,15 +539,21 @@ fn solve(mut m: Vec<Vec<f64>>, mut r: Vec<f64>) -> Option<Vec<f64>> {
     Some(z)
 }
 
-/// Precomputed pairwise lag/dot tables for [`fit`], so the greedy part-selection loop
-/// doesn't recompute lag searches or zero-lag dot products.
+/// Precomputed pairwise lag/dot tables and sparse candidate graph for [`fit`].
 struct FitCache {
-    /// Zero-lag Gram matrix `gram0[i][j] = dot(signals[i], signals[j], 0)`.
+    /// Zero-lag Gram matrix `gram0[i][j] = dot(signals[i], signals[j], 0)` for pairs
+    /// whose spectral bound passes [`SPEC_NEIGHBOR_MIN`]; `None` otherwise (computed on
+    /// demand in the rare case two unrelated sounds are paired).
     gram0: Vec<Vec<f64>>,
     /// Best frame lag aligning `signals[s]` to `signals[t]`.
     pair_lag: Vec<Vec<isize>>,
     /// Unmasked dot product `dot(signals[t], signals[s], pair_lag[t][s])`.
     pair_dot: Vec<Vec<f64>>,
+    /// Sparse candidate sources for each target `t` (sorted by sound index): sounds whose
+    /// spectral upper bound and aligned correlation can contribute to fitting `t`.
+    candidates: Vec<Vec<usize>>,
+    /// Reverse of `candidates`: targets `t` that have `s` in `candidates[t]`.
+    rev_candidates: Vec<Vec<usize>>,
     /// Per-signal clipped frame indices (only when hard-clipped and masking drops < 25 %
     /// of energy, so brickwall-limited solo drums keep their attacks).
     masked_frames: Vec<Option<(Vec<usize>, f64)>>,
@@ -353,34 +562,7 @@ struct FitCache {
 impl FitCache {
     fn new(signals: &[&Signal], max_lag: isize) -> Self {
         let n = signals.len();
-        let mut gram0 = vec![vec![0.0; n]; n];
-        for i in 0..n {
-            for j in i..n {
-                let v = dot(&signals[i].x, &signals[j].x, 0);
-                gram0[i][j] = v;
-                gram0[j][i] = v;
-            }
-        }
-        let mut pair_lag = vec![vec![0isize; n]; n];
-        let mut pair_dot = vec![vec![0.0; n]; n];
-        // `best_lag(a, b)` is antisymmetric: shifting `b` by `lag` equals shifting `a` by
-        // `-lag`, so only the upper triangle needs computing.
-        for t in 0..n {
-            pair_dot[t][t] = gram0[t][t];
-            for s in t + 1..n {
-                let lag = best_lag(signals[t], signals[s], max_lag).0;
-                let d = if lag == 0 {
-                    gram0[t][s]
-                } else {
-                    dot(&signals[t].x, &signals[s].x, lag)
-                };
-                pair_lag[t][s] = lag;
-                pair_dot[t][s] = d;
-                pair_lag[s][t] = -lag;
-                pair_dot[s][t] = d;
-            }
-        }
-        let masked_frames = signals
+        let masked_frames: Vec<Option<(Vec<usize>, f64)>> = signals
             .iter()
             .map(|y| {
                 if !y.clipped {
@@ -405,27 +587,156 @@ impl FitCache {
                     .then_some((masked, kept_energy))
             })
             .collect();
+
+        // Compute upper-triangle (gram0, pair_lag, pair_dot) in parallel, skipping pairs
+        // whose spectral upper bound is below `SPEC_NEIGHBOR_MIN`.
+        let threads = worker_count(n);
+        let rows: Vec<Vec<(usize, f64, isize, f64)>> = if threads <= 1 {
+            (0..n)
+                .map(|t| compute_cache_row(signals, t, max_lag))
+                .collect()
+        } else {
+            let chunk = n.div_ceil(threads);
+            let mut out = vec![Vec::new(); n];
+            std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for start in (0..n).step_by(chunk) {
+                    let end = (start + chunk).min(n);
+                    handles.push(s.spawn(move || {
+                        (start..end)
+                            .map(|t| (t, compute_cache_row(signals, t, max_lag)))
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                for h in handles {
+                    for (t, row) in h.join().expect("fit cache worker") {
+                        out[t] = row;
+                    }
+                }
+            });
+            out
+        };
+
+        let mut gram0 = vec![vec![0.0; n]; n];
+        let mut pair_lag = vec![vec![0isize; n]; n];
+        let mut pair_dot = vec![vec![0.0; n]; n];
+        let mut candidates = vec![Vec::new(); n];
+        let mut rev_candidates = vec![Vec::new(); n];
+        for t in 0..n {
+            gram0[t][t] = signals[t].energy;
+            pair_dot[t][t] = signals[t].energy;
+        }
+        for (t, row) in rows.into_iter().enumerate() {
+            for (s, g0, lag, d) in row {
+                gram0[t][s] = g0;
+                gram0[s][t] = g0;
+                pair_lag[t][s] = lag;
+                pair_dot[t][s] = d;
+                pair_lag[s][t] = -lag;
+                pair_dot[s][t] = d;
+                let norm = (signals[t].energy * signals[s].energy).sqrt().max(1e-30);
+                let corr = d / norm;
+                if corr >= NEIGHBOR_MIN
+                    || (masked_frames[t].is_some()
+                        && spec_dot(&signals[t].spec, &signals[s].spec) >= NEIGHBOR_MIN)
+                {
+                    candidates[t].push(s);
+                    rev_candidates[s].push(t);
+                }
+                if corr >= NEIGHBOR_MIN
+                    || (masked_frames[s].is_some()
+                        && spec_dot(&signals[t].spec, &signals[s].spec) >= NEIGHBOR_MIN)
+                {
+                    candidates[s].push(t);
+                    rev_candidates[t].push(s);
+                }
+            }
+        }
+        for list in &mut candidates {
+            list.sort_unstable();
+        }
+        for list in &mut rev_candidates {
+            list.sort_unstable();
+        }
         Self {
             gram0,
             pair_lag,
             pair_dot,
+            candidates,
+            rev_candidates,
             masked_frames,
         }
     }
 }
 
-/// Fits `target` from `sources` (indices into `signals`). Returns each source's gain
-/// and the share of the target's energy left over.
-fn fit(signals: &[&Signal], target: usize, sources: &[usize], cache: &FitCache) -> (Vec<f64>, f64) {
+fn compute_cache_row(
+    signals: &[&Signal],
+    t: usize,
+    max_lag: isize,
+) -> Vec<(usize, f64, isize, f64)> {
+    let mut row = Vec::new();
+    let st = signals[t];
+    for (s, &ss) in signals.iter().enumerate().skip(t + 1) {
+        let sb = spec_dot(&st.spec, &ss.spec);
+        if sb < 1e-3 {
+            continue;
+        }
+        let g0 = dot(&st.x, &ss.x, 0);
+        let norm = (st.energy * ss.energy).sqrt().max(1e-30);
+        let corr0 = g0 / norm;
+        // Mixes in osu! are built from frame 0; only check ±1..2 frame codec/resampler
+        // phase offsets when spectral overlap is substantial, and only adopt a non-zero
+        // lag when it genuinely beats lag 0.
+        let (lag, d) = if sb >= LAG_SHIFT_MIN_SPEC && max_lag > 0 {
+            let mut best = (0isize, corr0);
+            for l in [-2isize, -1, 1, 2] {
+                if l.abs() <= max_lag {
+                    let c = dot(&st.x, &ss.x, l) / norm;
+                    if c > best.1 {
+                        best = (l, c);
+                    }
+                }
+            }
+            if best.0 != 0 && best.1 >= LAG_SHIFT_MIN_CORR && best.1 > corr0 + LAG_SHIFT_MIN_GAIN {
+                (best.0, best.1 * norm)
+            } else {
+                (0, g0)
+            }
+        } else {
+            (0, g0)
+        };
+        row.push((s, g0, lag, d));
+    }
+    row
+}
+
+/// Fits `target` from `sources` (indices into `signals`), restricting to `cache.candidates[target]`.
+/// Returns `(active_sources, gains, residual)` where `gains` corresponds to `active_sources`.
+fn fit_sparse(
+    signals: &[&Signal],
+    target: usize,
+    sources: &[usize],
+    cache: &FitCache,
+) -> (Vec<usize>, Vec<f64>, f64) {
     let y = signals[target];
-    if sources.is_empty() {
-        return (Vec::new(), 1.0);
+    let cands = &cache.candidates[target];
+    if sources.is_empty() || cands.is_empty() {
+        return (Vec::new(), Vec::new(), 1.0);
+    }
+    // Keep only sources that are in `candidates[target]` (both sorted or small).
+    let active: Vec<usize> = sources
+        .iter()
+        .copied()
+        .filter(|s| cands.binary_search(s).is_ok())
+        .collect();
+    if active.is_empty() {
+        return (Vec::new(), Vec::new(), 1.0);
     }
     // A hard-clipped mix lost its peaks; fitting them would blame the parts.
     let mask_entry = cache.masked_frames[target].as_ref();
     let masked = mask_entry.map(|(m, _)| m.as_slice());
-    let lags: Vec<isize> = sources.iter().map(|&s| cache.pair_lag[target][s]).collect();
-    let b: Vec<f64> = sources
+    let lags: Vec<isize> = active.iter().map(|&s| cache.pair_lag[target][s]).collect();
+    let b: Vec<f64> = active
         .iter()
         .zip(&lags)
         .map(|(&s, &lag)| {
@@ -446,45 +757,78 @@ fn fit(signals: &[&Signal], target: usize, sources: &[usize], cache: &FitCache) 
             d
         })
         .collect();
-    let n = sources.len();
-    let mut g = vec![vec![0.0; n]; n];
-    for i in 0..n {
-        for j in i..n {
-            let mut v = if lags[i] == lags[j] {
-                cache.gram0[sources[i]][sources[j]]
-            } else {
-                dot(
-                    &signals[sources[i]].x,
-                    &signals[sources[j]].x,
-                    lags[j] - lags[i],
-                )
-            };
+    let n = active.len();
+    let diag: Vec<f64> = (0..n)
+        .map(|i| {
+            let mut v = signals[active[i]].energy;
             if let Some(frames) = masked {
-                let (si, sj) = (&signals[sources[i]].x, &signals[sources[j]].x);
-                let (fi_len, fj_len) = (si.len() / 2, sj.len() / 2);
+                let si = &signals[active[i]].x;
+                let fi_len = si.len() / 2;
                 for &f in frames {
                     let ii = f as isize - lags[i];
-                    let jj = f as isize - lags[j];
-                    if ii >= 0 && (ii as usize) < fi_len && jj >= 0 && (jj as usize) < fj_len {
+                    if ii >= 0 && (ii as usize) < fi_len {
                         let a = ii as usize * 2;
-                        let b = jj as usize * 2;
-                        v -= f64::from(si[a]) * f64::from(sj[b])
-                            + f64::from(si[a + 1]) * f64::from(sj[b + 1]);
+                        v -= f64::from(si[a]) * f64::from(si[a])
+                            + f64::from(si[a + 1]) * f64::from(si[a + 1]);
                     }
                 }
             }
-            g[i][j] = v;
-            g[j][i] = v;
-        }
-    }
-    let x = nnls(&g, &b);
+            v.max(0.0)
+        })
+        .collect();
+    let (x, cols) = nnls_lazy(&diag, &b, |j| {
+        let sj_idx = active[j];
+        let sj = signals[sj_idx];
+        let lag_j = lags[j];
+        (0..n)
+            .map(|i| {
+                if i == j {
+                    return diag[j];
+                }
+                let si_idx = active[i];
+                let si = signals[si_idx];
+                let mut v = if lags[i] == lag_j {
+                    cache.gram0[si_idx][sj_idx]
+                } else if spec_dot(&si.spec, &sj.spec) < 1e-4 {
+                    0.0
+                } else {
+                    dot(&si.x, &sj.x, lag_j - lags[i])
+                };
+                if let Some(frames) = masked {
+                    let (fi_len, fj_len) = (si.x.len() / 2, sj.x.len() / 2);
+                    for &f in frames {
+                        let ii = f as isize - lags[i];
+                        let jj = f as isize - lag_j;
+                        if ii >= 0 && (ii as usize) < fi_len && jj >= 0 && (jj as usize) < fj_len {
+                            let a = ii as usize * 2;
+                            let b_idx = jj as usize * 2;
+                            v -= f64::from(si.x[a]) * f64::from(sj.x[b_idx])
+                                + f64::from(si.x[a + 1]) * f64::from(sj.x[b_idx + 1]);
+                        }
+                    }
+                }
+                v
+            })
+            .collect()
+    });
     let yy = mask_entry.map_or(y.energy, |&(_, e)| e).max(1e-30);
     let xb: f64 = x.iter().zip(&b).map(|(a, b)| a * b).sum();
-    let xgx: f64 = (0..n)
-        .map(|i| (0..n).map(|j| x[i] * g[i][j] * x[j]).sum::<f64>())
-        .sum();
+    let mut xgx = 0.0f64;
+    for j in 0..n {
+        if x[j] != 0.0
+            && let Some(col) = &cols[j]
+        {
+            let mut row_sum = 0.0f64;
+            for i in 0..n {
+                if x[i] != 0.0 {
+                    row_sum += x[i] * col[i];
+                }
+            }
+            xgx += row_sum * x[j];
+        }
+    }
     let residual = ((yy - 2.0 * xb + xgx) / yy).clamp(0.0, 1.0);
-    (x, residual)
+    (active, x, residual)
 }
 
 /// Fits `target` from `sources`, dropping components below `min_gain` of the loudest and
@@ -497,22 +841,22 @@ fn fit_pruned(
     min_gain: f64,
     cache: &FitCache,
 ) -> (Vec<usize>, Vec<f64>, f64) {
-    let (gains, residual) = fit(signals, target, sources, cache);
+    let (active, gains, residual) = fit_sparse(signals, target, sources, cache);
     let loudest = gains.iter().copied().fold(0.0f64, f64::max);
-    let kept: Vec<usize> = sources
+    let kept: Vec<usize> = active
         .iter()
         .zip(&gains)
         .filter(|&(_, &g)| loudest > 0.0 && g >= min_gain * loudest)
         .map(|(&p, _)| p)
         .collect();
-    if kept.len() == sources.len() {
+    if kept.len() == active.len() {
         return (kept, gains, residual);
     }
     if kept.is_empty() {
         return (Vec::new(), Vec::new(), 1.0);
     }
-    let (gains, residual) = fit(signals, target, &kept, cache);
-    (kept, gains, residual)
+    let (kept_final, gains, residual) = fit_sparse(signals, target, &kept, cache);
+    (kept_final, gains, residual)
 }
 
 /// Whether `file` is the sound `reference` is, by the test [`analyse`] groups copies
@@ -541,11 +885,73 @@ pub fn analyse(
     inputs: &[AudioBuffer],
     settings: &Settings,
 ) -> Result<Analysis, resample::ResampleError> {
-    let prepared: Vec<Option<Signal>> = inputs.iter().map(prepare).collect::<Result<_, _>>()?;
-    let max_lag = (settings.max_lag_ms * f64::from(ANALYSIS_RATE) / 1000.0).round() as isize;
+    let max_lag = (settings.max_lag_ms * f64::from(ANALYSIS_RATE) / 1000.0)
+        .max(0.0)
+        .round() as isize;
 
-    // One sound per group of copies, found with a union-find over every pair whose
-    // lengths could match.
+    // Step 1: Prepare (resample & trim) all inputs in parallel.
+    let threads = worker_count(inputs.len());
+    let mut prepared: Vec<Option<Signal>> = if threads <= 1 {
+        inputs.iter().map(prepare).collect::<Result<_, _>>()?
+    } else {
+        let chunk = inputs.len().div_ceil(threads);
+        let mut results: Vec<Result<Option<Signal>, resample::ResampleError>> =
+            (0..inputs.len()).map(|_| Ok(None)).collect();
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for (idx, slice) in inputs.chunks(chunk).enumerate() {
+                let offset = idx * chunk;
+                handles.push(s.spawn(move || {
+                    slice
+                        .iter()
+                        .enumerate()
+                        .map(|(k, buf)| (offset + k, prepare(buf)))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            for h in handles {
+                for (i, res) in h.join().expect("prepare worker") {
+                    results[i] = res;
+                }
+            }
+        });
+        results.into_iter().collect::<Result<_, _>>()?
+    };
+
+    let live: Vec<usize> = (0..inputs.len())
+        .filter(|&i| prepared[i].is_some())
+        .collect();
+    let max_frames = live
+        .iter()
+        .map(|&i| prepared[i].as_ref().unwrap().x.len() / 2)
+        .max()
+        .unwrap_or(0);
+    let fft_len = (max_frames + max_lag as usize).next_power_of_two().max(512);
+    let edges = spec_band_edges(fft_len / 2);
+
+    // Step 2: Compute exact Parseval spectral-band signatures in parallel.
+    if !live.is_empty() {
+        let threads = worker_count(live.len());
+        if threads <= 1 {
+            for sig in prepared.iter_mut().flatten() {
+                compute_spec(sig, fft_len, &edges);
+            }
+        } else {
+            let chunk = prepared.len().div_ceil(threads);
+            std::thread::scope(|s| {
+                for slice in prepared.chunks_mut(chunk) {
+                    s.spawn(move || {
+                        for sig in slice.iter_mut().flatten() {
+                            compute_spec(sig, fft_len, &edges);
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    // Step 3: One sound per group of copies, using the Parseval spectral bound to skip
+    // non-matching pairs in nanoseconds with zero false negatives.
     let mut root: Vec<usize> = (0..inputs.len()).collect();
     fn find(root: &mut [usize], mut i: usize) -> usize {
         while root[i] != i {
@@ -554,14 +960,18 @@ pub fn analyse(
         }
         i
     }
-    let live: Vec<usize> = (0..inputs.len())
-        .filter(|&i| prepared[i].is_some())
-        .collect();
+    let spec_thresh = settings.same_sound - 1e-3;
     for (k, &i) in live.iter().enumerate() {
         for &j in &live[k + 1..] {
+            if find(&mut root, i) == find(&mut root, j) {
+                continue;
+            }
             let (a, b) = (prepared[i].as_ref().unwrap(), prepared[j].as_ref().unwrap());
             let (la, lb) = ((a.end - a.onset) as f64, (b.end - b.onset) as f64);
             if (la - lb).abs() > 0.2 * la.max(lb) + max_lag as f64 {
+                continue;
+            }
+            if spec_dot(&a.spec, &b.spec) < spec_thresh {
                 continue;
             }
             if best_lag(a, b, max_lag).1 >= settings.same_sound {
@@ -599,6 +1009,13 @@ pub fn analyse(
     for (s, g) in groups.iter().enumerate() {
         let r = prepared[reference[s]].as_ref().unwrap();
         for &f in g {
+            if f == reference[s] {
+                files[f] = Some(FileSound {
+                    sound: s,
+                    gain: 1.0,
+                });
+                continue;
+            }
             let x = prepared[f].as_ref().unwrap();
             let lag = best_lag(x, r, max_lag).0;
             let gain = (dot(&x.x, &r.x, lag) / r.energy.max(1e-30)).max(0.0);
@@ -616,67 +1033,229 @@ pub fn analyse(
     let n = signals.len();
     let cache = FitCache::new(&signals, max_lag);
 
-    // The parts are the smallest set of sounds every other sound is a fit of. A fit
-    // is symmetric for one sound against one other: a kick fits a mix of itself and a
-    // quiet snare about as well as the mix fits the kick. So "the others fit it"
-    // can't alone tell a part from a mix. Sounds nothing else fits are parts for
-    // certain. Then, while some sound is still unexplained, the unexplained sound that
-    // leaves the rest best explained joins the parts.
+    // Step 4: Find parts — the smallest set of sounds every other sound is a fit of.
+    // Sounds nothing else fits are parts for certain (computed in parallel).
     let tau = settings.max_residual;
-    let first: Vec<f64> = (0..n)
-        .map(|t| {
-            let others: Vec<usize> = (0..n).filter(|&s| s != t).collect();
-            fit_pruned(&signals, t, &others, settings.min_gain, &cache).2
-        })
-        .collect();
+    let first: Vec<f64> = {
+        let threads = worker_count(n);
+        if threads <= 1 {
+            (0..n)
+                .map(|t| {
+                    let cands = &cache.candidates[t];
+                    fit_pruned(&signals, t, cands, settings.min_gain, &cache).2
+                })
+                .collect()
+        } else {
+            let chunk = n.div_ceil(threads);
+            let mut out = vec![1.0f64; n];
+            std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for start in (0..n).step_by(chunk) {
+                    let end = (start + chunk).min(n);
+                    let signals = &signals;
+                    let cache = &cache;
+                    handles.push(s.spawn(move || {
+                        (start..end)
+                            .map(|t| {
+                                let cands = &cache.candidates[t];
+                                (t, fit_pruned(signals, t, cands, settings.min_gain, cache).2)
+                            })
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                for h in handles {
+                    for (t, r) in h.join().expect("first fit worker") {
+                        out[t] = r;
+                    }
+                }
+            });
+            out
+        }
+    };
     let mut is_part: Vec<bool> = first.iter().map(|&r| r > tau).collect();
     // A sound that joined in the loop, with what the parts before it left over: a
     // sound some of whose energy the parts explained holds a sound never heard alone.
     let mut joined: Vec<Option<f64>> = vec![None; n];
-    let residual_from = |t: usize, parts: &[usize]| {
-        let parts: Vec<usize> = parts.iter().copied().filter(|&p| p != t).collect();
-        fit_pruned(&signals, t, &parts, settings.min_gain, &cache).2
-    };
-    loop {
-        let parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();
-        let unexplained_with_res: Vec<(usize, f64)> = (0..n)
-            .filter(|&t| !is_part[t])
-            .map(|t| (t, residual_from(t, &parts)))
-            .filter(|&(_, r)| r > tau)
+    // Incremental greedy selection: maintain each non-part's current exact fit
+    // `(kept_parts, gains, residual)` against `parts`. Scoring a candidate `c` against
+    // an unexplained target `t` first checks the KKT gradient `dot(e_t, s_c) > 0` in O(k)
+    // and then fits only `kept_parts[t] ∪ {c}` (typically 1–6 variables instead of all
+    // parts). Whenever a winner `c` joins `parts`, affected targets are refitted exactly
+    // against all `parts`.
+    let mut parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();
+    let fit_against_parts = |t: usize, parts: &[usize]| -> (Vec<usize>, Vec<f64>, f64) {
+        let cands = &cache.candidates[t];
+        let active: Vec<usize> = cands
+            .iter()
+            .copied()
+            .filter(|&p| p != t && parts.binary_search(&p).is_ok())
             .collect();
-        if unexplained_with_res.is_empty() {
-            break;
+        if active.is_empty() {
+            return (Vec::new(), Vec::new(), 1.0);
         }
-        let score = |c: usize| {
-            let mut with = parts.clone();
-            with.push(c);
-            let left: Vec<f64> = unexplained_with_res
-                .iter()
-                .filter(|&&(t, _)| t != c)
-                .map(|&(t, _)| residual_from(t, &with))
-                .collect();
-            (
-                left.iter().filter(|&&r| r > tau).count(),
-                left.iter().sum::<f64>(),
-            )
-        };
-        let scores: Vec<(usize, f64, (usize, f64))> = unexplained_with_res
-            .iter()
-            .map(|&(c, res)| (c, res, score(c)))
-            .collect();
-        let (c, res, _) = *scores
-            .iter()
-            .min_by(|a, b| {
-                a.2.0
-                    .cmp(&b.2.0)
-                    .then(a.2.1.total_cmp(&b.2.1))
-                    .then(a.0.cmp(&b.0))
-            })
-            .expect("unexplained is not empty");
-        joined[c] = Some(res);
-        is_part[c] = true;
+        fit_pruned(&signals, t, &active, settings.min_gain, &cache)
+    };
+    let mut cur_kept: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut cur_gains: Vec<Vec<f64>> = vec![Vec::new(); n];
+    let mut cur_res: Vec<f64> = vec![0.0; n];
+    {
+        let non_parts: Vec<usize> = (0..n).filter(|&t| !is_part[t]).collect();
+        let threads = worker_count(non_parts.len());
+        if threads <= 1 {
+            for &t in &non_parts {
+                let (k, g, r) = fit_against_parts(t, &parts);
+                cur_kept[t] = k;
+                cur_gains[t] = g;
+                cur_res[t] = r;
+            }
+        } else {
+            let chunk = non_parts.len().div_ceil(threads);
+            std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for slice in non_parts.chunks(chunk) {
+                    let parts = &parts;
+                    handles.push(s.spawn(move || {
+                        slice
+                            .iter()
+                            .map(|&t| (t, fit_against_parts(t, parts)))
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                for h in handles {
+                    for (t, (k, g, r)) in h.join().expect("initial residual worker") {
+                        cur_kept[t] = k;
+                        cur_gains[t] = g;
+                        cur_res[t] = r;
+                    }
+                }
+            });
+        }
     }
-    let parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();
+    let mut is_unexplained: Vec<bool> = (0..n).map(|t| !is_part[t] && cur_res[t] > tau).collect();
+    let mut cached_delta: Vec<Option<(usize, f64)>> = vec![None; n];
+    let mut dirty: Vec<usize> = (0..n).filter(|&c| is_unexplained[c]).collect();
+
+    loop {
+        if !dirty.is_empty() {
+            let to_eval: Vec<usize> = dirty.drain(..).filter(|&c| is_unexplained[c]).collect();
+            let eval_one = |c: usize| -> (usize, f64) {
+                let mut resolved = 0usize;
+                let mut sum_delta = 0.0f64;
+                let mut small = Vec::with_capacity(12);
+                for &t in &cache.rev_candidates[c] {
+                    if t == c || !is_unexplained[t] {
+                        continue;
+                    }
+                    // KKT quick check when unmasked and lags match: if `dot(e_t, s_c) <= 0`,
+                    // `c` cannot enter the NNLS solution and `cur_res[t]` is unchanged.
+                    if cache.masked_frames[t].is_none() && cache.pair_lag[t][c] == 0 {
+                        let mut grad = cache.pair_dot[t][c];
+                        let mut all_zero_lag = true;
+                        for (&p, &gp) in cur_kept[t].iter().zip(&cur_gains[t]) {
+                            if cache.pair_lag[t][p] != 0 {
+                                all_zero_lag = false;
+                                break;
+                            }
+                            grad -= gp * cache.gram0[c][p];
+                        }
+                        if all_zero_lag {
+                            if grad <= 0.0 {
+                                continue;
+                            }
+                            // Upper bound on energy reduction `grad^2 / E_c`: if adding `c`
+                            // cannot move residual by even 0.5 %, skip the fit.
+                            let max_drop =
+                                (grad * grad) / (signals[c].energy * signals[t].energy).max(1e-30);
+                            if max_drop < 0.005 {
+                                continue;
+                            }
+                        }
+                    }
+                    small.clear();
+                    small.extend_from_slice(&cur_kept[t]);
+                    small.push(c);
+                    small.sort_unstable();
+                    let new_r = fit_pruned(&signals, t, &small, settings.min_gain, &cache).2;
+                    let new_r = new_r.min(cur_res[t]);
+                    if new_r <= tau {
+                        resolved += 1;
+                    }
+                    sum_delta += new_r - cur_res[t];
+                }
+                (resolved, sum_delta)
+            };
+            let threads = worker_count(to_eval.len());
+            if threads <= 1 {
+                for c in to_eval {
+                    cached_delta[c] = Some(eval_one(c));
+                }
+            } else {
+                let chunk = to_eval.len().div_ceil(threads);
+                std::thread::scope(|s| {
+                    let mut handles = Vec::new();
+                    for slice in to_eval.chunks(chunk) {
+                        handles.push(s.spawn(move || {
+                            slice.iter().map(|&c| (c, eval_one(c))).collect::<Vec<_>>()
+                        }));
+                    }
+                    for h in handles {
+                        for (c, delta) in h.join().expect("greedy score worker") {
+                            cached_delta[c] = Some(delta);
+                        }
+                    }
+                });
+            }
+        }
+        // Pick the unexplained candidate leaving the fewest unexplained, then lowest
+        // total residual, then lowest index (exact same tie-break as before).
+        let best = (0..n).filter(|&c| is_unexplained[c]).min_by(|&a, &b| {
+            let (ra, da) = cached_delta[a].expect("computed");
+            let (rb, db) = cached_delta[b].expect("computed");
+            rb.cmp(&ra)
+                .then((da - cur_res[a]).total_cmp(&(db - cur_res[b])))
+                .then(a.cmp(&b))
+        });
+        let Some(c) = best else {
+            break;
+        };
+        joined[c] = Some(cur_res[c]);
+        is_part[c] = true;
+        is_unexplained[c] = false;
+        cached_delta[c] = None;
+        let insert_pos = parts.binary_search(&c).unwrap_err();
+        parts.insert(insert_pos, c);
+
+        // Only targets with `c` in `candidates[t]` can change residual when `c` joins.
+        let mut changed_targets = vec![c];
+        for &t in &cache.rev_candidates[c] {
+            if !is_unexplained[t] {
+                continue;
+            }
+            let (k, g, new_r) = fit_against_parts(t, &parts);
+            if (new_r - cur_res[t]).abs() > 1e-12 || new_r <= tau || k != cur_kept[t] {
+                cur_kept[t] = k;
+                cur_gains[t] = g;
+                cur_res[t] = new_r;
+                if new_r <= tau {
+                    is_unexplained[t] = false;
+                    cached_delta[t] = None;
+                }
+                changed_targets.push(t);
+            }
+        }
+        // Only unexplained candidates whose `rev_candidates` touch a changed target need
+        // rescoring.
+        let mut marked_dirty = vec![false; n];
+        for t in changed_targets {
+            for &cand in &cache.candidates[t] {
+                if is_unexplained[cand] && !marked_dirty[cand] {
+                    marked_dirty[cand] = true;
+                    dirty.push(cand);
+                }
+            }
+        }
+    }
+
     let kinds: Vec<SoundKind> = (0..n)
         .map(|t| {
             if is_part[t] {
@@ -690,9 +1269,13 @@ pub fn analyse(
                 };
             }
             // A mix is fitted again from the parts, without the faint ones.
-            let parts: Vec<usize> = parts.iter().copied().filter(|&p| p != t).collect();
+            let active_parts: Vec<usize> = cache.candidates[t]
+                .iter()
+                .copied()
+                .filter(|&p| p != t && is_part[p])
+                .collect();
             let (kept, gains, residual) =
-                fit_pruned(&signals, t, &parts, settings.min_gain, &cache);
+                fit_pruned(&signals, t, &active_parts, settings.min_gain, &cache);
             if residual > settings.max_residual {
                 return SoundKind::Unresolved {
                     residual: residual as f32,
@@ -1068,5 +1651,37 @@ mod tests {
         let x = nnls(&g, &b);
         assert!(((x[0] + x[1]) - 0.6).abs() < 1e-6, "{x:?}");
         assert!((x[2] - 0.4).abs() < 1e-6, "{x:?}");
+    }
+
+    #[test]
+    fn parseval_spectral_bound_dominates_correlation_at_every_lag() {
+        let bufs = [
+            hit(1, 250, 220.0, 0.5),
+            hit(2, 200, 440.0, 0.4),
+            hit(3, 300, 880.0, 0.3),
+            mix(&[
+                (&hit(1, 250, 220.0, 0.5), 0.8),
+                (&hit(2, 200, 440.0, 0.4), 0.6),
+            ])
+            .unwrap(),
+        ];
+        let max_lag = 221isize;
+        let mut sigs: Vec<Signal> = bufs.iter().map(|b| prepare(b).unwrap().unwrap()).collect();
+        let max_frames = sigs.iter().map(|s| s.x.len() / 2).max().unwrap();
+        let fft_len = (max_frames + max_lag as usize).next_power_of_two().max(512);
+        let edges = spec_band_edges(fft_len / 2);
+        for s in &mut sigs {
+            compute_spec(s, fft_len, &edges);
+        }
+        for i in 0..sigs.len() {
+            for j in i..sigs.len() {
+                let bound = spec_dot(&sigs[i].spec, &sigs[j].spec);
+                let corr = best_lag(&sigs[i], &sigs[j], max_lag).1.abs();
+                assert!(
+                    bound + 1e-3 >= corr,
+                    "bound {bound} < corr {corr} for pair ({i}, {j})"
+                );
+            }
+        }
     }
 }

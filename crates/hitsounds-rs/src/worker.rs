@@ -176,6 +176,13 @@ pub enum Job {
     Create,
     /// A new project for this mapset folder, chosen in the mapset picker (D-82).
     CreateFrom(PathBuf),
+    /// Finish creating a project after the user chose which song audio file to use in a
+    /// mapset with multiple `AudioFilename`s (optionally opening hitsound import on `import_osu`).
+    CreateWithAudio {
+        mapset: PathBuf,
+        reference_diff: String,
+        import_osu: Option<PathBuf>,
+    },
     /// A new project from a hitsounded difficulty (D-139): this `.osu`, or one asked
     /// for, its mapset found as D-66 does, and the hitsound import tab open on it.
     ImportHitsounds(Option<PathBuf>),
@@ -186,6 +193,8 @@ pub enum Job {
     HsImport(hs_session::hs_import::HsChange),
     /// Play a row of the hitsound import.
     HsAudition(hs_core::import::plan::RowKey),
+    /// Play a short arpeggio preview of a folded keysound instrument row.
+    HsAuditionInstrument(usize),
     /// Play a mixed file of the hitsound import, or its rebuild from the parts.
     HsAuditionMix {
         file: String,
@@ -417,14 +426,24 @@ impl Job {
     /// What the status bar shows while this job runs.
     pub fn busy(&self) -> Busy {
         match self {
-            Self::Create | Self::CreateFrom(_) => Busy::CreatingProject,
-            Self::ImportHitsounds(_) => Busy::ReadingHitsounds,
+            Self::Create
+            | Self::CreateFrom(_)
+            | Self::CreateWithAudio {
+                import_osu: None, ..
+            } => Busy::CreatingProject,
+            Self::ImportHitsounds(_)
+            | Self::CreateWithAudio {
+                import_osu: Some(_),
+                ..
+            } => Busy::ReadingHitsounds,
             Self::HitsoundImport(_) => Busy::SplittingHitsounds,
             Self::HsImport(hs_session::hs_import::HsChange::Settings(_)) => {
                 Busy::SplittingHitsounds
             }
             Self::HsImport(_) | Self::CancelHs => Busy::UpdatingHitsoundImport,
-            Self::HsAudition(_) | Self::HsAuditionMix { .. } => Busy::Auditioning,
+            Self::HsAudition(_) | Self::HsAuditionInstrument(_) | Self::HsAuditionMix { .. } => {
+                Busy::Auditioning
+            }
             Self::CommitHs => Busy::ImportingHitsounds,
             Self::ChangeMapset | Self::SetMapset(_) => Busy::ChangingMapset,
             Self::Open | Self::OpenRecent(_) | Self::OpenRelocated { .. } => Busy::OpeningProject,
@@ -521,6 +540,7 @@ impl Job {
                 | Self::AuditionNote { .. }
                 | Self::AuditionSliderSample { .. }
                 | Self::HsAudition(_)
+                | Self::HsAuditionInstrument(_)
                 | Self::HsAuditionMix { .. }
                 | Self::ScanLibrary
                 | Self::AddToLibrary { .. }
@@ -701,6 +721,11 @@ pub struct ProjectView {
     /// What each channel on *Mix in* costs in custom indices: with it, and on Keep
     /// (D-188).
     pub stacked_costs: BTreeMap<ChannelId, (usize, usize)>,
+    /// Distinct song audio files in the open mapset (when > 1, Project settings offers a
+    /// song audio selector).
+    pub audio_choices: Vec<hs_session::AudioChoice>,
+    /// The reference difficulty `.osu` filename currently supplying Base audio & timing.
+    pub reference_diff: Option<String>,
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -826,6 +851,12 @@ pub struct HsImportView {
     pub mode: hs_core::import::source::Mode,
     /// In planned rack order.
     pub rows: Vec<HsRowView>,
+    /// Folded keysound piano-roll instrument channels.
+    pub instruments: Vec<hs_core::import::plan::InstrumentRow>,
+    /// Whether detected keysounds are currently folded into piano-roll instruments.
+    pub group_keysounds: bool,
+    /// Number of parts qualifying for keysound folding (0 if none detected).
+    pub detected_keysounds: usize,
     /// Order constraints the order breaks, as (above, below, moments).
     pub broken: Vec<(String, String, Vec<hs_core::Ms>)>,
     pub check: Option<hs_core::import::plan::Check>,
@@ -922,6 +953,9 @@ impl HsImportView {
                     target: pending.target(row, project),
                 })
                 .collect(),
+            instruments: pending.plan.instruments.clone(),
+            group_keysounds: pending.choices.group_keysounds,
+            detected_keysounds: pending.plan.detected_keysounds,
             broken: pending
                 .plan
                 .broken
@@ -1098,6 +1132,8 @@ impl ProjectView {
             guide_objects,
             level_costs: session.level_costs(),
             stacked_costs: session.stacked_costs(),
+            audio_choices: session.audio_choices(),
+            reference_diff: session.reference_file().map(str::to_owned),
         }
     }
 }
@@ -1105,6 +1141,16 @@ impl ProjectView {
 pub struct Reply {
     pub snapshot: Snapshot,
     pub result: Result<Option<Outcome>, String>,
+}
+
+/// A multi-audio mapset waiting for the user to choose which song audio file to use
+/// during project creation.
+#[derive(Debug, Clone)]
+pub struct PendingAudioChoice {
+    pub mapset: PathBuf,
+    pub import_osu: Option<PathBuf>,
+    pub choices: Vec<hs_session::AudioChoice>,
+    pub default_index: usize,
 }
 
 pub enum Outcome {
@@ -1143,6 +1189,9 @@ pub enum Outcome {
         file: PathBuf,
         moved: hs_session::MovedMapset,
     },
+    /// The mapset uses multiple song audio files; ask the user which one to use before
+    /// creating the project.
+    ChooseAudio(PendingAudioChoice),
     /// A recovery copy of an unsaved project was found at start (D-131).
     Recoverable(recovery::Recovery),
 }
@@ -1966,7 +2015,11 @@ impl State {
 
     /// Creates a project for `mapset`: in the projects folder when one is set (D-82),
     /// else where the user says. `None` = cancelled.
-    fn new_session(&self, mapset: &Path) -> Result<Option<NewSession>, String> {
+    fn new_session(
+        &self,
+        mapset: &Path,
+        reference_diff: Option<String>,
+    ) -> Result<Option<NewSession>, String> {
         let name = mapset.file_name().map_or_else(
             || i18n::t("worker-new-project").into(),
             |p| p.to_string_lossy(),
@@ -2001,13 +2054,52 @@ impl State {
         };
         let changed = Arc::default();
         let midi = Arc::default();
-        let session = Session::create(
+        let session = Session::create_with_reference(
             self.watcher(Arc::clone(&changed), Arc::clone(&midi)),
             mapset,
             &file,
             self.settings.value.skin_dir.clone(),
+            reference_diff,
         )?;
         Ok(Some((session, changed, midi)))
+    }
+
+    /// Checks whether `mapset` uses more than one distinct song audio file across its
+    /// readable difficulties. If so, returns a [`PendingAudioChoice`] so the UI warns
+    /// the user and lets them choose which audio to use before creating the project.
+    fn multi_audio_prompt(
+        &self,
+        mapset: &Path,
+        import_osu: Option<&Path>,
+    ) -> Result<Option<PendingAudioChoice>, String> {
+        let resolved = mapset
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", mapset.display()))?;
+        let parsed = hs_session::mapset::Mapset::read(&resolved)?;
+        let preferred = import_osu.and_then(|osu| {
+            let parent = osu.parent()?.canonicalize().ok()?;
+            (parent == resolved)
+                .then(|| osu.file_name()?.to_str().map(str::to_owned))
+                .flatten()
+        });
+        let choices = parsed.audio_choices(preferred.as_deref());
+        if choices.len() <= 1 {
+            return Ok(None);
+        }
+        let default_index = preferred
+            .as_deref()
+            .and_then(|pref| {
+                choices
+                    .iter()
+                    .position(|c| c.diff_files.iter().any(|f| f.eq_ignore_ascii_case(pref)))
+            })
+            .unwrap_or(0);
+        Ok(Some(PendingAudioChoice {
+            mapset: resolved,
+            import_osu: import_osu.map(Path::to_path_buf),
+            choices,
+            default_index,
+        }))
     }
 
     /// Opens a project. When its mapset folder is gone, the cached Songs list is asked
@@ -2072,8 +2164,14 @@ impl State {
         &mut self,
         slot: &mut Option<Session>,
         mapset: &Path,
+        reference_diff: Option<String>,
     ) -> Result<Option<Outcome>, String> {
-        let Some((session, changed, midi)) = self.new_session(mapset)? else {
+        if reference_diff.is_none()
+            && let Some(prompt) = self.multi_audio_prompt(mapset, None)?
+        {
+            return Ok(Some(Outcome::ChooseAudio(prompt)));
+        }
+        let Some((session, changed, midi)) = self.new_session(mapset, reference_diff)? else {
             return Ok(None);
         };
         let file = session.file().to_path_buf();
@@ -2086,6 +2184,27 @@ impl State {
         Ok(Some(Outcome::Created(i18n::tf(
             "worker-project-created",
             &[("folder", folder.into())],
+        ))))
+    }
+
+    fn create_and_import_hitsounds(
+        &mut self,
+        slot: &mut Option<Session>,
+        mapset: &Path,
+        osu: &Path,
+        reference_diff: Option<String>,
+    ) -> Result<Option<Outcome>, String> {
+        let (source, _) = hs_session::hs_import::read_source(osu)?;
+        let Some((session, changed, midi)) = self.new_session(mapset, reference_diff)? else {
+            return Ok(None);
+        };
+        self.set_project(slot, session, changed, midi);
+        let picked = self.picked.take();
+        self.trust(picked, slot);
+        active(slot)?.begin_hitsound_import(osu, theme::channel_default)?;
+        Ok(Some(Outcome::Created(i18n::tf(
+            "worker-read-hitsounds",
+            &[("difficulty", source.label.as_str().into())],
         ))))
     }
 
@@ -2124,9 +2243,21 @@ impl State {
                 let Some(mapset) = dialog.pick_folder() else {
                     return Ok(None);
                 };
-                return self.create(slot, &mapset);
+                return self.create(slot, &mapset, None);
             }
-            Job::CreateFrom(mapset) => return self.create(slot, &mapset),
+            Job::CreateFrom(mapset) => return self.create(slot, &mapset, None),
+            Job::CreateWithAudio {
+                mapset,
+                reference_diff,
+                import_osu,
+            } => {
+                return match import_osu {
+                    Some(osu) => {
+                        self.create_and_import_hitsounds(slot, &mapset, &osu, Some(reference_diff))
+                    }
+                    None => self.create(slot, &mapset, Some(reference_diff)),
+                };
+            }
             Job::ImportHitsounds(path) => {
                 let osu = match path {
                     Some(path) => path,
@@ -2145,7 +2276,7 @@ impl State {
                 };
                 // Read it before making a project, so a file that can't be imported
                 // leaves nothing behind.
-                let (source, dir) = hs_session::hs_import::read_source(&osu)?;
+                let (_source, dir) = hs_session::hs_import::read_source(&osu)?;
                 // D-66: the .osu's own folder, or its one sibling copy of the same set.
                 let mapset = match import::find_mapset(&dir) {
                     Some(dir) => dir,
@@ -2161,17 +2292,10 @@ impl State {
                         dir
                     }
                 };
-                let Some((session, changed, midi)) = self.new_session(&mapset)? else {
-                    return Ok(None);
-                };
-                self.set_project(slot, session, changed, midi);
-                let picked = self.picked.take();
-                self.trust(picked, slot);
-                active(slot)?.begin_hitsound_import(&osu, theme::channel_default)?;
-                return Ok(Some(Outcome::Created(i18n::tf(
-                    "worker-read-hitsounds",
-                    &[("difficulty", source.label.as_str().into())],
-                ))));
+                if let Some(prompt) = self.multi_audio_prompt(&mapset, Some(&osu))? {
+                    return Ok(Some(Outcome::ChooseAudio(prompt)));
+                }
+                return self.create_and_import_hitsounds(slot, &mapset, &osu, None);
             }
             Job::ChangeMapset => {
                 let session = active(slot)?;
@@ -2888,6 +3012,10 @@ impl State {
             }
             Job::HsAudition(row) => {
                 active(slot)?.audition_import_row(row)?;
+                return Ok(None);
+            }
+            Job::HsAuditionInstrument(id) => {
+                active(slot)?.audition_import_instrument(id)?;
                 return Ok(None);
             }
             Job::HsAuditionMix { file, rebuilt } => {

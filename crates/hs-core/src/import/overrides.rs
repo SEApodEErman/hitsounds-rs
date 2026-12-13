@@ -9,7 +9,7 @@
 //! empty base events (`events: []`), triggered solely through `Override::AddEvent` on
 //! the difficulty that plays them.
 
-use super::plan::{self, Choices, Composition, PartKey, Row};
+use super::plan::{self, Choices, Composition, InstrumentRow, PartKey, Row};
 use super::source::{Mode, SliderBodies, SourceDiff};
 use crate::projection::{Target, project};
 use crate::{Channel, ChannelId, DiffProfile, Ms, Project, VolumeEnvelope};
@@ -51,9 +51,10 @@ impl OverridesPlan {
 }
 
 /// Computes minimal per-diff overrides for each `(file, SourceDiff)` in `extras` against
-/// the planned Base `base_rows` and `base_volume`.
+/// the planned Base `base_rows`, `base_instruments` and `base_volume`.
 pub fn plan_overrides(
     base_rows: &[Row],
+    base_instruments: &[InstrumentRow],
     base_volume: &VolumeEnvelope,
     extras: &[(String, &SourceDiff)],
     comp: &Composition,
@@ -64,7 +65,8 @@ pub fn plan_overrides(
         return OverridesPlan::default();
     }
 
-    // Build a scratch project representing what Base will project (non-skipped rows).
+    // Build a scratch project representing what Base will project (non-skipped rows and
+    // folded keysound instruments).
     let mut scratch = Project::new("overrides-base", PathBuf::new());
     let mut part_of_ch: BTreeMap<ChannelId, PartKey> = BTreeMap::new();
     let mut base_parts: BTreeSet<PartKey> = BTreeSet::new();
@@ -80,6 +82,20 @@ pub fn plan_overrides(
         ch.events = row.events.clone();
         let id = scratch.add_channel(ch);
         part_of_ch.insert(id, row.key.part);
+    }
+    // Parts folded into a Base instrument channel are already owned by Base; treat them
+    // as base parts (or skipped if the instrument is skipped) so extra diffs don't spawn
+    // duplicate diff-only sample channels for them.
+    let mut instrument_parts: BTreeSet<PartKey> = BTreeSet::new();
+    for inst in base_instruments {
+        for &(_, part_key) in inst.keys.values() {
+            instrument_parts.insert(part_key);
+            if inst.skipped {
+                skipped_parts.insert(part_key);
+            } else {
+                base_parts.insert(part_key);
+            }
+        }
     }
     // Parts that appear in any non-skipped base row aren't skipped.
     skipped_parts.retain(|p| !base_parts.contains(p));
@@ -110,9 +126,16 @@ pub fn plan_overrides(
             bodies: SliderBodies::default(),
             timeline: None,
         };
-        let combined_plan = plan::plan(&combined, comp, choices);
-        let mut used_names: BTreeSet<String> =
-            base_rows.iter().map(|r| r.name.to_ascii_lowercase()).collect();
+        let flat_choices = Choices {
+            group_keysounds: false,
+            ..choices.clone()
+        };
+        let combined_plan = plan::plan(&combined, comp, &flat_choices);
+        let mut used_names: BTreeSet<String> = base_rows
+            .iter()
+            .map(|r| r.name.to_ascii_lowercase())
+            .chain(base_instruments.iter().map(|i| i.name.to_ascii_lowercase()))
+            .collect();
         for mut row in combined_plan.rows {
             if !base_parts.contains(&row.key.part) && !skipped_parts.contains(&row.key.part) {
                 row.events.clear();
@@ -167,7 +190,7 @@ pub fn plan_overrides(
             let want: BTreeSet<PartKey> = edge_slots
                 .iter()
                 .flat_map(|s| s.parts.iter().map(|&(k, _)| k))
-                .filter(|k| !skipped_parts.contains(k))
+                .filter(|k| !skipped_parts.contains(k) && !instrument_parts.contains(k))
                 .collect();
             let base_here = projected.get(&i).map(Vec::as_slice).unwrap_or(&[]);
             for &(part, ev_time) in base_here {
@@ -259,11 +282,13 @@ mod tests {
                 ("drum-hitwhistle3.wav".into(), vec![(2, 1.0)]),
             ]),
             unresolved: BTreeSet::new(),
+            pitches: BTreeMap::new(),
         };
         let choices = Choices::default();
         let base_plan = plan(&base, &comp, &choices);
         let overrides = plan_overrides(
             &base_plan.rows,
+            &base_plan.instruments,
             &base.volume,
             &[("gimmick.osu".into(), &gimmick)],
             &comp,

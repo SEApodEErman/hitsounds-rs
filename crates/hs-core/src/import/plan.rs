@@ -13,6 +13,7 @@
 //!    comparing every edge's slots with what it played.
 
 use super::source::{Mode, SlotSample, SourceDiff, SourceEdge};
+use crate::instrument::{InstrumentSource, Kit, KitVariant, MiddleC, Note, VariantRule};
 use crate::packing::{Source, packages_for, resolve};
 use crate::projection::{Target, project};
 use crate::{Channel, ChannelId, ChannelKind, DiffProfile, Ms, Project, SampleSource};
@@ -20,6 +21,26 @@ use osu_format::sample::sample_file_stem;
 use osu_format::{Hitsound, SampleSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+/// Minimum distinct pitched keys on one hitsound slot before folding them into an
+/// instrument channel (piano roll) instead of emitting separate sample channels.
+pub const MIN_KEYSOUND_KEYS: usize = 6;
+
+/// Maximum folded instrument layers created per hitsound slot when multiple timbres or
+/// velocity layers collide on the same MIDI keys.
+const MAX_INSTRUMENT_LAYERS: usize = 4;
+
+/// Pitch and active duration detected for one audio part (`hs_audio::pitch::detect`),
+/// used to fold keysounds into an instrument channel (piano roll).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DetectedPitch {
+    /// MIDI note number `0..=127` (60 = middle C).
+    pub key: u8,
+    /// Periodicity confidence `0.0..=1.0` (higher is a cleaner monophonic note).
+    pub confidence: f32,
+    /// Active sound duration in milliseconds.
+    pub duration_ms: u32,
+}
 
 /// What a part sounds like: a sound the audio analysis found, or a skin sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,10 +73,12 @@ pub struct Composition {
     pub files: BTreeMap<String, Vec<(usize, f32)>>,
     /// Audio parts that are mixes kept whole: they hold a sound never heard alone.
     pub unresolved: BTreeSet<usize>,
+    /// Detected pitch of each audio part that behaves like a monophonic keysound.
+    pub pitches: BTreeMap<usize, DetectedPitch>,
 }
 
 /// The changes made in the import tab.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Choices {
     /// Home sets chosen by hand.
     pub homes: BTreeMap<PartKey, SampleSet>,
@@ -69,6 +92,67 @@ pub struct Choices {
     pub names: BTreeMap<RowKey, String>,
     /// Channel volumes edited by hand (linear 0.05..=1.0).
     pub volumes: BTreeMap<RowKey, f32>,
+    /// Fold detected keysounds (groups of ≥ [`MIN_KEYSOUND_KEYS`] pitched parts on one
+    /// hitsound slot) into instrument channels with a piano roll.
+    pub group_keysounds: bool,
+    /// Folded instrument rows skipped by the user (by [`InstrumentRow::id`]).
+    pub skipped_instruments: BTreeSet<usize>,
+    /// Folded instrument names edited by hand.
+    pub instrument_names: BTreeMap<usize, String>,
+    /// Folded instrument sample sets chosen by hand.
+    pub instrument_sets: BTreeMap<usize, SampleSet>,
+    /// Folded instrument channel volumes edited by hand (linear 0.05..=1.0).
+    pub instrument_volumes: BTreeMap<usize, f32>,
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            homes: BTreeMap::new(),
+            merged: BTreeMap::new(),
+            skipped: BTreeSet::new(),
+            order: None,
+            names: BTreeMap::new(),
+            volumes: BTreeMap::new(),
+            group_keysounds: true,
+            skipped_instruments: BTreeSet::new(),
+            instrument_names: BTreeMap::new(),
+            instrument_sets: BTreeMap::new(),
+            instrument_volumes: BTreeMap::new(),
+        }
+    }
+}
+
+/// A group of pitched keysound parts folded into one instrument channel (piano roll).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstrumentRow {
+    /// Stable identifier within the plan (`0, 1, ...`).
+    pub id: usize,
+    pub name: String,
+    pub set: SampleSet,
+    pub hitsound: Hitsound,
+    /// MIDI key -> `(source mapset file name, original PartKey)`.
+    pub keys: BTreeMap<u8, (String, PartKey)>,
+    /// Sorted notes across all folded keys, each keeping its own length and volume.
+    pub notes: Vec<Note>,
+    /// Median active duration of the kit's key files (ms).
+    pub length_ms: u32,
+    /// Linear 0.05..=1.0 channel volume.
+    pub volume: f32,
+    /// Index into `Plan::rows` where this instrument sits in rack priority order
+    /// (`0` = above all sample rows, `rows.len()` = below all sample rows).
+    pub insert_at: usize,
+    pub skipped: bool,
+}
+
+impl InstrumentRow {
+    /// Distinct sorted event times (moments) of this instrument's notes.
+    pub fn events(&self) -> Vec<Ms> {
+        let mut times: Vec<Ms> = self.notes.iter().map(|n| n.time).collect();
+        times.sort_unstable();
+        times.dedup();
+        times
+    }
 }
 
 /// Why a part's home slot is what it is.
@@ -199,8 +283,13 @@ pub struct Check {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// In rack order, the highest priority first.
+    /// Sample rows in rack order, the highest priority first.
     pub rows: Vec<Row>,
+    /// Pitched keysound groups folded into instrument channels (piano roll).
+    pub instruments: Vec<InstrumentRow>,
+    /// Number of audio parts that qualify for keysound folding (even when
+    /// `Choices::group_keysounds` is turned off, so the tab can show the option).
+    pub detected_keysounds: usize,
     pub broken: Vec<Broken>,
     /// `None` for mania, whose notes aren't objects a re-export plays.
     pub check: Option<Check>,
@@ -208,11 +297,19 @@ pub struct Plan {
 
 impl Plan {
     pub fn hits(&self) -> usize {
-        self.rows
+        let sample_hits: usize = self
+            .rows
             .iter()
             .filter(|r| !r.skipped)
             .map(|r| r.events.len())
-            .sum()
+            .sum();
+        let inst_hits: usize = self
+            .instruments
+            .iter()
+            .filter(|i| !i.skipped)
+            .map(|i| i.events().len())
+            .sum();
+        sample_hits + inst_hits
     }
 }
 
@@ -833,7 +930,11 @@ pub fn plan_with_context(
             .filter(|&j| post_names[j] == post_names[i])
             .collect();
         if same.len() > 1 {
-            row.name = format!("{} ({})", post_names[i], row.key.part.hitsound.file_suffix());
+            row.name = format!(
+                "{} ({})",
+                post_names[i],
+                row.key.part.hitsound.file_suffix()
+            );
         }
         if let Some(custom) = choices
             .names
@@ -862,16 +963,65 @@ pub fn plan_with_context(
         rows.sort_by_key(|r| at(&r.key));
     }
 
+    // Fold detected pitched keysounds into instrument channels (piano roll) instead of
+    // emitting one sample channel per key. We always count qualifying keysounds so the UI
+    // can offer the toggle even when the user turns grouping off.
+    let (mut instruments, folded_rows, detected_keysounds) = fold_keysounds(
+        &rows, &heard, &sample_of, comp, choices, ctx, mania, &preferred,
+    );
+    if choices.group_keysounds && !folded_rows.is_empty() {
+        // Compute each instrument's exact rack position relative to the remaining sample
+        // rows: right below the lowest remaining higher-priority row (e.g. Drum hi-hat
+        // or Drum clap that shares moments with this instrument's keys) and above any
+        // remaining rows that had lower priority than the instrument's own keys.
+        let orig_pos: BTreeMap<PartKey, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.key.part, i))
+            .collect();
+        let kept_orig_positions: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !folded_rows.contains(&r.key))
+            .map(|(i, _)| i)
+            .collect();
+        for inst in &mut instruments {
+            let earliest = inst
+                .keys
+                .values()
+                .filter_map(|&(_, pk)| orig_pos.get(&pk).copied())
+                .min()
+                .unwrap_or(rows.len());
+            inst.insert_at = kept_orig_positions
+                .iter()
+                .filter(|&&p| p < earliest)
+                .count();
+        }
+        rows.retain(|r| !folded_rows.contains(&r.key));
+    }
+
     // Constraints the final order actually breaks: a rule is broken only when EVERY
     // at-home part of the edge ranks below a moved part (D-09). Skipped rows are
-    // excluded.
-    let rank: BTreeMap<PartKey, usize> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| !r.skipped)
-        .rev()
-        .map(|(i, r)| (r.key.part, i))
-        .collect();
+    // excluded. Unified rank interleaves `instruments` at their `insert_at` positions.
+    let mut rank: BTreeMap<PartKey, usize> = BTreeMap::new();
+    let mut unified_pos = 0usize;
+    for row_idx in 0..=rows.len() {
+        for inst in instruments
+            .iter()
+            .filter(|i| !i.skipped && i.insert_at == row_idx)
+        {
+            for &(_, part_key) in inst.keys.values() {
+                rank.entry(part_key).or_insert(unified_pos);
+            }
+            unified_pos += 1;
+        }
+        if let Some(r) = rows.get(row_idx)
+            && !r.skipped
+        {
+            rank.entry(r.key.part).or_insert(unified_pos);
+            unified_pos += 1;
+        }
+    }
     let mut broken_map: BTreeMap<(PartKey, PartKey), Vec<Ms>> = BTreeMap::new();
     for rule in &rules {
         let Some((&best_home, best_rank)) = rule
@@ -906,15 +1056,245 @@ pub fn plan_with_context(
         })
         .collect();
 
-    let check = source
-        .timeline
-        .as_ref()
-        .map(|timeline| check(source, &slots, &rows, &sample_of, timeline, choices, ctx));
+    let check = source.timeline.as_ref().map(|timeline| {
+        check(
+            source,
+            &slots,
+            &rows,
+            &instruments,
+            &sample_of,
+            timeline,
+            choices,
+            ctx,
+        )
+    });
     Plan {
         rows,
+        instruments,
+        detected_keysounds,
         broken,
         check,
     }
+}
+
+type HeardMap = BTreeMap<RowKey, Vec<(Ms, f32, Option<String>)>>;
+type PitchedPart<'a> = (PartKey, DetectedPitch, Vec<&'a Row>);
+
+/// Groups pitched sample rows on the same hitsound slot (with at least
+/// [`MIN_KEYSOUND_KEYS`] distinct MIDI keys) into [`InstrumentRow`] piano-roll channels.
+/// Returns `(instruments, folded_row_keys, qualifying_part_count)`.
+#[allow(clippy::too_many_arguments)]
+fn fold_keysounds(
+    rows: &[Row],
+    heard: &HeardMap,
+    sample_of: &BTreeMap<PartKey, (String, f32)>,
+    comp: &Composition,
+    choices: &Choices,
+    ctx: Option<&CheckContext<'_>>,
+    mania: bool,
+    preferred: &[SampleSet],
+) -> (Vec<InstrumentRow>, BTreeSet<RowKey>, usize) {
+    if comp.pitches.is_empty() {
+        return (Vec::new(), BTreeSet::new(), 0);
+    }
+    // Group pitched rows with a real sample file by hitsound type (Whistle, Normal, ...).
+    // Rows explicitly reusing an existing sample channel stay sample rows.
+    let mut by_sound: BTreeMap<Hitsound, Vec<(&Row, DetectedPitch)>> = BTreeMap::new();
+    for row in rows {
+        let PartSound::Audio(p) = row.key.part.sound else {
+            continue;
+        };
+        let Some(&pitch) = comp.pitches.get(&p) else {
+            continue;
+        };
+        if row.sample.is_none() {
+            continue;
+        }
+        if ctx.is_some_and(|c| c.existing.contains_key(&row.key)) {
+            continue;
+        }
+        by_sound
+            .entry(row.key.part.hitsound)
+            .or_default()
+            .push((row, pitch));
+    }
+
+    // Count how many distinct slots qualify so naming stays concise ("Keysounds" when
+    // one slot qualifies, "<Sound> keysounds" when multiple slots do).
+    let qualifying_sounds: Vec<Hitsound> = by_sound
+        .iter()
+        .filter(|(_, list)| {
+            let distinct: BTreeSet<u8> = list.iter().map(|(_, p)| p.key).collect();
+            distinct.len() >= MIN_KEYSOUND_KEYS
+        })
+        .map(|(&h, _)| h)
+        .collect();
+    if qualifying_sounds.is_empty() {
+        return (Vec::new(), BTreeSet::new(), 0);
+    }
+
+    let mut qualifying_parts = 0usize;
+    let mut instruments = Vec::new();
+    let mut folded_rows = BTreeSet::new();
+    let multi_slot = qualifying_sounds.len() > 1;
+
+    for hitsound in qualifying_sounds {
+        let mut remaining = by_sound.remove(&hitsound).unwrap_or_default();
+        // When Mania splits one part into multiple volume rows, group rows by PartKey so
+        // all velocity hits of the same key fold into one kit key with per-note volume.
+        let mut by_part: BTreeMap<PartKey, (DetectedPitch, Vec<&Row>)> = BTreeMap::new();
+        for (row, pitch) in remaining.drain(..) {
+            by_part
+                .entry(row.key.part)
+                .or_insert_with(|| (pitch, Vec::new()))
+                .1
+                .push(row);
+        }
+        // Group parts by detected MIDI key, sorting cleanest & most-used first.
+        let mut by_key: BTreeMap<u8, Vec<PitchedPart<'_>>> = BTreeMap::new();
+        for (part, (pitch, part_rows)) in by_part {
+            by_key
+                .entry(pitch.key)
+                .or_default()
+                .push((part, pitch, part_rows));
+        }
+        for candidates in by_key.values_mut() {
+            candidates.sort_by(|a, b| {
+                let a_unres = a.2.iter().any(|r| r.unresolved);
+                let b_unres = b.2.iter().any(|r| r.unresolved);
+                let a_hits: usize = a.2.iter().map(|r| r.events.len()).sum();
+                let b_hits: usize = b.2.iter().map(|r| r.events.len()).sum();
+                a_unres
+                    .cmp(&b_unres)
+                    .then_with(|| b.1.confidence.total_cmp(&a.1.confidence))
+                    .then_with(|| b_hits.cmp(&a_hits))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+        }
+
+        // Pack into up to MAX_INSTRUMENT_LAYERS layers; each layer needs >= MIN_KEYSOUND_KEYS
+        // distinct MIDI keys so stray key collisions remain lossless sample rows.
+        for layer in 0..MAX_INSTRUMENT_LAYERS {
+            let layer_keys: Vec<u8> = by_key
+                .iter()
+                .filter(|(_, cands)| !cands.is_empty())
+                .map(|(&k, _)| k)
+                .collect();
+            if layer_keys.len() < MIN_KEYSOUND_KEYS {
+                break;
+            }
+            qualifying_parts += layer_keys.len();
+            if !choices.group_keysounds {
+                // Still consume the layer to keep `qualifying_parts` accurate.
+                for k in layer_keys {
+                    if let Some(cands) = by_key.get_mut(&k) {
+                        cands.remove(0);
+                    }
+                }
+                continue;
+            }
+            let id = instruments.len();
+            let mut keys_map: BTreeMap<u8, (String, PartKey)> = BTreeMap::new();
+            let mut notes_map: BTreeMap<(Ms, u8), Note> = BTreeMap::new();
+            let mut set_counts: BTreeMap<SampleSet, usize> = BTreeMap::new();
+            let mut durations: Vec<u32> = Vec::new();
+            for k in layer_keys {
+                let (part, pitch, part_rows) = by_key.get_mut(&k).unwrap().remove(0);
+                let Some(sample_file) = part_rows.first().and_then(|r| r.sample.clone()) else {
+                    continue;
+                };
+                keys_map.insert(k, (sample_file, part));
+                durations.push(pitch.duration_ms);
+                let reference = sample_of.get(&part).map_or(1.0, |&(_, g)| g).max(1e-6);
+                let note_len = Ms::try_from(pitch.duration_ms)
+                    .unwrap_or(500)
+                    .clamp(125, 2000);
+                for row in part_rows {
+                    folded_rows.insert(row.key);
+                    *set_counts.entry(row.set).or_default() += row.events.len().max(1);
+                    if let Some(hits) = heard.get(&row.key) {
+                        for &(time, gain, _) in hits {
+                            let raw = if mania {
+                                let lv = row.key.layer_volume.unwrap_or(100) as f32 / 100.0;
+                                (gain / reference).min(1.0) * lv
+                            } else {
+                                gain / reference
+                            };
+                            // Quantise to 5 % steps so near-identical mix gains share
+                            // custom indices cleanly on export.
+                            let vol =
+                                ((raw.clamp(0.05, 1.0) * 20.0).round() / 20.0).clamp(0.05, 1.0);
+                            let note = Note {
+                                time,
+                                key: k,
+                                length: note_len,
+                                volume: vol,
+                            };
+                            notes_map
+                                .entry(note.id())
+                                .and_modify(|existing| existing.merge(&note))
+                                .or_insert(note);
+                        }
+                    }
+                }
+            }
+            durations.sort_unstable();
+            let length_ms = if durations.is_empty() {
+                500
+            } else {
+                durations[durations.len() / 2]
+            };
+            let default_set = argmax(&set_counts, preferred).map_or(preferred[0], |(s, _)| s);
+            let set = choices
+                .instrument_sets
+                .get(&id)
+                .copied()
+                .filter(|&s| s != SampleSet::Auto)
+                .unwrap_or(default_set);
+            let base_name = if multi_slot {
+                let sound_word = match hitsound {
+                    Hitsound::Normal => "Normal",
+                    Hitsound::Whistle => "Whistle",
+                    Hitsound::Finish => "Finish",
+                    Hitsound::Clap => "Clap",
+                };
+                format!("{sound_word} keysounds")
+            } else {
+                "Keysounds".to_owned()
+            };
+            let default_name = if layer == 0 {
+                base_name
+            } else {
+                format!("{base_name} {}", layer + 1)
+            };
+            let name = choices
+                .instrument_names
+                .get(&id)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map_or(default_name, str::to_owned);
+            let volume = choices
+                .instrument_volumes
+                .get(&id)
+                .copied()
+                .unwrap_or(1.0)
+                .clamp(0.05, 1.0);
+            instruments.push(InstrumentRow {
+                id,
+                name,
+                set,
+                hitsound,
+                keys: keys_map,
+                notes: notes_map.into_values().collect(),
+                length_ms,
+                volume,
+                insert_at: rows.len(),
+                skipped: choices.skipped_instruments.contains(&id),
+            });
+        }
+    }
+
+    (instruments, folded_rows, qualifying_parts)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -944,11 +1324,13 @@ fn slot_of_stem(stem: &str) -> Option<(SampleSet, Hitsound)> {
     Some((set, sound))
 }
 
-/// Projects the rows onto the source difficulty and compares every edge (§13.3).
+/// Projects the rows and folded instruments onto the source difficulty and compares every edge (§13.3).
+#[allow(clippy::too_many_arguments)]
 fn check(
     source: &SourceDiff,
     slots: &[Vec<Slot>],
     rows: &[Row],
+    instruments: &[InstrumentRow],
     sample_of: &BTreeMap<PartKey, (String, f32)>,
     timeline: &crate::DiffTimeline,
     choices: &Choices,
@@ -984,7 +1366,55 @@ fn check(
         }
     }
     let mut participating: Vec<ChannelId> = Vec::new();
-    for (i, row) in rows.iter().enumerate().filter(|(_, r)| !r.skipped) {
+    let add_instrument = |inst: &InstrumentRow,
+                          scratch: &mut Project,
+                          part_of: &mut BTreeMap<PathBuf, RebuiltPart>,
+                          participating: &mut Vec<ChannelId>| {
+        let mut variant_keys = BTreeMap::new();
+        for (&midi_key, &(_, part_key)) in &inst.keys {
+            let file = format!("k{midi_key}.wav");
+            variant_keys.insert(midi_key, file);
+            let path = PathBuf::from("samples")
+                .join("kits")
+                .join(format!("check-inst-{}", inst.id))
+                .join(format!("k{midi_key}.wav"));
+            part_of.insert(path, RebuiltPart::Imported(part_key));
+        }
+        let kit = Kit {
+            library_path: PathBuf::new(),
+            name: format!("check-inst-{}", inst.id),
+            middle_c: Some(MiddleC::C4),
+            variants: vec![KitVariant {
+                name: String::new(),
+                length_ms: inst.length_ms,
+                keys: variant_keys,
+            }],
+            variant_rule: VariantRule::ByLength,
+            cut_at_note_end: false,
+        };
+        let mut channel =
+            Channel::instrument(0, inst.name.clone(), Some(InstrumentSource::Kit(kit)));
+        channel.sample_set = inst.set;
+        channel.hitsound = inst.hitsound;
+        channel.volume = inst.volume;
+        channel.notes = inst.notes.clone();
+        channel.events = inst.events();
+        let id = scratch.add_channel(channel);
+        participating.push(id);
+    };
+    for i in 0..=rows.len() {
+        for inst in instruments
+            .iter()
+            .filter(|inst| !inst.skipped && inst.insert_at == i)
+        {
+            add_instrument(inst, &mut scratch, &mut part_of, &mut participating);
+        }
+        let Some(row) = rows.get(i) else {
+            continue;
+        };
+        if row.skipped {
+            continue;
+        }
         if let Some(ctx) = ctx
             && let Some(&id) = ctx.existing.get(&row.key)
             && let Some(ch) = scratch.channel_mut(id)
@@ -1023,11 +1453,16 @@ fn check(
             }
         }
     }
-    let skipped: BTreeSet<PartKey> = rows
+    let mut skipped: BTreeSet<PartKey> = rows
         .iter()
         .filter(|r| r.skipped)
         .map(|r| r.key.part)
         .collect();
+    for inst in instruments.iter().filter(|i| i.skipped) {
+        for &(_, part_key) in inst.keys.values() {
+            skipped.insert(part_key);
+        }
+    }
     let diff = DiffProfile::new("source", "source");
     let projection = project(&scratch, &diff, timeline);
     // Rebuilt slots per edge, plus whether the edge's hitnormal is non-silent.
@@ -1227,6 +1662,7 @@ mod tests {
                 .map(|&(n, c)| (n.to_owned(), c.to_vec()))
                 .collect(),
             unresolved: unresolved.iter().copied().collect(),
+            pitches: BTreeMap::new(),
         }
     }
 
@@ -1479,7 +1915,10 @@ mod tests {
         // the outlier.
         assert_eq!(p.rows[0].sample.as_deref(), Some("soft-hitwhistle2.wav"));
         assert_eq!(p.rows[0].volume, 1.0);
-        assert_eq!(p.rows[0].off_volume, 1, "louder 200 % copy is counted as off-volume");
+        assert_eq!(
+            p.rows[0].off_volume, 1,
+            "louder 200 % copy is counted as off-volume"
+        );
     }
 
     #[test]
@@ -1716,5 +2155,88 @@ mod tests {
         ctx.reorder_existing = true;
         let p2 = plan_with_context(&s, &c, &Choices::default(), Some(&ctx));
         assert!(p2.check.unwrap().different.is_empty());
+    }
+
+    #[test]
+    fn six_or_more_pitched_parts_fold_into_piano_roll_instrument_and_rebuild_exactly() {
+        // 6 pitched soft-hitwhistle notes (C4..A4) + 1 unpitched drum-hitclap snare + 1 chord mix.
+        let files = [
+            "soft-hitwhistle2.wav",
+            "soft-hitwhistle3.wav",
+            "soft-hitwhistle4.wav",
+            "soft-hitwhistle5.wav",
+            "soft-hitwhistle6.wav",
+            "soft-hitwhistle7.wav",
+            "soft-hitwhistle8.wav", // chord of C4 + E4
+            "drum-hitclap2.wav",
+        ];
+        let f = folder(&files);
+        let objects = [
+            "256,192,1000,1,2,0:0:2:0:", // C4
+            "256,192,1500,1,2,0:0:3:0:", // D4
+            "256,192,2000,1,2,0:0:4:0:", // E4
+            "256,192,2500,1,2,0:0:5:0:", // F4
+            "256,192,3000,1,2,0:0:6:0:", // G4
+            "256,192,3500,1,2,0:0:7:0:", // A4
+            "256,192,4000,1,2,0:0:8:0:", // chord C4 + E4
+            "256,192,4500,1,8,0:3:2:0:", // drum clap
+        ]
+        .join("\n");
+        let s = source::read(&OsuDocument::parse(&doc(&objects)), &f).unwrap();
+        let midi_keys = [60u8, 62, 64, 65, 67, 69];
+        let mut comp_files = BTreeMap::new();
+        let mut pitches = BTreeMap::new();
+        for (i, &k) in midi_keys.iter().enumerate() {
+            comp_files.insert(format!("soft-hitwhistle{}.wav", i + 2), vec![(i, 1.0)]);
+            pitches.insert(
+                i,
+                DetectedPitch {
+                    key: k,
+                    confidence: 0.95,
+                    duration_ms: 400,
+                },
+            );
+        }
+        comp_files.insert("soft-hitwhistle8.wav".into(), vec![(0, 1.0), (2, 0.8)]);
+        comp_files.insert("drum-hitclap2.wav".into(), vec![(6, 1.0)]);
+        let c = Composition {
+            files: comp_files,
+            unresolved: BTreeSet::new(),
+            pitches,
+        };
+
+        let p = plan(&s, &c, &Choices::default());
+        assert_eq!(p.detected_keysounds, 6);
+        assert_eq!(p.instruments.len(), 1);
+        assert_eq!(
+            p.rows.len(),
+            1,
+            "only the unpitched drum clap stays a sample row"
+        );
+        let inst = &p.instruments[0];
+        assert_eq!(inst.set, SampleSet::Soft);
+        assert_eq!(inst.hitsound, Hitsound::Whistle);
+        assert_eq!(inst.keys.len(), 6);
+        // 6 solo notes + 2 chord notes at 4000 ms = 8 notes.
+        assert_eq!(inst.notes.len(), 8);
+        assert_eq!(
+            inst.notes.iter().filter(|n| n.time == 4000).count(),
+            2,
+            "chord at 4000 ms unfolds into two simultaneous piano-roll notes"
+        );
+        let chk = p.check.as_ref().unwrap();
+        assert!(chk.different.is_empty(), "check should match: {chk:?}");
+        assert_eq!(chk.matched, 8);
+
+        // Turning off `group_keysounds` unfolds them back into 6 sample rows while keeping
+        // `detected_keysounds == 6` so the toggle stays visible.
+        let flat = Choices {
+            group_keysounds: false,
+            ..Choices::default()
+        };
+        let p_flat = plan(&s, &c, &flat);
+        assert_eq!(p_flat.detected_keysounds, 6);
+        assert!(p_flat.instruments.is_empty());
+        assert_eq!(p_flat.rows.len(), 7);
     }
 }

@@ -305,6 +305,33 @@ fn home_text(row: &HsRowView) -> (String, egui::Color32) {
 fn sounds(ui: &mut Ui, view: &ProjectView, import: &HsImportView, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("hsimport-sounds"), |ui| {
         widgets::help(ui, &i18n::t("hsimport-sounds-help"));
+        if import.detected_keysounds > 0 {
+            let mut group = import.group_keysounds;
+            if ui
+                .checkbox(
+                    &mut group,
+                    i18n::tf(
+                        "hsimport-group-keysounds",
+                        &[("count", import.detected_keysounds.into())],
+                    ),
+                )
+                .changed()
+            {
+                change(emit, HsChange::GroupKeysounds(group));
+            }
+            widgets::help(ui, &i18n::t("hsimport-group-keysounds-help"));
+            if !import.instruments.is_empty() {
+                ui.add_space(t::SMALL);
+                for inst in &import.instruments {
+                    ui.push_id(("hs-inst", inst.id), |ui| {
+                        instrument_row(ui, inst, emit);
+                    });
+                }
+            }
+            if !import.rows.is_empty() {
+                ui.add_space(t::SMALL);
+            }
+        }
         for (index, row) in import.rows.iter().enumerate() {
             ui.push_id(row.row.key, |ui| {
                 sound_row(ui, view, import, index, row, emit);
@@ -334,6 +361,145 @@ fn sounds(ui: &mut Ui, view: &ProjectView, import: &HsImportView, emit: Emit<'_>
             });
         }
     });
+}
+
+fn instrument_row(ui: &mut Ui, inst: &hs_core::import::plan::InstrumentRow, emit: Emit<'_>) {
+    let skipped = inst.skipped;
+    Frame::new()
+        .fill(if skipped { t::CHROME } else { t::RAISED })
+        .stroke(t::stroke(if skipped { t::GRID } else { t::EDGE }))
+        .corner_radius(t::CONTROL_RADIUS)
+        .inner_margin(Margin::symmetric(t::GAP as i8, t::SMALL as i8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .add(Button::new(t::icon(icons::PLAY).size(12.0)).frame(false))
+                    .on_hover_text(i18n::t("hsimport-play-instrument"))
+                    .clicked()
+                {
+                    emit(Intent::Job(Job::HsAuditionInstrument(inst.id)));
+                }
+                ui.label(t::icon(icons::PIANO_KEYS).size(13.0).color(if skipped {
+                    t::DIM
+                } else {
+                    t::ACCENT
+                }));
+                let name_id = ui.make_persistent_id(("hs-inst-name", inst.id));
+                let mut draft = ui
+                    .ctx()
+                    .data_mut(|d| d.get_temp::<String>(name_id))
+                    .unwrap_or_else(|| inst.name.clone());
+                let edit = ui.add_enabled(
+                    !skipped,
+                    egui::TextEdit::singleline(&mut draft)
+                        .desired_width((ui.available_width() - 96.0).max(80.0))
+                        .frame(false),
+                );
+                if edit.has_focus() {
+                    ui.ctx().data_mut(|d| d.insert_temp(name_id, draft.clone()));
+                } else {
+                    ui.ctx().data_mut(|d| d.remove::<String>(name_id));
+                }
+                if edit.lost_focus() && draft.trim() != inst.name {
+                    change(
+                        emit,
+                        HsChange::RenameInstrument {
+                            id: inst.id,
+                            name: draft,
+                        },
+                    );
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut include = !skipped;
+                    if ui
+                        .checkbox(&mut include, "")
+                        .on_hover_text(i18n::t("hsimport-include-channel"))
+                        .changed()
+                    {
+                        change(
+                            emit,
+                            HsChange::SkipInstrument {
+                                id: inst.id,
+                                skip: !include,
+                            },
+                        );
+                    }
+                    let vol_id = ui.make_persistent_id(("hs-inst-vol", inst.id));
+                    let mut pct = ui
+                        .ctx()
+                        .data_mut(|d| d.get_temp::<f32>(vol_id))
+                        .unwrap_or((inst.volume * 100.0).round());
+                    let r = ui.add_enabled(
+                        !skipped,
+                        DragValue::new(&mut pct)
+                            .range(5.0..=100.0)
+                            .speed(1.0)
+                            .max_decimals(0)
+                            .suffix("%"),
+                    );
+                    if r.dragged() || r.has_focus() {
+                        ui.ctx().data_mut(|d| d.insert_temp(vol_id, pct));
+                    } else {
+                        ui.ctx().data_mut(|d| d.remove::<f32>(vol_id));
+                        if (r.drag_stopped() || r.lost_focus() || r.changed())
+                            && ((pct / 100.0) - inst.volume).abs() > 0.005
+                        {
+                            change(
+                                emit,
+                                HsChange::InstrumentVolume {
+                                    id: inst.id,
+                                    volume: pct / 100.0,
+                                },
+                            );
+                        }
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!skipped, |ui| {
+                    ComboBox::from_id_salt(("hs-inst-set", inst.id))
+                        .selected_text(set_name(inst.set))
+                        .width(68.0)
+                        .show_ui(ui, |ui| {
+                            for set in SETS {
+                                if ui
+                                    .selectable_label(inst.set == set, set_name(set))
+                                    .clicked()
+                                    && inst.set != set
+                                {
+                                    change(emit, HsChange::InstrumentSet { id: inst.id, set });
+                                }
+                            }
+                        });
+                });
+                ui.label(t::meta(sound_name(inst.hitsound).to_lowercase(), t::MUTED));
+                let low =
+                    inst.keys.keys().next().map(|&k| {
+                        hs_core::kit::note_name(k, Some(hs_core::instrument::MiddleC::C4))
+                    });
+                let high =
+                    inst.keys.keys().next_back().map(|&k| {
+                        hs_core::kit::note_name(k, Some(hs_core::instrument::MiddleC::C4))
+                    });
+                let range = match (low, high) {
+                    (Some(a), Some(b)) if a != b => format!("{a}–{b}"),
+                    (Some(a), _) => a,
+                    _ => String::new(),
+                };
+                ui.label(t::meta(
+                    i18n::tf(
+                        "hsimport-instrument-meta",
+                        &[
+                            ("keys", inst.keys.len().into()),
+                            ("range", range.into()),
+                            ("notes", inst.notes.len().into()),
+                        ],
+                    ),
+                    t::DIM,
+                ));
+            });
+        });
+    ui.add_space(t::SMALL);
 }
 
 fn sound_row(

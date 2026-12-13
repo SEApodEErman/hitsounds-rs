@@ -295,5 +295,17 @@ What building changed or settled (D-140):
   reordering of reused existing channels; opt-in per-diff override import in the same
   pass (`import/overrides.rs`); in-memory preview without eager `samples/` copies;
   inline row rename/volume and clickable `broken`/`close` seek buttons.
+- **Fast keysound-scale unmixing & piano-roll folding (D-192, 2026-12-13):**
+  Parseval spectral-band pruning, lag-0 bias in `FitCache`, lazy-column NNLS capped at
+  10 simultaneous parts, KKT-pruned incremental greedy selection, and parallel decoding
+  keep large keysounded mapsets fast. `hs_audio::pitch::detect` (YIN) detects pitched
+  monophonic keysounds (rejecting noise drums and pitch-sweeping kicks), folding slots
+  with ≥ 6 distinct keys into self-contained `Instrument` piano-roll channels backed by
+  project-local kits under `samples/kits/` (toggleable in the Import tab).
+- **Multi-audio mapset chooser (D-193, 2026-12-13):** creating a project on a mapset
+  with multiple `AudioFilename`s warns the user and lets them choose the song audio and
+  base timing (persisted in `project.audio.reference_diff`, defaulting to the imported
+  difficulty's or majority audio file), while switching to another difficulty plays its
+  own audio.
 
 ---

@@ -22,6 +22,10 @@ pub mod songs;
 mod trim;
 pub use trim::{Cut, Trimmed};
 
+/// For the app's panic hook and its own file readers (D-130).
+pub use hs_audio::guard;
+pub use hs_audio::unmix;
+pub use mapset::AudioChoice;
 pub use notice::Notice;
 pub use playback::{Clock, Waveform};
 pub use session::{
@@ -29,6 +33,3 @@ pub use session::{
     Session, Transport, Workspace, moved_mapset,
 };
 pub use settings::{Levels, Settings};
-/// For the app's panic hook and its own file readers (D-130).
-pub use hs_audio::guard;
-pub use hs_audio::unmix;

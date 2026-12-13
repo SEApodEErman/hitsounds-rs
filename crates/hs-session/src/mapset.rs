@@ -104,8 +104,25 @@ impl Difficulty {
     }
 }
 
+/// One distinct song audio file found across a mapset's readable difficulties.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioChoice {
+    /// Display filename of the song audio (e.g. `audio.ogg` or `audio 0.903x.mp3`).
+    pub audio_name: String,
+    /// Resolved audio file path on disk.
+    pub audio_path: PathBuf,
+    /// Primary `.osu` file name using this audio (stored in `AudioSettings::reference_diff`).
+    pub reference_diff: String,
+    /// Version labels of all difficulties using this audio file.
+    pub diffs: Vec<String>,
+    /// `.osu` file names of all difficulties using this audio file.
+    pub diff_files: Vec<String>,
+}
+
 pub struct Mapset {
     pub diffs: BTreeMap<String, Difficulty>,
+    /// Read/skip warnings independent of which difficulty is chosen as reference.
+    read_warnings: Vec<Notice>,
     pub warnings: Vec<Notice>,
 }
 
@@ -145,6 +162,7 @@ impl Mapset {
             .map_err(|e| format!("Cannot open the mapset folder {}: {e}", dir.display()))?;
         let mut out = Self {
             diffs: BTreeMap::new(),
+            read_warnings: Vec::new(),
             warnings: Vec::new(),
         };
         for entry in entries {
@@ -164,16 +182,102 @@ impl Mapset {
                 Ok(Some(diff)) => {
                     out.diffs.insert(file, diff);
                 }
-                Ok(None) => out.warnings.push(Notice::SkippedMode { file }),
-                Err(e) => out.warnings.push(Notice::DiffUnreadable {
+                Ok(None) => out.read_warnings.push(Notice::SkippedMode { file }),
+                Err(e) => out.read_warnings.push(Notice::DiffUnreadable {
                     file,
                     detail: e.to_string(),
                 }),
             }
         }
-        if let Some(reference) = out.reference() {
-            let mut warnings = Vec::new();
-            for diff in out.diffs.values().skip(1) {
+        out.warnings = out.warnings_for(None);
+        Ok(out)
+    }
+
+    /// Distinct readable song audio files used across this mapset's difficulties, sorted
+    /// by most difficulties first (then filename). When `preferred_diff` belongs to one
+    /// of the groups, that difficulty is used as the group's `reference_diff`.
+    pub fn audio_choices(&self, preferred_diff: Option<&str>) -> Vec<AudioChoice> {
+        let mut groups: BTreeMap<String, AudioChoice> = BTreeMap::new();
+        for (file, diff) in &self.diffs {
+            let Some(audio_path) = &diff.audio else {
+                continue;
+            };
+            let key = hs_core::paths::host_key(audio_path);
+            let audio_name = audio_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| audio_path.display().to_string());
+            let entry = groups.entry(key).or_insert_with(|| AudioChoice {
+                audio_name,
+                audio_path: audio_path.clone(),
+                reference_diff: file.clone(),
+                diffs: Vec::new(),
+                diff_files: Vec::new(),
+            });
+            if preferred_diff.is_some_and(|p| p.eq_ignore_ascii_case(file)) {
+                entry.reference_diff.clone_from(file);
+            }
+            entry.diffs.push(diff.label.clone());
+            entry.diff_files.push(file.clone());
+        }
+        let mut out: Vec<AudioChoice> = groups.into_values().collect();
+        out.sort_by(|a, b| {
+            b.diffs
+                .len()
+                .cmp(&a.diffs.len())
+                .then_with(|| {
+                    a.audio_name
+                        .to_ascii_lowercase()
+                        .cmp(&b.audio_name.to_ascii_lowercase())
+                })
+                .then_with(|| a.reference_diff.cmp(&b.reference_diff))
+        });
+        out
+    }
+
+    /// The reference difficulty's filename: `preferred` when present in the mapset, else
+    /// the majority audio group's primary difficulty, else the first difficulty by name.
+    pub fn reference_file(&self, preferred: Option<&str>) -> Option<&str> {
+        if let Some(pref) = preferred {
+            if let Some((k, _)) = self.diffs.get_key_value(pref) {
+                return Some(k.as_str());
+            }
+            if let Some((k, _)) = self
+                .diffs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(pref))
+            {
+                return Some(k.as_str());
+            }
+        }
+        let choices = self.audio_choices(None);
+        if let Some(top) = choices.first()
+            && let Some((k, _)) = self.diffs.get_key_value(&top.reference_diff)
+        {
+            return Some(k.as_str());
+        }
+        self.diffs.keys().next().map(String::as_str)
+    }
+
+    pub fn reference_for(&self, preferred: Option<&str>) -> Option<&Difficulty> {
+        let file = self.reference_file(preferred)?;
+        self.diffs.get(file)
+    }
+
+    pub fn reference(&self) -> Option<&Difficulty> {
+        self.reference_for(None)
+    }
+
+    /// Mapset warnings comparing every other difficulty against the chosen reference.
+    pub fn warnings_for(&self, preferred: Option<&str>) -> Vec<Notice> {
+        let mut warnings = self.read_warnings.clone();
+        if let Some(ref_file) = self.reference_file(preferred)
+            && let Some(reference) = self.diffs.get(ref_file)
+        {
+            for (file, diff) in &self.diffs {
+                if file == ref_file {
+                    continue;
+                }
                 if diff.timeline.redlines != reference.timeline.redlines {
                     warnings.push(Notice::DifferentTiming {
                         diff: diff.label.clone(),
@@ -187,15 +291,10 @@ impl Mapset {
                     });
                 }
             }
-            out.warnings.extend(warnings);
         }
         // In the order of their English text, as before they had structure.
-        out.warnings.sort_by_cached_key(Notice::to_string);
-        Ok(out)
-    }
-
-    pub fn reference(&self) -> Option<&Difficulty> {
-        self.diffs.values().next()
+        warnings.sort_by_cached_key(Notice::to_string);
+        warnings
     }
 
     /// Add discoveries without throwing away the settings of temporarily missing files.
@@ -353,5 +452,64 @@ Version: Easy
         let diff = Difficulty::read(&path).unwrap().unwrap();
         assert_eq!(*diff.bookmarks, vec![1000, 2000, 3000]);
         assert_eq!(*diff.kiai_ranges, vec![(1000, 2000)]);
+    }
+
+    #[test]
+    fn multi_audio_mapset_prefers_majority_audio_and_honors_explicit_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("audio.ogg"), b"main").unwrap();
+        std::fs::write(dir.path().join("audio 0.9x.mp3"), b"slow").unwrap();
+        let osu = |ver: &str, audio: &str, beat_len: f64| {
+            format!(
+                "osu file format v14\n\n[General]\nAudioFilename: {audio}\nMode: 0\n\n[Metadata]\nTitle:Song\nArtist:Art\nVersion:{ver}\n\n[TimingPoints]\n0,{beat_len},4,2,0,70,1,0\n\n[HitObjects]\n256,192,0,1,0,0:0:0:0:\n"
+            )
+        };
+        // Notice `[Map 0.9x].osu` sorts alphabetically BEFORE `[Map].osu` (' ' < ']').
+        std::fs::write(
+            dir.path().join("Art - Song [Map 0.9x].osu"),
+            osu("Map 0.9x", "audio 0.9x.mp3", 555.0),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("Art - Song [Map].osu"),
+            osu("Map", "audio.ogg", 500.0),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("Art - Song [Hard].osu"),
+            osu("Hard", "audio.ogg", 500.0),
+        )
+        .unwrap();
+
+        let mapset = Mapset::read(dir.path()).unwrap();
+        let choices = mapset.audio_choices(Some("Art - Song [Map].osu"));
+        assert_eq!(choices.len(), 2);
+        assert_eq!(choices[0].audio_name, "audio.ogg");
+        assert_eq!(choices[0].diffs.len(), 2);
+        assert_eq!(choices[0].reference_diff, "Art - Song [Map].osu");
+        assert_eq!(choices[1].audio_name, "audio 0.9x.mp3");
+        assert_eq!(choices[1].diffs, vec!["Map 0.9x"]);
+
+        // Default reference picks the majority `audio.ogg` instead of alphabetically-first `0.9x`.
+        let default_ref = mapset.reference().unwrap();
+        assert_eq!(
+            default_ref.audio.as_ref().unwrap().file_name().unwrap(),
+            "audio.ogg"
+        );
+        // Warnings flag the lone 0.9x diff against the majority reference, not the normal diffs.
+        assert!(mapset.warnings.iter().any(|w| matches!(
+            w,
+            Notice::DifferentAudio { diff, .. } if diff == "Map 0.9x"
+        )));
+        assert!(!mapset.warnings.iter().any(|w| matches!(
+            w,
+            Notice::DifferentAudio { diff, .. } if diff == "Map" || diff == "Hard"
+        )));
+
+        // Explicit reference override picks the requested difficulty.
+        let explicit = mapset
+            .reference_for(Some("Art - Song [Map 0.9x].osu"))
+            .unwrap();
+        assert_eq!(explicit.label, "Map 0.9x");
     }
 }

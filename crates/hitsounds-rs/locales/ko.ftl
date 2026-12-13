@@ -2067,3 +2067,22 @@ app-restored = { $diffs ->
         [0] {""}
        *[other] {" "}(생성된 파일 { $removed }개 삭제됨)
     }
+
+## Keysound folding in hitsound import & multi-audio mapset chooser
+
+hsimport-group-keysounds = 감지된 키사운드를 피아노 롤로 묶기 ({ $count })
+hsimport-group-keysounds-help = 같은 슬롯의 음정이 있는 키사운드를 키마다 채널을 만들지 않고 악기 채널로 묶습니다.
+hsimport-play-instrument = 이 악기의 키 미리 듣기
+hsimport-include-channel = 가져오기에 이 채널 포함
+hsimport-instrument-meta = { $keys }키 · { $range } · { $notes }노트
+
+dialog-choose-song-audio = 곡 오디오 선택
+audio-choice-warning = 이 맵셋에는 여러 곡 오디오 파일이 포함되어 있습니다(예: 배속/연습 난이도). 이 프로젝트에서 사용할 곡 오디오와 기준 타이밍을 선택하세요.
+audio-choice-from-imported = 가져온 난이도에서 사용
+audio-choice-most-diffs = 가장 많은 난이도에서 사용
+audio-choice-used-by = { $count }개 난이도에서 사용: { $diffs }
+audio-choice-continue = 계속
+audio-choice-create = 프로젝트 만들기
+audio-choice-combo-item = { $file } ({ $count }개 난이도)
+project-song-audio = 곡 오디오
+project-song-audio-help = 이 맵셋에는 여러 AudioFilename 항목이 있습니다. Base 레이어에서 사용할 곡과 기준 타이밍을 선택하세요. 다른 난이도로 전환하면 해당 난이도의 오디오가 재생됩니다.

@@ -462,9 +462,14 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             .next()
             .map(str::to_owned)
     });
-    let base = settings
-        .base_hitsound_diff
-        .then(|| base_template(mapset, &out.inputs, generated.as_deref()));
+    let base = settings.base_hitsound_diff.then(|| {
+        base_template(
+            mapset,
+            &out.inputs,
+            generated.as_deref(),
+            project.audio.reference_diff.as_deref(),
+        )
+    });
     let base_name = base
         .as_ref()
         .and_then(|t| t.as_ref().ok())
@@ -1555,19 +1560,21 @@ struct Template {
     timeline: DiffTimeline,
 }
 
-/// The first readable standard or catch difficulty in the mapset, by file name, as
-/// `Mapset::reference` picks it for the editor. An earlier base hitsound difficulty is
-/// never one.
+/// The difficulty the base hitsound difficulty copies its settings and timing from
+/// (D-95). Honors `preferred` (`project.audio.reference_diff`) when readable; otherwise
+/// prefers the majority `AudioFilename` across readable standard/catch difficulties,
+/// breaking ties by file name. An earlier base hitsound difficulty is never one.
 fn base_template(
     mapset: &Path,
     inputs: &BTreeMap<String, crate::write::FileStamp>,
     generated: Option<&str>,
+    preferred: Option<&str>,
 ) -> Result<Template, Notice> {
-    inputs
+    let readable: Vec<Template> = inputs
         .keys()
         .filter(|f| osu_file(f) && !is_base_file(f))
         .filter(|f| generated.is_none_or(|g| name_key(g) != name_key(f)))
-        .find_map(|file| {
+        .filter_map(|file| {
             let text = std::fs::read_to_string(mapset.join(file)).ok()?;
             let doc = OsuDocument::parse(&text);
             doc.format_version()?;
@@ -1581,7 +1588,45 @@ fn base_template(
                 timeline,
             })
         })
-        .ok_or(Notice::NoBaseTemplate)
+        .collect();
+    if readable.is_empty() {
+        return Err(Notice::NoBaseTemplate);
+    }
+    if let Some(pref) = preferred
+        && let Some(pos) = readable
+            .iter()
+            .position(|t| name_key(&t.file) == name_key(pref))
+    {
+        return Ok(readable.into_iter().nth(pos).unwrap());
+    }
+    // Group by case-insensitive AudioFilename so a lone rate-changed practice diff
+    // doesn't hijack the base hitsound difficulty when it happens to sort first.
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for t in &readable {
+        let key = t
+            .doc
+            .value("General", "AudioFilename")
+            .unwrap_or("")
+            .trim_matches('"')
+            .to_ascii_lowercase();
+        *counts.entry(key).or_default() += 1;
+    }
+    let best_idx = (0..readable.len())
+        .max_by(|&a, &b| {
+            let key_of = |i: usize| {
+                readable[i]
+                    .doc
+                    .value("General", "AudioFilename")
+                    .unwrap_or("")
+                    .trim_matches('"')
+                    .to_ascii_lowercase()
+            };
+            counts[&key_of(a)]
+                .cmp(&counts[&key_of(b)])
+                .then_with(|| b.cmp(&a))
+        })
+        .unwrap_or(0);
+    Ok(readable.into_iter().nth(best_idx).unwrap())
 }
 
 /// The base layer as a difficulty of its own (D-95): the template's settings and timing,
