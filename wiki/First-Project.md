@@ -24,6 +24,16 @@ and its **How it works** tab sums up the ideas this guide uses.
 
 ![New project picker with markers on the search box, practice mapset, Browse for a folder and Create project](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/01-create-project.png)
 
+Some mapsets have more than one song file, for example a rate-changed or practice
+difficulty such as `[Extreme 0.9x]`. Then **Choose song audio** opens before the
+project is made. It lists each audio file and the difficulties that use it, with the
+one most difficulties use picked. **Base** plays that song and uses its difficulties'
+timing, bookmarks and Kiai. A difficulty tab still plays its own song. Change the choice
+later under **File** > **Project settings** > **Song audio**. A drum stem belongs to
+the chosen song, so it's off on a difficulty with another one.
+
+![Choose song audio, with audio.mp3 used by four difficulties picked and audio 0.9x.mp3 used by Extreme 0.9x](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/12-choose-song-audio.png)
+
 The `.hsproj` holds your channels, placed hits and difficulty edits. The mapset folder
 holds the song and playable `.osu` files. You can check which mapset the project points
 to in **File** > **Project settings**. Use **File** > **Open recent** when you come back.
@@ -89,40 +99,88 @@ This example builds its channels from samples instead:
 
    A sample loaded onto a channel is copied into the project without the silence at its
    start and end (anything 60 dB quieter than its loudest point), so a hit sounds right
-   on its tick. The file in your library is never changed.
+   on its tick. A message says what was cut, such as `Loaded kick.wav (trimmed 14 ms
+   start, 120 ms tail)`. The file in your library is never changed. For a sound whose
+   quiet start or tail matters, right-click the channel and pick **Choose again without
+   trimming…**.
 
 ![Browser with a selected sample and New channel button, a three-channel rack, and the hat's Soft Whistle slot in Channel settings](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/02-add-channels.png)
 
 Give sounds that need to play together different columns in the slot grid. When
 channels compete for the same sound, the higher row has priority. Use the handle at
-the left of a row to reorder it, and drag a row's bottom edge in the rack to make it
-taller (double-click the edge to reset it).
+the left of a row to reorder it.
 
-In a big rack, right-click a channel and pick **New group from this channel** to start
-a folder, then drop more channels on the group's header. Click the header to fold the
-group away; folded channels still play and export. A group is only a label over
-neighbouring rows: the row order still decides priority, so moving a group moves all
-its channels up or down together.
+### Organize a bigger rack
 
-**When stacked**, in **Channel**, says what a channel does where a higher row plays at
-the same moment. **Keep** is the usual merge. **Drop** leaves it out there. **Mix in**
-puts its audio into the top channel's sample, so it adds no hitsound of its own there:
-set the hat to Drum / Whistle and **Mix in**, and it rides inside the kick or snare
-where they play and whistles only where it is alone. The map then sounds right even
-for players who turn beatmap hitsounds off. Dropped hits are veiled in the lane and
-mixed ones get a small bar in the colour of the channel they ride in.
+Each row is tinted in its channel's colour, in the rack and on the Mixer, so channels
+are easy to tell apart. As the rack grows:
+
+- **Groups (1, 2).** Right-click a channel and pick **Put in new group**, then type the
+  group's name. Drag more channels onto the group's header to add them; a line and a
+  **Drop to join** hint show where a channel will land. Click the header to collapse
+  the group (**Collapse all groups** and **Expand all groups** are in **View** and the
+  command palette). A collapsed group keeps one band in the lanes with a tick for each
+  hit, and double-clicking the band expands it. Right-click the header to rename or
+  ungroup it. Groups only hide rows: collapsed channels still play and export, and the
+  row order still decides priority, so dragging a group moves all its channels together.
+- **Row height (3).** Drag a row's bottom edge to make it taller, for a channel you edit
+  a lot. Double-click the edge, or pick **Reset row height** in the channel's menu, to
+  go back. **View** > **Reset all row heights** resets every row.
+
+![The rack with a Drums group, a taller kick row, a collapsed Cymbals group, and the hat on Drum Whistle set to Mix in under On shared hits](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/09-groups-and-shared-hits.png)
+
+### Choose what a channel does on shared hits
+
+**On shared hits (4)**, in **Channel**, says what a channel does at a moment where a
+higher row also plays:
+
+- **Keep** is the usual merge: it adds its own hitsound.
+- **Drop** leaves it out there, and plays only where it's alone.
+- **Mix in** bakes its sound into the highest channel's custom sample, so it adds no
+  hitsound of its own there.
+
+Mix in is for a map that should also sound right to players who turn beatmap hitsounds
+off. In the example the hat is on Drum / Whistle with **Mix in**: under a kick or snare
+it rides inside their sample, and it whistles only where it is alone, so nobody hears a
+stray skin whistle on every snare. Mixing can need more custom sample indices, and
+**Channel** shows how many under the switch. The top channel has nothing above it, so
+its switch is off.
+
+A channel on Drop or Mix in shows a **badge (5)** by its name, in the rack and on its
+Mixer strip. In the lane, dropped hits are dimmed, and mixed hits get a **cap (6)** in
+the colour of the channel they ride in.
 
 ### Repeat a groove with pattern clips
 
 When the same groove comes back across the song, make it a pattern once. On **Base**,
-select its hits (drag a box over them), right-click empty lane space and pick **Make
-pattern from selection**. A **Clips** strip appears above the lanes with a clip where
-the hits were. Drag a clip to move it, drag its right end to repeat the pattern for
-longer, and right-click the strip to place the pattern somewhere else. Double-click a
-clip to open the pattern: click the step cells to change it, and every clip of it
-changes at once. **Make unique** gives one clip its own copy of the pattern, and
-**Unlink** turns a clip back into ordinary hits. A clip's hits are ordinary hits on
-the channels, so difficulties, overrides and export treat them like any other.
+select its hits (drag a box over them in **Select**), then pick **Edit** > **Make
+pattern from selection** (also in the command palette, and on the right-click menu of
+empty lane space). **Edit** > **New pattern…** starts an empty 4-beat pattern at the
+playhead instead.
+
+A **Clips** strip appears above the lanes with a **clip (1)** where the hits were. Each
+pattern has its own colour, and selecting a clip highlights the other clips of the same
+pattern.
+
+- Drag a clip to move it. Drag its **right end (2)** to repeat the pattern for longer.
+- Right-click a clip for **Duplicate right after**, **Make unique** (gives this clip its
+  own copy of the pattern), **Convert to hits** (removes the clip and keeps its hits)
+  and **Delete clip**. **Delete** also removes the selected clip.
+- Right-click empty strip space to place a pattern there. Patterns not placed yet are
+  listed there too, to edit or delete.
+- Where two clips overlap, both are marked and their hits mix.
+
+Double-click a clip to open its pattern. Click or drag across the **step cells (3)** to
+add hits (you hear each one), and right-click a cell to remove its hit. If some steps
+sit on a finer snap than the grid shows, a note says so. Change **Length** and **Snap**
+above the grid. Every clip of the pattern changes at once, and the editor says how many
+**clips (4)** use it. **Escape** closes it.
+
+![The Clips strip with two clips of Pattern 1, the second stretched, and the pattern editor with kick, snare and hat steps](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/10-pattern-clips.png)
+
+A clip's hits are ordinary hits on the channels, so difficulties, overrides and export
+treat them like any other. To save room on a small window, untick **View** > **Show the
+Clips strip**.
 
 ## 3. Use the top difficulty to build Base
 
@@ -139,9 +197,9 @@ the channels, so difficulties, overrides and export treat them like any other.
    or import a stem. See [[Drum Separation|Drum-Separation]].
 3. Click **Base** and keep the playhead at the same phrase. Use **Alt+wheel** over the
    phrase to zoom until you can see the step pads. Click the ruler to seek. Use the
-   wheel over the timeline, or **Left** and **Right**, to step by snap when paused.
-   The **Snap** dropdown or **Ctrl+wheel** changes the divisor. The example uses
-   **1/4**.
+   wheel over the timeline, or **Left** and **Right**, to step by snap when paused
+   (hold **Shift** for four snaps). The **Snap** dropdown or **Ctrl+wheel** changes the
+   divisor. The example uses **1/4**.
 4. On **Base**, the **Guide** row above the channels keeps showing one difficulty's
    objects, read-only, so you can place hits against them without switching tabs. It
    starts on the difficulty with the most objects. Pick another, or **Off**, in the
@@ -274,12 +332,22 @@ osu! uses one greenline volume at a hit. hitsounds-rs scales the loudest channel
 that moment by the Hit volume curve and packs the other layers at their relative
 levels. Check the result with the same song section in osu!stable after export.
 
-To change one channel's level over the song, select it and click **Volume over time**
-in **Channel** (under the Volume fader). The Hit volume lane then shows that channel's
-curve in its colour, with the same mouse controls; click **Done** in the lane's label
-to go back. The curve sets the channel's share inside mixes, so each new level under a
-louder channel can need another custom sample index. **Channel** shows how many
-indices the project needs with the curve and without it.
+### Give one channel a volume curve
+
+To change one channel's level over the song, select it and click **Volume curve**
+in **Channel**, under the Volume fader (or **Edit** > **Edit volume curve of the
+selected channel**). The Hit volume lane turns into that channel's **curve (2)**, in
+its colour, with the same mouse controls, and the button becomes **Done (1)**. Click
+**Done** there or in the lane's label, select another channel, or press **Escape** to
+go back to Hit volume. Later the button reads **Edit volume curve**.
+
+The curve sets the channel's share inside mixes, in percent of its volume. Each new
+level under a louder channel can need another custom sample index, so **Channel** shows
+the **cost (3)**, such as `+2 custom indices (2 → 4)`. The greenline volume still
+follows Hit volume. A channel with a curve shows a **badge (4)** by its name; the bin
+button beside **Done** removes the curve.
+
+![The hat's volume curve on the Hit volume lane, stepping from 100% down to 50% and back up, with the Done button and the custom index cost in Channel](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/11-volume-curve.png)
 
 ## 6. Export into the mapset
 

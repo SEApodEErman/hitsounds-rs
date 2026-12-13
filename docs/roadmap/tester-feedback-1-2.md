@@ -55,4 +55,5 @@ fields and patterns need project format 4 (D-181).
   mixer tint with a light custom colour, the group drop hint, and the trim toast.
 - [ ] In osu!stable: an export with a *Mix in* hat (D-178) and a level curve (D-179),
   with beatmap hitsounds on and off.
-- [ ] Screenshots for the wiki sections these changed (First project, Keysounds).
+- [x] Screenshots for the wiki sections these changed (First project, Keysounds), plus
+  keysound folding (D-192) and the song audio chooser (D-193), 2026-12-13.

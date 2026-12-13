@@ -17,6 +17,8 @@ it plays alone. The **Import** tab shows why each sound got its slot, lets you c
 it, and checks that the channels rebuild every hit. You can also bring in custom slider
 body and tick sounds, or import another difficulty as per-difficulty overrides on top of
 **Base**. Keysounds you add afterwards merge with them at export, as any channel does.
+A keysounded map's pitched keys fold into a piano roll instrument instead of one
+channel per key: see [[Keysounds|Keysounds#import-keysounds-from-a-map]].
 
 ### Is it safe to use on my mapset?
 
@@ -37,7 +39,7 @@ sent. Turn the update check off in **App settings** > **Updates**.
 ### Can I use hitsounds-rs in my language?
 
 Yes, if it's English, Japanese, Simplified Chinese, Korean, Russian or Spanish. It
-follows your Windows display language at first. Change it any time in **App settings**
+follows your system's display language at first. Change it any time in **App settings**
 (**Ctrl+,**) with the **Language** picker at the top, or type `language` in the command
 palette (**Ctrl+K**); the change applies at once. The palette also finds commands by
 their English names. See [[Setting Up|Setting-Up#language]]. To add a language, open a
@@ -96,6 +98,22 @@ Libraries**. The list refreshes each time you open it.
 Open the project anyway. hitsounds-rs looks the mapset up in your Songs folder by name;
 if it can't find it, the mapset picker opens so you can choose the new location.
 
+### I deleted a difficulty and now the export is blocked.
+
+A difficulty that is missing from the mapset, or can't be read, gets a notice. If you
+deleted it on purpose, remove it from the project: click **Remove from project** on
+its **Difficulty** panel, or beside it on the **Export** page. Its rules and settings
+go with it, and **Ctrl+Z** brings them back. If it was moved by mistake, put it back
+and the project picks it up again.
+
+### My mapset has a rate-changed difficulty with its own song.
+
+When a mapset uses more than one audio file, hitsounds-rs asks which one the project
+uses when you create it (**Choose song audio**). **Base** plays that song and uses
+its timing; each difficulty tab plays its own song. Change it later under **File** >
+**Project settings** > **Song audio**. See
+[[First Project|First-Project#1-create-the-project]].
+
 ### A difficulty shows lots of "Orphaned" or "Empty" issues.
 
 - **Orphaned**: a hit with no object under it in that difficulty. It doesn't play
@@ -113,6 +131,21 @@ channels on the usual slots in one step. They play your skin's samples until you
 your own onto them. A channel made from a sample also guesses its slot from the file
 name, so `kick.wav` starts on Drum / Normal. See
 [[First Project|First-Project#2-add-your-channels]].
+
+### Can I repeat a drum groove without copying it everywhere?
+
+Yes. Select the groove's hits on **Base** and pick **Edit** > **Make pattern from
+selection**. It becomes a clip on the **Clips** strip that you can move, stretch to
+repeat and duplicate. Editing the pattern changes every clip of it at once. See
+[[First Project|First-Project#repeat-a-groove-with-pattern-clips]].
+
+### My hi-hat adds a whistle on every snare. Can it stay inside the snare instead?
+
+Set the hat's **On shared hits** to **Mix in** in **Channel**. Where a higher channel
+plays at the same moment, its sound is baked into that channel's custom sample with
+no whistle of its own, so the map also sounds right with beatmap hitsounds off.
+**Drop** leaves it out there instead. See
+[[First Project|First-Project#choose-what-a-channel-does-on-shared-hits]].
 
 ### How do I jump to a time, bar or bookmark?
 

@@ -30,7 +30,7 @@ Explorer. You can also open it yourself:
 2. Attach `crash.log` (and `crash.old.log`, if there is one) to the issue.
 
 The log has the time, version, thread, error message and a backtrace. It doesn't
-contain your projects, but file paths in it may include your Windows user name; edit
+contain your projects, but file paths in it may include your user name; edit
 them out if you prefer.
 
 ## About maps and samples
@@ -40,7 +40,7 @@ Please don't attach songs, mapsets, skins or sample packs you don't own. Instead
 - link the beatmap page, if the map is public, or
 - describe the timing and objects around the problem, or
 - attach your `project.json` (from the `.hsproj` folder). It holds channels, hits and
-  settings, but no audio. Paths in it may include your Windows user name.
+  settings, but no audio. Paths in it may include your user name.
 
 ## Feature requests
 

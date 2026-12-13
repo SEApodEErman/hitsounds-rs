@@ -56,6 +56,7 @@ Any of these works:
 - **From an empty piano roll** (**F10**): it offers **New instrument from a kit**,
   **New instrument from a SoundFont** and **Import MIDI…**.
 - **By importing a MIDI file**: see [Import a MIDI file](#import-a-midi-file).
+- **From a keysounded map**: see [Import keysounds from a map](#import-keysounds-from-a-map).
 
 A SoundFont menu lists your SoundFonts with their preset counts. Pick one to open the
 preset list. Type in the **search field (1)** to filter by name or number (`str`,
@@ -219,6 +220,37 @@ you map any new sounds.
 **File** > **Reload MIDI** reloads by hand. **File** > **Linked MIDI** has **Edit link
 settings…** and **Unlink** for each file. Imports into a difficulty tab are one-off
 and can't stay linked; link from **Base**.
+
+## Import keysounds from a map
+
+A keysounded map plays its notes through custom samples, often one per key. **File** >
+**Import hitsounds from a difficulty…** (or **New project from a hitsounded
+difficulty…**, or dropping the `.osu` on the window) reads them back. When one slot
+plays at least six different pitched sounds, the import treats them as a kit: it folds
+them into an **instrument channel** with a piano roll, one note per hit, instead of one
+sample channel per key. Drums and other unpitched sounds stay sample channels.
+
+![The Import tab with Group detected keysounds into piano roll on, a Keysounds card with 8 keys C4–C5 and 54 notes, ghost notes on its lane, and 54 of 54 hits rebuild exactly](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/keysounds/10-import-fold.png)
+
+1. **Group detected keysounds into piano roll (1)** is on by default; the count is how
+   many sounds it found. Untick it to import every key as its own sample channel.
+2. Each folded instrument gets a **card (2)** with its key count, range and notes. Press
+   **▶** to hear its keys, untick it to leave it out, and use the arrows to move it in
+   the rack order like any other row.
+3. **Unfold (3)** splits one instrument back into sample rows.
+4. Its **notes (4)** show as ghosts on the lane until you import. Read the
+   **Summary (5)**: every hit should rebuild exactly, as with any import.
+5. Click **Import**. The kit's keys are copied into the project (`samples\kits\`), and
+   one **Ctrl+Z** undoes the whole import. Double-click the instrument's lane to open
+   the piano roll.
+
+A few things to know:
+
+- Keys that sound at the same moment on one slot become up to four instrument layers.
+  A pitched sound that shares its pitch with another, or belongs to a group too small
+  to fold, stays a sample row, so no audio is lost; the tab says how many.
+- Folded instruments import to **Base** only. To bring in one difficulty's own
+  keysounds as overrides, unfold them first.
 
 ## Export and review
 
