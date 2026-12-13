@@ -139,6 +139,9 @@ pub struct Studio {
     worker: Worker,
     state: Option<Snapshot>,
     busy: Option<Busy>,
+    /// A note preview can precede the one ordinary job on the FIFO worker (§12.5).
+    /// It leaves the roll interactive through mouse-up, even on a slow sample load.
+    preview_in_flight: bool,
     offline: bool,
     logo: TextureHandle,
     /// The Fluent key of this run's startup line (D-56), worded when drawn so a
@@ -265,6 +268,7 @@ impl Studio {
             worker,
             state: None,
             busy: Some(Busy::LoadingSettings),
+            preview_in_flight: false,
             offline: false,
             logo,
             startup_line: startup_lines[std::process::id() as usize % startup_lines.len()],
@@ -492,6 +496,7 @@ impl Studio {
     fn worker_lost(&mut self, now: f64) {
         self.offline = true;
         self.busy = None;
+        self.preview_in_flight = false;
         // An exit that waited on a save can't finish it now: a quit the OS is waiting
         // on is off.
         if matches!(self.after_save.take(), Some(Departure::Exit)) {
@@ -505,11 +510,17 @@ impl Studio {
             self.made_model_at = Some(now);
         }
         if self.ready() {
+            let preview = matches!(job, Job::AuditionNote { .. });
+            if preview && self.preview_in_flight {
+                return;
+            }
             let busy = job.busy();
-            if self.worker.jobs.send(job).is_ok() {
-                self.busy = Some(busy);
-            } else {
+            if self.worker.jobs.send(job).is_err() {
                 self.worker_lost(now);
+            } else if preview {
+                self.preview_in_flight = true;
+            } else {
+                self.busy = Some(busy);
             }
         }
     }
@@ -664,6 +675,16 @@ impl Studio {
                 return;
             }
         };
+        // AuditionNote never changes the project. Its reply always comes first and
+        // must not complete a queued edit or take a save's pending departure.
+        if std::mem::take(&mut self.preview_in_flight) {
+            if let Err(error) = reply.result {
+                self.announce(error, true, now);
+            }
+            // Both replies may have arrived before this frame.
+            ctx.request_repaint();
+            return;
+        }
         let same_project = match (self.active(), reply.snapshot.active.as_deref()) {
             (None, None) => self.state.is_some(),
             (Some(old), Some(new)) => Arc::ptr_eq(&old.mapset_changed, &new.mapset_changed),
@@ -1711,15 +1732,13 @@ impl eframe::App for Studio {
             self.dispatch(intent, ctx, now);
             ctx.request_repaint();
         }
-        // A piano roll key goes only once this frame's jobs have started and the app is
-        // still free: it runs one job at a time and drops a job sent while another runs.
-        // Until then it waits, and the frame that frees the app sends it.
+        // Edits go first. While a preview plays, the roll keeps only the latest
+        // requested key. Each worker reply wakes us to check again.
         if self.ready()
+            && !self.preview_in_flight
             && let Some(job) = self.editor.take_audition()
         {
             self.dispatch(Intent::Job(job), ctx, now);
-        } else if self.editor.audition_waiting() {
-            ctx.request_repaint();
         }
     }
 
@@ -1866,6 +1885,54 @@ mod tests {
         let copy = hs_session::recovery::path_for(&recovery_dir, &file);
         assert!(copy.is_file(), "recovery copy should exist after edit");
         (studio, ctx, file, copy)
+    }
+
+    #[test]
+    fn a_pitch_preview_leaves_the_roll_ready_and_cannot_swallow_the_move() {
+        use hs_core::{Channel, Edit, Note};
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        let channel = studio.active().unwrap().project.next_channel_id;
+        let add = Edit::AddChannel {
+            props: (&Channel::instrument(0, "Piano", None)).into(),
+            index: None,
+            events: vec![],
+            notes: vec![Note {
+                time: 500,
+                key: 60,
+                length: 250,
+                volume: 1.0,
+            }],
+        };
+        studio.start(Job::Edit(add), 1.0);
+        poll_until(&mut studio, &ctx, |s| s.ready());
+
+        // Mouse-up comes before the app polls the pitch preview's reply. A kitless
+        // channel deliberately makes the preview fail without needing audio hardware.
+        studio.start(
+            Job::AuditionNote {
+                channel,
+                key: 62,
+                length: 250,
+            },
+            1.0,
+        );
+        assert!(studio.ready(), "the roll must keep tracking the pointer");
+        let movement = Edit::MoveNotes {
+            channel,
+            notes: vec![(500, 60)],
+            delta: 250,
+            keys: 2,
+        };
+        studio.dispatch(Intent::Job(Job::Edit(movement)), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| !s.preview_in_flight);
+        assert!(studio.toast.as_ref().is_some_and(|t| t.error));
+        assert_eq!(studio.busy, Some(Busy::UpdatingTimeline));
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        let piano = studio.active().unwrap().project.channel(channel).unwrap();
+        assert!(piano.note((500, 60)).is_none());
+        assert!(piano.note((750, 62)).is_some());
     }
 
     #[test]

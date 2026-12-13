@@ -77,10 +77,8 @@ pub struct PianoRoll {
     menu: bool,
     /// How much of the header's right-hand group is folded away (§15.3).
     header: HeaderFit,
-    /// A key to play: (channel, key, length). The app runs one job at a time and drops
-    /// a job sent while another runs, so a key played with the edit that placed its
-    /// note would drop one of the two. The app sends it after a frame's jobs, while
-    /// still free ([`PianoRoll::take_audition`]).
+    /// Latest key to play (channel, key, length), sent after edits and the previous
+    /// preview so fast drags don't queue every intermediate pitch (§12.5).
     audition: Option<(ChannelId, u8, Ms)>,
 }
 
@@ -2256,10 +2254,6 @@ impl PianoRoll {
             key,
             length,
         })
-    }
-
-    pub fn audition_waiting(&self) -> bool {
-        self.audition.is_some()
     }
 }
 

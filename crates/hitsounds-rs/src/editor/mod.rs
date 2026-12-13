@@ -967,11 +967,6 @@ impl Editor {
         self.piano.take_audition()
     }
 
-    /// Whether a piano roll key waits for the app to be free.
-    pub fn audition_waiting(&self) -> bool {
-        self.piano.audition_waiting()
-    }
-
     /// Transport, time, speed, snap, tools, history, panel switches and Export.
     fn toolbar(
         &mut self,
