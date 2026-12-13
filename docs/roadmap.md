@@ -49,11 +49,18 @@ Active and planned milestones live here; each larger planned feature gets its ow
   playback (D-193), with wiki pages and screenshots for them. **Project format 4**
   (D-181): 1.2.0 and older can't open a project saved by 1.3.0. A `1.2.0` install
   picks it up on every OS (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.3.0`; the user reviews the drafted notes and publishes,
-  then run `tools/publish-wiki.ps1`.
+- [x] Push `main` and tag `v1.3.0`; published.
 - [ ] The hand checks under *Before release* in
   [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) (the user may ship
   before them, as for v1.2.0).
+
+## v1.3.1 hotfix
+- [x] Version `1.3.1` (2026-12-13): keeps piano roll drags active through note previews,
+  queues transport commands if a preview holds the session lock, and keeps the note
+  clipboard, keyboard focus, Clips strip, Edit menu and command palette in sync across
+  seeks and instrument switches. Same project format 4 as 1.3.0. A `1.3.0` install picks
+  it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.3.1`; the user reviews the drafted notes and publishes.
 
 ## Planned milestones
 
