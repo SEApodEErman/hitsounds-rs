@@ -119,6 +119,9 @@ impl Tool {
 
 pub struct Timeline {
     pub channel: Option<ChannelId>,
+    /// Last editing surface (§12.5). Seeking and picking a channel are navigation,
+    /// so they leave the clipboard target alone even if egui moves keyboard focus.
+    pub(super) editing_notes: bool,
     pub tool: Tool,
     pub selection: BTreeSet<Hit>,
     pub object: Option<Target>,
@@ -232,6 +235,7 @@ impl Default for Timeline {
     fn default() -> Self {
         Self {
             channel: None,
+            editing_notes: false,
             tool: Tool::default(),
             selection: BTreeSet::new(),
             object: None,
@@ -365,10 +369,28 @@ pub(crate) enum Gesture {
 }
 
 #[derive(Clone, Copy)]
-enum Clip {
+pub(super) enum Clip {
     Copy,
     Cut,
     Paste,
+}
+
+/// egui-winit turns Ctrl+C/X/V into clipboard events. The app already leaves
+/// these to a focused text field. Consume them once for the active surface.
+pub(super) fn take_clipboard(ctx: &egui::Context) -> Option<Clip> {
+    ctx.input_mut(|input| {
+        let mut found = None;
+        input.events.retain(|event| {
+            found = Some(match event {
+                egui::Event::Copy => Clip::Copy,
+                egui::Event::Cut => Clip::Cut,
+                egui::Event::Paste(_) => Clip::Paste,
+                _ => return true,
+            });
+            false
+        });
+        found
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -631,6 +653,12 @@ impl Timeline {
                 self.gesture = None;
             }
         }
+    }
+
+    pub(super) fn instrument<'a>(&self, view: &'a ProjectView) -> Option<&'a Channel> {
+        self.channel
+            .and_then(|id| view.project.channel(id))
+            .filter(|c| c.is_instrument())
     }
 
     pub fn reset_layer(&mut self) {
@@ -916,6 +944,7 @@ impl Timeline {
             return;
         };
         self.channel = Some(channel);
+        self.editing_notes = false;
         self.selection = BTreeSet::from([hit]);
         self.object = Some(merge.target);
         // The review's list follows along when this moment is one of its issues.
@@ -930,6 +959,7 @@ impl Timeline {
     }
 
     pub fn select_issue(&mut self, view: &ProjectView, issue: Issue, emit: Emit<'_>) {
+        self.editing_notes = false;
         self.issue = Some(issue);
         self.object = issue.target;
         if let Some(channel) = issue.channel {
@@ -1032,24 +1062,7 @@ impl Timeline {
     }
 
     pub fn keys(&mut self, ctx: &egui::Context, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
-        // egui-winit turns Ctrl+C / Ctrl+X / Ctrl+V into these events, not key presses.
-        // They work wherever the pointer is, like the other editing shortcuts in app.rs;
-        // the caller already leaves them to a focused text field.
-        let clip = ctx.input_mut(|input| {
-            let mut found = None;
-            input.events.retain(|event| {
-                let clip = match event {
-                    egui::Event::Copy => Clip::Copy,
-                    egui::Event::Cut => Clip::Cut,
-                    egui::Event::Paste(_) => Clip::Paste,
-                    _ => return true,
-                };
-                found = Some(clip);
-                false
-            });
-            found
-        });
-        match clip {
+        match take_clipboard(ctx) {
             Some(Clip::Copy) => self.copy_selection(view),
             Some(Clip::Cut) => self.cut_selection(view, emit),
             Some(Clip::Paste) => self.paste(view, clock, emit),
@@ -1099,6 +1112,7 @@ impl Timeline {
     /// Selects every hit that shows: a folded group's hits stay out, as in a box
     /// select, so Delete or a drag never changes hits that can't be seen (D-177).
     pub fn select_all(&mut self, view: &ProjectView) {
+        self.editing_notes = false;
         let project = &view.project;
         self.selection = project
             .channels
@@ -1559,7 +1573,18 @@ impl Timeline {
             && (response.is_pointer_button_down_on() || response.clicked())
             && let Some(origin) = pointer.2.or(pointer.3)
         {
-            response.request_focus();
+            // D-172: seeking on the overview, ruler or waveform doesn't start
+            // editing hits. Keep the roll as the target through a seek.
+            let seeking = g.hscroll.contains(origin)
+                || g.ruler.contains(origin)
+                || g.wave.contains(origin)
+                || (g.objects.contains(origin) && view.layer.file.is_none());
+            if seeking && self.editing_notes {
+                ui.memory_mut(|m| m.request_focus(super::piano_roll::surface_id()));
+            } else {
+                self.editing_notes = false;
+                response.request_focus();
+            }
             self.begin(canvas, origin, pointer.4, now, emit);
         }
         if let Some(position) = pointer.3 {
@@ -1608,6 +1633,7 @@ impl Timeline {
         if response.secondary_clicked()
             && let Some(point) = pointer.3
         {
+            self.editing_notes = false;
             response.request_focus();
             self.context = self.right_click(canvas, point, emit);
         }

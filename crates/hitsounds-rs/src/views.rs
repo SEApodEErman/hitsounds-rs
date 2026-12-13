@@ -438,10 +438,12 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             emit(Intent::Job(Job::History { redo: true }));
         }
         ui.separator();
-        let selected = editor.is_some_and(|status| status.selected > 0);
+        let selected = editor.is_some_and(|status| status.selected() > 0);
+        let editing_notes = editor.is_some_and(|status| status.editing_notes);
+        let label = |hits, notes| i18n::t(if editing_notes { notes } else { hits });
         if item(
             ui,
-            &i18n::t("menu-select-all-hits"),
+            &label("menu-select-all-hits", "piano-select-all"),
             keys::label(Action::SelectAll),
             editing,
         ) {
@@ -452,7 +454,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         if item(
             ui,
-            &i18n::t("menu-delete-selected-hits"),
+            &label("menu-delete-selected-hits", "piano-delete-selected"),
             keys::label(Action::DeleteSelection),
             selected,
         ) {
@@ -461,7 +463,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ui.separator();
         if item(
             ui,
-            &i18n::t("menu-cut-selected-hits"),
+            &label("menu-cut-selected-hits", "piano-cut-selected"),
             keys::cut_label(),
             selected,
         ) {
@@ -469,7 +471,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         if item(
             ui,
-            &i18n::t("menu-copy-selected-hits"),
+            &label("menu-copy-selected-hits", "piano-copy-selected"),
             keys::copy_label(),
             selected,
         ) {
@@ -488,7 +490,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         let channel = editor.and_then(|status| status.channel);
         if item(
             ui,
-            &i18n::t("menu-place-hit-at-the-playhead"),
+            &label("menu-place-hit-at-the-playhead", "piano-place-at-playhead"),
             keys::label(Action::PlaceHit),
             channel.is_some(),
         ) {
@@ -509,7 +511,8 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ui.separator();
         // D-183: patterns are found by name, not only by a right-click on empty lane.
         let base = editing && project.is_some_and(|p| p.layer.file.is_none());
-        if item(ui, &i18n::t("menu-make-pattern"), "", base && selected) {
+        let hits = editor.is_some_and(|status| status.selected_hits > 0);
+        if item(ui, &i18n::t("menu-make-pattern"), "", base && hits) {
             emit(Intent::Editor(Act::MakePattern));
         }
         if item(ui, &i18n::t("menu-new-pattern"), "", base) {
@@ -979,12 +982,12 @@ pub fn status(
                             ui.label(t::meta(snap, t::DIM));
                             ui.label(t::meta("·", t::EDGE_STRONG));
                             ui.label(t::meta(status.tool.label(), t::DIM));
-                            if status.selected > 0 {
+                            if status.selected() > 0 {
                                 ui.label(t::meta("·", t::EDGE_STRONG));
                                 ui.label(t::meta(
                                     i18n::tf(
                                         "status-selected",
-                                        &[("count", status.selected.into())],
+                                        &[("count", status.selected().into())],
                                     ),
                                     t::ACCENT,
                                 ));

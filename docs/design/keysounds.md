@@ -149,7 +149,12 @@ each at its own anchor, each as its own link.
 - **Keys:** Delete, Ctrl+A, Escape and Enter as on the timeline. Up/Down move the
   selection one semitone, Shift+Up/Down one octave. Ctrl+C/X/V work on notes with
   D-88's rules (paste at the snapped playhead; on this channel the pasted span
-  replaces what was there). Check `keys.rs` for clashes before binding the arrows;
+  replaces what was there). The clipboard follows the last editing surface (D-108).
+  Seeking on the overview, ruler or waveform keeps notes selected, including notes
+  outside the view. Picking another instrument clears the selection and keeps the
+  copied notes for pasting there. Editing a timeline lane switches back to hits.
+  The Edit menu and command palette follow the same target.
+  Check `keys.rs` for clashes before binding the arrows;
   every new shortcut must be rebindable (D-92).
 - **Group selection** (OQ-10, answered yes; in v1). Chords drawn or dragged by hand
   can end up a few ms apart, and in a difficulty each note must sit within 5 ms of

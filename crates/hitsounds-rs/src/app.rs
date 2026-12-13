@@ -1551,7 +1551,10 @@ impl eframe::App for Studio {
         {
             self.editor.keys(ctx, view, &self.clock, emit);
         }
-        let status = editing.then(|| self.editor.status());
+        let status = active
+            .as_deref()
+            .filter(|_| editing)
+            .map(|view| self.editor.status(view));
         // With nothing under the pointer, the hint bar says what the current tool does.
         let hint = match status {
             Some(status) if hovered == Hint::default() => Hint::new(status.tool.summary()),
@@ -1662,8 +1665,7 @@ impl eframe::App for Studio {
                     .as_ref()
                     .map(|s| s.settings.levels)
                     .unwrap_or_default(),
-                editor: (self.export.is_none() && self.active().is_some())
-                    .then(|| self.editor.status()),
+                editor: status,
             };
             self.palette.show(ctx, &offer, reduced, emit);
         } else if self.dialog == Some(Dialog::Mapsets)

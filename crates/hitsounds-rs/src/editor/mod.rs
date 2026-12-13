@@ -197,15 +197,26 @@ pub struct Status {
     pub inspector: Option<Tab>,
     pub mixer: bool,
     pub piano: bool,
-    pub selected: usize,
+    /// Edit commands currently target the piano roll (§12.5).
+    pub editing_notes: bool,
+    /// Patterns always use timeline hits (D-183).
+    pub selected_hits: usize,
     /// Notes selected in the piano roll.
     pub notes: usize,
-    /// Hits waiting to be pasted (D-88).
+    /// Hits or notes available to paste on the active surface (D-88).
     pub copied: usize,
     pub channel: Option<ChannelId>,
 }
 
 impl Status {
+    pub fn selected(&self) -> usize {
+        if self.editing_notes {
+            self.notes
+        } else {
+            self.selected_hits
+        }
+    }
+
     pub fn open(&self, panel: Panel) -> bool {
         match panel {
             Panel::Browser => self.browser,
@@ -236,7 +247,6 @@ pub struct Editor {
     pub inspector_open: bool,
     pub mixer_open: bool,
     pub piano_open: bool,
-    piano_focused: bool,
     difficulty: bool,
     /// The SoundFont preset picker, while it's open (D-116).
     presets: Option<presets::PresetPicker>,
@@ -373,7 +383,6 @@ impl Editor {
             inspector_open: flag("inspector-open", true),
             mixer_open: flag("mixer-open", false),
             piano_open: flag("piano-open", false),
-            piano_focused: false,
             piano: piano_roll::PianoRoll::default(),
             difficulty: false,
             presets: None,
@@ -438,7 +447,6 @@ impl Editor {
         self.timeline.keep_playhead = keep_playhead;
         self.inspector = inspector::Inspector::default();
         self.piano = piano_roll::PianoRoll::default();
-        self.piano_focused = false;
         self.presets = None;
         self.jump = None;
         self.difficulty = false;
@@ -450,8 +458,7 @@ impl Editor {
         self.piano.adopt(view);
     }
 
-    /// The editing shortcuts. The piano roll's go first, so with it focused Delete,
-    /// Ctrl+A and the clipboard act on notes (§12.5).
+    /// The piano roll gets first refusal on the shared shortcuts (§12.5).
     pub fn keys(&mut self, ctx: &Context, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
         if self.piano_open {
             self.piano.keys(ctx, view, clock, &self.timeline, emit);
@@ -496,6 +503,7 @@ impl Editor {
 
     /// Selects what an import added (D-101).
     pub fn select_hits(&mut self, hits: Vec<model::Hit>) {
+        self.timeline.editing_notes = false;
         self.timeline.selection = hits.into_iter().collect();
     }
 
@@ -538,7 +546,14 @@ impl Editor {
         }
     }
 
-    pub fn status(&self) -> Status {
+    fn note_target<'a>(&self, view: &'a ProjectView) -> Option<&'a hs_core::Channel> {
+        self.timeline
+            .instrument(view)
+            .filter(|_| self.piano_open && self.timeline.editing_notes)
+    }
+
+    pub fn status(&self, view: &ProjectView) -> Status {
+        let editing_notes = self.note_target(view).is_some();
         Status {
             tool: self.timeline.tool,
             divisor: self.timeline.divisor,
@@ -550,9 +565,14 @@ impl Editor {
             inspector: self.inspector_open.then_some(self.inspector.tab),
             mixer: self.mixer_open,
             piano: self.piano_open,
-            selected: self.timeline.selection.len(),
+            editing_notes,
+            selected_hits: self.timeline.selection.len(),
             notes: self.piano.selection.len(),
-            copied: self.timeline.clipboard_len(),
+            copied: match (editing_notes, view.layer.file.is_some()) {
+                (false, _) => self.timeline.clipboard_len(),
+                (true, false) => self.piano.clipboard_len(),
+                (true, true) => 0, // A difficulty only allows removing moments (§12.13).
+            },
             channel: self.timeline.channel,
         }
     }
@@ -566,14 +586,10 @@ impl Editor {
         reduced: bool,
         emit: Emit<'_>,
     ) {
-        let piano_channel = (self.piano_open && self.piano_focused)
-            .then(|| {
-                self.timeline
-                    .channel
-                    .and_then(|id| view.project.channel(id))
-                    .filter(|c| c.is_instrument())
-            })
-            .flatten();
+        let piano_channel = self.note_target(view);
+        if let Some(channel) = piano_channel {
+            self.piano.switch_channel(channel.id);
+        }
         match act {
             Act::Tool(tool) => self.timeline.tool = tool,
             // D-159: the song's editor bookmarks, wrapping round at its ends.
@@ -686,7 +702,7 @@ impl Editor {
                 }
             }
             Act::Toggle(panel) => {
-                let open = self.status().open(panel);
+                let open = self.status(view).open(panel);
                 self.set_panel(panel, !open);
             }
             Act::Show(panel) => self.set_panel(panel, true),
@@ -700,6 +716,7 @@ impl Editor {
                 emit(Intent::SelectChannel(channel));
                 self.piano.reveal(channel, time);
                 self.piano_open = true;
+                self.timeline.editing_notes = true;
             }
             Act::NextMerge(channel) => {
                 self.timeline
@@ -722,7 +739,10 @@ impl Editor {
         match panel {
             Panel::Browser => self.browser_open = open,
             Panel::Mixer => self.mixer_open = open,
-            Panel::Piano => self.piano_open = open,
+            Panel::Piano => {
+                self.piano_open = open;
+                self.timeline.editing_notes = open;
+            }
             Panel::Channel | Panel::Review => {
                 self.inspector_open = open;
                 if open {
@@ -756,13 +776,8 @@ impl Editor {
         self.timeline.separating = separating;
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
-        // Track which editing surface last held focus for menu/palette actions.
         if !self.piano_open {
-            self.piano_focused = false;
-        } else if ctx.memory(|m| m.has_focus(piano_roll::surface_id())) {
-            self.piano_focused = true;
-        } else if ctx.memory(|m| m.has_focus(canvas::surface_id())) {
-            self.piano_focused = false;
+            self.timeline.editing_notes = false;
         }
         // D-124: the Browser takes a drop on one of its folders, the rack one on a row.
         let mut os_drop = self.os_drop.take();
@@ -991,7 +1006,7 @@ impl Editor {
             words >= Words::Panels,
         );
         let spacing = if words == Words::Bare { 4.0 } else { 6.0 };
-        let status = self.status();
+        let status = self.status(view);
         egui::TopBottomPanel::top("toolbar")
             .exact_height(t::TOOLBAR_HEIGHT)
             .frame(

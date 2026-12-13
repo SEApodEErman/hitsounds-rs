@@ -4,7 +4,7 @@
 //! its keyboard column is as wide as the channel rack.
 
 use super::{
-    canvas::{self, Timeline, Tool, WheelArea, edit},
+    canvas::{self, Clip, Timeline, Tool, WheelArea, edit},
     grid::{self, Ticks},
     rail,
 };
@@ -67,6 +67,8 @@ pub struct PianoRoll {
     objects_from: Option<String>,
     /// Copied notes, timed from the earliest (D-88).
     clipboard: Vec<Note>,
+    /// The Edit menu and palette can copy between frames (D-88).
+    clipboard_text: Option<String>,
     /// A velocity bar's value being typed after a double-click on it (D-93).
     entry: Option<VelocityEntry>,
     /// Where the pointer is, for the hint bar.
@@ -138,6 +140,7 @@ impl Default for PianoRoll {
             last_key: 60,
             objects_from: None,
             clipboard: Vec::new(),
+            clipboard_text: None,
             entry: None,
             hover: String::new(),
             layout: None,
@@ -400,13 +403,24 @@ impl PianoRoll {
         self.entry = None;
     }
 
+    /// Keys run before drawing. Switch first so an immediate paste reaches the
+    /// new instrument and a cut can never use the previous instrument's selection.
+    pub(super) fn switch_channel(&mut self, id: ChannelId) {
+        if self.channel != Some(id) {
+            self.reset();
+            self.channel = Some(id);
+            self.scroll = f32::NAN;
+        }
+    }
+
+    pub(super) fn clipboard_len(&self) -> usize {
+        self.clipboard.len()
+    }
+
     /// Opens on `channel` at `time`: the timeline is already there, so only the keys
     /// scroll to the notes of that moment.
     pub fn reveal(&mut self, channel: ChannelId, time: Ms) {
-        if self.channel != Some(channel) {
-            self.reset();
-            self.channel = Some(channel);
-        }
+        self.switch_channel(channel);
         self.reveal = Some(time);
     }
 
@@ -423,16 +437,14 @@ impl PianoRoll {
         emit: Emit<'_>,
     ) -> bool {
         self.hover.clear();
-        let channel = timeline
-            .channel
-            .and_then(|id| view.project.channel(id))
-            .filter(|c| c.is_instrument());
-        if let Some(channel) = channel
-            && self.channel != Some(channel.id)
-        {
-            self.reset();
-            self.channel = Some(channel.id);
-            self.scroll = f32::NAN;
+        if let Some(text) = self.clipboard_text.take() {
+            ui.ctx().copy_text(text);
+        }
+        let channel = timeline.instrument(view);
+        if let Some(channel) = channel {
+            self.switch_channel(channel.id);
+        } else {
+            timeline.editing_notes = false;
         }
         let close = self.header(ui, view, channel);
         let body = ui.available_rect_before_wrap();
@@ -465,6 +477,9 @@ impl PianoRoll {
             longest: channel.notes.iter().map(|n| n.length).max().unwrap_or(0),
         };
         self.layout = Some(frame.layout);
+        if self.reveal.is_some() {
+            ui.memory_mut(|m| m.request_focus(surface_id()));
+        }
         self.place_scroll(&frame);
         let now = ui.input(|i| i.time);
         let hovered = self.input(ui, &frame, timeline, ready, reduced, now, emit);
@@ -966,6 +981,8 @@ impl PianoRoll {
             && let Some(point) = keys.interact_pointer_pos()
             && let Some(key) = frame.key_at(point.y, self.scroll)
         {
+            timeline.editing_notes = true;
+            response.request_focus();
             self.hear(frame.channel.id, key, AUDITION_MS);
         }
         if let Some(point) = keys.hover_pos()
@@ -1021,6 +1038,7 @@ impl PianoRoll {
             && (response.is_pointer_button_down_on() || response.clicked())
             && let Some(origin) = pointer.2.or(pointer.3)
         {
+            timeline.editing_notes = true;
             response.request_focus();
             self.begin(timeline, frame, origin, pointer.4);
         }
@@ -1033,6 +1051,7 @@ impl PianoRoll {
         if response.secondary_clicked()
             && let Some(point) = pointer.3
         {
+            timeline.editing_notes = true;
             response.request_focus();
             if let Some(note) = self.note_at(timeline, frame, point) {
                 // D-51: right-click deletes with every tool.
@@ -1844,8 +1863,8 @@ impl PianoRoll {
         self.header.level
     }
 
-    /// The panel's shortcuts. Delete, Ctrl+A, Enter, Escape, the clipboard and the
-    /// arrows work while it has focus; Ctrl+G whenever it is open (§12.5).
+    /// Clipboard commands follow the last editing surface through seeks and channel
+    /// switches. Delete, Ctrl+A, Enter and the arrows require focus (D-108, §12.5).
     pub fn keys(
         &mut self,
         ctx: &egui::Context,
@@ -1854,14 +1873,10 @@ impl PianoRoll {
         timeline: &Timeline,
         emit: Emit<'_>,
     ) {
-        let Some(channel) = self
-            .channel
-            .filter(|id| timeline.channel == Some(*id))
-            .and_then(|id| view.project.channel(id))
-            .filter(|c| c.is_instrument())
-        else {
+        let Some(channel) = timeline.instrument(view) else {
             return;
         };
+        self.switch_channel(channel.id);
         let group = ctx.input_mut(|i| keys::pressed(i, Action::GroupNotes));
         if group {
             self.group(view, channel, emit);
@@ -1871,31 +1886,16 @@ impl PianoRoll {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.selection.clear();
         }
+        if timeline.editing_notes {
+            match canvas::take_clipboard(ctx) {
+                Some(Clip::Copy) => self.copy_selection(channel),
+                Some(Clip::Cut) => self.cut_selection(view, channel, emit),
+                Some(Clip::Paste) => self.paste(view, channel, clock, timeline, emit),
+                None => {}
+            }
+        }
         if !ctx.memory(|m| m.has_focus(surface_id())) {
             return;
-        }
-        let clip = ctx.input_mut(|input| {
-            let mut found = None;
-            input.events.retain(|event| {
-                let clip = match event {
-                    egui::Event::Copy => 0,
-                    egui::Event::Cut => 1,
-                    egui::Event::Paste(_) => 2,
-                    _ => return true,
-                };
-                found = Some(clip);
-                false
-            });
-            found
-        });
-        match clip {
-            Some(0) => self.copy(Some(ctx), channel),
-            Some(1) => {
-                self.copy(Some(ctx), channel);
-                self.delete_selected(view, channel, emit);
-            }
-            Some(2) => self.paste(view, channel, clock, timeline, emit),
-            _ => {}
         }
         let pressed = ctx.input_mut(|input| {
             [
@@ -2034,7 +2034,7 @@ impl PianoRoll {
     }
 
     /// Copies the selected notes, timed from the earliest (D-88).
-    fn copy(&mut self, ctx: Option<&egui::Context>, channel: &Channel) {
+    pub fn copy_selection(&mut self, channel: &Channel) {
         let Some(start) = self.selection.iter().map(|&(time, _)| time).min() else {
             return;
         };
@@ -2047,11 +2047,9 @@ impl PianoRoll {
                 ..*n
             })
             .collect();
-        if let Some(ctx) = ctx
-            && !self.clipboard.is_empty()
-        {
+        if !self.clipboard.is_empty() {
             // Put marker text on the OS clipboard so Windows Ctrl+V triggers Event::Paste.
-            ctx.copy_text(i18n::tf(
+            self.clipboard_text = Some(i18n::tf(
                 "piano-notes-copied",
                 &[("count", self.clipboard.len().into())],
             ));
@@ -2071,12 +2069,8 @@ impl PianoRoll {
         self.delete_selected(view, channel, emit);
     }
 
-    pub fn copy_selection(&mut self, channel: &Channel) {
-        self.copy(None, channel);
-    }
-
     pub fn cut_selection(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
-        self.copy(None, channel);
+        self.copy_selection(channel);
         self.delete_selected(view, channel, emit);
     }
 

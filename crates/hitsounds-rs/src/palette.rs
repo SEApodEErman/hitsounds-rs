@@ -430,7 +430,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     }
     // D-183: patterns, on Base.
     if layer.is_none() {
-        if cx.editor.is_some_and(|status| status.selected > 0) {
+        if cx.editor.is_some_and(|status| status.selected_hits > 0) {
             list.push(Command::text(
                 "palette-make-pattern",
                 "",
@@ -541,16 +541,31 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         icons::WAVEFORM,
         Intent::Editor(Act::Waveform),
     ));
+    let (select_all, copy, cut, paste) = if cx.editor.is_some_and(|s| s.editing_notes) {
+        (
+            "piano-select-all",
+            "piano-copy-selected",
+            "piano-cut-selected",
+            "menu-paste-at-the-playhead",
+        )
+    } else {
+        (
+            "palette-select-all",
+            "palette-copy",
+            "palette-cut",
+            "palette-paste",
+        )
+    };
     for (key, icon, act) in [
         ("palette-zoom-in", icons::MAGNIFYING_GLASS_PLUS, Act::ZoomIn),
         ("palette-zoom-out", icons::MAGNIFYING_GLASS_MINUS, Act::ZoomOut),
         ("palette-fit", icons::ARROWS_OUT_LINE_HORIZONTAL, Act::Fit),
         ("palette-follow", icons::ARROW_LINE_RIGHT, Act::Follow),
         ("palette-keep-playhead", icons::PUSH_PIN, Act::KeepPlayhead),
-        ("palette-select-all", icons::SELECTION_ALL, Act::SelectAll),
-        ("palette-copy", icons::COPY, Act::Copy),
-        ("palette-cut", icons::SCISSORS, Act::Cut),
-        ("palette-paste", icons::CLIPBOARD_TEXT, Act::Paste),
+        (select_all, icons::SELECTION_ALL, Act::SelectAll),
+        (copy, icons::COPY, Act::Copy),
+        (cut, icons::SCISSORS, Act::Cut),
+        (paste, icons::CLIPBOARD_TEXT, Act::Paste),
     ] {
         list.push(Command::text(key, "", icon, Intent::Editor(act)));
     }

@@ -2832,6 +2832,98 @@ fn group_selection_pulls_a_rolled_chord_onto_one_moment_as_one_step() {
 }
 
 #[test]
+fn seeking_keeps_the_note_clipboard_until_a_lane_is_edited() {
+    let mut h = piano_harness(with_piano());
+    h.state_mut().timeline.tool = Tool::Select;
+    // Keep a real hit selected too, so a misrouted copy would fill the hit clipboard.
+    h.state_mut().timeline.selection.insert((1, 500));
+    let note = h.state().key_at(600.0, 60);
+    click(&mut h, note, PointerButton::Primary, Modifiers::NONE);
+    let (overview, _, _) = overview_point(&h, 0.45);
+    click(&mut h, overview, PointerButton::Primary, Modifiers::NONE);
+    h.run_steps(3);
+    assert!(h.state().key_at(750.0, 60).x < h.state().roll_layout().notes.left());
+    assert_eq!(h.state().roll().selection, [(500, 60)].into());
+    h.event(Event::Copy);
+    h.step();
+    assert_eq!(h.state().roll().clipboard_len(), 1);
+    assert_eq!(h.state().timeline.clipboard_len(), 0);
+
+    let ruler = h.state().geometry().ruler.center();
+    click(&mut h, ruler, PointerButton::Primary, Modifiers::NONE);
+    let state = h.state();
+    let at = state.timeline.snap(&state.view, state.clock.position_ms);
+    h.event(Event::Paste("notes".into()));
+    h.step();
+    assert!(h.state().notes().contains(&(at, 60, 250, 1.0)));
+    assert_eq!(h.state().edits.len(), 1);
+
+    // Clicking a moment in the instrument lane edits hits, even with the roll open.
+    let moment = h.state().lane(1, f64::from(at));
+    click(&mut h, moment, PointerButton::Primary, Modifiers::NONE);
+    h.event(Event::Copy);
+    h.step();
+    assert_eq!(h.state().timeline.clipboard_len(), 1);
+    assert_eq!(h.state().roll().clipboard_len(), 1);
+}
+
+#[test]
+fn cut_and_paste_follow_the_roll_across_instruments_without_an_extra_click() {
+    let mut fixture = with_piano();
+    fixture
+        .view
+        .project
+        .add_channel(Channel::instrument(0, "Bass", None));
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    let mut h = piano_harness(fixture);
+    let note = h.state().key_at(600.0, 60);
+    click(&mut h, note, PointerButton::Primary, Modifiers::NONE);
+    h.ctx
+        .memory_mut(|m| m.surrender_focus(piano_roll::surface_id()));
+    h.event(Event::Cut);
+    h.step();
+    assert!(!h.state().notes().contains(&(500, 60, 250, 1.0)));
+    // The channel pick arrives between drawing one frame and handling the next key.
+    h.state_mut().timeline.channel = Some(3);
+    h.state_mut().clock.position_ms = 4000.0;
+    h.event(Event::Paste("notes".into()));
+    h.step();
+    let bass = h.state().view.project.channel(3).unwrap();
+    assert_eq!(bass.note((4000, 60)).unwrap().length, 250);
+    assert_eq!(h.state().roll().selection, [(4000, 60)].into());
+    assert_eq!(h.state().edits.len(), 2);
+    assert_eq!(h.state().timeline.clipboard_len(), 0);
+}
+
+#[test]
+fn edit_menu_uses_the_open_rolls_selection_and_clipboard() {
+    let mut fixture = with_piano();
+    let mut editor = super::Editor::new(None);
+    act(&mut fixture, &mut editor, Act::OpenPiano(2, 500));
+    act(&mut fixture, &mut editor, Act::SelectAll);
+    act(&mut fixture, &mut editor, Act::Copy);
+    let status = editor.status(&fixture.view);
+    assert_eq!(
+        (status.selected(), status.copied, status.selected_hits),
+        (3, 3, 0)
+    );
+    fixture.clock.position_ms = 4000.0;
+    act(&mut fixture, &mut editor, Act::Paste);
+    assert!(
+        fixture
+            .view
+            .project
+            .channel(2)
+            .unwrap()
+            .note((4500, 67))
+            .is_some()
+    );
+    editor.piano_open = false;
+    let status = editor.status(&fixture.view);
+    assert_eq!((status.selected(), status.copied), (0, 0));
+}
+
+#[test]
 fn copied_notes_paste_at_the_playhead_and_replace_the_span() {
     let mut fixture = with_piano();
     let n = |time, key| hs_core::Note {
@@ -4894,7 +4986,7 @@ fn workspace_at(
                             egui::TextureOptions::LINEAR,
                         )
                     });
-                    let status = app.editor.status();
+                    let status = app.editor.status(&view);
                     let hint = Hint::new(status.tool.summary());
                     views::title_bar(
                         ctx,
@@ -5511,7 +5603,7 @@ fn the_palette_offers_patterns_groups_rows_and_the_volume_curve() {
         larger: None,
         smaller: None,
         levels: Default::default(),
-        editor: Some(editor.status()),
+        editor: Some(editor.status(view)),
     };
     let acts: Vec<Act> = crate::palette::editor_acts(&offer(&fixture.view, &editor))
         .into_iter()
@@ -5911,11 +6003,11 @@ fn the_clips_strip_hides_and_a_new_pattern_brings_it_back() {
     let mut fixture = with_clip();
     let mut editor = super::Editor::new(None);
     act(&mut fixture, &mut editor, Act::ClipsStrip);
-    assert!(!editor.status().clips);
+    assert!(!editor.status(&fixture.view).clips);
     fixture.timeline.show_clips = editor.timeline.show_clips;
     let h = harness(fixture);
     assert_eq!(h.state().geometry().clips.height(), 0.0, "hidden");
     let mut fixture = with_clip();
     act(&mut fixture, &mut editor, Act::NewPattern);
-    assert!(editor.status().clips, "a new pattern is seen");
+    assert!(editor.status(&fixture.view).clips, "a new pattern is seen");
 }
