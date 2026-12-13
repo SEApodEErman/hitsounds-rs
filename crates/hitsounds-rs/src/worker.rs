@@ -1389,13 +1389,15 @@ impl Worker {
         Some(self.session.try_lock().ok()?.as_ref()?.playback.clock())
     }
 
-    pub fn transport(&self, action: Transport) -> Result<(), String> {
-        if let Ok(session) = self.session.try_lock()
-            && let Some(session) = session.as_ref()
-        {
-            return session.transport(action);
-        }
-        Err(i18n::t("worker-playback-busy"))
+    /// `Err(action)` when the worker thread currently holds the session lock.
+    pub fn transport(&self, action: Transport) -> Result<Result<(), String>, Transport> {
+        let Ok(session) = self.session.try_lock() else {
+            return Err(action);
+        };
+        let Some(session) = session.as_ref() else {
+            return Ok(Err(i18n::t("worker-playback-busy")));
+        };
+        Ok(session.transport(action))
     }
 
     /// Applies levels at once while a fader is dragged; `Job::Levels` saves them

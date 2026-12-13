@@ -142,6 +142,8 @@ pub struct Studio {
     /// A note preview can precede the one ordinary job on the FIFO worker (§12.5).
     /// It leaves the roll interactive through mouse-up, even on a slow sample load.
     preview_in_flight: bool,
+    /// A transport action that arrived while a note preview held the session lock.
+    pending_transport: Option<Transport>,
     offline: bool,
     logo: TextureHandle,
     /// The Fluent key of this run's startup line (D-56), worded when drawn so a
@@ -269,6 +271,7 @@ impl Studio {
             state: None,
             busy: Some(Busy::LoadingSettings),
             preview_in_flight: false,
+            pending_transport: None,
             offline: false,
             logo,
             startup_line: startup_lines[std::process::id() as usize % startup_lines.len()],
@@ -497,6 +500,7 @@ impl Studio {
         self.offline = true;
         self.busy = None;
         self.preview_in_flight = false;
+        self.pending_transport = None;
         // An exit that waited on a save can't finish it now: a quit the OS is waiting
         // on is off.
         if matches!(self.after_save.take(), Some(Departure::Exit)) {
@@ -681,8 +685,12 @@ impl Studio {
             if let Err(error) = reply.result {
                 self.announce(error, true, now);
             }
-            // Both replies may have arrived before this frame.
-            ctx.request_repaint();
+            if self.busy.is_some() {
+                // Both replies may have arrived before this frame.
+                ctx.request_repaint();
+            } else if let Some(action) = self.pending_transport.take() {
+                self.transport(action, ctx, now);
+            }
             return;
         }
         let same_project = match (self.active(), reply.snapshot.active.as_deref()) {
@@ -695,6 +703,7 @@ impl Studio {
             self.refresh_at = None;
             self.midi_check_at = None;
             self.clock = Clock::default();
+            self.pending_transport = None;
             self.settle_until = now + 0.25;
             self.editor.new_project();
             self.export = None;
@@ -852,6 +861,12 @@ impl Studio {
                     platform::refuse_quit();
                 }
             }
+        }
+        if self.ready()
+            && !self.preview_in_flight
+            && let Some(action) = self.pending_transport.take()
+        {
+            self.transport(action, ctx, now);
         }
     }
 
@@ -1122,12 +1137,17 @@ impl Studio {
 
     fn transport(&mut self, action: Transport, ctx: &Context, now: f64) {
         match self.worker.transport(action) {
-            Ok(()) => {
+            Ok(Ok(())) => {
+                self.pending_transport = None;
                 // Wake the UI while the audio callback consumes the command.
                 self.settle_until = now + 0.25;
                 ctx.request_repaint();
             }
-            Err(error) => self.announce(error, true, now),
+            Ok(Err(error)) => self.announce(error, true, now),
+            Err(action) if self.preview_in_flight => {
+                self.pending_transport = Some(action);
+            }
+            Err(_) => self.announce(i18n::t("worker-playback-busy"), true, now),
         }
     }
 
@@ -1935,6 +1955,53 @@ mod tests {
         let piano = studio.active().unwrap().project.channel(channel).unwrap();
         assert!(piano.note((500, 60)).is_none());
         assert!(piano.note((750, 62)).is_some());
+    }
+
+    #[test]
+    fn transport_queued_during_a_preview_replays_when_it_finishes() {
+        use hs_core::{Channel, Edit};
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut studio, ctx, _, _) = open_dirty_studio(root.path());
+        let channel = studio.active().unwrap().project.next_channel_id;
+        let add = Edit::AddChannel {
+            props: (&Channel::instrument(0, "Piano", None)).into(),
+            index: None,
+            events: vec![],
+            notes: vec![],
+        };
+        studio.start(Job::Edit(add), 1.0);
+        poll_until(&mut studio, &ctx, |s| s.ready());
+
+        studio.start(
+            Job::AuditionNote {
+                channel,
+                key: 60,
+                length: 250,
+            },
+            1.0,
+        );
+        // Simulate a transport action arriving while the preview held the session lock,
+        // followed by an ordinary edit so it must wait for both before replaying.
+        studio.pending_transport = Some(Transport::Seek { ms: 1200.0 });
+        studio.dispatch(Intent::Job(Job::AddChannel), &ctx, 1.0);
+        poll_until(&mut studio, &ctx, |s| !s.preview_in_flight);
+        assert!(
+            studio.pending_transport.is_some(),
+            "transport stays queued until the ordinary job finishes too"
+        );
+        studio.settle_until = 0.0;
+        studio.toast = None;
+        poll_until(&mut studio, &ctx, |s| s.ready());
+        assert!(studio.pending_transport.is_none());
+        let busy_msg = i18n::t("worker-playback-busy");
+        assert!(
+            studio.toast.as_ref().is_none_or(|t| t.message != busy_msg),
+            "replayed transport should not report playback busy"
+        );
+        if studio.toast.is_none() {
+            assert!(studio.settle_until > 0.0);
+        }
     }
 
     #[test]
