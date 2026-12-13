@@ -82,10 +82,15 @@ pub fn describe(response: Response, text: &str, shortcut: &str) -> Response {
         }
         hint(&response.ctx, line);
     }
-    if shortcut.is_empty() {
-        response.on_hover_text(text)
+    let label = if shortcut.is_empty() {
+        text.to_owned()
     } else {
-        response.on_hover_text(format!("{text}  ({shortcut})"))
+        format!("{text}  ({shortcut})")
+    };
+    if response.enabled() {
+        response.on_hover_text(label)
+    } else {
+        response.on_disabled_hover_text(label)
     }
 }
 

@@ -2770,10 +2770,10 @@ worker-hs-imported-both =
        *[other] { $channels } canales
     }. Haz doble clic en una pista de instrumento para abrir el piano roll.
 worker-hs-imported-instruments =
-    Se importaron { $instruments ->
-        [one] 1 piano roll
-       *[other] { $instruments } piano rolls
-    }. Haz doble clic en una pista de instrumento para abrir el piano roll.
+    { $instruments ->
+        [one] Se importó 1 piano roll. Haz doble clic en una pista de instrumento para abrir el piano roll.
+       *[other] Se importaron { $instruments } piano rolls. Haz doble clic en una pista de instrumento para abrir el piano roll.
+    }
 worker-project-creation-cancelled = Creación del proyecto cancelada.
 
 dialog-choose-song-audio = Elegir audio de la canción

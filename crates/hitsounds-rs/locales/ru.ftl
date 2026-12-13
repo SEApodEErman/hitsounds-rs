@@ -2622,13 +2622,13 @@ hsimport-instrument-meta =
     }
 hsimport-instruments-count =
     { $count ->
-        [one] 1 Пиано-ролл
+        [one] { $count } Пиано-ролл
         [few] { $count } Пиано-ролла
        *[many] { $count } Пиано-роллов
     }
 hsimport-overflow-keysounds =
     { $count ->
-        [one] 1 тональный звук остался отдельной строкой (совпадение высоты или малая группа).
+        [one] { $count } тональный звук остался отдельной строкой (совпадение высоты или малая группа).
         [few] { $count } тональных звука остались отдельными строками (совпадение высоты или малая группа).
        *[many] { $count } тональных звуков остались отдельными строками (совпадение высоты или малая группа).
     }
@@ -2637,17 +2637,17 @@ hsimport-unfold-instrument-hint = Разделить этот Пиано-рол�
 hsimport-override-keysounds-note = Свёрнутые Пиано-роллы кейсаундов импортируются только в базовый слой. Разверните их, чтобы захватить переопределения по сложностям.
 worker-hs-imported-both =
     Импортировано: { $instruments ->
-        [one] 1 Пиано-ролл
+        [one] { $instruments } Пиано-ролл
         [few] { $instruments } Пиано-ролла
        *[many] { $instruments } Пиано-роллов
     } и { $channels ->
-        [one] 1 канал
+        [one] { $channels } канал
         [few] { $channels } канала
        *[many] { $channels } каналов
     }. Дважды щёлкните дорожку инструмента, чтобы открыть Пиано-ролл.
 worker-hs-imported-instruments =
     Импортировано: { $instruments ->
-        [one] 1 Пиано-ролл
+        [one] { $instruments } Пиано-ролл
         [few] { $instruments } Пиано-ролла
        *[many] { $instruments } Пиано-роллов
     }. Дважды щёлкните дорожку инструмента, чтобы открыть Пиано-ролл.

@@ -758,7 +758,24 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                     emit(Intent::Job(Job::Monitor(Monitor::Stems)));
                 }
                 if !project.stem_ready {
-                    ui.label(t::meta(i18n::t("menu-no-stem-yet-separate-or"), t::DIM));
+                    let note = if project.active_audio_differs {
+                        i18n::tf(
+                            "project-stem-inactive-on-diff",
+                            &[
+                                (
+                                    "ref",
+                                    project.reference_audio_name.as_deref().unwrap_or("").into(),
+                                ),
+                                (
+                                    "diff",
+                                    project.active_audio_name.as_deref().unwrap_or("").into(),
+                                ),
+                            ],
+                        )
+                    } else {
+                        i18n::t("menu-no-stem-yet-separate-or")
+                    };
+                    ui.label(t::meta(note, t::DIM));
                 }
                 // Listening mutes (D-77); the levels themselves are in the mixer (F9).
                 if let Some(state) = shell.state {

@@ -1440,9 +1440,13 @@ impl eframe::App for Studio {
         platform::watch_paste(ctx, text_has_focus(ctx));
         self.take_files(ctx, hovering, others, now);
         if let Some(path) = midi.into_iter().next() {
-            if self.active().is_some() && self.ready() && self.export.is_none() {
+            if self.active().is_some()
+                && self.ready()
+                && self.dialog.is_none()
+                && self.export.is_none()
+            {
                 self.start(Job::ImportMidi(Some(path)), now);
-            } else if self.active().is_none() {
+            } else if self.active().is_none() && self.dialog.is_none() {
                 self.announce(i18n::t("app-drop-midi-no-project"), true, now);
             }
         }

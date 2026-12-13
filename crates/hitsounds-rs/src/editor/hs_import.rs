@@ -331,7 +331,10 @@ fn sounds(ui: &mut Ui, view: &ProjectView, import: &HsImportView, emit: Emit<'_>
                 change(emit, HsChange::GroupKeysounds(group));
             }
             widgets::help(ui, &i18n::t("hsimport-group-keysounds-help"));
-            if import.group_keysounds && import.overflow_keysounds > 0 {
+            if import.group_keysounds
+                && !import.instruments.is_empty()
+                && import.overflow_keysounds > 0
+            {
                 ui.label(t::meta(
                     count("hsimport-overflow-keysounds", import.overflow_keysounds),
                     t::DIM,

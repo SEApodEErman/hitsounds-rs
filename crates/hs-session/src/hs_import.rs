@@ -773,6 +773,7 @@ impl PendingHitsounds {
                     return Err("A channel needs a sample set.".into());
                 }
                 self.choices.homes.insert(part, set);
+                self.choices.rack_order = None;
             }
             HsChange::Merge {
                 part,
@@ -793,9 +794,11 @@ impl PendingHitsounds {
                     }
                 }
                 self.choices.merged.insert(part, into);
+                self.choices.rack_order = None;
             }
             HsChange::Merge { part, .. } => {
                 self.choices.merged.remove(&part);
+                self.choices.rack_order = None;
             }
             HsChange::Skip { row, skip } => {
                 if skip {
@@ -828,7 +831,14 @@ impl PendingHitsounds {
                 self.choices.rack_order = Some(order);
             }
             HsChange::UnfoldInstrument(id) => {
-                self.choices.unfolded_instruments.insert(id);
+                let last_folded = self.plan.instruments.len() <= 1
+                    && self.plan.instruments.iter().all(|i| i.id == id);
+                if last_folded {
+                    self.choices.group_keysounds = false;
+                    self.choices.unfolded_instruments.clear();
+                } else {
+                    self.choices.unfolded_instruments.insert(id);
+                }
                 self.choices.rack_order = None;
             }
             HsChange::Target { row, target } => {

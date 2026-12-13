@@ -1441,8 +1441,16 @@ fn fold_keysounds(
         }
     }
     if choices.group_keysounds {
-        // Count pitched parts on non-qualifying (< MIN_KEYSOUND_KEYS) slots too.
-        overflow_parts += by_slot.values().map(Vec::len).sum::<usize>();
+        // Count distinct pitched parts on non-qualifying (< MIN_KEYSOUND_KEYS) slots too.
+        overflow_parts += by_slot
+            .values()
+            .map(|list| {
+                list.iter()
+                    .map(|(r, _)| r.key.part)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+            })
+            .sum::<usize>();
     }
 
     (instruments, folded_rows, qualifying_parts, overflow_parts)
