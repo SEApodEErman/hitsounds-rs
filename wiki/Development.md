@@ -1,16 +1,19 @@
 ## Build and run
 
-Windows 10 or 11 with Rust 1.88 or newer.
+Rust 1.88 or newer on Windows 10 or 11, macOS or Linux. Linux also needs
+`pkg-config libasound2-dev libxkbcommon-dev libwayland-dev` (Debian and Ubuntu names),
+and a C compiler.
 
 ```sh
-powershell -ExecutionPolicy Bypass -File tools/fetch-onnxruntime.ps1   # once per checkout
+powershell -ExecutionPolicy Bypass -File tools/fetch-onnxruntime.ps1   # Windows, once per checkout
+bash tools/fetch-onnxruntime.sh                                        # macOS and Linux, once per checkout
 cargo run -p hitsounds-rs              # debug build
 cargo run -p hitsounds-rs --release    # smooth timeline and audio
 ```
 
 The fetch script downloads ONNX Runtime (Microsoft's CPU build from the NuGet package
 `Microsoft.ML.OnnxRuntime`, pinned and checked against its SHA-256) for drum
-separation; the build copies it next to the exe. Without
+separation; the build copies it next to the binary. Without
 it, everything except separation works.
 
 ## Test and lint
@@ -23,7 +26,7 @@ cargo clippy --workspace --all-targets  # CI treats warnings as errors
 Tests that need the real Demucs model are ignored by default; see the top of
 `crates/hs-separate/tests/parity.rs` and `crates/hs-session/tests/separation.rs`.
 
-CI runs clippy, the tests, and `cargo audit` on Windows for every push to `main` and
+CI runs clippy and the tests on Windows, macOS and Linux, and `cargo audit`, for every push to `main` and
 every pull request.
 
 ## Layout
