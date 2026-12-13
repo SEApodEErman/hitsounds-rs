@@ -970,10 +970,9 @@ pub fn plan_with_context(
         &rows, &heard, &sample_of, comp, choices, ctx, mania, &preferred,
     );
     if choices.group_keysounds && !folded_rows.is_empty() {
-        // Compute each instrument's exact rack position relative to the remaining sample
-        // rows: right below the lowest remaining higher-priority row (e.g. Drum hi-hat
-        // or Drum clap that shares moments with this instrument's keys) and above any
-        // remaining rows that had lower priority than the instrument's own keys.
+        // Compute each instrument's optimal rack position relative to the remaining sample
+        // rows: minimize weighted broken D-09 priority constraints against kept rows,
+        // breaking ties by placing near the instrument's median original topological rank.
         let orig_pos: BTreeMap<PartKey, usize> = rows
             .iter()
             .enumerate()
@@ -985,19 +984,73 @@ pub fn plan_with_context(
             .filter(|(_, r)| !folded_rows.contains(&r.key))
             .map(|(i, _)| i)
             .collect();
-        for inst in &mut instruments {
-            let earliest = inst
-                .keys
-                .values()
-                .filter_map(|&(_, pk)| orig_pos.get(&pk).copied())
-                .min()
-                .unwrap_or(rows.len());
-            inst.insert_at = kept_orig_positions
-                .iter()
-                .filter(|&&p| p < earliest)
-                .count();
-        }
         rows.retain(|r| !folded_rows.contains(&r.key));
+        let kept_idx: BTreeMap<PartKey, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.key.part, i))
+            .collect();
+        for inst in &mut instruments {
+            let inst_parts: BTreeSet<PartKey> = inst.keys.values().map(|&(_, pk)| pk).collect();
+            let mut orig_ranks: Vec<usize> = inst_parts
+                .iter()
+                .filter_map(|pk| orig_pos.get(pk).copied())
+                .collect();
+            orig_ranks.sort_unstable();
+            let target_orig = orig_ranks
+                .get(orig_ranks.len() / 2)
+                .copied()
+                .unwrap_or(rows.len());
+            let target_pos = kept_orig_positions
+                .iter()
+                .filter(|&&p| p < target_orig)
+                .count();
+            let mut best_pos = target_pos;
+            let mut best_cost = usize::MAX;
+            let mut best_dist = usize::MAX;
+            for pos in 0..=rows.len() {
+                let mut cost = 0usize;
+                for rule in &rules {
+                    let w = rule.times.len();
+                    let inst_moved = rule.moved.iter().any(|m| inst_parts.contains(m));
+                    if inst_moved {
+                        let min_home = rule
+                            .at_home
+                            .iter()
+                            .filter_map(|h| kept_idx.get(h).copied())
+                            .min();
+                        if let Some(h_idx) = min_home
+                            && h_idx >= pos
+                        {
+                            cost += w;
+                        }
+                    }
+                    let inst_home = rule.at_home.iter().any(|h| inst_parts.contains(h));
+                    if inst_home {
+                        let min_other_home = rule
+                            .at_home
+                            .iter()
+                            .filter_map(|h| kept_idx.get(h).copied())
+                            .min();
+                        let best_home_pos = min_other_home.map_or(pos, |h| h.min(pos));
+                        for m in &rule.moved {
+                            if let Some(&m_idx) = kept_idx.get(m)
+                                && best_home_pos > m_idx
+                            {
+                                cost += w;
+                            }
+                        }
+                    }
+                }
+                let dist = pos.abs_diff(target_pos);
+                if cost < best_cost || (cost == best_cost && dist < best_dist) {
+                    best_cost = cost;
+                    best_dist = dist;
+                    best_pos = pos;
+                }
+            }
+            inst.insert_at = best_pos;
+        }
     }
 
     // Constraints the final order actually breaks: a rule is broken only when EVERY
@@ -1097,9 +1150,10 @@ fn fold_keysounds(
     if comp.pitches.is_empty() {
         return (Vec::new(), BTreeSet::new(), 0);
     }
-    // Group pitched rows with a real sample file by hitsound type (Whistle, Normal, ...).
-    // Rows explicitly reusing an existing sample channel stay sample rows.
-    let mut by_sound: BTreeMap<Hitsound, Vec<(&Row, DetectedPitch)>> = BTreeMap::new();
+    // Group pitched rows with a real sample file by their `(SampleSet, Hitsound)` slot so
+    // folding never alters a part's home sample set (D-137, D-192). Rows explicitly reusing
+    // an existing sample channel stay sample rows.
+    let mut by_slot: BTreeMap<(SampleSet, Hitsound), Vec<(&Row, DetectedPitch)>> = BTreeMap::new();
     for row in rows {
         let PartSound::Audio(p) = row.key.part.sound else {
             continue;
@@ -1113,33 +1167,34 @@ fn fold_keysounds(
         if ctx.is_some_and(|c| c.existing.contains_key(&row.key)) {
             continue;
         }
-        by_sound
-            .entry(row.key.part.hitsound)
+        by_slot
+            .entry((row.set, row.key.part.hitsound))
             .or_default()
             .push((row, pitch));
     }
 
-    // Count how many distinct slots qualify so naming stays concise ("Keysounds" when
-    // one slot qualifies, "<Sound> keysounds" when multiple slots do).
-    let qualifying_sounds: Vec<Hitsound> = by_sound
+    let qualifying_slots: Vec<(SampleSet, Hitsound)> = by_slot
         .iter()
         .filter(|(_, list)| {
             let distinct: BTreeSet<u8> = list.iter().map(|(_, p)| p.key).collect();
             distinct.len() >= MIN_KEYSOUND_KEYS
         })
-        .map(|(&h, _)| h)
+        .map(|(&slot, _)| slot)
         .collect();
-    if qualifying_sounds.is_empty() {
+    if qualifying_slots.is_empty() {
         return (Vec::new(), BTreeSet::new(), 0);
     }
 
     let mut qualifying_parts = 0usize;
     let mut instruments = Vec::new();
     let mut folded_rows = BTreeSet::new();
-    let multi_slot = qualifying_sounds.len() > 1;
+    let distinct_sets: BTreeSet<SampleSet> = qualifying_slots.iter().map(|&(s, _)| s).collect();
+    let distinct_sounds: BTreeSet<Hitsound> = qualifying_slots.iter().map(|&(_, h)| h).collect();
+    let multi_set = distinct_sets.len() > 1;
+    let multi_sound = distinct_sounds.len() > 1;
 
-    for hitsound in qualifying_sounds {
-        let mut remaining = by_sound.remove(&hitsound).unwrap_or_default();
+    for (slot_set, hitsound) in qualifying_slots {
+        let mut remaining = by_slot.remove(&(slot_set, hitsound)).unwrap_or_default();
         // When Mania splits one part into multiple volume rows, group rows by PartKey so
         // all velocity hits of the same key fold into one kit key with per-note volume.
         let mut by_part: BTreeMap<PartKey, (DetectedPitch, Vec<&Row>)> = BTreeMap::new();
@@ -1244,23 +1299,34 @@ fn fold_keysounds(
             } else {
                 durations[durations.len() / 2]
             };
-            let default_set = argmax(&set_counts, preferred).map_or(preferred[0], |(s, _)| s);
+            let default_set = if slot_set != SampleSet::Auto {
+                slot_set
+            } else {
+                argmax(&set_counts, preferred).map_or(preferred[0], |(s, _)| s)
+            };
             let set = choices
                 .instrument_sets
                 .get(&id)
                 .copied()
                 .filter(|&s| s != SampleSet::Auto)
                 .unwrap_or(default_set);
-            let base_name = if multi_slot {
-                let sound_word = match hitsound {
-                    Hitsound::Normal => "Normal",
-                    Hitsound::Whistle => "Whistle",
-                    Hitsound::Finish => "Finish",
-                    Hitsound::Clap => "Clap",
-                };
-                format!("{sound_word} keysounds")
-            } else {
-                "Keysounds".to_owned()
+            let set_word = match slot_set {
+                SampleSet::Normal => "Normal",
+                SampleSet::Soft => "Soft",
+                SampleSet::Drum => "Drum",
+                SampleSet::Auto => "Auto",
+            };
+            let sound_word = match hitsound {
+                Hitsound::Normal => "Normal",
+                Hitsound::Whistle => "Whistle",
+                Hitsound::Finish => "Finish",
+                Hitsound::Clap => "Clap",
+            };
+            let base_name = match (multi_set, multi_sound) {
+                (false, false) => "Keysounds".to_owned(),
+                (true, false) => format!("{set_word} keysounds"),
+                (false, true) => format!("{sound_word} keysounds"),
+                (true, true) => format!("{set_word} {sound_word} keysounds"),
             };
             let default_name = if layer == 0 {
                 base_name
@@ -2238,5 +2304,88 @@ mod tests {
         assert_eq!(p_flat.detected_keysounds, 6);
         assert!(p_flat.instruments.is_empty());
         assert_eq!(p_flat.rows.len(), 7);
+    }
+
+    #[test]
+    fn keysound_folding_keeps_sample_sets_apart_and_honors_priority() {
+        // 6 Soft-Whistle keys + 6 Drum-Whistle keys + 1 Drum-Clap that plays over a Soft key
+        // at 7000 ms (forcing Drum-Clap to rank above the Soft instrument).
+        let files = [
+            "soft-hitwhistle2.wav",
+            "soft-hitwhistle3.wav",
+            "soft-hitwhistle4.wav",
+            "soft-hitwhistle5.wav",
+            "soft-hitwhistle6.wav",
+            "soft-hitwhistle7.wav",
+            "drum-hitwhistle2.wav",
+            "drum-hitwhistle3.wav",
+            "drum-hitwhistle4.wav",
+            "drum-hitwhistle5.wav",
+            "drum-hitwhistle6.wav",
+            "drum-hitwhistle7.wav",
+            "drum-hitwhistle8.wav", // Soft C4 moved to Drum when played with Drum-Clap
+            "drum-hitclap2.wav",
+            "drum-hitclap8.wav",
+        ];
+        let f = folder(&files);
+        let objects = [
+            "256,192,1000,1,2,0:2:2:0:",
+            "256,192,1500,1,2,0:2:3:0:",
+            "256,192,2000,1,2,0:2:4:0:",
+            "256,192,2500,1,2,0:2:5:0:",
+            "256,192,3000,1,2,0:2:6:0:",
+            "256,192,3500,1,2,0:2:7:0:",
+            "256,192,4000,1,2,0:3:2:0:",
+            "256,192,4500,1,2,0:3:3:0:",
+            "256,192,5000,1,2,0:3:4:0:",
+            "256,192,5500,1,2,0:3:5:0:",
+            "256,192,6000,1,2,0:3:6:0:",
+            "256,192,6500,1,2,0:3:7:0:",
+            "256,192,7000,1,8,0:3:2:0:",  // solo Drum-Clap
+            "256,192,7500,1,10,0:3:8:0:", // Drum-Clap + Soft C4 on Drum addition set
+        ]
+        .join("\n");
+        let s = source::read(&OsuDocument::parse(&doc(&objects)), &f).unwrap();
+        let midi_keys = [60u8, 62, 64, 65, 67, 69];
+        let mut comp_files = BTreeMap::new();
+        let mut pitches = BTreeMap::new();
+        for (i, &k) in midi_keys.iter().enumerate() {
+            comp_files.insert(format!("soft-hitwhistle{}.wav", i + 2), vec![(i, 1.0)]);
+            pitches.insert(
+                i,
+                DetectedPitch {
+                    key: k,
+                    confidence: 0.95,
+                    duration_ms: 400,
+                },
+            );
+            comp_files.insert(format!("drum-hitwhistle{}.wav", i + 2), vec![(6 + i, 1.0)]);
+            pitches.insert(
+                6 + i,
+                DetectedPitch {
+                    key: k,
+                    confidence: 0.95,
+                    duration_ms: 400,
+                },
+            );
+        }
+        comp_files.insert("drum-hitwhistle8.wav".into(), vec![(0, 1.0)]);
+        comp_files.insert("drum-hitclap2.wav".into(), vec![(12, 1.0)]);
+        comp_files.insert("drum-hitclap8.wav".into(), vec![(12, 1.0)]);
+        let c = Composition {
+            files: comp_files,
+            unresolved: BTreeSet::new(),
+            pitches,
+        };
+        let p = plan(&s, &c, &Choices::default());
+        assert_eq!(p.instruments.len(), 2);
+        let sets: BTreeSet<SampleSet> = p.instruments.iter().map(|i| i.set).collect();
+        assert_eq!(sets, BTreeSet::from([SampleSet::Soft, SampleSet::Drum]));
+        assert!(p.broken.is_empty(), "priority should hold: {:?}", p.broken);
+        let chk = p.check.as_ref().unwrap();
+        assert!(
+            chk.different.is_empty(),
+            "both sets and Drum-Clap over Soft keysound must rebuild cleanly: {chk:?}"
+        );
     }
 }
