@@ -2053,6 +2053,7 @@ piano-group = Group selected notes into moments
 piano-delete-selected = Delete selected notes
 piano-cut-selected = Cut selected notes
 piano-copy-selected = Copy selected notes
+piano-paste-at-playhead = Paste notes at the playhead
 piano-place-at-playhead = Place note at the playhead
 piano-remove-moments = Remove their moments here
 piano-select-all = Select all notes

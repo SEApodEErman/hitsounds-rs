@@ -353,6 +353,7 @@ impl Clips {
 
     /// Draws the strip and handles its clicks, drags and menus. Called after the
     /// timeline's own surface, so the strip takes the pointer over its rect.
+    /// Returns whether the user interacted with the strip.
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
@@ -360,12 +361,12 @@ impl Clips {
         viewport: Viewport,
         divisor: u32,
         emit: Emit<'_>,
-    ) {
+    ) -> bool {
         let g = canvas.geometry;
         let view = canvas.view;
         let strip = g.clips;
         if strip.height() <= 0.0 {
-            return;
+            return false;
         }
         let response = ui.interact(
             strip,
@@ -424,6 +425,7 @@ impl Clips {
         if response.secondary_clicked()
             && let Some(point) = pointer
         {
+            ui.memory_mut(|m| m.request_focus(super::canvas::surface_id()));
             self.menu = Some(match under {
                 Some((id, _)) => {
                     self.selected = Some(id);
@@ -584,6 +586,7 @@ impl Clips {
                     .key(i18n::t("key-right-click"), i18n::t("clips-do-place")),
             );
         }
+        response.clicked() || response.drag_started() || response.secondary_clicked()
     }
 
     fn menu(&mut self, ui: &mut Ui, view: &ProjectView, menu: Menu, emit: Emit<'_>) {

@@ -546,7 +546,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             "piano-select-all",
             "piano-copy-selected",
             "piano-cut-selected",
-            "menu-paste-at-the-playhead",
+            "piano-paste-at-playhead",
         )
     } else {
         (

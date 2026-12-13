@@ -1949,6 +1949,7 @@ piano-group = Сгруппировать выделенные ноты в мом
 piano-delete-selected = Удалить выделенные ноты
 piano-cut-selected = Вырезать выделенные ноты
 piano-copy-selected = Копировать выделенные ноты
+piano-paste-at-playhead = Вставить ноты в позицию курсора
 piano-place-at-playhead = Поставить ноту в позицию курсора
 piano-remove-moments = Убрать их моменты здесь
 piano-select-all = Выделить все ноты

@@ -56,6 +56,8 @@ pub struct PianoRoll {
     pub(crate) fold: HashMap<ChannelId, bool>,
     /// Scroll the keys so the notes at this time show (a double-click on a lane).
     reveal: Option<Ms>,
+    /// Move keyboard focus to the roll surface on its next draw (§12.5).
+    focus: bool,
     gesture: Option<Gesture>,
     /// What a placed note starts with: the last used length and volume (§12.5).
     pub last_length: Ms,
@@ -134,6 +136,7 @@ impl Default for PianoRoll {
             scroll: f32::NAN,
             fold: HashMap::new(),
             reveal: None,
+            focus: false,
             gesture: None,
             last_length: 0,
             last_volume: 1.0,
@@ -413,6 +416,10 @@ impl PianoRoll {
         }
     }
 
+    pub(super) fn request_focus(&mut self) {
+        self.focus = true;
+    }
+
     pub(super) fn clipboard_len(&self) -> usize {
         self.clipboard.len()
     }
@@ -422,6 +429,7 @@ impl PianoRoll {
     pub fn reveal(&mut self, channel: ChannelId, time: Ms) {
         self.switch_channel(channel);
         self.reveal = Some(time);
+        self.focus = true;
     }
 
     /// Draws the panel. Returns whether its close button was pressed.
@@ -445,13 +453,16 @@ impl PianoRoll {
             self.switch_channel(channel.id);
         } else {
             timeline.editing_notes = false;
+            self.focus = false;
         }
         let close = self.header(ui, view, channel);
         let body = ui.available_rect_before_wrap();
         ui.allocate_rect(body, Sense::hover());
         let Some(channel) = channel else {
             self.layout = None;
-            choose_channel(ui, body, view, timeline, emit);
+            if choose_channel(ui, body, view, timeline, emit) {
+                self.focus = true;
+            }
             return close;
         };
         let folded = *self
@@ -477,7 +488,7 @@ impl PianoRoll {
             longest: channel.notes.iter().map(|n| n.length).max().unwrap_or(0),
         };
         self.layout = Some(frame.layout);
-        if self.reveal.is_some() {
+        if std::mem::take(&mut self.focus) {
             ui.memory_mut(|m| m.request_focus(surface_id()));
         }
         self.place_scroll(&frame);
@@ -1087,16 +1098,11 @@ impl PianoRoll {
                     .shortcut_text(keys::label(Action::DeleteSelection)),
                 );
                 if delete.clicked() {
-                    self.delete_selected(view, channel, emit);
+                    self.delete_selection(view, channel, emit);
                     ui.close();
                 }
                 if ui.button(i18n::t("piano-select-all")).clicked() {
-                    self.selection = channel
-                        .notes
-                        .iter()
-                        .filter(|n| frame.live(n.time))
-                        .map(Note::id)
-                        .collect();
+                    self.select_all(view, channel);
                     ui.close();
                 }
             });
@@ -1887,11 +1893,17 @@ impl PianoRoll {
             self.selection.clear();
         }
         if timeline.editing_notes {
-            match canvas::take_clipboard(ctx) {
+            let clip = canvas::take_clipboard(ctx);
+            match clip {
                 Some(Clip::Copy) => self.copy_selection(channel),
                 Some(Clip::Cut) => self.cut_selection(view, channel, emit),
                 Some(Clip::Paste) => self.paste(view, channel, clock, timeline, emit),
                 None => {}
+            }
+            // Keep the roll focused after a clipboard action so an immediate transpose
+            // or Delete acts on the pasted notes without an extra click (§12.5).
+            if clip.is_some() {
+                ctx.memory_mut(|m| m.request_focus(surface_id()));
             }
         }
         if !ctx.memory(|m| m.has_focus(surface_id())) {
@@ -1911,36 +1923,9 @@ impl PianoRoll {
             .find(|&action| keys::pressed(input, action))
         });
         match pressed {
-            Some(Action::SelectAll) => {
-                self.selection = channel
-                    .notes
-                    .iter()
-                    .filter(|n| {
-                        view.layer.file.is_none() || view.layer.contains(&(channel.id, n.time))
-                    })
-                    .map(Note::id)
-                    .collect();
-            }
-            Some(Action::DeleteSelection) => self.delete_selected(view, channel, emit),
-            Some(Action::PlaceHit) if view.layer.file.is_none() => {
-                let time = timeline.snap(view, clock.position_ms);
-                let note = Note {
-                    time,
-                    key: self.last_key,
-                    length: self.length(view, time),
-                    volume: self.last_volume,
-                }
-                .normalized();
-                edit(
-                    emit,
-                    Edit::AddNotes {
-                        channel: channel.id,
-                        notes: vec![note],
-                    },
-                );
-                self.hear(channel.id, note.key, note.length);
-                self.selection = BTreeSet::from([note.id()]);
-            }
+            Some(Action::SelectAll) => self.select_all(view, channel),
+            Some(Action::DeleteSelection) => self.delete_selection(view, channel, emit),
+            Some(Action::PlaceHit) => self.place_at_playhead(view, channel, clock, timeline, emit),
             Some(
                 action
                 @ (Action::NoteUp | Action::NoteDown | Action::OctaveUp | Action::OctaveDown),
@@ -1957,7 +1942,7 @@ impl PianoRoll {
         }
     }
 
-    fn delete_selected(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
+    pub fn delete_selection(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
         if self.selection.is_empty() {
             return;
         }
@@ -2065,24 +2050,9 @@ impl PianoRoll {
             .collect();
     }
 
-    pub fn delete_selection(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
-        self.delete_selected(view, channel, emit);
-    }
-
     pub fn cut_selection(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
         self.copy_selection(channel);
-        self.delete_selected(view, channel, emit);
-    }
-
-    pub fn paste_at_playhead(
-        &mut self,
-        view: &ProjectView,
-        channel: &Channel,
-        clock: &Clock,
-        timeline: &Timeline,
-        emit: Emit<'_>,
-    ) {
-        self.paste(view, channel, clock, timeline, emit);
+        self.delete_selection(view, channel, emit);
     }
 
     pub fn place_at_playhead(
@@ -2117,7 +2087,7 @@ impl PianoRoll {
 
     /// Pastes with the earliest note at the snapped playhead (D-88). On this channel the
     /// pasted span replaces the notes that start inside it, as one undo step.
-    fn paste(
+    pub fn paste(
         &mut self,
         view: &ProjectView,
         channel: &Channel,
@@ -2252,14 +2222,14 @@ impl PianoRoll {
 }
 
 /// The body when the selected channel isn't an instrument: it says so and lists the
-/// instrument channels to pick from (§12.5).
+/// instrument channels to pick from (§12.5). Returns whether an instrument was picked.
 fn choose_channel(
     ui: &mut Ui,
     body: Rect,
     view: &ProjectView,
     timeline: &mut Timeline,
     emit: Emit<'_>,
-) {
+) -> bool {
     ui.painter().rect_filled(body, 0, t::BASE);
     let instruments: Vec<&Channel> = view
         .project
@@ -2305,10 +2275,11 @@ fn choose_channel(
         });
         ui.add_space(t::SMALL);
         widgets::help(ui, &i18n::t("piano-drag-kit-help"));
-        return;
+        return false;
     }
     ui.label(t::muted(i18n::t("piano-pick-instrument")));
     ui.add_space(t::SMALL);
+    let mut picked = false;
     ui.horizontal_wrapped(|ui| {
         for channel in instruments {
             let button = ui.button((
@@ -2317,10 +2288,13 @@ fn choose_channel(
             ));
             if button.clicked() {
                 timeline.channel = Some(channel.id);
+                timeline.editing_notes = true;
+                picked = true;
                 emit(Intent::SelectChannel(channel.id));
             }
         }
     });
+    picked
 }
 
 fn paint(

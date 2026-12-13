@@ -1328,8 +1328,12 @@ impl Timeline {
         self.settle_toggle(ui.ctx(), view, now, emit);
         super::paint::timeline(ui, self, &canvas, hover);
         // D-181: over the timeline's surface, so the strip takes the pointer there.
-        self.clips
-            .show(ui, &canvas, self.viewport, self.divisor, emit);
+        if self
+            .clips
+            .show(ui, &canvas, self.viewport, self.divisor, emit)
+        {
+            self.editing_notes = false;
+        }
         self.volume_entry(ui.ctx(), &canvas, emit);
         self.show_slider_drop(ui.ctx(), &canvas, emit);
         self.empty_card(ui, &canvas, emit);

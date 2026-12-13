@@ -495,6 +495,11 @@ impl Editor {
     pub fn pick_channel(&mut self, view: &ProjectView, id: ChannelId, emit: Emit<'_>) {
         self.select_channel(id);
         self.timeline.reveal(view, id, false, emit);
+        if self.note_target(view).is_some() {
+            self.piano.request_focus();
+        } else if self.timeline.instrument(view).is_none() {
+            self.timeline.editing_notes = false;
+        }
     }
 
     pub fn show_difficulty(&mut self) {
@@ -631,9 +636,7 @@ impl Editor {
                 None => self.timeline.cut_selection(view, emit),
             },
             Act::Paste => match piano_channel {
-                Some(ch) => self
-                    .piano
-                    .paste_at_playhead(view, ch, clock, &self.timeline, emit),
+                Some(ch) => self.piano.paste(view, ch, clock, &self.timeline, emit),
                 None => self.timeline.paste(view, clock, emit),
             },
             Act::PlaceAtPlayhead => match piano_channel {
@@ -702,7 +705,7 @@ impl Editor {
                 }
             }
             Act::Toggle(panel) => {
-                let open = self.status(view).open(panel);
+                let open = self.panel_open(panel);
                 self.set_panel(panel, !open);
             }
             Act::Show(panel) => self.set_panel(panel, true),
@@ -715,23 +718,27 @@ impl Editor {
                 self.timeline.channel = Some(channel);
                 emit(Intent::SelectChannel(channel));
                 self.piano.reveal(channel, time);
-                self.piano_open = true;
-                self.timeline.editing_notes = true;
+                self.set_panel(Panel::Piano, true);
             }
             Act::NextMerge(channel) => {
                 self.timeline
                     .next_merge(view, clock.position_ms, channel, emit);
             }
             Act::GroupNotes => {
-                if let Some(channel) = self
-                    .timeline
-                    .channel
-                    .and_then(|id| view.project.channel(id))
-                    && channel.is_instrument()
-                {
+                if let Some(channel) = self.timeline.instrument(view) {
                     self.piano.group(view, channel, emit);
                 }
             }
+        }
+    }
+
+    fn panel_open(&self, panel: Panel) -> bool {
+        match panel {
+            Panel::Browser => self.browser_open,
+            Panel::Mixer => self.mixer_open,
+            Panel::Piano => self.piano_open,
+            Panel::Channel => self.inspector_open && self.inspector.tab == Tab::Channel,
+            Panel::Review => self.inspector_open && self.inspector.tab == Tab::Review,
         }
     }
 
@@ -742,6 +749,9 @@ impl Editor {
             Panel::Piano => {
                 self.piano_open = open;
                 self.timeline.editing_notes = open;
+                if open {
+                    self.piano.request_focus();
+                }
             }
             Panel::Channel | Panel::Review => {
                 self.inspector_open = open;
@@ -922,7 +932,7 @@ impl Editor {
             piano.show_animated(ctx, self.piano_open, &mut draw_piano);
         }
         if close_piano {
-            self.piano_open = false;
+            self.set_panel(Panel::Piano, false);
         }
         egui::CentralPanel::default()
             .frame(Frame::new().fill(t::BASE))

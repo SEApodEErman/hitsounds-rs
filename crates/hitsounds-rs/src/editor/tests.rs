@@ -2893,6 +2893,67 @@ fn cut_and_paste_follow_the_roll_across_instruments_without_an_extra_click() {
     assert_eq!(h.state().roll().selection, [(4000, 60)].into());
     assert_eq!(h.state().edits.len(), 2);
     assert_eq!(h.state().timeline.clipboard_len(), 0);
+
+    // Pasting restored roll focus, so an immediate transpose works without clicking.
+    h.key_press(Key::ArrowUp);
+    h.step();
+    let bass = h.state().view.project.channel(3).unwrap();
+    assert!(bass.note((4000, 60)).is_none());
+    assert!(bass.note((4000, 61)).is_some());
+}
+
+#[test]
+fn clicking_a_clip_switches_clipboard_back_to_hits() {
+    let mut fixture = with_clip();
+    let mut piano = Channel::instrument(0, "Piano", None);
+    piano.add_notes([hs_core::Note {
+        time: 500,
+        key: 60,
+        length: 250,
+        volume: 1.0,
+    }]);
+    fixture.view.project.add_channel(piano);
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    let mut h = piano_harness(fixture);
+    let piano_id = h.state().view.project.channels.last().unwrap().id;
+    h.state_mut().timeline.channel = Some(piano_id);
+    h.state_mut().roll_mut().fold.insert(piano_id, false);
+    h.run_steps(2);
+    let note = h.state().key_at(600.0, 60);
+    click(&mut h, note, PointerButton::Primary, Modifiers::NONE);
+    assert!(h.state().timeline.editing_notes);
+    h.state_mut().timeline.selection.insert((1, 1000));
+
+    let y = h.state().geometry().clips.center().y;
+    let clip = pos2(h.state().x(1_300.0), y);
+    click(&mut h, clip, PointerButton::Primary, Modifiers::NONE);
+    assert!(!h.state().timeline.editing_notes);
+    h.event(Event::Copy);
+    h.step();
+    assert_eq!(h.state().timeline.clipboard_len(), 1);
+    assert_eq!(h.state().roll().clipboard_len(), 0);
+}
+
+#[test]
+fn picking_an_instrument_in_the_roll_focuses_it_for_editing() {
+    let mut h = piano_harness(with_piano());
+    // Start on the sample channel so the roll shows its instrument picker.
+    h.state_mut().timeline.channel = Some(1);
+    h.run_steps(2);
+    assert!(!h.state().timeline.editing_notes);
+
+    h.get_by_label(&format!("{} Piano", egui_phosphor::regular::PIANO_KEYS))
+        .click();
+    h.run_steps(2);
+    assert!(h.state().timeline.editing_notes);
+    assert!(
+        h.ctx
+            .memory(|m| m.has_focus(piano_roll::surface_id())),
+        "picking an instrument inside the roll should focus it"
+    );
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.step();
+    assert_eq!(h.state().roll().selection.len(), 3);
 }
 
 #[test]

@@ -1686,6 +1686,7 @@ piano-group = 選択したノートをモーメントにグループ化
 piano-delete-selected = 選択したノートを削除
 piano-cut-selected = 選択したノートを切り取り
 piano-copy-selected = 選択したノートをコピー
+piano-paste-at-playhead = 再生ヘッドの位置にノートを貼り付け
 piano-place-at-playhead = 再生ヘッドの位置にノートを配置
 piano-remove-moments = ここでのモーメントを削除
 piano-select-all = すべてのノートを選択

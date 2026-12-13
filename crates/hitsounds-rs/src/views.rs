@@ -438,6 +438,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             emit(Intent::Job(Job::History { redo: true }));
         }
         ui.separator();
+        let base = editing && project.is_some_and(|p| p.layer.file.is_none());
         let selected = editor.is_some_and(|status| status.selected() > 0);
         let editing_notes = editor.is_some_and(|status| status.editing_notes);
         let label = |hits, notes| i18n::t(if editing_notes { notes } else { hits });
@@ -452,9 +453,14 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(ui, &i18n::t("menu-deselect"), "Esc", selected) {
             emit(Intent::Editor(Act::Deselect));
         }
+        let delete_label = if editing_notes && !base {
+            i18n::t("piano-remove-moments")
+        } else {
+            label("menu-delete-selected-hits", "piano-delete-selected")
+        };
         if item(
             ui,
-            &label("menu-delete-selected-hits", "piano-delete-selected"),
+            &delete_label,
             keys::label(Action::DeleteSelection),
             selected,
         ) {
@@ -492,7 +498,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             ui,
             &label("menu-place-hit-at-the-playhead", "piano-place-at-playhead"),
             keys::label(Action::PlaceHit),
-            channel.is_some(),
+            channel.is_some() && (!editing_notes || base),
         ) {
             emit(Intent::Editor(Act::PlaceAtPlayhead));
         }
@@ -503,14 +509,13 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 ui,
                 &i18n::t("menu-group-selected-notes-into-moments"),
                 keys::label(Action::GroupNotes),
-                notes >= 2,
+                base && notes >= 2,
             ) {
                 emit(Intent::Editor(Act::GroupNotes));
             }
         }
         ui.separator();
         // D-183: patterns are found by name, not only by a right-click on empty lane.
-        let base = editing && project.is_some_and(|p| p.layer.file.is_none());
         let hits = editor.is_some_and(|status| status.selected_hits > 0);
         if item(ui, &i18n::t("menu-make-pattern"), "", base && hits) {
             emit(Intent::Editor(Act::MakePattern));

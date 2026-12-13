@@ -2091,6 +2091,7 @@ piano-group = Agrupar notas seleccionadas en momentos
 piano-delete-selected = Eliminar notas seleccionadas
 piano-cut-selected = Cortar notas seleccionadas
 piano-copy-selected = Copiar notas seleccionadas
+piano-paste-at-playhead = Pegar notas en el cabezal
 piano-place-at-playhead = Colocar nota en el cabezal
 piano-remove-moments = Quitar sus momentos aquí
 piano-select-all = Seleccionar todas las notas

@@ -1715,6 +1715,7 @@ piano-group = 将所选音符合并为时刻
 piano-delete-selected = 删除所选音符
 piano-cut-selected = 剪切所选音符
 piano-copy-selected = 复制所选音符
+piano-paste-at-playhead = 在播放头处粘贴音符
 piano-place-at-playhead = 在播放头处放置音符
 piano-remove-moments = 在此难度移除对应时刻
 piano-select-all = 全选音符

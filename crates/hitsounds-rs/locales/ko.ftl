@@ -1680,6 +1680,7 @@ piano-group = 선택한 노트를 모멘트로 묶기
 piano-delete-selected = 선택한 노트 삭제
 piano-cut-selected = 선택한 노트 잘라내기
 piano-copy-selected = 선택한 노트 복사
+piano-paste-at-playhead = 재생 헤드 위치에 노트 붙여넣기
 piano-place-at-playhead = 재생 헤드 위치에 노트 배치
 piano-remove-moments = 여기서 해당 모멘트 제거
 piano-select-all = 모든 노트 선택
