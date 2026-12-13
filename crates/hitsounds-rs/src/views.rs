@@ -1588,6 +1588,18 @@ pub fn choose_audio_dialog(
     let max_h = (ctx.content_rect().height() * 0.67).max(160.0);
     let frame = t::overlay();
     let mut confirm = false;
+    let mut cancel_or_close_focused = false;
+    let mut moved_by_key = false;
+    if available && !prompt.choices.is_empty() {
+        let len = prompt.choices.len();
+        if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+            *selected = (*selected + 1).min(len - 1);
+            moved_by_key = true;
+        } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+            *selected = selected.saturating_sub(1);
+            moved_by_key = true;
+        }
+    }
     let modal = egui::Modal::new(id)
         .frame(frame)
         .backdrop_color(t::SCRIM)
@@ -1600,7 +1612,11 @@ pub fn choose_audio_dialog(
                     t::HEADING_SIZE,
                 ));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if t::icon_button(ui, icons::X, &i18n::t("dialog-close-dialog-esc")).clicked() {
+                    let close = t::icon_button(ui, icons::X, &i18n::t("dialog-close-dialog-esc"));
+                    if close.has_focus() {
+                        cancel_or_close_focused = true;
+                    }
+                    if close.clicked() {
                         emit(Intent::DismissDialog);
                     }
                 });
@@ -1612,13 +1628,25 @@ pub fn choose_audio_dialog(
             let has_clear_majority = prompt.choices.len() >= 2
                 && prompt.choices[0].diffs.len() > prompt.choices[1].diffs.len();
             egui::ScrollArea::vertical()
+                .id_salt("choose-audio-scroll")
                 .max_height((max_h - 140.0).max(120.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.add_enabled_ui(available, |ui| {
                         for (idx, choice) in prompt.choices.iter().enumerate() {
                             let active = *selected == idx;
-                            let fill = if active { t::ACCENT_SURFACE } else { t::RAISED };
+                            let card_id = ui.make_persistent_id(("audio-choice-card", idx));
+                            let hovered = ui
+                                .ctx()
+                                .data(|d| d.get_temp::<bool>(card_id))
+                                .unwrap_or(false);
+                            let fill = if active {
+                                t::ACCENT_SURFACE
+                            } else if hovered {
+                                t::HOVER
+                            } else {
+                                t::RAISED
+                            };
                             let stroke = t::stroke(if active { t::ACCENT } else { t::EDGE });
                             let resp = Frame::new()
                                 .fill(fill)
@@ -1626,7 +1654,7 @@ pub fn choose_audio_dialog(
                                 .corner_radius(t::CONTROL_RADIUS)
                                 .inner_margin(Margin::symmetric(t::SPACE as i8, t::GAP as i8))
                                 .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
+                                    ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         let glyph = if active {
                                             icons::RADIO_BUTTON
@@ -1638,37 +1666,51 @@ pub fn choose_audio_dialog(
                                         } else {
                                             t::DIM
                                         }));
-                                        ui.label(
-                                            RichText::new(&choice.audio_name)
-                                                .strong()
-                                                .color(t::TEXT),
-                                        );
-                                        let badge = if prompt.import_osu.is_some()
-                                            && idx == prompt.default_index
-                                        {
+                                        let badge = if prompt.imported_index == Some(idx) {
                                             Some(i18n::t("audio-choice-from-imported"))
                                         } else if idx == 0 && has_clear_majority {
                                             Some(i18n::t("audio-choice-most-diffs"))
                                         } else {
                                             None
                                         };
-                                        if let Some(tag) = badge {
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if let Some(tag) = badge {
                                                     ui.label(t::meta(tag, t::ACCENT));
-                                                },
-                                            );
-                                        }
+                                                    ui.add_space(t::GAP);
+                                                }
+                                                ui.with_layout(
+                                                    Layout::left_to_right(Align::Center),
+                                                    |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&choice.audio_name)
+                                                                    .strong()
+                                                                    .color(t::TEXT),
+                                                            )
+                                                            .truncate(),
+                                                        )
+                                                        .on_hover_text(&choice.audio_name);
+                                                    },
+                                                );
+                                            },
+                                        );
                                     });
                                     ui.add_space(2.0);
                                     let shown: Vec<&str> =
                                         choice.diffs.iter().take(4).map(String::as_str).collect();
                                     let mut names = shown.join(", ");
                                     if choice.diffs.len() > 4 {
-                                        names.push_str(&format!(" +{}", choice.diffs.len() - 4));
+                                        names.push_str(&format!(
+                                            " {}",
+                                            i18n::tf(
+                                                "hsimport-and-more",
+                                                &[("count", (choice.diffs.len() - 4).into())],
+                                            )
+                                        ));
                                     }
-                                    ui.label(t::meta(
+                                    let used_resp = ui.label(t::meta(
                                         i18n::tf(
                                             "audio-choice-used-by",
                                             &[
@@ -1678,9 +1720,18 @@ pub fn choose_audio_dialog(
                                         ),
                                         t::MUTED,
                                     ));
+                                    if choice.diffs.len() > 4 {
+                                        used_resp.on_hover_text(choice.diffs.join(", "));
+                                    }
                                 })
                                 .response
-                                .interact(Sense::click());
+                                .interact(Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            ui.ctx()
+                                .data_mut(|d| d.insert_temp(card_id, resp.hovered()));
+                            if active && moved_by_key {
+                                resp.scroll_to_me(None);
+                            }
                             if resp.clicked() {
                                 *selected = idx;
                             }
@@ -1709,12 +1760,16 @@ pub fn choose_audio_dialog(
                 {
                     confirm = true;
                 }
-                if ui.button(i18n::t("dialog-cancel")).clicked() {
+                let cancel = ui.button(i18n::t("dialog-cancel"));
+                if cancel.has_focus() {
+                    cancel_or_close_focused = true;
+                }
+                if cancel.clicked() {
                     emit(Intent::DismissDialog);
                 }
             });
         });
-    if available && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+    if available && !cancel_or_close_focused && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
         confirm = true;
     }
     if confirm && let Some(choice) = prompt.choices.get(*selected) {
@@ -1770,18 +1825,17 @@ fn project_settings(
         if project.audio_choices.len() > 1 {
             widgets::section(ui, &i18n::t("project-song-audio"), |ui| {
                 let current_ref = project.reference_diff.as_deref();
-                let current_label = project
+                let current_choice = project
                     .audio_choices
                     .iter()
                     .find(|c| {
                         current_ref
                             .is_some_and(|r| c.diff_files.iter().any(|f| f.eq_ignore_ascii_case(r)))
                     })
-                    .or_else(|| project.audio_choices.first())
-                    .map(|c| c.audio_name.as_str())
-                    .unwrap_or("");
+                    .or_else(|| project.audio_choices.first());
+                let current_label = current_choice.map_or("", |c| c.audio_name.as_str());
                 let mut chosen = project.reference_diff.clone();
-                egui::ComboBox::from_id_salt("project-song-audio")
+                let combo = egui::ComboBox::from_id_salt("project-song-audio")
                     .selected_text(current_label)
                     .width(260.0)
                     .show_ui(ui, |ui| {
@@ -1796,11 +1850,44 @@ fn project_settings(
                             let selected = current_ref.is_some_and(|r| {
                                 choice.diff_files.iter().any(|f| f.eq_ignore_ascii_case(r))
                             });
-                            if ui.selectable_label(selected, label).clicked() && !selected {
+                            let item = ui
+                                .selectable_label(selected, label)
+                                .on_hover_text(choice.diffs.join(", "));
+                            if item.clicked() && !selected {
                                 chosen = Some(choice.reference_diff.clone());
                             }
                         }
                     });
+                if !current_label.is_empty() {
+                    combo.response.on_hover_text(current_label);
+                }
+                if let Some(choice) = current_choice {
+                    let shown: Vec<&str> =
+                        choice.diffs.iter().take(4).map(String::as_str).collect();
+                    let mut names = shown.join(", ");
+                    if choice.diffs.len() > 4 {
+                        names.push_str(&format!(
+                            " {}",
+                            i18n::tf(
+                                "hsimport-and-more",
+                                &[("count", (choice.diffs.len() - 4).into())],
+                            )
+                        ));
+                    }
+                    let used = ui.label(t::meta(
+                        i18n::tf(
+                            "audio-choice-used-by",
+                            &[
+                                ("count", choice.diffs.len().into()),
+                                ("diffs", names.into()),
+                            ],
+                        ),
+                        t::DIM,
+                    ));
+                    if choice.diffs.len() > 4 {
+                        used.on_hover_text(choice.diffs.join(", "));
+                    }
+                }
                 if chosen != project.reference_diff {
                     emit(Intent::Job(Job::Edit(Edit::SetReferenceDiff {
                         file: chosen,
@@ -2120,6 +2207,23 @@ fn drum_stem(
                 ui.label(t::meta(
                     i18n::t("project-this-stem-no-longer-matches"),
                     t::WARNING,
+                ));
+            } else if !project.stem_ready && project.active_audio_differs {
+                ui.label(t::meta(
+                    i18n::tf(
+                        "project-stem-inactive-on-diff",
+                        &[
+                            (
+                                "ref",
+                                project.reference_audio_name.as_deref().unwrap_or("").into(),
+                            ),
+                            (
+                                "diff",
+                                project.active_audio_name.as_deref().unwrap_or("").into(),
+                            ),
+                        ],
+                    ),
+                    t::DIM,
                 ));
             } else if !project.stem_ready {
                 ui.label(t::meta(

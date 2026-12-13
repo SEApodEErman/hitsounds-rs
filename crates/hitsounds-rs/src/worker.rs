@@ -418,6 +418,15 @@ impl Job {
             | Self::OpenRelocated {
                 mapset: Some(path), ..
             } => vec![path.clone()],
+            Self::CreateWithAudio {
+                mapset, import_osu, ..
+            } => {
+                let mut paths = vec![mapset.clone()];
+                if let Some(osu) = import_osu {
+                    paths.push(osu.clone());
+                }
+                paths
+            }
             Self::AddToLibrary { files, .. } | Self::NewChannels(files) => files.clone(),
             _ => Vec::new(),
         }
@@ -557,6 +566,7 @@ impl Job {
             self,
             Self::Create
                 | Self::CreateFrom(_)
+                | Self::CreateWithAudio { .. }
                 | Self::ImportHitsounds(_)
                 | Self::ChangeMapset
                 | Self::SetMapset(_)
@@ -576,6 +586,7 @@ impl Job {
             self,
             Self::Create
                 | Self::CreateFrom(_)
+                | Self::CreateWithAudio { .. }
                 | Self::ImportHitsounds(_)
                 | Self::Open
                 | Self::OpenRecent(_)
@@ -683,6 +694,12 @@ pub struct ProjectView {
     pub stem_ready: bool,
     /// The separated stem no longer matches the song (D-73, D-111).
     pub stem_outdated: bool,
+    /// True when the active difficulty uses a different song audio file than Base (D-193).
+    pub active_audio_differs: bool,
+    /// File name of the active layer's song audio (e.g. `audio 0.9x.mp3`).
+    pub active_audio_name: Option<String>,
+    /// File name of Base's reference song audio (e.g. `audio.ogg`).
+    pub reference_audio_name: Option<String>,
     pub can_undo: bool,
     pub can_redo: bool,
     pub dirty: bool,
@@ -853,10 +870,14 @@ pub struct HsImportView {
     pub rows: Vec<HsRowView>,
     /// Folded keysound piano-roll instrument channels.
     pub instruments: Vec<hs_core::import::plan::InstrumentRow>,
+    /// Unified rack order interleaving sample rows and folded instruments 1:1 with the rack.
+    pub rack_entries: Vec<hs_core::import::plan::RackEntry>,
     /// Whether detected keysounds are currently folded into piano-roll instruments.
     pub group_keysounds: bool,
     /// Number of parts qualifying for keysound folding (0 if none detected).
     pub detected_keysounds: usize,
+    /// Number of pitched sample rows left unfolded due to key collisions or small groups.
+    pub overflow_keysounds: usize,
     /// Order constraints the order breaks, as (above, below, moments).
     pub broken: Vec<(String, String, Vec<hs_core::Ms>)>,
     pub check: Option<hs_core::import::plan::Check>,
@@ -906,6 +927,17 @@ impl HsImportView {
         use hs_core::import::plan::PartSound;
         let project = &session.project;
         let part_name = |p: usize| {
+            for inst in &pending.plan.instruments {
+                if let Some((&midi_key, _)) = inst
+                    .keys
+                    .iter()
+                    .find(|(_, (_, pk))| pk.sound == PartSound::Audio(p))
+                {
+                    let note =
+                        hs_core::kit::note_name(midi_key, Some(hs_core::instrument::MiddleC::C4));
+                    return PartName::Named(format!("{} ({note})", inst.name));
+                }
+            }
             pending
                 .plan
                 .rows
@@ -939,6 +971,21 @@ impl HsImportView {
             .collect();
         let (slider_body_count, slider_file_count) = pending.slider_body_counts();
         let placed = pending.placed(project);
+        let inst_notes: usize = pending
+            .plan
+            .instruments
+            .iter()
+            .filter(|i| !i.skipped)
+            .map(|i| i.notes.len())
+            .sum();
+        let inst_moments: usize = pending
+            .plan
+            .instruments
+            .iter()
+            .filter(|i| !i.skipped)
+            .map(|i| i.events().len())
+            .sum();
+        let total_hits = placed.len().saturating_sub(inst_moments) + inst_notes;
         Self {
             file_name: base_file,
             path: pending.path.clone(),
@@ -954,8 +1001,10 @@ impl HsImportView {
                 })
                 .collect(),
             instruments: pending.plan.instruments.clone(),
+            rack_entries: pending.plan.rack_entries(),
             group_keysounds: pending.choices.group_keysounds,
             detected_keysounds: pending.plan.detected_keysounds,
+            overflow_keysounds: pending.plan.overflow_keysounds,
             broken: pending
                 .plan
                 .broken
@@ -1010,7 +1059,7 @@ impl HsImportView {
                 .collect(),
             sources: mapset_difficulties(&project.mapset_dir),
             new_ids: pending.new_ids(project).into_iter().collect(),
-            hits: placed.len(),
+            hits: total_hits,
             ghosts: placed.into_iter().collect(),
             has_changes: pending.has_changes(project),
         }
@@ -1096,6 +1145,9 @@ impl ProjectView {
             length_ms: view.length_ms,
             stem_ready: view.stem_ready,
             stem_outdated: view.stem_outdated,
+            active_audio_differs: view.active_audio_differs,
+            active_audio_name: view.active_audio_name,
+            reference_audio_name: view.reference_audio_name,
             can_undo: view.can_undo,
             can_redo: view.can_redo,
             dirty: view.dirty,
@@ -1151,6 +1203,8 @@ pub struct PendingAudioChoice {
     pub import_osu: Option<PathBuf>,
     pub choices: Vec<hs_session::AudioChoice>,
     pub default_index: usize,
+    /// Index of the choice that actually matched `import_osu`, if any.
+    pub imported_index: Option<usize>,
 }
 
 pub enum Outcome {
@@ -1174,8 +1228,11 @@ pub enum Outcome {
         notice: String,
         show: Option<PathBuf>,
     },
-    /// Select what an import added (D-101).
-    SelectHits(Vec<(ChannelId, hs_core::Ms)>),
+    /// Select what an import added (D-101), optionally announcing a concise summary.
+    SelectHits {
+        hits: Vec<(ChannelId, hs_core::Ms)>,
+        notice: Option<String>,
+    },
     /// Linked MIDI files changed on disk (D-104): offer to reload them.
     LinksChanged(Vec<hs_session::LinkReport>),
     /// A SoundFont was added for this target: open the preset picker on it (D-116).
@@ -2086,19 +2143,18 @@ impl State {
         if choices.len() <= 1 {
             return Ok(None);
         }
-        let default_index = preferred
-            .as_deref()
-            .and_then(|pref| {
-                choices
-                    .iter()
-                    .position(|c| c.diff_files.iter().any(|f| f.eq_ignore_ascii_case(pref)))
-            })
-            .unwrap_or(0);
+        let imported_index = preferred.as_deref().and_then(|pref| {
+            choices
+                .iter()
+                .position(|c| c.diff_files.iter().any(|f| f.eq_ignore_ascii_case(pref)))
+        });
+        let default_index = imported_index.unwrap_or(0);
         Ok(Some(PendingAudioChoice {
             mapset: resolved,
             import_osu: import_osu.map(Path::to_path_buf),
             choices,
             default_index,
+            imported_index,
         }))
     }
 
@@ -2171,8 +2227,10 @@ impl State {
         {
             return Ok(Some(Outcome::ChooseAudio(prompt)));
         }
-        let Some((session, changed, midi)) = self.new_session(mapset, reference_diff)? else {
-            return Ok(None);
+        let Some((session, changed, midi)) = self.new_session(mapset, reference_diff.clone())?
+        else {
+            return Ok(reference_diff
+                .map(|_| Outcome::Notice(i18n::t("worker-project-creation-cancelled"))));
         };
         let file = session.file().to_path_buf();
         self.set_project(slot, session, changed, midi);
@@ -2195,8 +2253,10 @@ impl State {
         reference_diff: Option<String>,
     ) -> Result<Option<Outcome>, String> {
         let (source, _) = hs_session::hs_import::read_source(osu)?;
-        let Some((session, changed, midi)) = self.new_session(mapset, reference_diff)? else {
-            return Ok(None);
+        let Some((session, changed, midi)) = self.new_session(mapset, reference_diff.clone())?
+        else {
+            return Ok(reference_diff
+                .map(|_| Outcome::Notice(i18n::t("worker-project-creation-cancelled"))));
         };
         self.set_project(slot, session, changed, midi);
         let picked = self.picked.take();
@@ -2984,7 +3044,10 @@ impl State {
             }
             Job::CommitMidi => {
                 let added = active(slot)?.commit_import()?;
-                return Ok(Some(Outcome::SelectHits(added)));
+                return Ok(Some(Outcome::SelectHits {
+                    hits: added,
+                    notice: None,
+                }));
             }
             Job::CancelMidi => {
                 active(slot)?.cancel_import();
@@ -3023,8 +3086,33 @@ impl State {
                 return Ok(None);
             }
             Job::CommitHs => {
-                let added = active(slot)?.commit_hitsound_import()?;
-                return Ok(Some(Outcome::SelectHits(added)));
+                let session = active(slot)?;
+                let (inst_count, chan_count) = session.hs_import.as_ref().map_or((0, 0), |p| {
+                    let insts = p.plan.instruments.iter().filter(|i| !i.skipped).count();
+                    let new_total = p.new_ids(&session.project).len();
+                    (insts, new_total.saturating_sub(insts))
+                });
+                let added = session.commit_hitsound_import()?;
+                let notice = if inst_count > 0 && chan_count > 0 {
+                    Some(i18n::tf(
+                        "worker-hs-imported-both",
+                        &[
+                            ("instruments", inst_count.into()),
+                            ("channels", chan_count.into()),
+                        ],
+                    ))
+                } else if inst_count > 0 {
+                    Some(i18n::tf(
+                        "worker-hs-imported-instruments",
+                        &[("instruments", inst_count.into())],
+                    ))
+                } else {
+                    None
+                };
+                return Ok(Some(Outcome::SelectHits {
+                    hits: added,
+                    notice,
+                }));
             }
             Job::CancelHs => {
                 active(slot)?.cancel_hitsound_import();

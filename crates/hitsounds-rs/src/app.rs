@@ -733,7 +733,12 @@ impl Studio {
                         self.recovery = Some(copy);
                     }
                     Some(Outcome::SelectChannel(id)) => self.editor.select_channel(id),
-                    Some(Outcome::SelectHits(hits)) => self.editor.select_hits(hits),
+                    Some(Outcome::SelectHits { hits, notice }) => {
+                        self.editor.select_hits(hits);
+                        if let Some(message) = notice {
+                            self.announce(message, false, now);
+                        }
+                    }
                     Some(Outcome::PickPreset { path, target }) => {
                         self.editor.pick_preset(path, target);
                     }
@@ -1069,7 +1074,8 @@ impl Studio {
                 | Job::ImportStem
                 | Job::RemoveStem
                 | Job::ChooseSkin
-                | Job::ClearSkin => {
+                | Job::ClearSkin
+                | Job::Edit(hs_core::Edit::SetReferenceDiff { .. }) => {
                     if let Some(export) = self.export.as_mut() {
                         export.invalidate();
                     }
@@ -1419,6 +1425,7 @@ impl eframe::App for Studio {
         let (osu, others): (Vec<_>, Vec<_>) = others.into_iter().partition(|p| is_osu(p));
         if let Some(path) = osu.into_iter().next()
             && self.ready()
+            && self.dialog.is_none()
             && self.export.is_none()
         {
             let job = if self.active().is_some() {

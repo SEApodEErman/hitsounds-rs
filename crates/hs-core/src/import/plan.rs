@@ -77,6 +77,13 @@ pub struct Composition {
     pub pitches: BTreeMap<usize, DetectedPitch>,
 }
 
+/// One entry in the unified import rack order (sample row or folded instrument).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RackEntry {
+    Row(RowKey),
+    Instrument(usize),
+}
+
 /// The changes made in the import tab.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choices {
@@ -88,6 +95,8 @@ pub struct Choices {
     /// The rack order rows were moved into. Rows it doesn't name follow in the
     /// planned order.
     pub order: Option<Vec<RowKey>>,
+    /// Unified rack order interleaving sample rows and folded instruments when moved by hand.
+    pub rack_order: Option<Vec<RackEntry>>,
     /// Channel names edited by hand.
     pub names: BTreeMap<RowKey, String>,
     /// Channel volumes edited by hand (linear 0.05..=1.0).
@@ -95,6 +104,8 @@ pub struct Choices {
     /// Fold detected keysounds (groups of ≥ [`MIN_KEYSOUND_KEYS`] pitched parts on one
     /// hitsound slot) into instrument channels with a piano roll.
     pub group_keysounds: bool,
+    /// Specific folded instruments unfolded back into individual sample rows by the user.
+    pub unfolded_instruments: BTreeSet<usize>,
     /// Folded instrument rows skipped by the user (by [`InstrumentRow::id`]).
     pub skipped_instruments: BTreeSet<usize>,
     /// Folded instrument names edited by hand.
@@ -112,9 +123,11 @@ impl Default for Choices {
             merged: BTreeMap::new(),
             skipped: BTreeSet::new(),
             order: None,
+            rack_order: None,
             names: BTreeMap::new(),
             volumes: BTreeMap::new(),
             group_keysounds: true,
+            unfolded_instruments: BTreeSet::new(),
             skipped_instruments: BTreeSet::new(),
             instrument_names: BTreeMap::new(),
             instrument_sets: BTreeMap::new(),
@@ -290,6 +303,9 @@ pub struct Plan {
     /// Number of audio parts that qualify for keysound folding (even when
     /// `Choices::group_keysounds` is turned off, so the tab can show the option).
     pub detected_keysounds: usize,
+    /// Number of pitched sample rows that stayed unfolded due to key collisions or
+    /// fewer than [`MIN_KEYSOUND_KEYS`] keys on their slot/layer.
+    pub overflow_keysounds: usize,
     pub broken: Vec<Broken>,
     /// `None` for mania, whose notes aren't objects a re-export plays.
     pub check: Option<Check>,
@@ -303,13 +319,28 @@ impl Plan {
             .filter(|r| !r.skipped)
             .map(|r| r.events.len())
             .sum();
-        let inst_hits: usize = self
+        let inst_notes: usize = self
             .instruments
             .iter()
             .filter(|i| !i.skipped)
-            .map(|i| i.events().len())
+            .map(|i| i.notes.len())
             .sum();
-        sample_hits + inst_hits
+        sample_hits + inst_notes
+    }
+
+    /// Unified rack order interleaving folded instruments at their `insert_at` indices
+    /// with remaining sample rows, matching the channel rack and `check()` 1:1.
+    pub fn rack_entries(&self) -> Vec<RackEntry> {
+        let mut out = Vec::with_capacity(self.rows.len() + self.instruments.len());
+        for row_idx in 0..=self.rows.len() {
+            for inst in self.instruments.iter().filter(|i| i.insert_at == row_idx) {
+                out.push(RackEntry::Instrument(inst.id));
+            }
+            if let Some(row) = self.rows.get(row_idx) {
+                out.push(RackEntry::Row(row.key));
+            }
+        }
+        out
     }
 }
 
@@ -803,7 +834,7 @@ pub fn plan_with_context(
     }
 
     // A part is skipped for ordering/broken checks when every row for it is skipped.
-    let skipped_parts: BTreeSet<PartKey> = keys
+    let mut skipped_parts: BTreeSet<PartKey> = keys
         .iter()
         .copied()
         .filter(|&p| {
@@ -813,7 +844,7 @@ pub fn plan_with_context(
                 .all(|rk| choices.skipped.contains(rk))
         })
         .collect();
-    let rules = constraints(&slots, &times, &home, &skipped_parts);
+    let mut rules = constraints(&slots, &times, &home, &skipped_parts);
 
     // The sample each audio part plays: a file holding it alone, preferring one heard
     // in its home slot (or used in this diff), then WAV, then the most used.
@@ -966,10 +997,34 @@ pub fn plan_with_context(
     // Fold detected pitched keysounds into instrument channels (piano roll) instead of
     // emitting one sample channel per key. We always count qualifying keysounds so the UI
     // can offer the toggle even when the user turns grouping off.
-    let (mut instruments, folded_rows, detected_keysounds) = fold_keysounds(
+    let (mut instruments, folded_rows, detected_keysounds, overflow_keysounds) = fold_keysounds(
         &rows, &heard, &sample_of, comp, choices, ctx, mania, &preferred,
     );
     if choices.group_keysounds && !folded_rows.is_empty() {
+        // If the user skipped any folded instruments, exclude their parts from the
+        // priority constraints so remaining sample rows aren't constrained by skipped
+        // instruments (D-192).
+        let inst_skipped: BTreeSet<PartKey> = instruments
+            .iter()
+            .filter(|i| i.skipped)
+            .flat_map(|i| i.keys.values().map(|&(_, pk)| pk))
+            .collect();
+        if !inst_skipped.is_empty() {
+            skipped_parts.extend(inst_skipped);
+            rules = constraints(&slots, &times, &home, &skipped_parts);
+            if choices.order.is_none() && choices.rack_order.is_none() {
+                let reordered = order(&parts, &rules, |k| {
+                    let (column, first) = first_time.get(k).copied().unwrap_or((0, 0));
+                    if mania {
+                        (column, 0, first, *k)
+                    } else {
+                        (0, sound_rank(k.hitsound), first, *k)
+                    }
+                });
+                let pos = |k: &PartKey| reordered.iter().position(|p| p == k).unwrap_or(usize::MAX);
+                rows.sort_by_key(|r| (pos(&r.key.part), std::cmp::Reverse(r.key.layer_volume)));
+            }
+        }
         // Compute each instrument's optimal rack position relative to the remaining sample
         // rows: minimize weighted broken D-09 priority constraints against kept rows,
         // breaking ties by placing near the instrument's median original topological rank.
@@ -1052,6 +1107,25 @@ pub fn plan_with_context(
             inst.insert_at = best_pos;
         }
     }
+    if let Some(rack_ord) = &choices.rack_order {
+        let entry_pos = |entry: RackEntry| {
+            rack_ord
+                .iter()
+                .position(|&e| e == entry)
+                .unwrap_or(usize::MAX)
+        };
+        rows.sort_by_key(|r| entry_pos(RackEntry::Row(r.key)));
+        instruments.sort_by_key(|i| entry_pos(RackEntry::Instrument(i.id)));
+        for inst in &mut instruments {
+            let ipos = entry_pos(RackEntry::Instrument(inst.id));
+            if ipos != usize::MAX {
+                inst.insert_at = rows
+                    .iter()
+                    .take_while(|r| entry_pos(RackEntry::Row(r.key)) < ipos)
+                    .count();
+            }
+        }
+    }
 
     // Constraints the final order actually breaks: a rule is broken only when EVERY
     // at-home part of the edge ranks below a moved part (D-09). Skipped rows are
@@ -1125,6 +1199,7 @@ pub fn plan_with_context(
         rows,
         instruments,
         detected_keysounds,
+        overflow_keysounds,
         broken,
         check,
     }
@@ -1133,9 +1208,9 @@ pub fn plan_with_context(
 type HeardMap = BTreeMap<RowKey, Vec<(Ms, f32, Option<String>)>>;
 type PitchedPart<'a> = (PartKey, DetectedPitch, Vec<&'a Row>);
 
-/// Groups pitched sample rows on the same hitsound slot (with at least
+/// Groups pitched sample rows on the same `(SampleSet, Hitsound)` slot (with at least
 /// [`MIN_KEYSOUND_KEYS`] distinct MIDI keys) into [`InstrumentRow`] piano-roll channels.
-/// Returns `(instruments, folded_row_keys, qualifying_part_count)`.
+/// Returns `(instruments, folded_row_keys, qualifying_part_count, overflow_pitched_count)`.
 #[allow(clippy::too_many_arguments)]
 fn fold_keysounds(
     rows: &[Row],
@@ -1146,9 +1221,9 @@ fn fold_keysounds(
     ctx: Option<&CheckContext<'_>>,
     mania: bool,
     preferred: &[SampleSet],
-) -> (Vec<InstrumentRow>, BTreeSet<RowKey>, usize) {
+) -> (Vec<InstrumentRow>, BTreeSet<RowKey>, usize, usize) {
     if comp.pitches.is_empty() {
-        return (Vec::new(), BTreeSet::new(), 0);
+        return (Vec::new(), BTreeSet::new(), 0, 0);
     }
     // Group pitched rows with a real sample file by their `(SampleSet, Hitsound)` slot so
     // folding never alters a part's home sample set (D-137, D-192). Rows explicitly reusing
@@ -1182,10 +1257,12 @@ fn fold_keysounds(
         .map(|(&slot, _)| slot)
         .collect();
     if qualifying_slots.is_empty() {
-        return (Vec::new(), BTreeSet::new(), 0);
+        return (Vec::new(), BTreeSet::new(), 0, 0);
     }
 
     let mut qualifying_parts = 0usize;
+    let mut overflow_parts = 0usize;
+    let mut next_layer_id = 0usize;
     let mut instruments = Vec::new();
     let mut folded_rows = BTreeSet::new();
     let distinct_sets: BTreeSet<SampleSet> = qualifying_slots.iter().map(|&(s, _)| s).collect();
@@ -1238,9 +1315,11 @@ fn fold_keysounds(
             if layer_keys.len() < MIN_KEYSOUND_KEYS {
                 break;
             }
+            let id = next_layer_id;
+            next_layer_id += 1;
             qualifying_parts += layer_keys.len();
-            if !choices.group_keysounds {
-                // Still consume the layer to keep `qualifying_parts` accurate.
+            if !choices.group_keysounds || choices.unfolded_instruments.contains(&id) {
+                // Still consume the layer so subsequent layer IDs and `qualifying_parts` stay stable.
                 for k in layer_keys {
                     if let Some(cands) = by_key.get_mut(&k) {
                         cands.remove(0);
@@ -1248,7 +1327,6 @@ fn fold_keysounds(
                 }
                 continue;
             }
-            let id = instruments.len();
             let mut keys_map: BTreeMap<u8, (String, PartKey)> = BTreeMap::new();
             let mut notes_map: BTreeMap<(Ms, u8), Note> = BTreeMap::new();
             let mut set_counts: BTreeMap<SampleSet, usize> = BTreeMap::new();
@@ -1326,7 +1404,7 @@ fn fold_keysounds(
                 (false, false) => "Keysounds".to_owned(),
                 (true, false) => format!("{set_word} keysounds"),
                 (false, true) => format!("{sound_word} keysounds"),
-                (true, true) => format!("{set_word} {sound_word} keysounds"),
+                (true, true) => format!("{set_word} {} keysounds", sound_word.to_ascii_lowercase()),
             };
             let default_name = if layer == 0 {
                 base_name
@@ -1358,9 +1436,16 @@ fn fold_keysounds(
                 skipped: choices.skipped_instruments.contains(&id),
             });
         }
+        if choices.group_keysounds {
+            overflow_parts += by_key.values().map(Vec::len).sum::<usize>();
+        }
+    }
+    if choices.group_keysounds {
+        // Count pitched parts on non-qualifying (< MIN_KEYSOUND_KEYS) slots too.
+        overflow_parts += by_slot.values().map(Vec::len).sum::<usize>();
     }
 
-    (instruments, folded_rows, qualifying_parts)
+    (instruments, folded_rows, qualifying_parts, overflow_parts)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

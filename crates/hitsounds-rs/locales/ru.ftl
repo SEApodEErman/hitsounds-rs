@@ -2606,11 +2606,52 @@ app-restored = { $diffs ->
 
 ## Keysound folding in hitsound import & multi-audio mapset chooser
 
-hsimport-group-keysounds = Объединить найденные кейсаунды в пианоролл ({ $count })
-hsimport-group-keysounds-help = Сворачивает тональные кейсаунды на одном слоте в каналы инструментов вместо создания отдельного сэмпл-канала на каждую ноту.
+hsimport-group-keysounds = Объединить найденные кейсаунды в Пиано-ролл ({ $count })
+hsimport-group-keysounds-help = Сворачивает тональные кейсаунды на одном слоте в каналы Пиано-ролла вместо создания отдельного сэмпл-канала на каждую клавишу.
 hsimport-play-instrument = Прослушать клавиши инструмента
 hsimport-include-channel = Включить этот канал в импорт
-hsimport-instrument-meta = { $keys } кл. · { $range } · { $notes } нот
+hsimport-instrument-meta =
+    { $keys ->
+        [one] { $keys } клавиша
+        [few] { $keys } клавиши
+       *[many] { $keys } клавиш
+    } · { $range } · { $notes ->
+        [one] { $notes } нота
+        [few] { $notes } ноты
+       *[many] { $notes } нот
+    }
+hsimport-instruments-count =
+    { $count ->
+        [one] 1 Пиано-ролл
+        [few] { $count } Пиано-ролла
+       *[many] { $count } Пиано-роллов
+    }
+hsimport-overflow-keysounds =
+    { $count ->
+        [one] 1 тональный звук остался отдельной строкой (совпадение высоты или малая группа).
+        [few] { $count } тональных звука остались отдельными строками (совпадение высоты или малая группа).
+       *[many] { $count } тональных звуков остались отдельными строками (совпадение высоты или малая группа).
+    }
+hsimport-unfold-instrument = Развернуть
+hsimport-unfold-instrument-hint = Разделить этот Пиано-ролл обратно на отдельные сэмпл-строки
+hsimport-override-keysounds-note = Свёрнутые Пиано-роллы кейсаундов импортируются только в базовый слой. Разверните их, чтобы захватить переопределения по сложностям.
+worker-hs-imported-both =
+    Импортировано: { $instruments ->
+        [one] 1 Пиано-ролл
+        [few] { $instruments } Пиано-ролла
+       *[many] { $instruments } Пиано-роллов
+    } и { $channels ->
+        [one] 1 канал
+        [few] { $channels } канала
+       *[many] { $channels } каналов
+    }. Дважды щёлкните дорожку инструмента, чтобы открыть Пиано-ролл.
+worker-hs-imported-instruments =
+    Импортировано: { $instruments ->
+        [one] 1 Пиано-ролл
+        [few] { $instruments } Пиано-ролла
+       *[many] { $instruments } Пиано-роллов
+    }. Дважды щёлкните дорожку инструмента, чтобы открыть Пиано-ролл.
+worker-project-creation-cancelled = Создание проекта отменено.
 
 dialog-choose-song-audio = Выбор аудио песни
 audio-choice-warning = В этом мапсете используется несколько аудиофайлов песни (например, для тренировочных сложностей с изменённым темпом). Выберите аудио и базовый тайминг для проекта.
@@ -2620,7 +2661,7 @@ audio-choice-used-by =
     { $count ->
         [one] Используется в { $count } сложности: { $diffs }
         [few] Используется в { $count } сложностях: { $diffs }
-       *[other] Используется в { $count } сложностях: { $diffs }
+       *[many] Используется в { $count } сложностях: { $diffs }
     }
 audio-choice-continue = Продолжить
 audio-choice-create = Создать проект
@@ -2628,7 +2669,9 @@ audio-choice-combo-item =
     { $count ->
         [one] { $file } ({ $count } сложность)
         [few] { $file } ({ $count } сложности)
-       *[other] { $file } ({ $count } сложностей)
+       *[many] { $file } ({ $count } сложностей)
     }
 project-song-audio = Аудио песни
-project-song-audio-help = В этом мапсете несколько файлов AudioFilename. Выберите аудио и базовый тайминг для слоя Base; при переключении на другую сложность воспроизводится её собственное аудио.
+project-song-audio-help = В этом мапсете используется несколько аудиофайлов песни. Выберите аудио и базовый тайминг для базового слоя; при переключении на другую сложность воспроизводится её собственное аудио.
+project-stem-inactive-on-diff = Неактивен для этой сложности (стем сделан для { $ref }, а здесь играет { $diff }).
+rail-stem-other-audio-hint = Стем ударных сделан для { $ref }; эта сложность играет { $diff }

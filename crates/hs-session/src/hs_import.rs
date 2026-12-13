@@ -10,7 +10,8 @@ use crate::midi_import::ColourFor;
 use hs_audio::{AudioBuffer, decode_bytes, decode_file, pitch, unmix};
 use hs_core::import::overrides::{self, OverridesPlan};
 use hs_core::import::plan::{
-    self, CheckContext, Choices, Composition, DetectedPitch, PartKey, PartSound, Plan, Row, RowKey,
+    self, CheckContext, Choices, Composition, DetectedPitch, PartKey, PartSound, Plan, RackEntry,
+    Row, RowKey,
 };
 use hs_core::import::source::{self, Folder, SliderBodies, SlotSample, SourceDiff};
 use hs_core::instrument::{InstrumentSource, Kit, KitVariant, MiddleC, VariantRule};
@@ -115,6 +116,13 @@ pub enum HsChange {
         id: usize,
         volume: f32,
     },
+    /// Move any entry (sample row or folded instrument) by `delta` steps in unified rack order.
+    MoveRackEntry {
+        entry: RackEntry,
+        delta: isize,
+    },
+    /// Unfold one folded keysound instrument back into individual sample rows.
+    UnfoldInstrument(usize),
     /// The split's thresholds (§13.3); the files are analysed again.
     Settings(unmix::Settings),
 }
@@ -180,6 +188,9 @@ pub struct PendingHitsounds {
     pub copies: BTreeMap<String, PathBuf>,
     /// Files whose copy failed; their channels play the skin's sound.
     pub copy_failed: Vec<String>,
+    /// Lowercased kit folder names already present on disk (`samples/kits/`) or in undo
+    /// history so committing never overwrites a deleted/undone kit (D-192).
+    pub reserved_kit_names: BTreeSet<String>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -187,6 +198,22 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+/// Lowercased directory names already present under `<root>/samples/kits/` so importing
+/// a new keysound kit never overwrites an existing or undone kit folder (D-192).
+pub(crate) fn existing_kit_names_on_disk(root: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let kits_dir = root.join("samples").join("kits");
+    let Ok(entries) = std::fs::read_dir(&kits_dir) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        if let Some(name) = entry.file_name().to_str() {
+            names.insert(name.to_ascii_lowercase());
+        }
+    }
+    names
 }
 
 /// Reads a difficulty and the folder it sits in.
@@ -275,6 +302,7 @@ impl PendingHitsounds {
                 rows: Vec::new(),
                 instruments: Vec::new(),
                 detected_keysounds: 0,
+                overflow_keysounds: 0,
                 broken: Vec::new(),
                 check: None,
             },
@@ -282,6 +310,7 @@ impl PendingHitsounds {
             slider_buffers: BTreeMap::new(),
             copies: BTreeMap::new(),
             copy_failed: Vec::new(),
+            reserved_kit_names: existing_kit_names_on_disk(root),
         };
         let names = source_file_names(&pending.source);
         let dir = pending.dir.clone();
@@ -455,8 +484,15 @@ impl PendingHitsounds {
         added
     }
 
-    /// Display name for a part, even after it was merged into another part.
+    /// Display name for a part, even after it was merged into another part or folded into
+    /// a keysound piano-roll instrument.
     pub fn part_label(&self, part: PartKey) -> String {
+        for inst in &self.plan.instruments {
+            if let Some((&midi_key, _)) = inst.keys.iter().find(|(_, (_, pk))| *pk == part) {
+                let note = hs_core::kit::note_name(midi_key, Some(MiddleC::C4));
+                return format!("{} ({note})", inst.name);
+            }
+        }
         if let Some(row) = self.plan.rows.iter().find(|r| r.key.part == part) {
             return row.name.clone();
         }
@@ -777,6 +813,23 @@ impl PendingHitsounds {
                 let key = order.remove(from);
                 order.insert(to.min(order.len()), key);
                 self.choices.order = Some(order);
+                self.choices.rack_order = None;
+            }
+            HsChange::MoveRackEntry { entry, delta } => {
+                let mut order = self.plan.rack_entries();
+                let from = order
+                    .iter()
+                    .position(|&e| e == entry)
+                    .ok_or("That row is gone.")?;
+                let to = (from as isize + delta).clamp(0, order.len().saturating_sub(1) as isize)
+                    as usize;
+                let item = order.remove(from);
+                order.insert(to, item);
+                self.choices.rack_order = Some(order);
+            }
+            HsChange::UnfoldInstrument(id) => {
+                self.choices.unfolded_instruments.insert(id);
+                self.choices.rack_order = None;
             }
             HsChange::Target { row, target } => {
                 self.targets.insert(row, target);
@@ -845,7 +898,13 @@ impl PendingHitsounds {
             }
             HsChange::ReplaceVolume(on) => self.replace_volume = on,
             HsChange::ImportSliderBodies(on) => self.import_slider_bodies = on,
-            HsChange::GroupKeysounds(on) => self.choices.group_keysounds = on,
+            HsChange::GroupKeysounds(on) => {
+                self.choices.group_keysounds = on;
+                if on {
+                    self.choices.unfolded_instruments.clear();
+                }
+                self.choices.rack_order = None;
+            }
             HsChange::SkipInstrument { id, skip } => {
                 if skip {
                     self.choices.skipped_instruments.insert(id);
@@ -927,16 +986,14 @@ impl PendingHitsounds {
 
     /// Builds the self-contained [`Kit`] descriptor for every non-skipped folded
     /// instrument channel in `self.plan.instruments`, guaranteeing unique kit folder names
-    /// under `samples/kits/` relative to `project`.
+    /// under `samples/kits/` relative to `project`, disk, and undo history.
     pub fn instrument_kits(&self, project: &Project) -> Vec<(usize, Kit)> {
-        let mut used_names: Vec<String> = project
-            .channels
-            .iter()
-            .filter_map(|c| match &c.instrument {
-                Some(InstrumentSource::Kit(k)) => Some(k.name.to_ascii_lowercase()),
-                _ => None,
-            })
-            .collect();
+        let mut used_names: BTreeSet<String> = self.reserved_kit_names.clone();
+        for c in &project.channels {
+            if let Some(InstrumentSource::Kit(k)) = &c.instrument {
+                used_names.insert(k.name.to_ascii_lowercase());
+            }
+        }
         let mut out = Vec::new();
         for (idx, inst) in self.plan.instruments.iter().enumerate() {
             if inst.skipped {
@@ -969,7 +1026,7 @@ impl PendingHitsounds {
                 })
                 .find(|n| !used_names.contains(&n.to_ascii_lowercase()))
                 .expect("unused kit name");
-            used_names.push(kit_name.to_ascii_lowercase());
+            used_names.insert(kit_name.to_ascii_lowercase());
             let mut keys = BTreeMap::new();
             for (&midi_key, (src_file, _)) in &inst.keys {
                 let ext = Path::new(src_file)
@@ -2278,7 +2335,56 @@ Version:Normal
         assert_eq!(pending.plan.instruments.len(), 1);
         assert_eq!(pending.plan.instruments[0].keys.len(), 6);
         assert_eq!(pending.plan.rows.len(), 1);
-        assert!(session.shown().channels.iter().any(|c| c.is_instrument()));
+        let preview_inst_id = session
+            .shown()
+            .channels
+            .iter()
+            .find(|c| c.is_instrument())
+            .expect("folded instrument shown in preview")
+            .id;
+        // Clicking keys in the Piano Roll during preview must audition from memory (#2).
+        session
+            .audition_note(preview_inst_id, 60, 400)
+            .expect("preview piano-roll key audition succeeds in memory");
+        // Moving the folded instrument in unified rack order works (#3).
+        let before_entries = session.hs_import.as_ref().unwrap().plan.rack_entries();
+        assert_eq!(before_entries.len(), 2);
+        let inst_entry = RackEntry::Instrument(0);
+        let delta = if before_entries[0] == inst_entry {
+            1
+        } else {
+            -1
+        };
+        session
+            .change_hitsound_import(HsChange::MoveRackEntry {
+                entry: inst_entry,
+                delta,
+            })
+            .unwrap();
+        let after_entries = session.hs_import.as_ref().unwrap().plan.rack_entries();
+        assert_ne!(before_entries, after_entries);
+        // Unfolding one instrument splits only that instrument back into sample rows (#16).
+        session
+            .change_hitsound_import(HsChange::UnfoldInstrument(0))
+            .unwrap();
+        assert!(
+            session
+                .hs_import
+                .as_ref()
+                .unwrap()
+                .plan
+                .instruments
+                .is_empty()
+        );
+        assert_eq!(session.hs_import.as_ref().unwrap().plan.rows.len(), 7);
+        // Re-enabling grouping folds it back cleanly.
+        session
+            .change_hitsound_import(HsChange::GroupKeysounds(true))
+            .unwrap();
+        assert_eq!(
+            session.hs_import.as_ref().unwrap().plan.instruments.len(),
+            1
+        );
 
         // Commit writes the kit files under `samples/kits/` and creates 1 instrument + 1 drum.
         session.commit_hitsound_import().unwrap();
@@ -2292,6 +2398,7 @@ Version:Normal
         let Some(InstrumentSource::Kit(kit)) = &inst_ch.instrument else {
             panic!("expected Kit source");
         };
+        let first_kit_name = kit.name.clone();
         assert_eq!(kit.variants[0].keys.len(), 6);
         for file in kit.variants[0].keys.values() {
             let p = proj_path.join(kit.copy_path(&kit.variants[0], file));
@@ -2301,5 +2408,20 @@ Version:Normal
         // One undo step removes both imported channels cleanly.
         session.step_history(false);
         assert!(session.project.channels.is_empty());
+
+        // Re-importing after undo avoids colliding with the existing kit folder on disk (#4).
+        session.begin_hitsound_import(&osu, |_| "#4dd6c8").unwrap();
+        let second_kits = session
+            .hs_import
+            .as_ref()
+            .unwrap()
+            .instrument_kits(&session.project);
+        assert_eq!(second_kits.len(), 1);
+        assert_ne!(
+            second_kits[0].1.name.to_ascii_lowercase(),
+            first_kit_name.to_ascii_lowercase(),
+            "re-imported kit must not overwrite the undone kit folder on disk"
+        );
+        session.cancel_hitsound_import();
     }
 }

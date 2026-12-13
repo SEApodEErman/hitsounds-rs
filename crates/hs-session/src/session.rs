@@ -148,6 +148,13 @@ pub struct Workspace<'a> {
     /// The separated stem no longer matches the song: the song changed (D-73), or the
     /// stem came from an older decode with frames missing (D-111).
     pub stem_outdated: bool,
+    /// True when the active difficulty plays a different audio file than the project's
+    /// reference song (so the reference drum stem does not apply here, D-193).
+    pub active_audio_differs: bool,
+    /// File name of the active layer's song audio (e.g. `audio 0.9x.mp3`).
+    pub active_audio_name: Option<String>,
+    /// File name of the Base reference song audio (e.g. `audio.ogg`).
+    pub reference_audio_name: Option<String>,
     pub can_undo: bool,
     pub can_redo: bool,
     pub dirty: bool,
@@ -567,6 +574,7 @@ impl Session {
         self.library.set_trust(self.trust.clone());
         self.keysounds.set_trust(self.trust.clone());
         self.project.mapset_dir = dir;
+        self.project.audio.reference_diff = None;
         self.project.diffs.retain(|d| {
             mapset.diffs.contains_key(&d.file) || *d != hs_core::DiffProfile::new(&d.file, &d.label)
         });
@@ -640,6 +648,9 @@ impl Session {
             waveform_version: self.playback.waveform_version,
             stem_ready: self.playback.stem_ready(),
             stem_outdated,
+            active_audio_differs: self.active_audio_differs(),
+            active_audio_name: self.active_audio_name(),
+            reference_audio_name: self.reference_audio_name(),
             can_undo: self.history.can_undo(),
             can_redo: self.history.can_redo(),
             dirty: self.dirty(),
@@ -665,6 +676,25 @@ impl Session {
     pub fn reference_file(&self) -> Option<&str> {
         self.mapset
             .reference_file(self.project.audio.reference_diff.as_deref())
+    }
+
+    /// True when the active difficulty uses a different audio file than Base (D-193).
+    pub fn active_audio_differs(&self) -> bool {
+        self.active.is_some() && self.active_audio() != self.song()
+    }
+
+    /// File name of the active layer's song audio, if known.
+    pub fn active_audio_name(&self) -> Option<String> {
+        self.active_audio()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+    }
+
+    /// File name of the Base reference song audio, if known.
+    pub fn reference_audio_name(&self) -> Option<String> {
+        self.song()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
     }
 
     /// The difficulty whose timing the timeline shows: the active one, or the
@@ -1112,14 +1142,19 @@ impl Session {
                 general_set: d.general_set,
             })
         });
-        // The base layer borrows the greenline sets of the first difficulty, enabled
-        // ones first, so its lone additions sound as they will in export (D-91).
-        let base_sets = shown
-            .diffs
-            .iter()
-            .filter(|d| d.enabled)
-            .chain(&shown.diffs)
-            .find_map(|d| self.mapset.diffs.get(&d.file))
+        // The base layer borrows the greenline sets of the reference difficulty (honoring
+        // `audio.reference_diff` / majority audio, D-193), falling back to the first
+        // enabled difficulty so lone additions sound as they will in export (D-91).
+        let base_sets = self
+            .reference()
+            .or_else(|| {
+                shown
+                    .diffs
+                    .iter()
+                    .filter(|d| d.enabled)
+                    .chain(&shown.diffs)
+                    .find_map(|d| self.mapset.diffs.get(&d.file))
+            })
             .map(|d| &d.timeline);
         let (mut preview, slider_plays) = match hs_export::preview_in_project_with_sliders(
             shown,
@@ -1141,6 +1176,9 @@ impl Session {
     }
 
     pub fn set_monitor(&mut self, monitor: Monitor) -> Result<(), String> {
+        if monitor == Monitor::Stems && self.active_audio_differs() {
+            return Err("This difficulty uses a different audio file than the drum stem.".into());
+        }
         if monitor == Monitor::Stems && !self.playback.stem_ready() {
             return Err("Separate or import a drum stem in Project settings first.".into());
         }
@@ -1279,6 +1317,21 @@ impl Session {
             .clone()
             .ok_or("Choose a kit or SoundFont preset for this channel first.")?;
         let volume = channel.volume;
+        // Pending hitsound-import kits are seeded directly in `self.library` before commit
+        // copies them to `samples/kits/` (D-192). Serve them from memory so clicking keys
+        // in the Piano Roll auditions cleanly during preview.
+        if self.hs_import.is_some()
+            && let hs_core::InstrumentSource::Kit(kit) = &source
+            && let Some(variant) = kit.variant_for(length)
+            && let Some(key_file) = variant.keys.get(&key)
+        {
+            let preview_source = Source::File {
+                path: kit.copy_path(variant, key_file),
+            };
+            if let Ok(audio) = self.library.load(&preview_source) {
+                return self.playback.audition(&audio, volume);
+            }
+        }
         let root = self.root().to_path_buf();
         let file = self.keysounds.file_for(&root, &source, key, length)?;
         let audio = self
@@ -1671,18 +1724,15 @@ impl Session {
         if keys.is_empty() {
             return Err("This instrument has no keys to play.".into());
         }
-        // Pick up to 4 evenly spaced keys across the range (or a rising triad near middle C).
+        // Pick up to 4 evenly spaced keys across the kit's range so the preview reads as a
+        // clear rising arpeggio rather than an adjacent chromatic cluster.
         let pick: Vec<u8> = if keys.len() <= 4 {
             keys
         } else {
-            let mid = keys
-                .iter()
-                .copied()
-                .min_by_key(|&k| k.abs_diff(60))
-                .unwrap_or(keys[0]);
-            let pos = keys.iter().position(|&k| k == mid).unwrap_or(0);
-            let start = pos.min(keys.len().saturating_sub(4));
-            keys[start..start + 4].to_vec()
+            let last = keys.len() - 1;
+            let mut chosen: Vec<u8> = (0..4).map(|i| keys[i * last / 3]).collect();
+            chosen.dedup();
+            chosen
         };
         let mut parts = Vec::new();
         for (i, key) in pick.into_iter().enumerate() {
@@ -1701,10 +1751,9 @@ impl Session {
         if parts.is_empty() {
             return Err("No readable keys to play.".into());
         }
-        let inputs: Vec<(&hs_audio::AudioBuffer, f32)> =
-            parts.iter().map(|p| (p, inst.volume)).collect();
+        let inputs: Vec<(&hs_audio::AudioBuffer, f32)> = parts.iter().map(|p| (p, 1.0)).collect();
         let mixed = hs_audio::mix::mix(&inputs).map_err(err)?;
-        self.playback.audition(&mixed, 1.0)
+        self.playback.audition(&mixed, inst.volume)
     }
 
     /// Plays a mixed file of the import, or its rebuild from the parts.
@@ -1729,9 +1778,19 @@ impl Session {
     /// Seeds preview playback directly from the decoded in-memory buffers (leaving
     /// `samples/` untouched on disk until Import) and builds the project as shown.
     fn sync_hitsound_import(&mut self) {
-        let Some(pending) = self.hs_import.as_mut() else {
+        if self.hs_import.is_none() {
             return;
-        };
+        }
+        let mut reserved = crate::hs_import::existing_kit_names_on_disk(self.root());
+        for state in std::iter::once(&self.saved).chain(self.history.states()) {
+            for ch in &state.channels {
+                if let Some(hs_core::InstrumentSource::Kit(k)) = &ch.instrument {
+                    reserved.insert(k.name.to_ascii_lowercase());
+                }
+            }
+        }
+        let pending = self.hs_import.as_mut().expect("checked above");
+        pending.reserved_kit_names = reserved;
         pending.run(&self.project);
         let preview = pending.preview_buffers(&self.project);
         for (path, buf) in preview {

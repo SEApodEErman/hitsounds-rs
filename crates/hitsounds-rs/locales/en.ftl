@@ -2672,7 +2672,41 @@ hsimport-group-keysounds = Group detected keysounds into piano roll ({ $count })
 hsimport-group-keysounds-help = Folds pitched keysounds on the same slot into instrument channels instead of creating one sample channel per key.
 hsimport-play-instrument = Preview this instrument's keys
 hsimport-include-channel = Include this channel in the import
-hsimport-instrument-meta = { $keys } keys · { $range } · { $notes } notes
+hsimport-instrument-meta =
+    { $keys ->
+        [one] { $keys } key
+       *[other] { $keys } keys
+    } · { $range } · { $notes ->
+        [one] { $notes } note
+       *[other] { $notes } notes
+    }
+hsimport-instruments-count =
+    { $count ->
+        [one] 1 piano roll
+       *[other] { $count } piano rolls
+    }
+hsimport-overflow-keysounds =
+    { $count ->
+        [one] 1 pitched sound stayed as a sample row (shared pitch or small group).
+       *[other] { $count } pitched sounds stayed as sample rows (shared pitch or small group).
+    }
+hsimport-unfold-instrument = Unfold
+hsimport-unfold-instrument-hint = Split this piano roll back into individual sample rows
+hsimport-override-keysounds-note = Folded keysound piano rolls import to Base only. Unfold to capture per-difficulty keysound overrides.
+worker-hs-imported-both =
+    Imported { $instruments ->
+        [one] 1 piano roll
+       *[other] { $instruments } piano rolls
+    } and { $channels ->
+        [one] 1 channel
+       *[other] { $channels } channels
+    }. Double-click an instrument lane to open the Piano Roll.
+worker-hs-imported-instruments =
+    Imported { $instruments ->
+        [one] 1 piano roll
+       *[other] { $instruments } piano rolls
+    }. Double-click an instrument lane to open the Piano Roll.
+worker-project-creation-cancelled = Project creation cancelled.
 
 dialog-choose-song-audio = Choose song audio
 audio-choice-warning = This mapset uses more than one song audio file (for example, rate-changed or practice difficulties). Choose which song audio and base timing this project should use.
@@ -2691,4 +2725,6 @@ audio-choice-combo-item =
        *[other] { $file } ({ $count } diffs)
     }
 project-song-audio = Song audio
-project-song-audio-help = This mapset has multiple AudioFilename entries. Choose which song and base timing the Base layer uses; switching to another difficulty still plays its own audio.
+project-song-audio-help = This mapset uses more than one song audio file. Choose which song and base timing the Base layer uses; switching to another difficulty still plays its own audio.
+project-stem-inactive-on-diff = Not active on this difficulty (stem is for { $ref }; this difficulty plays { $diff }).
+rail-stem-other-audio-hint = Drum stem is for { $ref }; this difficulty plays { $diff }

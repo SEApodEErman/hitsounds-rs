@@ -999,15 +999,30 @@ impl Rail {
         } else {
             Monitor::Original
         };
+        let stem_hint = if view.active_audio_differs {
+            i18n::tf(
+                "rail-stem-other-audio-hint",
+                &[
+                    (
+                        "ref",
+                        view.reference_audio_name.as_deref().unwrap_or("").into(),
+                    ),
+                    (
+                        "diff",
+                        view.active_audio_name.as_deref().unwrap_or("").into(),
+                    ),
+                ],
+            )
+        } else if view.stem_ready {
+            i18n::t("rail-stem-hint")
+        } else {
+            i18n::t("rail-no-stem-hint")
+        };
         let words = [
             i18n::t("rail-song"),
             i18n::t("rail-song-hint"),
             i18n::t("rail-stem"),
-            i18n::t(if view.stem_ready {
-                "rail-stem-hint"
-            } else {
-                "rail-no-stem-hint"
-            }),
+            stem_hint,
         ];
         let segments = [
             Segment {
@@ -1028,7 +1043,7 @@ impl Rail {
                 } else {
                     ""
                 },
-                enabled: true,
+                enabled: !view.active_audio_differs,
             },
         ];
         // As wide as Song / Stem read in this language, so the switch never runs past
@@ -1037,18 +1052,25 @@ impl Rail {
         let until = right - switch - t::GAP;
         title(g.wave, &i18n::t("rail-listen-to"), t::TEXT, until);
         if state.wave {
-            note(
-                g.wave,
-                &i18n::t(if stems {
-                    "rail-stem-waveform"
-                } else {
-                    "rail-song-waveform"
-                }),
-                t::DIM,
-                until,
-            );
+            if view.active_audio_differs
+                && let Some(audio_name) = view.active_audio_name.as_deref()
+            {
+                note(g.wave, audio_name, t::MUTED, until);
+            } else {
+                note(
+                    g.wave,
+                    &i18n::t(if stems {
+                        "rail-stem-waveform"
+                    } else {
+                        "rail-song-waveform"
+                    }),
+                    t::DIM,
+                    until,
+                );
+            }
         }
         // D-158: Stem stays clickable without a stem, and then offers to make one.
+        // On a difficulty with a different audio file, Stem is disabled instead (D-193).
         let mut stem_setup = false;
         ui.scope_builder(
             UiBuilder::new()
@@ -1059,14 +1081,16 @@ impl Rail {
                 ui.add_enabled_ui(ready, |ui| {
                     let picked = widgets::segmented(ui, current, &segments, true);
                     match picked {
-                        Some(Monitor::Stems) if !view.stem_ready => stem_setup = true,
+                        Some(Monitor::Stems) if !view.stem_ready && !view.active_audio_differs => {
+                            stem_setup = true;
+                        }
                         Some(source) => emit(Intent::Job(Job::Monitor(source))),
                         None => {}
                     }
                 });
             },
         );
-        if !view.stem_ready {
+        if !view.stem_ready && !view.active_audio_differs {
             let popup_id = Id::new("stem-setup-popup");
             Popup::new(
                 popup_id,

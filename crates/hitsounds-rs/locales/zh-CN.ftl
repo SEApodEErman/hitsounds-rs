@@ -2105,11 +2105,19 @@ app-restored = { $diffs ->
 
 ## Keysound folding in hitsound import & multi-audio mapset chooser
 
-hsimport-group-keysounds = 将检测到的音键合并为钢琴卷帘 ({ $count })
-hsimport-group-keysounds-help = 将同一槽位上带音高的音键合并为乐器通道，而不是为每个音高单独创建采样通道。
-hsimport-play-instrument = 试听该乐器的音键
+hsimport-group-keysounds = 将检测到的键音合并为钢琴卷帘 ({ $count })
+hsimport-group-keysounds-help = 将同一槽位上带音高的键音合并为乐器通道，而不是为每个音高单独创建采样通道。
+hsimport-play-instrument = 试听该乐器的键音
 hsimport-include-channel = 导入时包含此通道
-hsimport-instrument-meta = { $keys } 个音键 · { $range } · { $notes } 个音符
+hsimport-instrument-meta = { $keys } 个音高 · { $range } · { $notes } 个音符
+hsimport-instruments-count = { $count } 个钢琴卷帘
+hsimport-overflow-keysounds = 有 { $count } 个带音高的声音保留为采样行（音高冲突或数量不足）。
+hsimport-unfold-instrument = 展开
+hsimport-unfold-instrument-hint = 将此钢琴卷帘拆回独立的采样行
+hsimport-override-keysounds-note = 合并的键音钢琴卷帘仅导入基础层。若需捕获各难度的键音覆盖，请先展开。
+worker-hs-imported-both = 已导入 { $instruments } 个钢琴卷帘和 { $channels } 个通道。双击乐器轨道即可打开钢琴卷帘。
+worker-hs-imported-instruments = 已导入 { $instruments } 个钢琴卷帘。双击乐器轨道即可打开钢琴卷帘。
+worker-project-creation-cancelled = 已取消创建项目。
 
 dialog-choose-song-audio = 选择歌曲音频
 audio-choice-warning = 此谱面集包含多个歌曲音频文件（例如变速或练习难度）。请选择此项目应使用的歌曲音频和基准时间轴。
@@ -2120,4 +2128,6 @@ audio-choice-continue = 继续
 audio-choice-create = 创建项目
 audio-choice-combo-item = { $file }（{ $count } 个难度）
 project-song-audio = 歌曲音频
-project-song-audio-help = 此谱面集有多个 AudioFilename。选择 Base 层使用的歌曲音频和基准时间轴；切换到其他难度时仍会播放其各自的音频。
+project-song-audio-help = 此谱面集使用了多个歌曲音频文件。请选择基础层使用的歌曲音频和基准时间轴；切换到其他难度时仍会播放其各自的音频。
+project-stem-inactive-on-diff = 当前难度未启用（鼓声分轨对应 { $ref }，当前难度播放 { $diff }）。
+rail-stem-other-audio-hint = 鼓声分轨对应 { $ref }；当前难度播放 { $diff }

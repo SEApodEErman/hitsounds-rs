@@ -97,6 +97,9 @@ impl Fixture {
             length_ms: 180_000.0,
             stem_ready: false,
             stem_outdated: false,
+            active_audio_differs: false,
+            active_audio_name: None,
+            reference_audio_name: None,
             can_undo: false,
             can_redo: false,
             dirty: false,
@@ -3634,8 +3637,13 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
             ),
         ],
         instruments: Vec::new(),
+        rack_entries: vec![
+            hs_core::import::plan::RackEntry::Row(tom),
+            hs_core::import::plan::RackEntry::Row(hat),
+        ],
         group_keysounds: true,
         detected_keysounds: 0,
+        overflow_keysounds: 0,
         broken: Vec::new(),
         check: Some(Check {
             total: 4,
@@ -3751,7 +3759,13 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
         .expect("the hat's arrow")
         .click();
     h.run_steps(2);
-    assert_eq!(changes(&h), [HsChange::Move { row: hat, to: 0 }]);
+    assert_eq!(
+        changes(&h),
+        [HsChange::MoveRackEntry {
+            entry: hs_core::import::plan::RackEntry::Row(hat),
+            delta: -1,
+        }]
+    );
     // Put the tom on Soft clap.
     h.get(egui_kittest::kittest::By::new().value("Drum Clap"))
         .click();

@@ -2740,7 +2740,41 @@ hsimport-group-keysounds = Agrupar keysounds detectados en piano roll ({ $count 
 hsimport-group-keysounds-help = Agrupa keysounds tonales en la misma ranura dentro de canales de instrumento en lugar de crear un canal de muestra por cada nota.
 hsimport-play-instrument = Escuchar teclas de este instrumento
 hsimport-include-channel = Incluir este canal en la importación
-hsimport-instrument-meta = { $keys } teclas · { $range } · { $notes } notas
+hsimport-instrument-meta =
+    { $keys ->
+        [one] { $keys } tecla
+       *[other] { $keys } teclas
+    } · { $range } · { $notes ->
+        [one] { $notes } nota
+       *[other] { $notes } notas
+    }
+hsimport-instruments-count =
+    { $count ->
+        [one] 1 piano roll
+       *[other] { $count } piano rolls
+    }
+hsimport-overflow-keysounds =
+    { $count ->
+        [one] 1 sonido tonal quedó como fila de muestra (tono compartido o grupo pequeño).
+       *[other] { $count } sonidos tonales quedaron como filas de muestra (tono compartido o grupo pequeño).
+    }
+hsimport-unfold-instrument = Desplegar
+hsimport-unfold-instrument-hint = Separar este piano roll de nuevo en filas de muestra individuales
+hsimport-override-keysounds-note = Los piano rolls de keysounds agrupados solo se importan a la capa base. Despliégalos para capturar anulaciones por dificultad.
+worker-hs-imported-both =
+    Se importaron { $instruments ->
+        [one] 1 piano roll
+       *[other] { $instruments } piano rolls
+    } y { $channels ->
+        [one] 1 canal
+       *[other] { $channels } canales
+    }. Haz doble clic en una pista de instrumento para abrir el piano roll.
+worker-hs-imported-instruments =
+    Se importaron { $instruments ->
+        [one] 1 piano roll
+       *[other] { $instruments } piano rolls
+    }. Haz doble clic en una pista de instrumento para abrir el piano roll.
+worker-project-creation-cancelled = Creación del proyecto cancelada.
 
 dialog-choose-song-audio = Elegir audio de la canción
 audio-choice-warning = Este mapset usa más de un archivo de audio para la canción (por ejemplo, dificultades de práctica con cambio de tempo). Elige qué audio y timing base debe usar este proyecto.
@@ -2759,4 +2793,6 @@ audio-choice-combo-item =
        *[other] { $file } ({ $count } difs.)
     }
 project-song-audio = Audio de la canción
-project-song-audio-help = Este mapset tiene varios AudioFilename. Elige qué canción y timing base usa la capa Base; al cambiar a otra dificultad se reproduce su propio audio.
+project-song-audio-help = Este mapset usa más de un archivo de audio de canción. Elige qué canción y timing base usa la capa base; al cambiar a otra dificultad se reproduce su propio audio.
+project-stem-inactive-on-diff = Inactivo en esta dificultad (el stem es de { $ref }; esta dificultad usa { $diff }).
+rail-stem-other-audio-hint = El stem de batería es de { $ref }; esta dificultad usa { $diff }

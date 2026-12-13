@@ -557,8 +557,9 @@ pub(crate) fn objects_strip(view: &ProjectView) -> bool {
 }
 
 /// The difficulty whose objects guide the Base layer, from the `setting` (D-154): `None`
-/// picks the one with the most objects, as the piano roll does (design.md §12.5);
-/// `Some("")` is off; `Some(file)` pins that difficulty while it still has objects.
+/// picks the one with the most objects among difficulties sharing the reference song audio
+/// (D-193, falling back to any diff if none have objects); `Some("")` is off; `Some(file)`
+/// pins that difficulty while it still has objects.
 pub(crate) fn guide_file<'a>(setting: Option<&str>, view: &'a ProjectView) -> Option<&'a str> {
     let has_objects = |file: &str| view.guides.get(file).is_some_and(|times| !times.is_empty());
     match setting {
@@ -567,14 +568,32 @@ pub(crate) fn guide_file<'a>(setting: Option<&str>, view: &'a ProjectView) -> Op
             .guides
             .get_key_value(file)
             .map(|(file, _)| file.as_str()),
-        _ => view
-            .project
-            .diffs
-            .iter()
-            .filter_map(|diff| Some((view.guides.get(&diff.file)?.len(), diff.file.as_str())))
-            .filter(|(count, _)| *count > 0)
-            .max_by_key(|(count, _)| *count)
-            .map(|(_, file)| file),
+        _ => {
+            let ref_files: Option<&[String]> = view.reference_diff.as_deref().and_then(|r| {
+                view.audio_choices
+                    .iter()
+                    .find(|c| c.diff_files.iter().any(|f| f.eq_ignore_ascii_case(r)))
+                    .map(|c| c.diff_files.as_slice())
+            });
+            let best_in = |only_ref: bool| {
+                view.project
+                    .diffs
+                    .iter()
+                    .filter(|diff| {
+                        !only_ref
+                            || ref_files.is_none_or(|files| {
+                                files.iter().any(|f| f.eq_ignore_ascii_case(&diff.file))
+                            })
+                    })
+                    .filter_map(|diff| {
+                        Some((view.guides.get(&diff.file)?.len(), diff.file.as_str()))
+                    })
+                    .filter(|(count, _)| *count > 0)
+                    .max_by_key(|(count, _)| *count)
+                    .map(|(_, file)| file)
+            };
+            best_in(true).or_else(|| best_in(false))
+        }
     }
 }
 
