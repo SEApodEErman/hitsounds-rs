@@ -209,6 +209,12 @@ impl Playback {
         }
     }
 
+    /// Why no audio device opened, if none did; tests on CI runners have none.
+    #[cfg(test)]
+    pub(crate) fn device_error(&self) -> Option<&str> {
+        self.engine.as_ref().err().map(String::as_str)
+    }
+
     pub fn stem_ready(&self) -> bool {
         self.stem.audio.is_some()
     }

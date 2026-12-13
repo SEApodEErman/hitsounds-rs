@@ -2353,12 +2353,16 @@ Version:Normal
             .expect("folded instrument shown in preview")
             .id;
         // Clicking keys in the Piano Roll during preview must audition from memory (#2).
-        // CI runners have no audio device. The device error only comes after the key's
-        // audio loaded; a key that failed to load gives a file error instead.
-        match session.audition_note(preview_inst_id, 60, 400) {
-            Ok(()) => {}
-            Err(e) if e.starts_with("audio device error") => {}
-            Err(e) => panic!("preview piano-roll key audition failed to load the key: {e}"),
+        // CI runners have no audio device. Playback reports the device's own error only
+        // after the key's audio loaded; a key that failed to load gives another error.
+        let device_error = session.playback.device_error().map(str::to_owned);
+        match (
+            session.audition_note(preview_inst_id, 60, 400),
+            device_error,
+        ) {
+            (Ok(()), _) => {}
+            (Err(e), Some(device)) if e == device => {}
+            (Err(e), _) => panic!("preview piano-roll key audition failed to load the key: {e}"),
         }
         // Moving the folded instrument in unified rack order works (#3).
         let before_entries = session.hs_import.as_ref().unwrap().plan.rack_entries();
