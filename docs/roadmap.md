@@ -67,7 +67,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
 | Milestone | Decisions | Checklist |
 |---|---|---|
 | macOS and Linux | [D-163 to D-170](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
-| Song overview seek bar (issue #3) | [D-172](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
+| Song overview seek bar (issue #3) and playhead lock (issue #4) | [D-172, D-194](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
 | Tester feedback after v1.2.0 (built, project format 4; hand checks to come) | [D-173 to D-181](decisions/tester-feedback-1-2.md) | [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) |
 | UX pass on the tester-feedback round (built; hand checks to come) | [D-182 to D-191](decisions/tester-feedback-1-2-ux.md) | [roadmap/tester-feedback-1-2-ux.md](roadmap/tester-feedback-1-2-ux.md) |
 

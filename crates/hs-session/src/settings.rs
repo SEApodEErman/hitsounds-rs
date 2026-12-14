@@ -178,6 +178,10 @@ pub struct AppSettings {
     /// None = off: it is a heads-up, not a fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_clash_warnings: Option<bool>,
+    /// A click or drag on the song overview moves only the view and leaves the
+    /// playhead where it is (D-194, issue #4). None = off: the bar seeks (D-172).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_lock_playhead: Option<bool>,
     /// Changed keyboard shortcuts (D-92): action id to bindings such as `Ctrl+S`. Only
     /// actions that differ from the defaults are stored; an empty list means unbound.
     /// The app parses them, so this crate stays free of GUI types.
@@ -228,6 +232,11 @@ impl AppSettings {
     /// D-125: merged sample sets are listed only when asked for.
     pub fn warns_set_clashes(&self) -> bool {
         self.set_clash_warnings.unwrap_or(false)
+    }
+
+    /// D-194: the song overview seeks unless the playhead is locked.
+    pub fn locks_overview_playhead(&self) -> bool {
+        self.overview_lock_playhead.unwrap_or(false)
     }
 
     /// The servers a project may reach (D-127): those of every folder and file the
@@ -334,6 +343,10 @@ impl Settings {
 
     pub fn set_set_clash_warnings(&mut self, on: bool) -> Result<(), String> {
         self.update(|v| v.set_clash_warnings = on.then_some(true))
+    }
+
+    pub fn set_overview_lock_playhead(&mut self, on: bool) -> Result<(), String> {
+        self.update(|v| v.overview_lock_playhead = on.then_some(true))
     }
 
     /// Replaces the changed shortcuts (D-92). An empty map is every default key.
@@ -672,6 +685,8 @@ mod tests {
         settings.set_ui_scale(Some(1.25)).unwrap();
         assert!(!settings.value.plain_click_adds_volume());
         settings.set_plain_click_volume(true).unwrap();
+        assert!(!settings.value.locks_overview_playhead());
+        settings.set_overview_lock_playhead(true).unwrap();
         settings
             .set_separation_model(Some(r"\\?\C:\models\drums.onnx".into()))
             .unwrap();
@@ -683,6 +698,7 @@ mod tests {
         assert_eq!(back.value, settings.value);
         assert_eq!(back.value.ui_scale, Some(1.25));
         assert!(back.value.plain_click_adds_volume());
+        assert!(back.value.locks_overview_playhead());
     }
 
     #[test]

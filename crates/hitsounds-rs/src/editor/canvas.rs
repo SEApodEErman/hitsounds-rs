@@ -140,6 +140,9 @@ pub struct Timeline {
     /// A plain click on empty Hit volume lane adds a point, without Ctrl (D-123). The
     /// app copies it from App settings every frame.
     pub plain_click_adds: bool,
+    /// The song overview moves only the view and leaves the playhead alone (D-194,
+    /// issue #4). The app copies it from App settings every frame.
+    pub lock_playhead: bool,
     /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch (D-92).
     pub show_wave: bool,
     /// The Clips strip shows on Base once there is a pattern (D-181); View can hide it
@@ -247,6 +250,7 @@ impl Default for Timeline {
             follow: true,
             keep_playhead: true,
             plain_click_adds: false,
+            lock_playhead: false,
             show_wave: true,
             show_clips: true,
             guide_diff: None,
@@ -364,6 +368,15 @@ pub(crate) enum Gesture {
         /// Pressed on an overview bookmark tick: the press's x, until the pointer moves
         /// [`t::DRAG_THRESHOLD`] from it, so a click that jitters keeps the bookmark's
         /// exact time (D-172).
+        hold: Option<f32>,
+    },
+    /// Looking around the song on the overview with the playhead locked (D-194): the
+    /// view centres on the pointer's time and nothing is sent to the transport.
+    Browse {
+        /// The last time the view was centred on, so a held pointer does nothing.
+        last: f64,
+        /// As on [`Gesture::Seek`]: a press on a bookmark tick keeps its exact time
+        /// until the pointer moves [`t::DRAG_THRESHOLD`] from it.
         hold: Option<f32>,
     },
 }
@@ -890,9 +903,22 @@ impl Timeline {
     /// Scrolls so `time` sits at [`PLAYHEAD_ANCHOR`] of the plot's width, or as near as
     /// the song's ends allow.
     fn pin(&mut self, view: &ProjectView, time: f64) {
+        self.anchor_view(view, time, PLAYHEAD_ANCHOR);
+    }
+
+    /// Scrolls so `time` sits at `anchor` (0 to 1) across the plot, or as near as the
+    /// song's ends allow.
+    fn anchor_view(&mut self, view: &ProjectView, time: f64, anchor: f64) {
         self.viewport.left =
-            (time * self.viewport.scale + LEAD - f64::from(self.width) * PLAYHEAD_ANCHOR).max(0.0);
+            (time * self.viewport.scale + LEAD - f64::from(self.width) * anchor).max(0.0);
         self.viewport = self.viewport.bounded(view.length_ms, self.width);
+    }
+
+    /// Centres the view on `time` without touching the playhead: the song overview's
+    /// move with the playhead locked (D-194), so the outline lands where it was clicked.
+    fn browse_to(&mut self, view: &ProjectView, time: f64) {
+        self.tween = None;
+        self.anchor_view(view, time, 0.5);
     }
 
     pub fn next_issue(
@@ -1681,7 +1707,9 @@ impl Timeline {
             let on_hit = g.lanes.contains(point) && self.hit_at(canvas, point).is_some();
             let cursor = match (&self.gesture, self.tool) {
                 (Some(Gesture::Move { .. }), _) => CursorIcon::Grabbing,
-                (Some(Gesture::Seek { .. }), _) => CursorIcon::ResizeHorizontal,
+                (Some(Gesture::Seek { .. } | Gesture::Browse { .. }), _) => {
+                    CursorIcon::ResizeHorizontal
+                }
                 _ if g.hscroll.contains(point) => CursorIcon::ResizeHorizontal,
                 _ if !g.lanes.contains(point) => CursorIcon::PointingHand,
                 (_, Tool::Paint) => CursorIcon::Crosshair,
@@ -2180,7 +2208,17 @@ impl Timeline {
             }
             Self::send_toggle(pending, view, self.level, emit);
         }
-        if g.hscroll.contains(point) {
+        if g.hscroll.contains(point) && self.lock_playhead {
+            // D-194 (issue #4): with the playhead locked the overview only moves the
+            // view. Playback, the playhead and the selection are left alone.
+            let under = Self::overview_time(canvas, point.x);
+            let mark = self.overview_bookmark(canvas, point.x);
+            self.gesture = Some(Gesture::Browse {
+                last: under,
+                hold: mark.map(|_| point.x),
+            });
+            self.browse_to(view, mark.map_or(under, f64::from));
+        } else if g.hscroll.contains(point) {
             // D-172: the song overview seeks, like the ruler, and brings the view along.
             self.object = None;
             self.issue = None;
@@ -2580,6 +2618,17 @@ impl Timeline {
                     }
                 }
             }
+            Gesture::Browse { last, hold } => {
+                // D-194: the overview's seek drag, moving only the view.
+                if !hold.is_some_and(|x| (point.x - x).abs() < t::DRAG_THRESHOLD) {
+                    *hold = None;
+                    let time = Self::overview_time(canvas, point.x);
+                    if (time - *last).abs() >= 1.0 {
+                        *last = time;
+                        self.browse_to(view, time);
+                    }
+                }
+            }
             Gesture::Seek { last, .. } => {
                 // Past an edge the playhead stays pinned to it while the view scrolls.
                 let x = point.x.clamp(g.plot.left(), g.plot.right());
@@ -2905,8 +2954,14 @@ impl Timeline {
         let g = canvas.geometry;
         let line = Hint::new(self.hover.clone());
         if g.hscroll.contains(point) {
+            // D-194: with the playhead locked the bar moves only the view.
+            let does = if self.lock_playhead {
+                "canvas-do-move-view"
+            } else {
+                "canvas-do-seek"
+            };
             Hint::new(i18n::t("canvas-song-overview"))
-                .key(i18n::t("key-click-or-drag"), i18n::t("canvas-do-seek"))
+                .key(i18n::t("key-click-or-drag"), i18n::t(does))
                 .key(keys::t("key-alt-wheel"), i18n::t("canvas-do-zoom"))
         } else if g.volume.contains(point) {
             let on_point = self
@@ -3068,7 +3123,8 @@ impl Timeline {
             );
         }
         if g.hscroll.contains(point) {
-            // D-172: where a click on the song overview would seek.
+            // D-172: where a click on the song overview would seek, or with the playhead
+            // locked, the time the view would centre on (D-194).
             return match self.overview_bookmark(canvas, point.x) {
                 Some(mark) => i18n::tf(
                     "canvas-bookmark-at",

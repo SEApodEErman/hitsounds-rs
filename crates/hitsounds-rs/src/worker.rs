@@ -247,6 +247,8 @@ pub enum Job {
     KeepPitch(bool),
     /// Let a plain click add a Hit volume point (D-123).
     PlainClickVolume(bool),
+    /// Lock the playhead when the song overview is clicked or dragged (D-194).
+    OverviewLockPlayhead(bool),
     /// List where sample sets merge in the Difficulty review (D-125).
     SetClashWarnings(bool),
     /// Save the changed keyboard shortcuts (D-92).
@@ -471,6 +473,7 @@ impl Job {
             | Self::UpdateChecks(_)
             | Self::KeepPitch(_)
             | Self::PlainClickVolume(_)
+            | Self::OverviewLockPlayhead(_)
             | Self::SetClashWarnings(_)
             | Self::Keybinds(_)
             | Self::UiScale(_)
@@ -534,6 +537,7 @@ impl Job {
                 | Self::UpdateChecks(_)
                 | Self::KeepPitch(_)
                 | Self::PlainClickVolume(_)
+                | Self::OverviewLockPlayhead(_)
                 | Self::Keybinds(_)
                 | Self::UiScale(_)
                 | Self::Language(_)
@@ -2573,6 +2577,10 @@ impl State {
             }
             Job::PlainClickVolume(on) => {
                 self.change_settings(|settings| settings.set_plain_click_volume(on))?;
+                return Ok(None);
+            }
+            Job::OverviewLockPlayhead(on) => {
+                self.change_settings(|settings| settings.set_overview_lock_playhead(on))?;
                 return Ok(None);
             }
             Job::SetClashWarnings(on) => {
