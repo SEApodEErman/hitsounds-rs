@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/song-overview.md](../decisions/song-overview.md) · Checklist: [roadmap/song-overview.md](../roadmap/song-overview.md)
 
-Status: **built** (D-172). Fixes issue #3.
+Status: **built** (D-172, D-194). Fixes issues #3 and #4.
 
 ## 18.1 What it replaces
 
@@ -28,6 +28,13 @@ It now works like the progress bar at the bottom of the osu!stable editor.
 - **The lanes follow.** Every seek puts the playhead at the follow anchor (35 % across
   the plot, `PLAYHEAD_ANCHOR`), whether Follow is on or off. Nothing jumps back on play.
 - The wheel over the bar does what it does over the rest of the timeline (D-42).
+- **Locking the playhead (D-194, issue #4).** With *Lock the playhead on the song
+  overview* on (App settings, *Editor & Audio*, off by default), a press or drag moves
+  only the view: it centres on the time under the pointer, or on a bookmark whose tick
+  was pressed, and the playhead, playback and selection stay as they were. Nothing is
+  paused or seeked. Follow still applies, so while the song plays with Follow on, the
+  view returns to the playhead after the release. The hint bar reads *Click or drag:
+  Move the view*.
 - The pointer is the horizontal-resize arrow, and the hover readout shows the time a
   click would seek to. The hint bar reads *Song overview · Click or drag: Seek ·
   Alt+Wheel: Zoom*.
@@ -65,3 +72,4 @@ with the rest of the workspace. The vertical channel scrollbar keeps its 10 pt w
 | Show red and green lines, as osu! does? | **No** (user): the ruler already shows BPMs, and green lines are the map's and the Volume lane's business. Breaks and the preview point are left out too. |
 | Keep an outline of the visible part of the song? | **Yes** (user), for orientation only. |
 | Height | **20 pt** (user), scaling with the UI scale setting. |
+| Issue #4: look around the song on the bar without moving the playhead? | **Yes, as an App settings toggle** (user, 2026-12-14), off by default (D-194). |

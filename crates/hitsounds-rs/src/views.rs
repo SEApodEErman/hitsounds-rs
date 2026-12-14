@@ -2775,6 +2775,17 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
             emit(Intent::Job(Job::PlainClickVolume(on)));
         }
     });
+    // D-194 (issue #4): off by default, so the bar seeks as D-172 built it.
+    widgets::section(ui, &i18n::t("canvas-song-overview"), |ui| {
+        widgets::help(ui, &i18n::t("settings-overview-lock-help"));
+        let mut on = state.settings.locks_overview_playhead();
+        if ui
+            .checkbox(&mut on, i18n::t("settings-overview-lock-playhead"))
+            .changed()
+        {
+            emit(Intent::Job(Job::OverviewLockPlayhead(on)));
+        }
+    });
     widgets::section(ui, &i18n::t("settings-interface-scale"), |ui| {
         widgets::help(ui, &keys::t("settings-makes-text-and-controls-larger"));
         let current = state.settings.ui_scale.unwrap_or(1.0);

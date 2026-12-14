@@ -2145,6 +2145,72 @@ fn overview_hold_while_playing_seeks_once() {
     assert!(matches!(h.state().transport.last(), Some(Transport::Play)));
 }
 
+/// The song time at the middle of the plot, where a locked overview centres the view.
+fn view_centre(h: &Harness<'_, Fixture>) -> f64 {
+    let plot = h.state().geometry().plot;
+    h.state().timeline.viewport.time(plot, plot.center().x)
+}
+
+/// D-194 (issue #4): with the playhead locked, a press and drag on the overview centre
+/// the view on the pointer's time and leave the playhead and the transport alone.
+#[test]
+fn locked_overview_moves_only_the_view() {
+    let mut h = harness(Fixture::new(1));
+    h.state_mut().timeline.lock_playhead = true;
+    let (from, first, pixel) = overview_point(&h, 0.5);
+    let (to, second, _) = overview_point(&h, 0.6);
+    let position = h.state().clock.position_ms;
+    h.hover_at(from);
+    pointer(&h, from, PointerButton::Primary, true, Modifiers::NONE);
+    h.step();
+    assert!((view_centre(&h) - first).abs() <= pixel * 2.0);
+    h.hover_at(to);
+    h.step();
+    assert!((view_centre(&h) - second).abs() <= pixel * 2.0);
+    pointer(&h, to, PointerButton::Primary, false, Modifiers::NONE);
+    h.step();
+    assert_eq!(h.state().clock.position_ms, position);
+    assert!(h.state().transport.is_empty());
+    // Paused, nothing pulls the view back to the playhead afterwards.
+    let left = h.state().timeline.viewport.left;
+    h.run_steps(3);
+    assert_eq!(h.state().timeline.viewport.left, left);
+}
+
+/// D-194: playing, a locked overview neither pauses nor seeks: the song plays on.
+#[test]
+fn locked_overview_leaves_playback_running() {
+    let mut h = harness(Fixture::new(1));
+    h.state_mut().timeline.lock_playhead = true;
+    h.state_mut().clock.playing = true;
+    let (at, _, _) = overview_point(&h, 0.7);
+    click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
+    assert!(h.state().clock.playing);
+    assert!(h.state().transport.is_empty());
+}
+
+/// D-194: a locked overview still lands a click on a bookmark tick on the bookmark,
+/// centring the view on it.
+#[test]
+fn locked_overview_bookmark_click_centres_the_bookmark() {
+    let mut fixture = Fixture::new(1);
+    fixture.view.bookmarks = Arc::new(vec![61_234]);
+    let mut h = harness(fixture);
+    h.state_mut().timeline.lock_playhead = true;
+    h.step();
+    let bar = h.state().geometry().overview_track();
+    let x = bar.left() + (61_234.0 / h.state().view.length_ms) as f32 * bar.width();
+    click(
+        &mut h,
+        pos2(x + 2.0, bar.center().y),
+        PointerButton::Primary,
+        Modifiers::NONE,
+    );
+    let scale = h.state().timeline.viewport.scale;
+    assert!((view_centre(&h) - 61_234.0).abs() <= 1.0 / scale + 1.0);
+    assert!(h.state().transport.is_empty());
+}
+
 /// D-172: the overview's top edge is also the lanes' foot. A right-click there belongs
 /// to the overview, so the hit in the lane behind it stays.
 #[test]

@@ -781,6 +781,7 @@ impl Editor {
         let width = ctx.content_rect().width();
         self.timeline.all_muted = state.settings.levels.hits_muted;
         self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
+        self.timeline.lock_playhead = state.settings.locks_overview_playhead();
         self.timeline.model_ready = state.model_ready;
         self.timeline.runtime_ready = state.runtime_ready;
         self.timeline.separating = separating;
