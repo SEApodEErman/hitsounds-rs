@@ -23,7 +23,11 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
     still open from a click near the top edge; the empty bar drags the window and a
     double-click zooms it; files dropped on a row land under the pointer.
   - **The `.dmg`:** it opens, the app drags to Applications, and *Open Anyway* in
-    Privacy & Security lets it start (unverified on macOS 15 and later).
+    Privacy & Security lets it start (unverified on macOS 15 and later). A tester on
+    macOS 27.2 (2026-12-18): the 1.3.1 app bounced in the Dock with no prompt, held at
+    `_dyld_start` by syspolicyd/XProtect; *Open Anyway* did not help, and removing
+    the quarantine flag (`xattr -dr`, with Terminal allowed under App Management) did.
+    The release notes and wiki now give that step.
   - **Quit on macOS with unsaved changes:** Cmd+Q, Quit from the menu bar and the Dock,
     and a logout, answering *Cancel*, *Discard changes* and *Save and continue*
     (`NSTerminateLater`, §17.9). Never run on a real Mac yet.

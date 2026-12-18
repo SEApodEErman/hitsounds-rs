@@ -15,6 +15,12 @@
   it the first time, because the app isn't notarized. Open **System Settings** >
   **Privacy & Security**, scroll down to the message about hitsounds-rs, and choose
   **Open Anyway**.
+
+  If the Dock icon keeps bouncing and no window or message appears, macOS is still
+  holding the app. Right-click the icon and choose **Force Quit**. In **System
+  Settings** > **Privacy & Security** > **App Management**, turn on **Terminal**. Quit
+  Terminal and open it again, then run
+  `xattr -dr com.apple.quarantine /Applications/hitsounds-rs.app` and open the app.
 - **Linux:** make the AppImage executable (`chmod +x hitsounds-rs-*.AppImage`, or
   **Allow executing** in its Properties) and run it. If it says FUSE is missing, run it
   with `--appimage-extract-and-run`.

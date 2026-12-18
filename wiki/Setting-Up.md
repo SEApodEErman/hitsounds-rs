@@ -39,6 +39,26 @@ The app isn't notarized by Apple, so macOS stops it the first time. Open
 hitsounds-rs, and choose **Open Anyway**. macOS asks once more; after that it opens
 normally.
 
+### The Dock icon keeps bouncing (macOS)
+
+If hitsounds-rs bounces in the Dock and never opens, with no message, macOS is
+holding the app while it checks it, and *Open Anyway* may not help. Remove the
+"downloaded from the internet" mark from the app:
+
+1. Right-click the bouncing icon and choose **Force Quit**.
+2. Open **System Settings** > **Privacy & Security** > **App Management** and turn on
+   **Terminal** (add it with **+** if it isn't listed). Without this, the next step
+   says "Operation not permitted".
+3. Quit Terminal (Cmd+Q), open it again, paste this line and press Return:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/hitsounds-rs.app
+   ```
+
+4. Open hitsounds-rs. You can turn **Terminal** off again under **App Management**.
+
+Each new version is a new download, so it may need this again.
+
 ### The AppImage won't start (Linux)
 
 If it says FUSE is missing, run it with `--appimage-extract-and-run`. It needs no

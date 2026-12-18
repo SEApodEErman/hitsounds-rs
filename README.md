@@ -23,7 +23,8 @@ Follow along with the [hitsounds-rs video tutorial](https://youtu.be/Sqws6Muv4F4
 
    Builds aren't code signed, so the OS asks once. On Windows, choose **More info** >
    **Run anyway**. On macOS, open **System Settings** > **Privacy & Security** and
-   choose **Open Anyway**.
+   choose **Open Anyway**. If the Dock icon keeps bouncing instead, see
+   [the setup guide](../../wiki/Setting-Up).
 2. **Get set up** on the home screen. Pick a skin folder for the default hitsounds;
    your osu! Songs folder is usually found for you.
 3. **New project from mapset**: choose a mapset from your Songs folder.
