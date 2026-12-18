@@ -60,7 +60,16 @@ Active and planned milestones live here; each larger planned feature gets its ow
   clipboard, keyboard focus, Clips strip, Edit menu and command palette in sync across
   seeks and instrument switches. Same project format 4 as 1.3.0. A `1.3.0` install picks
   it up on every OS (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.3.1`; the user reviews the drafted notes and publishes.
+- [x] Push `main` and tag `v1.3.1`; published.
+
+## v1.3.2 patch
+- [x] Version `1.3.2` (2026-12-18): an App settings toggle that locks the playhead
+  while clicking or dragging the song overview (D-194, issue #4; off by default), and
+  release notes and a wiki step for a macOS app that bounces in the Dock (D-169).
+  Same project format 4 as 1.3.0. A `1.3.1` install picks it up on every OS (unit
+  test in `update.rs`).
+- [ ] Push `main` and tag `v1.3.2`; the user reviews the drafted notes and publishes,
+  then run `tools/publish-wiki.ps1`.
 
 ## Planned milestones
 
