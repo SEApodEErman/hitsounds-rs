@@ -21,3 +21,4 @@ and one row here.
 | §21 | A channel's volume curve: a mix-ratio curve behind a Channel settings button, edited on the Hit volume lane, with its custom index cost (§21.3: settled Q&A) | Built | D-179 | [design/channel-level.md](design/channel-level.md) |
 | §22 | Loaded samples and kit keys lose their leading and trailing silence (-60 dB under their peak) when copied into the project (§22.2: settled Q&A) | Built | D-180 | [design/sample-trim.md](design/sample-trim.md) |
 | §23 | Linked pattern clips: step patterns laid over the song by clips, the Clips strip, the pattern editor, project format 4 (§23.5: settled Q&A) | Built | D-181 | [design/pattern-clips.md](design/pattern-clips.md) |
+| §24 | Large sample libraries: no file limit, a scan that never blocks, a compact saved index per library folder, Recent, Favourites and search in a folder (§24.6: settled Q&A) | Planned | D-195 to D-198 | [design/large-libraries.md](design/large-libraries.md) |

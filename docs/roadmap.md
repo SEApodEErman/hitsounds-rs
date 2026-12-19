@@ -79,6 +79,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
 | Song overview seek bar (issue #3) and playhead lock (issue #4) | [D-172, D-194](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
 | Tester feedback after v1.2.0 (built, project format 4; hand checks to come) | [D-173 to D-181](decisions/tester-feedback-1-2.md) | [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) |
 | UX pass on the tester-feedback round (built; hand checks to come) | [D-182 to D-191](decisions/tester-feedback-1-2-ux.md) | [roadmap/tester-feedback-1-2-ux.md](roadmap/tester-feedback-1-2-ux.md) |
+| Large sample libraries (planned; for a tester with more than 20,000 samples) | [D-195 to D-198](decisions/large-libraries.md) | [roadmap/large-libraries.md](roadmap/large-libraries.md) |
 
 **The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
 user's choice). The macOS title bar and packaging are built too; they go out in
