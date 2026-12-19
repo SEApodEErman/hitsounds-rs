@@ -67,7 +67,7 @@ pub struct Rail {
     /// The SoundFonts in App settings, for the *Add channel* menu (D-100).
     pub soundfonts: SoundFonts,
     /// The library listing, whose kits the *Add channel* menu offers (D-115).
-    pub library: Option<std::sync::Arc<Vec<hs_session::library::LibraryFolder>>>,
+    pub library: Option<std::sync::Arc<hs_session::library::Libraries>>,
     /// A row being resized by its bottom edge (D-176).
     resize: Option<Resize>,
     /// A group whose header is being renamed (D-177): its id, the draft, and whether
@@ -2156,7 +2156,7 @@ fn add_channel_items(ui: &mut Ui, rail: &Rail, emit: Emit<'_>) {
 /// uses it on `channel`, or on a new instrument channel when that's `None`.
 pub(super) fn kit_menu(
     ui: &mut Ui,
-    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+    library: Option<&hs_session::library::Libraries>,
     channel: Option<ChannelId>,
     label: &str,
     emit: Emit<'_>,
@@ -2171,7 +2171,7 @@ pub(super) fn kit_menu(
 /// does something.
 pub(super) fn kit_menu_with(
     ui: &mut Ui,
-    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+    library: Option<&hs_session::library::Libraries>,
     label: &str,
     emit: Emit<'_>,
     pick: impl Fn(Option<std::path::PathBuf>) -> Option<Intent>,
@@ -2209,7 +2209,7 @@ pub(super) fn kit_menu_with(
 /// Every kit in the library folders as (folder, name, summary), named as the Browser
 /// names it: *Piano › Half* for a kit kept in one subfolder (D-114).
 pub(super) fn library_kits(
-    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+    library: Option<&hs_session::library::Libraries>,
 ) -> Vec<(std::path::PathBuf, String, String)> {
     library
         .into_iter()
@@ -2345,7 +2345,7 @@ fn channel_menu(
     view: &ProjectView,
     row: usize,
     range: Option<TimeRange>,
-    library: Option<&Vec<hs_session::library::LibraryFolder>>,
+    library: Option<&hs_session::library::Libraries>,
     emit: Emit<'_>,
 ) {
     let channel = &view.project.channels[row];

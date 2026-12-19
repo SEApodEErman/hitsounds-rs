@@ -218,6 +218,11 @@ dialog-this-project = este proyecto
 dialog-save-and-continue = Guardar y continuar
 dialog-discard-changes = Descartar cambios
 dialog-cancel = Cancelar
+dialog-add-whole-drive = ¿Añadir una unidad entera?
+dialog-add-home-folder = ¿Añadir toda tu carpeta personal?
+dialog-whole-drive-scan = Al escanearla se listan todos los archivos de audio de la unidad, incluidos los sonidos del sistema, y puede tardar minutos. Puedes detener el escaneo desde su fila en el Explorador.
+dialog-home-folder-scan = Al escanearla se listan todos los archivos de audio de tu carpeta personal y puede tardar minutos. Puedes detener el escaneo desde su fila en el Explorador.
+dialog-add-anyway = Añadir igualmente
 # $project es el nombre del proyecto, o dialog-this-project.
 dialog-save-before-leaving = ¿Guardar los cambios en { $project } antes de salir?
 # Botón X del selector de mapsets.
@@ -695,6 +700,7 @@ palette-new-from-hitsounds = Nuevo proyecto desde dificultad con hitsounds
 palette-new-pattern = Nuevo patrón
 palette-choose-skin = Elegir carpeta de skin
 palette-add-library = Añadir carpeta a la biblioteca de samples
+palette-rescan-library = Volver a escanear las carpetas de la biblioteca de samples
 palette-back-to-editor = Volver al editor
 palette-save = Guardar proyecto
 palette-go-to-start = Ir al inicio
@@ -1279,6 +1285,8 @@ key-alt-wheel = { $alt }+Rueda
 key-ctrl-wheel = { $ctrl }+Rueda
 key-ctrl-click = { $ctrl }+Clic
 key-shift-drag = { $shift }+Arrastrar
+key-alt-click = { $alt }+Clic
+key-paste = { $paste }
 key-click-or-drag = Clic o arrastrar
 key-drag-across = Arrastrar sobre
 key-release = Soltar
@@ -1987,11 +1995,7 @@ browser-no-folders = Sin carpetas de samples aún
 browser-no-folders-help = Añade las carpetas donde guardas tus samples de hitsounds. Luego podrás escucharlos aquí y arrastrarlos a los canales.
 browser-add-folder = Añadir carpeta…
 browser-search = Buscar samples
-browser-help = Haz clic en un sample para escucharlo. Haz doble clic o arrástralo a un canal para usarlo. Arrastra un kit a Añadir canal para tocarlo como instrumento. Suelta o pega ({ $paste }) archivos { $os ->
-    [windows] del Explorador de Windows
-    [macos] de Finder
-   *[other] de tu gestor de archivos
-} sobre una carpeta para copiarlos dentro.
+browser-help = Haz clic en un sample para escucharlo.
 browser-preview-selected = Escuchar el sample seleccionado
 browser-load-into = Cargar en { $channel }
 browser-load-into-hint = Reemplaza el sample del canal seleccionado con este archivo
@@ -2008,8 +2012,54 @@ browser-do-drop-kit = Soltar en Añadir canal o en un canal de instrumento
 browser-do-preview = Escuchar
 browser-do-load = Cargar en el canal seleccionado
 browser-do-drop-sample = Soltar en un canal
-browser-limit = Mostrando los primeros 500 resultados. Afina la búsqueda para ver otros.
-browser-truncated = Mostrando los primeros { $count } archivos.
+browser-matches =
+    { $count ->
+        [one] { $count } resultado
+       *[other] { $count } resultados
+    }
+browser-scanning =
+    { $count ->
+        [one] Escaneando… { $count } archivo
+       *[other] Escaneando… { $count } archivos
+    }
+browser-checking = Comprobando…
+browser-stopped =
+    { $count ->
+        [one] Detenido en { $count } archivo
+       *[other] Detenido en { $count } archivos
+    }
+browser-stop = Detener el escaneo
+browser-resume = Volver a escanear
+browser-recent = Recientes
+browser-favourites = Favoritos
+browser-show-all = Mostrar los { $count }
+browser-add-favourite = Añadir a Favoritos
+browser-remove-favourite = Quitar de Favoritos
+browser-remove-recent = Quitar de Recientes
+browser-clear-recent = Vaciar Recientes
+browser-search-in = Buscar en esta carpeta
+# The search box's chip while a search is kept to one folder.
+browser-scope = en { $folder }
+browser-clear-scope = Buscar en toda la biblioteca
+browser-show-in-folder = Mostrar en su carpeta
+browser-reveal = { $os ->
+    [windows] Mostrar en el Explorador de archivos
+    [macos] Mostrar en el Finder
+   *[other] Mostrar en el gestor de archivos
+}
+browser-rescan-folder = Volver a escanear esta carpeta
+browser-remove-folder = Quitar de la biblioteca
+browser-collapse-all = Contraer todas las carpetas
+browser-folder = Carpeta
+browser-folder-files =
+    { $count ->
+        [one] { $count } archivo de audio
+       *[other] { $count } archivos de audio
+    }
+browser-do-open = Abrir o cerrar
+browser-do-subtree = Abrir o cerrar todo lo que contiene
+browser-do-menu = Más acciones
+browser-do-paste = Pegar aquí los archivos copiados
 browser-preview-kit = Escuchar este kit: unas notas alrededor del Do central
 browser-use-on = Usar en { $channel }
 browser-use-on-hint = Reproduce las notas del canal de instrumento seleccionado con este kit
@@ -2521,7 +2571,6 @@ busy-checking-midi-links = Comprobando archivos MIDI vinculados
 busy-reloading-midi = Recargando MIDI
 busy-unlinking-midi = Desvinculando MIDI
 busy-importing-midi = Importando MIDI
-busy-scanning-library = Escaneando carpetas de samples
 busy-building-export-preview = Preparando vista previa de exportación
 busy-comparing-osu-lines = Comparando líneas .osu
 busy-writing-export = Escribiendo exportación

@@ -2,137 +2,116 @@
 
 Index: [roadmap.md](../roadmap.md) · Decisions: [decisions/large-libraries.md](../decisions/large-libraries.md) · Spec: [design/large-libraries.md](../design/large-libraries.md)
 
-For a tester whose library holds more than 20,000 samples (D-195 to D-198). Build it in
-this order: each step works on its own.
+For a tester whose library holds more than 20,000 samples (D-195 to D-199). Built on
+`main` on 2026-12-19, not pushed; the hand checks below remain.
 
 ## 1. Listing model (D-197)
 
-- [ ] `hs_session::library::LibraryFolder` becomes the depth-first folder table:
-  sibling links, `subtree_end`, separate `name` and `lower` spans, NFC-normalized
-  `lower`, file ranges, `total`, `state`. A natural-order walk sorts each folder as it
-  reads it. It skips `.` folders, Hidden+System folders on Windows and non-UTF-8 names,
-  reads each folder's time before its entries, and follows a link only at the root.
-  `MAX_FILES` goes.
-- [ ] An allocation-free `natural_cmp(&str, &str)` that agrees with `natural_key`.
-- [ ] `keysounds::kit_folders` reads stems from the folder table and ignores
-  subfolders with `total == 0` (D-114). Kits are keyed by folder index.
-- [ ] Browser rows become compact indexes with a section, with notes in a side list.
-  Expanded state is a per-listing bit set, carried over by relative path when a
-  listing is replaced. Paths are built only for drawn rows and the selection. Every
-  folder row shows its `total`, and folders with no audio stay hidden.
-- [ ] Search: words match the folder path or the name, and words with `/` match
-  across both. Narrowing follows the D-197 rule. Kits come first and are counted. No
-  `MAX_RESULTS`; a count row instead. Remove `browser-limit` and `browser-truncated`
-  from every locale.
-- [ ] Tests:
-  - natural order kept (files and subfolders together), and `natural_cmp` agrees with
-    `natural_key`;
-  - totals and subtree slices;
-  - search across the folder path, the name and a `/` word;
-  - narrowing gives the same result as a fresh search, with an edit in the middle of a
-    word as the counter-case;
-  - names whose lowercase changes length (`İ`, `ẞ`), and an NFD name found by an NFC
-    query;
-  - the existing kit tests pass unchanged, plus a variant kit next to a folder with no
-    audio;
-  - skipped folders, and a link inside the library that isn't followed.
+- [x] `hs_session::library::LibraryFolder` is the depth-first folder table: sibling
+  links, `subtree_end`, separate `name` and `lower` spans, NFC-normalized `lower`, file
+  ranges, `total`, `stopped`. The walk sorts each folder as it reads it. It skips `.`
+  folders, Hidden+System folders on Windows and non-UTF-8 names, reads each folder's
+  time before its entries, and follows a link only at the root. `MAX_FILES` is gone.
+- [x] An allocation-free `natural_cmp` that agrees with `natural_key`.
+- [x] `keysounds::kit_folders` reads stems from the folder table and ignores folders
+  with no audio (D-114); `KitFolder::folder` is its folder index.
+- [x] Browser rows are compact indexes with a section, notes in a side list, expanded
+  state as a set of (section, library folder, folder index) carried over by path.
+  Every folder row shows its `total`; folders with no audio stay hidden.
+- [x] Search: words match the folder path or the name, words with `/` span both,
+  narrowing per D-197, kits first and counted, no `MAX_RESULTS`, a count row.
+  `browser-limit` and `browser-truncated` are gone from every locale.
+- [x] Tests: natural order, `natural_cmp` against `natural_key`, totals and subtree
+  slices, search across path and name and `/`, narrowing against fresh searches (with an
+  edit mid-word), `İ`/`ẞ` and NFD names, the existing kit tests unchanged, skipped
+  folders, links not followed (Unix), the 16-byte `File`.
 
 ## 2. Scanner and wiring (D-195)
 
-- [ ] The app-owned scanner: a coordinating thread, a thread per root walk or check,
-  the `Load`, `Scan`, `Refresh`, `Stop` and `Forget` messages, a progress count about
-  four times a second, and repaint requests. Cancellation is checked every 256
-  entries.
-- [ ] The listings move from `state.library` to the app and are passed to the Browser,
-  the rail channel menu, the inspector, the piano roll, MIDI import and Home setup.
-  `Load` runs at startup. Remove `Job::ScanLibrary`, `Busy::ScanningLibrary` and
-  `busy-scanning-library` from every locale.
-- [ ] *Add library folder* split: the worker picks a folder and returns it; the app
-  confirms a drive root (no parent, or `/Volumes/<name>`) or the home folder, each with
-  its own wording; a job saves it; the app sends `Scan`. Removing a library folder
-  sends `Forget`.
-- [ ] `Outcome::LibraryAdded` carries the folder. `Refresh` matches it in plain stored
-  form, updates every root it is under, runs kit detection, and saves only `Ready`
-  roots.
-- [ ] Root row states: *Scanning… N files* with Stop, *Stopped at N files* with
-  Resume, *Checking…*, and errors as now.
-- [ ] The header Rescan button is always enabled. Add *Rescan this folder* and *Remove
-  from library* to a library folder's menu, and *Rescan library* to the palette.
-- [ ] Tests:
-  - Stop cancels inside a large flat folder and keeps what was found;
-  - Refresh adds and removes files in one folder only, updates nested roots, and
-    doesn't save a stopped root's index;
-  - a verbatim (`\\?\`) path from the worker matches its root;
-  - a scan never takes the job worker.
+- [x] `scanner::Scanner`, polled each frame: a thread per library folder's walk or
+  check, `sync`/`rescan`/`refresh`/`stop`, a live count, repaint requests,
+  cancellation every 256 entries.
+- [x] The app writes the listings and states into `state.library` and
+  `state.library_status` each frame. `Job::ScanLibrary`, `Busy::ScanningLibrary` and
+  `busy-scanning-library` are gone.
+- [x] *Add library folder* asks first for a drive root (no parent, or `/Volumes/<name>`)
+  or the home folder, each with its own wording (`Outcome::ConfirmLibrary`,
+  `Job::AddLibraryFolder`).
+- [x] `Outcome::LibraryAdded` carries the folder; `refresh` updates every library
+  folder it is under, runs kit detection, and never saves a stopped listing.
+- [x] Folder rows show *Scanning… N files* with Stop, *Stopped at N files* with Resume,
+  *Checking…*, and errors as before.
+- [x] The header Rescan button is always enabled; a library folder's menu has *Rescan
+  this folder* and *Remove from library*; the palette has *Rescan library*.
+- [x] Tests: scan, save and load on the next start; refresh of nested library folders
+  from a canonical path; a stopped scan keeps its files and saves nothing; a removed
+  folder loses its index.
 
 ## 3. Saved index (D-196)
 
-- [ ] `hs_session::library::index`: write and read the `HSLX` v1 format, with the root
-  record, front coding (folder names against the parent's previous child), varints and
-  a CRC-32. Name files by the first 8 bytes of SHA-256 of the host key, with the
-  trailing separator stripped. Write through `NamedTempFile::persist`, in the folder
-  the app passes in.
-- [ ] Hardened reads (D-126, D-130): check the CRC first, bound counts by the file's
-  length, require parents before children, and check that names are clean.
-- [ ] Check on load: stat every folder; re-read changed folders and folders within the
-  2 s race window or with time `0`; walk new subfolders; drop gone ones and ones that
-  became links; compare names exactly. Write the index again only if something
-  changed.
-- [ ] Delete the index when a root is removed; at startup, delete `*.idx` files that
-  belong to no root (and no temporary files).
-- [ ] Tests:
-  - round-trip a synthetic tree: shared prefixes, multi-byte UTF-8, empty folders,
-    deep nesting, and files directly in the root;
-  - each corrupt input falls back to a scan: bad magic, version, CRC, root, a parent
-    after its child, a name with a separator, a truncated file;
-  - a check finds an added file, a removed file, a new subfolder, a removed subfolder,
-    a new pack dropped straight into the root, and a case-only rename;
-  - a folder written in the race window is read again;
-  - **size budget: a 20,000-file synthetic library stays under 16 bytes a file.**
+- [x] `hs_session::library::index`: `HSLX` v1 with the root record, front coding,
+  varints and CRC-32, named by SHA-256 of the host key without a trailing separator,
+  written through `NamedTempFile::persist` in `<local app data>/library`.
+- [x] Hardened reads: CRC first, counts bounded by length, parents before children
+  (depth-first checked), clean names.
+- [x] The check: every folder's time, re-reads of changed and race-window folders, new
+  subfolders walked, gone ones and links dropped, exact names; rewritten only on a
+  change.
+- [x] Index deleted when its folder is removed; a sweep at start deletes stray `*.idx`.
+- [x] Tests: round trips (shared prefixes, multi-byte names, empty folders, deep
+  nesting, files in the root), every damaged and crafted input, a check that finds
+  added, removed and renamed files and folders and a pack dropped into the root, the
+  race window, and the size budget (20,000 files under 16 bytes a file).
 
 ## 4. Finding a sample (D-198)
 
-- [ ] `AppSettings::library_recent`: 30 at most, newest first, library paths only,
-  kept out of `network_trust()`. Filled by every path that loads a library sample or
-  kit onto a channel (`UseSample`, `UseSampleWhole`, `NewChannels`, `UseKit`,
-  `CommitMidi`). The Recent section shows 8 until *Show all*, is checked against the
-  listing in memory, and has *Remove from Recent* and *Clear Recent*.
-- [ ] `AppSettings::library_favourites` (out of `network_trust()`), its right-click
-  items, stars, and the Favourites section. Favourite folders expand in place with
-  their own expanded state.
-- [ ] Recent and Favourites collapse (remembered), hide during search, and salt their
-  row IDs by section.
-- [ ] *Search in this folder* (right-click, or Ctrl/Cmd+F with a folder selected), the
-  scope chip, and clearing it.
-- [ ] Results show their folder path, dimmed and cut in the middle when the dock is
-  narrow, with the full path on hover.
-- [ ] *Show in folder* and *Show in Explorer/Finder* on results, Recent entries and
-  favourites.
-- [ ] *Collapse all*, and Alt/Option+click on a folder row for its whole subtree.
-- [ ] Keyboard: folder selection; Up and Down through every row; Left and Right only
-  while the Browser has focus (the timeline keeps D-174); Enter; the action bar
-  follows the selection (folder, kit or sample).
-- [ ] Strings in all six locales with Fluent plurals for counts and per-OS modifier
-  names. Cover the new gestures in the `?` sheet and the hint bar.
-- [ ] Tests in `editor/tests.rs`:
-  - Recent: order, limit, library-only, and in-memory hiding;
-  - favourites added and removed, with separate expanded state;
-  - no ID clash between sections;
-  - the scoped search, with kits;
-  - Alt+click on a subtree;
-  - Left and Right in the Browser versus on the timeline.
+- [x] `AppSettings::library_recent` (30, newest first, library paths only), filled by
+  `UseSample`, `UseSampleWhole`, `NewChannels`, `UseKit`, `MidiSample` and `MidiKit`;
+  Recent shows 8 until *Show all*, is resolved in memory, and has *Remove from Recent*
+  and *Clear Recent*.
+- [x] `AppSettings::library_favourites`, the right-click items, the star after a name,
+  and favourite folders opening apart from the tree. Neither list joins
+  `network_trust()`.
+- [x] Recent and Favourites collapse and hide during a search; row IDs are salted by
+  section.
+- [x] *Search in this folder* (menu, or Ctrl/Cmd+F with a folder selected), the chip,
+  Backspace and ✕ to clear it.
+- [x] Results show their folder path, dimmed and cut in the middle; the full path on
+  hover.
+- [x] *Show in folder*, and *Show in File Explorer / Finder / the file manager*.
+- [x] *Collapse all*, and Alt/Option+click for a whole subtree.
+- [x] Keyboard: folders selectable, Up and Down through every row, Left and Right only
+  while the Browser has the focus (the app skips its D-174 seek then), Enter, an action
+  bar per selection.
+- [x] Strings in all six locales with plurals and per-OS names; the help line cut to
+  one sentence and gestures moved to the hint bar (D-198 (11)).
+- [x] Tests: Recent order, limit and hiding, favourites apart from the tree, no ID
+  clash, the scoped search with kits, Alt+click and Collapse all, the arrows, and the
+  keyboard in the real Browser.
+
+## 5. Long paths (D-199)
+
+- [x] The Windows manifest declares `longPathAware` and `asInvoker`; the app starts
+  with it.
 
 ## Before release
 
-- [ ] A benchmark (ignored test or example) on a synthetic 200,000-file library with
-  about 10 files a folder checks the §24.3 targets on this machine.
-- [ ] By hand: the tester's library opens, lists every file, and the index size is
+- [x] A synthetic 25,000-file library in the running app: listed in full, 5,000
+  matches for one word, index 239 KB.
+- [x] 200,000 files in 20,836 folders, release build, this machine (SSD, files just
+  written): first walk 4 s; index 2.0 MB (10.3 bytes a file), saved in 16 ms, loaded in
+  157 ms; check 995 ms; tables 21 bytes a file plus names. In the Browser: the first
+  search 8.9 ms (it builds the folder paths once), a fresh search 5.8 ms, a growing one
+  under 1 ms, Alt+click opening all 220,835 rows 6.2 ms. Re-run with
+  `cargo test -p hs-session --release -- --ignored a_200k_file_library --nocapture` and
+  `cargo test -p hitsounds-rs --release -- --ignored a_keystroke_in_a_200k --nocapture`.
+- [ ] Optional: the index load (157 ms) misses its 100 ms target. It runs off the UI
+  thread, and the folder rows show at once, so nothing waits on it; decoding names
+  without a `String` each and skipping kit detection until the check would bring it
+  down.
+- [ ] By hand: the tester's library opens, lists every file, and its index size is
   noted here.
-- [ ] Wiki: the Browser page covers Recent, Favourites, search in a folder, Show in
-  folder, the keyboard and Rescan.
-
-## Follow-up (separate from this milestone)
-
-- [ ] Windows long paths: the app has no `longPathAware` manifest, so a pack deeper
-  than 260 characters is skipped by the walk. Add the manifest (`build.rs`) and check
-  the rest of the app's file I/O with it.
+- [ ] By hand: Stop and Resume on a slow drive, a drive root's question, a USB stick
+  (exFAT) with Rescan.
+- [x] Wiki: *Setting Up* covers Recent, Favourites, search in a folder, Alt+click and
+  Rescan.

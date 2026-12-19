@@ -1,42 +1,160 @@
-//! D-45: a virtualized tree/search view. The worker scans folders and auditions files.
-//! Keysound kits (D-99) show as folders with a keys icon and drag onto the rack.
+//! D-45: a virtualized tree/search view of the sample library. The app's scanner lists
+//! the folders (D-195) and the worker auditions files. Keysound kits (D-99) show as
+//! folders with a keys icon and drag onto the rack.
+//!
+//! Rows are indexes into the listing, never paths (D-197): a path is built only for a
+//! row being drawn and for the selection, so every file and every search result can be
+//! listed. Recent and Favourites sit above the tree (D-198).
 
 use super::{OsDrop, rail::DragItem};
 use crate::{
     app::Intent,
-    i18n, keys, theme as t,
+    i18n, keys,
+    scanner::RootState,
+    theme as t,
     views::Emit,
     widgets,
     worker::{Job, Snapshot},
 };
 use eframe::egui::{
-    self, Align, Button, Id, Key, Layout, Modifiers, Pos2, Rect, ScrollArea, Sense, TextEdit, Ui,
+    self, Align, Button, Id, Key, Layout, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense,
+    TextEdit, Ui, UiBuilder,
 };
 use egui_phosphor::regular as icons;
 use hs_core::Channel;
-use hs_session::{keysounds::KitFolder, library::LibraryFolder};
+use hs_session::{
+    keysounds::KitFolder,
+    library::{Entry, Libraries, LibraryFolder, fold, natural_order},
+    settings::MAX_LIBRARY_RECENT,
+};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-const MAX_RESULTS: usize = 500;
 const ROW: f32 = 22.0;
+/// Recent shows this many until *Show all* (D-198).
+const RECENT_SHOWN: usize = 8;
+
+/// Where a row is: the tree, Recent, or one favourite's subtree. Rows in different
+/// sections never share an egui ID or an expanded state (D-198).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Section {
+    Tree,
+    Recent,
+    Favourite(u16),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Head {
+    Recent,
+    Favourites,
+}
+
+/// One line of the Browser: indexes into the listing, about 16 bytes (D-197).
+#[derive(Clone, Copy, Debug)]
+enum Row {
+    Header(Head),
+    Folder {
+        root: u16,
+        folder: u32,
+        depth: u16,
+        section: Section,
+        /// A search result: its folder path is shown after its name.
+        found: bool,
+    },
+    Sample {
+        root: u16,
+        file: u32,
+        depth: u16,
+        section: Section,
+        found: bool,
+    },
+    /// *Show all* under Recent.
+    More(u16),
+    Note(u32),
+}
+
+/// A line of the listing that isn't a file, put into words when drawn so a language
+/// switch rewords it at once (D-151).
+enum Note {
+    /// How many search results there are (D-198).
+    Matches(usize),
+    /// A folder could not be read: the operating system's words.
+    Error(String),
+}
+
+impl Note {
+    fn text(&self) -> String {
+        match self {
+            Self::Matches(count) => i18n::tf("browser-matches", &[("count", (*count).into())]),
+            Self::Error(error) => error.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Selected {
+    path: PathBuf,
+    section: Section,
+}
+
+/// A search's results, kept so a longer query only filters them (D-197).
+struct Found {
+    terms: Vec<String>,
+    scope: Option<PathBuf>,
+    listing: Arc<Libraries>,
+    kits: Vec<(u16, u32)>,
+    files: Vec<(u16, u32)>,
+}
+
+/// What a click on a row asks for, done once the rows are drawn.
+enum Do {
+    Toggle {
+        section: Section,
+        root: u16,
+        folder: u32,
+        subtree: bool,
+    },
+    Head(Head),
+    ShowAllRecent,
+    Scope(PathBuf),
+    ShowInFolder(PathBuf),
+}
 
 #[derive(Default)]
 pub struct Library {
-    listing: Option<Arc<Vec<LibraryFolder>>>,
-    expanded: HashSet<PathBuf>,
-    /// Kit folders by absolute path, worded as *88 keys · A1–C9* when shown (D-151).
-    kits: HashMap<PathBuf, KitFolder>,
-    /// The one subfolder a kit keeps its files in, by the kit's path (D-114).
-    inner: HashMap<PathBuf, String>,
+    listing: Option<Arc<Libraries>>,
+    /// Expanded folders by section, library folder and folder index (D-197).
+    expanded: HashSet<(Section, u16, u32)>,
+    /// Library folders seen before: a new one starts open.
+    seen: HashSet<PathBuf>,
+    /// Kits by library folder and folder index.
+    kits: HashMap<(u16, u32), usize>,
+    /// The lowercased path of every folder, per library folder, built for the first
+    /// search after the listing changes.
+    folder_paths: Vec<Vec<String>>,
     rows: Vec<Row>,
+    notes: Vec<Note>,
     query: String,
-    selected: Option<PathBuf>,
+    /// *Search in this folder* (D-198).
+    scope: Option<PathBuf>,
+    found: Option<Found>,
+    recent: Vec<PathBuf>,
+    favourites: Vec<PathBuf>,
+    recent_closed: bool,
+    favourites_closed: bool,
+    recent_all: bool,
+    selected: Option<Selected>,
+    selected_row: Option<usize>,
     focus: bool,
+    /// A Browser row or its search box had the keyboard last frame, so Left and Right
+    /// are the Browser's, not the playhead's (D-198, D-174).
+    has_focus: bool,
     reveal: Option<usize>,
+    /// The row widgets drawn last frame, to tell when one has the focus.
+    row_ids: HashSet<Id>,
     /// Where files from another app are being dragged, in points (D-124).
     pub drag: Option<Pos2>,
     /// Files from another app dropped this frame, for a folder row to take (D-124).
@@ -47,42 +165,6 @@ pub struct Library {
     pending: Option<PathBuf>,
     /// The dock's area, for drops and pastes.
     panel: Option<Rect>,
-}
-
-enum Row {
-    Folder {
-        path: PathBuf,
-        depth: usize,
-        count: Option<usize>,
-        /// The kit, when the folder is a keysound kit.
-        kit: Option<KitFolder>,
-    },
-    Sample {
-        path: PathBuf,
-        depth: usize,
-    },
-    Note(Note),
-}
-
-/// A line of the listing that isn't a file, put into words when drawn so a language
-/// switch rewords it at once (D-151).
-enum Note {
-    /// The search found more than [`MAX_RESULTS`].
-    Limit,
-    /// A folder listing stopped at this many files.
-    Truncated(usize),
-    /// A folder could not be read: the operating system's words.
-    Error(String),
-}
-
-impl Note {
-    fn text(&self) -> String {
-        match self {
-            Self::Limit => i18n::t("browser-limit"),
-            Self::Truncated(count) => i18n::tf("browser-truncated", &[("count", (*count).into())]),
-            Self::Error(error) => error.clone(),
-        }
-    }
 }
 
 impl Library {
@@ -116,22 +198,62 @@ impl Library {
             }
             return;
         }
+        let mut dirty = false;
         if !same_listing(self.listing.as_ref(), state.library.as_ref()) {
-            let first = self.listing.is_none();
-            self.listing = state.library.clone();
-            if first && let Some(list) = &self.listing {
-                self.expanded
-                    .extend(list.iter().map(|folder| folder.root.clone()));
-            }
-            self.rebuild();
+            self.replace_listing(state.library.clone());
+            dirty = true;
         }
-        let search = ui.add(
-            TextEdit::singleline(&mut self.query)
-                .id(search_id())
-                .hint_text(i18n::t("browser-search"))
-                .desired_width(ui.available_width()),
-        );
-        if search.changed() {
+        if self.recent != state.settings.library_recent
+            || self.favourites != state.settings.library_favourites
+        {
+            self.recent = state.settings.library_recent.clone();
+            self.favourites = state.settings.library_favourites.clone();
+            dirty = true;
+        }
+        let search_focused = ui.memory(|memory| memory.has_focus(search_id()));
+        // Ctrl+F (Cmd+F) searches, inside the selected folder when one is (D-198).
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            if let Some(folder) = self.selected_folder() {
+                self.scope = Some(folder);
+                dirty = true;
+            }
+            ui.memory_mut(|memory| memory.request_focus(search_id()));
+        }
+        // Backspace in an empty box drops the folder chip.
+        if search_focused
+            && self.query.is_empty()
+            && self.scope.is_some()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace))
+        {
+            self.scope = None;
+            dirty = true;
+        }
+        ui.horizontal(|ui| {
+            if let Some(scope) = &self.scope {
+                let name = scope.file_name().map_or_else(
+                    || scope.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                let chip = ui
+                    .add(Button::new((
+                        i18n::tf("browser-scope", &[("folder", name.as_str().into())]),
+                        t::icon(icons::X).size(t::META_SIZE),
+                    )))
+                    .on_hover_text(i18n::t("browser-clear-scope"));
+                if chip.clicked() {
+                    self.scope = None;
+                    dirty = true;
+                }
+            }
+            let search = ui.add(
+                TextEdit::singleline(&mut self.query)
+                    .id(search_id())
+                    .hint_text(i18n::t("browser-search"))
+                    .desired_width(ui.available_width()),
+            );
+            dirty |= search.changed();
+        });
+        if dirty {
             self.rebuild();
         }
         // The action bar stays at the bottom of the dock, whatever the list scrolls to.
@@ -141,69 +263,13 @@ impl Library {
                 ..Default::default()
             }))
             .show_separator_line(true)
-            .show_inside(ui, |ui| {
-                let Some(path) = self.selected.clone() else {
-                    widgets::help(ui, &keys::t("browser-help"));
-                    return;
-                };
-                if let Some(kit) = self.kits.get(&path) {
-                    let summary = super::rail::kit_summary(kit);
-                    kit_actions(
-                        ui,
-                        &path,
-                        &self.kit_name(&path),
-                        &summary,
-                        channel,
-                        ready,
-                        emit,
-                    );
-                    return;
-                }
-                let name = path.file_name().map_or_else(
-                    || i18n::t("rail-sample"),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                ui.add(egui::Label::new(t::meta(name, t::TEXT)).truncate());
-                ui.horizontal(|ui| {
-                    ui.add_enabled_ui(ready, |ui| {
-                        if t::icon_button(ui, icons::PLAY, &i18n::t("browser-preview-selected"))
-                            .clicked()
-                        {
-                            emit(Intent::Job(Job::AuditionFile(path.clone())));
-                        }
-                        if let Some(channel) = channel {
-                            let load = t::primary(
-                                ui,
-                                i18n::tf(
-                                    "browser-load-into",
-                                    &[("channel", channel.name.as_str().into())],
-                                ),
-                            );
-                            if widgets::describe(
-                                load,
-                                &i18n::t("browser-load-into-hint"),
-                                &i18n::t("key-double-click"),
-                            )
-                            .clicked()
-                            {
-                                use_sample(emit, &path, Some(channel));
-                            }
-                        }
-                        let create = ui.button(i18n::t("browser-new-channel"));
-                        if widgets::describe(create, &i18n::t("browser-new-channel-hint"), "")
-                            .clicked()
-                        {
-                            use_sample(emit, &path, None);
-                        }
-                    });
-                });
-            });
+            .show_inside(ui, |ui| self.actions(ui, channel, ready, emit));
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 top: t::SMALL as i8,
                 ..Default::default()
             }))
-            .show_inside(ui, |ui| self.rows(ui, channel, ready, emit));
+            .show_inside(ui, |ui| self.rows(ui, state, channel, ready, emit));
         // D-124: a drop in the dock but on no folder goes to the only folder, if one.
         if self.drop_here() {
             let drop = self.drop.take().expect("checked above");
@@ -218,6 +284,19 @@ impl Library {
         {
             ui.ctx().request_repaint();
         }
+    }
+
+    /// Whether a Browser row or its search box had the keyboard last frame, so the
+    /// arrow keys are the Browser's (D-198).
+    pub fn has_focus(&self) -> bool {
+        self.has_focus
+    }
+
+    /// Closes every folder of the tree but the library folders themselves (D-198).
+    pub fn collapse_all(&mut self) {
+        self.expanded
+            .retain(|(section, _, folder)| *section != Section::Tree || *folder == 0);
+        self.rebuild();
     }
 
     fn drop_here(&self) -> bool {
@@ -243,28 +322,472 @@ impl Library {
         self.panel.is_some_and(|panel| panel.contains(at))
     }
 
-    /// Selects `path` and scrolls to it once the listing has it, opening its folders
-    /// (D-124: a file just copied into the library).
+    /// Selects `path` in the tree and scrolls to it once the listing has it, opening its
+    /// folders: a file just copied into the library (D-124), or *Show in folder*
+    /// (D-198), which also clears the search.
     pub fn show_file(&mut self, path: PathBuf) {
-        let roots = self
-            .listing
-            .iter()
-            .flat_map(|list| list.iter().map(|folder| folder.root.clone()))
-            .collect::<Vec<_>>();
-        for folder in path.ancestors().skip(1) {
-            self.expanded.insert(folder.to_path_buf());
-            if roots.iter().any(|root| root == folder) {
-                break;
-            }
-        }
         self.folder = path.parent().map(Path::to_path_buf);
-        self.selected = Some(path.clone());
+        self.selected = Some(Selected {
+            path: path.clone(),
+            section: Section::Tree,
+        });
         self.pending = Some(path);
         self.rebuild();
     }
 
-    fn rows(&mut self, ui: &mut Ui, channel: Option<&Channel>, ready: bool, emit: Emit<'_>) {
+    fn listing(&self, root: u16) -> Option<&LibraryFolder> {
+        self.listing.as_ref()?.get(usize::from(root)).map(|l| &**l)
+    }
+
+    fn replace_listing(&mut self, next: Option<Arc<Libraries>>) {
+        // Expanded folders carry over by path, since indexes change with the listing.
+        let open: Vec<(Section, PathBuf)> = self
+            .expanded
+            .iter()
+            .filter_map(|&(section, root, folder)| {
+                Some((section, self.listing(root)?.folder_path(folder)))
+            })
+            .collect();
+        self.listing = next;
+        self.expanded.clear();
+        self.folder_paths.clear();
+        self.found = None;
+        self.kits.clear();
+        let Some(listing) = self.listing.clone() else {
+            return;
+        };
+        for (r, folder) in listing.iter().enumerate() {
+            for (k, kit) in folder.kits.iter().enumerate() {
+                self.kits.insert((r as u16, kit.folder), k);
+            }
+            // A library folder seen for the first time starts open.
+            if self.seen.insert(folder.root.clone()) {
+                self.expanded.insert((Section::Tree, r as u16, 0));
+            }
+        }
+        for (section, path) in open {
+            if let Some((root, Entry::Folder(folder))) = self.find(&path) {
+                self.expanded.insert((section, root, folder));
+            }
+        }
+    }
+
+    /// The library folder and entry `path` names, the first library folder holding it
+    /// winning when they nest.
+    fn find(&self, path: &Path) -> Option<(u16, Entry)> {
+        self.listing
+            .as_ref()?
+            .iter()
+            .enumerate()
+            .find_map(|(r, listing)| Some((r as u16, listing.find(path)?)))
+    }
+
+    fn kit(&self, root: u16, folder: u32) -> Option<&KitFolder> {
+        let k = *self.kits.get(&(root, folder))?;
+        self.listing(root)?.kits.get(k)
+    }
+
+    fn selected_folder(&self) -> Option<PathBuf> {
+        let selected = self.selected.as_ref()?;
+        matches!(self.find(&selected.path), Some((_, Entry::Folder(_))))
+            .then(|| selected.path.clone())
+    }
+
+    fn rebuild(&mut self) {
+        if let Some(pending) = self.pending.clone()
+            && let Some((root, entry)) = self.find(&pending)
+        {
+            // *Show in folder* and a fresh copy show the file in the tree.
+            self.query.clear();
+            self.scope = None;
+            let listing = self.listing(root).expect("found in it");
+            let mut folder = match entry {
+                Entry::Folder(f) => listing.folders[f as usize].parent,
+                Entry::File(f) => listing.files[f as usize].folder,
+            };
+            let mut open = Vec::new();
+            while folder != hs_session::library::NONE {
+                open.push(folder);
+                folder = listing.folders[folder as usize].parent;
+            }
+            for folder in open {
+                self.expanded.insert((Section::Tree, root, folder));
+            }
+            self.pending = None;
+            self.fill_rows();
+            self.selected_row = self.rows.iter().position(|&row| {
+                row_section(row) == Some(Section::Tree)
+                    && self.row_entry(row) == Some((root, entry))
+            });
+            self.reveal = self.selected_row;
+            return;
+        }
+        self.fill_rows();
+        self.selected_row = self.selected.clone().and_then(|selected| {
+            let (root, entry) = self.find(&selected.path)?;
+            let matches = |row: &Row| self.row_entry(*row) == Some((root, entry));
+            self.rows
+                .iter()
+                .position(|row| matches(row) && row_section(*row) == Some(selected.section))
+                .or_else(|| self.rows.iter().position(matches))
+        });
+    }
+
+    fn row_entry(&self, row: Row) -> Option<(u16, Entry)> {
+        match row {
+            Row::Folder { root, folder, .. } => Some((root, Entry::Folder(folder))),
+            Row::Sample { root, file, .. } => Some((root, Entry::File(file))),
+            _ => None,
+        }
+    }
+
+    fn row_path(&self, row: Row) -> Option<PathBuf> {
+        let (root, entry) = self.row_entry(row)?;
+        Some(self.listing(root)?.entry_path(entry))
+    }
+
+    fn fill_rows(&mut self) {
+        self.rows.clear();
+        self.notes.clear();
+        let Some(listing) = self.listing.clone() else {
+            return;
+        };
+        let terms: Vec<String> = fold(&self.query)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        if !terms.is_empty() || self.scope.is_some() {
+            self.search(&listing, terms);
+            return;
+        }
+        self.found = None;
+        // Recent (D-198): what was loaded last, checked against the listing, never the disk.
+        let recent: Vec<(u16, Entry)> = self
+            .recent
+            .iter()
+            .filter_map(|path| self.find(path))
+            .filter(|&(root, entry)| match entry {
+                Entry::Folder(folder) => self.kit(root, folder).is_some(),
+                Entry::File(_) => true,
+            })
+            .take(MAX_LIBRARY_RECENT)
+            .collect();
+        if !recent.is_empty() {
+            self.rows.push(Row::Header(Head::Recent));
+            if !self.recent_closed {
+                let shown = if self.recent_all {
+                    recent.len()
+                } else {
+                    RECENT_SHOWN
+                };
+                for &(root, entry) in recent.iter().take(shown) {
+                    self.rows
+                        .push(entry_row(root, entry, 1, Section::Recent, false));
+                }
+                if recent.len() > shown {
+                    self.rows.push(Row::More(recent.len() as u16));
+                }
+            }
+        }
+        let favourites: Vec<(u16, Entry)> = self
+            .favourites
+            .iter()
+            .filter_map(|path| self.find(path))
+            .collect();
+        if !favourites.is_empty() {
+            self.rows.push(Row::Header(Head::Favourites));
+            if !self.favourites_closed {
+                for (i, &(root, entry)) in favourites.iter().enumerate() {
+                    let section = Section::Favourite(i as u16);
+                    self.rows.push(entry_row(root, entry, 1, section, false));
+                    if let Entry::Folder(folder) = entry
+                        && self.expanded.contains(&(section, root, folder))
+                    {
+                        self.push_children(&listing[usize::from(root)], root, folder, 2, section);
+                    }
+                }
+            }
+        }
+        for (r, folder) in listing.iter().enumerate() {
+            let root = r as u16;
+            self.rows.push(Row::Folder {
+                root,
+                folder: 0,
+                depth: 0,
+                section: Section::Tree,
+                found: false,
+            });
+            if !self.expanded.contains(&(Section::Tree, root, 0)) {
+                continue;
+            }
+            if let Some(error) = &folder.error {
+                self.notes.push(Note::Error(error.clone()));
+                self.rows.push(Row::Note(self.notes.len() as u32 - 1));
+            }
+            self.push_children(folder, root, 0, 1, Section::Tree);
+        }
+    }
+
+    /// A folder's subfolders and files, merged in natural order (D-197), and the open
+    /// subfolders' rows below each. Folders with no audio under them are left out.
+    fn push_children(
+        &mut self,
+        listing: &LibraryFolder,
+        root: u16,
+        folder: u32,
+        depth: u16,
+        section: Section,
+    ) {
+        let mut stack = vec![(folder, depth)];
+        // Depth first without recursion: each frame is a folder whose rows come next.
+        let mut pending: Vec<Vec<(bool, u32)>> = Vec::new();
+        let merged = |f: u32| -> Vec<(bool, u32)> {
+            let mut dirs = listing
+                .children(f)
+                .filter(|&c| listing.folders[c as usize].total > 0)
+                .peekable();
+            let mut files = listing.own_files(f).peekable();
+            let mut out = Vec::new();
+            loop {
+                let next = match (dirs.peek(), files.peek()) {
+                    (Some(&d), Some(&file)) => {
+                        let order = natural_order(listing.folder_name(d), listing.file_name(file));
+                        order.is_le()
+                    }
+                    (Some(_), None) => true,
+                    (None, Some(_)) => false,
+                    (None, None) => break,
+                };
+                if next {
+                    out.push((true, dirs.next().expect("peeked")));
+                } else {
+                    out.push((false, files.next().expect("peeked")));
+                }
+            }
+            out.reverse();
+            out
+        };
+        pending.push(merged(folder));
+        while let Some(items) = pending.last_mut() {
+            let Some((is_dir, index)) = items.pop() else {
+                pending.pop();
+                stack.pop();
+                continue;
+            };
+            let depth = stack.last().expect("one per pending").1;
+            if is_dir {
+                self.rows.push(Row::Folder {
+                    root,
+                    folder: index,
+                    depth,
+                    section,
+                    found: false,
+                });
+                if self.expanded.contains(&(section, root, index)) {
+                    stack.push((index, depth + 1));
+                    pending.push(merged(index));
+                }
+            } else {
+                self.rows.push(Row::Sample {
+                    root,
+                    file: index,
+                    depth,
+                    section,
+                    found: false,
+                });
+            }
+        }
+    }
+
+    /// Every match, kits first (D-197, D-198): each word must be in the folder path or
+    /// the name, ignoring case; a word with `/` may span both.
+    fn search(&mut self, listing: &Arc<Libraries>, terms: Vec<String>) {
+        if self.folder_paths.len() != listing.len() {
+            self.folder_paths = listing
+                .iter()
+                .map(|l| {
+                    (0..l.folders.len() as u32)
+                        .map(|f| l.folder_lower_relative(f))
+                        .collect()
+                })
+                .collect();
+        }
+        let scope = self.scope.clone();
+        let within = scope.as_ref().and_then(|path| match self.find(path) {
+            Some((root, Entry::Folder(folder))) => Some((root, folder)),
+            _ => None,
+        });
+        if scope.is_some() && within.is_none() {
+            // The folder is gone: search everything.
+            self.scope = None;
+        }
+        // D-197: a query that only grows filters the last matches.
+        let narrows = self.found.as_ref().is_some_and(|found| {
+            Arc::ptr_eq(&found.listing, listing)
+                && found.scope == self.scope
+                && found
+                    .terms
+                    .iter()
+                    .all(|old| terms.iter().any(|new| new.contains(old.as_str())))
+        });
+        let paths = &self.folder_paths;
+        let matches = |root: u16, folder: u32, name: &str| -> bool {
+            let path = &paths[usize::from(root)][folder as usize];
+            terms.iter().all(|term| {
+                path.contains(term.as_str())
+                    || name.contains(term.as_str())
+                    || (term.contains('/') && spans(path, name, term))
+            })
+        };
+        let in_range = |root: u16, folder: u32| -> bool {
+            within.is_none_or(|(r, f)| {
+                let l = &listing[usize::from(r)];
+                r == root && folder >= f && folder < l.folders[f as usize].subtree_end
+            })
+        };
+        let (kits, files) = match self.found.take().filter(|_| narrows) {
+            Some(found) => (
+                found
+                    .kits
+                    .into_iter()
+                    .filter(|&(root, folder)| self.kit_matches(root, folder, &matches))
+                    .collect(),
+                found
+                    .files
+                    .into_iter()
+                    .filter(|&(root, file)| {
+                        let l = &listing[usize::from(root)];
+                        matches(root, l.files[file as usize].folder, l.file_lower(file))
+                    })
+                    .collect(),
+            ),
+            None => {
+                let mut kits = Vec::new();
+                let mut files = Vec::new();
+                for (r, l) in listing.iter().enumerate() {
+                    let root = r as u16;
+                    let folders = match within {
+                        Some((wr, _)) if wr != root => continue,
+                        Some((_, f)) => f..l.folders[f as usize].subtree_end,
+                        None => 0..l.folders.len() as u32,
+                    };
+                    for kit in &l.kits {
+                        if in_range(root, kit.folder)
+                            && self.kit_matches(root, kit.folder, &matches)
+                        {
+                            kits.push((root, kit.folder));
+                        }
+                    }
+                    for folder in folders {
+                        for file in l.own_files(folder) {
+                            if matches(root, folder, l.file_lower(file)) {
+                                files.push((root, file));
+                            }
+                        }
+                    }
+                }
+                (kits, files)
+            }
+        };
+        let total = kits.len() + files.len();
+        if total > 0 {
+            self.notes.push(Note::Matches(total));
+            self.rows.push(Row::Note(0));
+        }
+        for &(root, folder) in &kits {
+            self.rows.push(Row::Folder {
+                root,
+                folder,
+                depth: 0,
+                section: Section::Tree,
+                found: true,
+            });
+        }
+        for &(root, file) in &files {
+            self.rows.push(Row::Sample {
+                root,
+                file,
+                depth: 0,
+                section: Section::Tree,
+                found: true,
+            });
+        }
+        self.found = Some(Found {
+            terms,
+            scope: self.scope.clone(),
+            listing: Arc::clone(listing),
+            kits,
+            files,
+        });
+    }
+
+    /// A kit matches on its path and the subfolder it keeps its files in (D-114).
+    fn kit_matches(
+        &self,
+        root: u16,
+        folder: u32,
+        matches: &impl Fn(u16, u32, &str) -> bool,
+    ) -> bool {
+        let inner = self
+            .kit(root, folder)
+            .and_then(|kit| kit.inner.as_deref())
+            .map(fold)
+            .unwrap_or_default();
+        matches(root, folder, &inner)
+    }
+
+    fn actions(&mut self, ui: &mut Ui, channel: Option<&Channel>, ready: bool, emit: Emit<'_>) {
+        let Some(selected) = self.selected.clone() else {
+            widgets::help(ui, &keys::t("browser-help"));
+            return;
+        };
+        let path = selected.path;
+        match self.find(&path) {
+            Some((root, Entry::Folder(folder))) => {
+                if let Some(kit) = self.kit(root, folder) {
+                    let summary = super::rail::kit_summary(kit);
+                    let name = self.kit_name(root, folder);
+                    kit_actions(ui, &path, &name, &summary, channel, ready, emit);
+                    return;
+                }
+                let listing = self.listing(root).expect("found in it");
+                let name = display_name(&path);
+                let total = listing.folders[folder as usize].total;
+                ui.horizontal(|ui| {
+                    ui.label(t::icon(icons::FOLDER).size(t::META_SIZE));
+                    ui.add(egui::Label::new(t::meta(name, t::TEXT)).truncate());
+                });
+                ui.label(t::meta(
+                    i18n::tf(
+                        "browser-folder-files",
+                        &[("count", (total as usize).into())],
+                    ),
+                    t::MUTED,
+                ));
+                if ui.button(i18n::t("browser-search-in")).clicked() {
+                    self.scope = Some(path);
+                    ui.memory_mut(|memory| memory.request_focus(search_id()));
+                    self.rebuild();
+                }
+            }
+            Some((_, Entry::File(_))) => sample_actions(ui, &path, channel, ready, emit),
+            None => widgets::help(ui, &keys::t("browser-help")),
+        }
+    }
+
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        state: &Snapshot,
+        channel: Option<&Channel>,
+        ready: bool,
+        emit: Emit<'_>,
+    ) {
         let search_focused = ui.memory(|memory| memory.has_focus(search_id()));
+        let focused_row = ui
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| self.row_ids.contains(&id));
+        self.has_focus = search_focused || focused_row;
         if self.listing.is_none() {
             ui.label(t::muted(i18n::t("browser-reading")));
             return;
@@ -273,25 +796,8 @@ impl Library {
             ui.label(t::muted(i18n::t("browser-no-match")));
             return;
         }
-        let focused = search_focused
-            || self
-                .selected
-                .as_ref()
-                .and_then(|path| ui.data(|data| data.get_temp::<Id>(sample_id(path))))
-                .is_some_and(|id| ui.memory(|memory| memory.has_focus(id)));
-        if ready && focused {
-            let move_by = ui.input_mut(|i| {
-                if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                    1
-                } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                    -1
-                } else {
-                    0
-                }
-            });
-            if move_by != 0 {
-                self.step(move_by, !search_focused, emit);
-            }
+        if ready && self.has_focus {
+            self.keyboard(ui, focused_row, search_focused, channel, emit);
         }
         let mut scroll = ScrollArea::vertical()
             .id_salt("library-rows")
@@ -300,7 +806,7 @@ impl Library {
             let height = ui.available_height();
             scroll = scroll.vertical_scroll_offset((index as f32 * ROW - height / 2.0).max(0.0));
         }
-        let mut toggle = None;
+        let mut todo: Option<Do> = None;
         // D-124: files dragged in from another app light the folder they would go to.
         let drag = self.drag;
         let drop = self.drop.as_ref().map(|drop| drop.pos);
@@ -312,10 +818,7 @@ impl Library {
             if drag.is_some_and(|at| rect.contains(at)) {
                 ui.painter()
                     .rect_filled(rect, t::SMALL, t::ACCENT.gamma_multiply(0.18));
-                let name = folder.file_name().map_or_else(
-                    || folder.display().to_string(),
-                    |n| n.to_string_lossy().into(),
-                );
+                let name = display_name(folder);
                 widgets::hint(
                     ui.ctx(),
                     widgets::Hint::new(i18n::tf(
@@ -328,34 +831,127 @@ impl Library {
                 dropped_on = Some(folder.to_path_buf());
             }
         };
+        let mut ids = HashSet::new();
+        let mut picked: Option<(usize, Selected, bool)> = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().interact_size.y = ROW;
-        scroll.show_rows(ui, ROW, self.rows.len(), |ui, range| {
-            for row in &self.rows[range] {
+        let rows = std::mem::take(&mut self.rows);
+        scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
+            for (index, &row) in rows.iter().enumerate().skip(range.start).take(range.len()) {
+                let selected_here = self.selected_row == Some(index);
                 match row {
-                    Row::Folder {
-                        path,
-                        depth,
-                        count,
-                        kit,
-                    } => {
-                        let name = path.file_name().map_or_else(
-                            || path.display().to_string(),
-                            |name| name.to_string_lossy().into_owned(),
+                    Row::Header(head) => {
+                        let (closed, label) = match head {
+                            Head::Recent => (self.recent_closed, i18n::t("browser-recent")),
+                            Head::Favourites => {
+                                (self.favourites_closed, i18n::t("browser-favourites"))
+                            }
+                        };
+                        let caret = if closed {
+                            icons::CARET_RIGHT
+                        } else {
+                            icons::CARET_DOWN
+                        };
+                        let glyph = match head {
+                            Head::Recent => icons::CLOCK_COUNTER_CLOCKWISE,
+                            Head::Favourites => icons::STAR,
+                        };
+                        let response = row_button(
+                            ui,
+                            0,
+                            (
+                                t::icon(caret).size(t::META_SIZE),
+                                t::icon(glyph).size(t::META_SIZE).color(t::MUTED),
+                                label,
+                            ),
+                            None,
+                            false,
+                            false,
+                            Id::new(("browser-head", head)),
+                            Sense::click(),
                         );
-                        let glyph = if self.expanded.contains(path) {
+                        ids.insert(response.id);
+                        if response.clicked() {
+                            todo = Some(Do::Head(head));
+                        }
+                        if head == Head::Recent {
+                            response.context_menu(|ui| {
+                                if ui.button(i18n::t("browser-clear-recent")).clicked() {
+                                    emit(Intent::Job(Job::ForgetLibraryRecent(None)));
+                                    ui.close();
+                                }
+                            });
+                        }
+                    }
+                    Row::More(count) => {
+                        let response = row_button(
+                            ui,
+                            1,
+                            t::muted(i18n::tf("browser-show-all", &[("count", count.into())])),
+                            None,
+                            false,
+                            false,
+                            Id::new("browser-recent-more"),
+                            Sense::click(),
+                        );
+                        ids.insert(response.id);
+                        if response.clicked() {
+                            todo = Some(Do::ShowAllRecent);
+                        }
+                    }
+                    Row::Note(note) => {
+                        let note = self
+                            .notes
+                            .get(note as usize)
+                            .map_or_else(String::new, Note::text);
+                        // Left-aligned with the rows, not centred in the dock.
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), ROW),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_space(t::SMALL);
+                                ui.add(egui::Label::new(t::muted(&note)).truncate())
+                                    .on_hover_text(note);
+                            },
+                        );
+                    }
+                    Row::Folder {
+                        root,
+                        folder,
+                        depth,
+                        section,
+                        found,
+                    } => {
+                        let Some(listing) = self.listing(root) else {
+                            continue;
+                        };
+                        let path = listing.folder_path(folder);
+                        let open = self.expanded.contains(&(section, root, folder));
+                        let caret = t::icon(if open {
                             icons::CARET_DOWN
                         } else {
                             icons::CARET_RIGHT
-                        };
-                        let caret = t::icon(glyph).size(t::META_SIZE);
-                        if let Some(kit) = kit {
+                        })
+                        .size(t::META_SIZE);
+                        let favourite = self.favourites.contains(&path);
+                        let id = Id::new(("browser-folder", section, root, folder));
+                        let status = (folder == 0 && section == Section::Tree)
+                            .then(|| state.library_status.get(usize::from(root)).copied())
+                            .flatten();
+                        let total = listing.folders[folder as usize].total as usize;
+                        let response = if let Some(kit) = self.kit(root, folder) {
                             let summary = super::rail::kit_summary(kit);
-                            let name = self.kit_name(path);
-                            let selected = self.selected.as_ref() == Some(path);
+                            let mut name = self.kit_name(root, folder);
+                            if found {
+                                let hint =
+                                    folder_hint(listing, listing.folders[folder as usize].parent);
+                                if !hint.is_empty() {
+                                    name = format!("{name}   {hint}");
+                                }
+                            }
                             let response = row_button(
                                 ui,
-                                *depth,
+                                usize::from(depth),
                                 (
                                     caret,
                                     t::icon(icons::PIANO_KEYS)
@@ -364,8 +960,10 @@ impl Library {
                                     name,
                                     t::meta(&summary, t::MUTED),
                                 ),
-                                selected,
                                 None,
+                                favourite,
+                                selected_here,
+                                id,
                                 Sense::click_and_drag(),
                             )
                             .on_hover_text(path.display().to_string());
@@ -377,46 +975,163 @@ impl Library {
                                         &[("summary", summary.as_str().into())],
                                     ))
                                     .key(i18n::t("key-click"), i18n::t("browser-do-select-open"))
-                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-kit")),
+                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-kit"))
+                                    .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
                                 );
                             }
                             if ready {
                                 response.dnd_set_drag_payload(DragItem::Kit(path.clone()));
                             }
-                            if response.clicked() {
-                                self.selected = Some(path.clone());
-                                toggle = Some(path.clone());
-                            }
+                            response
                         } else {
-                            let label = count
-                                .map_or_else(|| name.clone(), |count| format!("{name}  {count}"));
-                            let response =
-                                row_button(ui, *depth, (caret, label), false, None, Sense::click());
-                            target(ui, response.rect, Some(path));
-                            if response.clicked() {
-                                toggle = Some(path.clone());
-                                self.folder = Some(path.clone());
+                            let name = display_name(&path);
+                            let right = match status {
+                                Some(RootState::Scanning(n)) => {
+                                    i18n::tf("browser-scanning", &[("count", n.into())])
+                                }
+                                Some(RootState::Checking) => i18n::t("browser-checking"),
+                                Some(RootState::Stopped(n)) => {
+                                    i18n::tf("browser-stopped", &[("count", n.into())])
+                                }
+                                _ => total.to_string(),
+                            };
+                            let right = t::meta(right, t::MUTED);
+                            let stop = match status {
+                                Some(RootState::Scanning(_)) => {
+                                    Some((icons::STOP, "browser-stop", true))
+                                }
+                                Some(RootState::Stopped(_)) => {
+                                    Some((icons::ARROW_CLOCKWISE, "browser-resume", false))
+                                }
+                                _ => None,
+                            };
+                            let row = |ui: &mut Ui| {
+                                row_button(
+                                    ui,
+                                    usize::from(depth),
+                                    (caret, name.clone()),
+                                    Some(right.clone()),
+                                    favourite,
+                                    selected_here,
+                                    id,
+                                    Sense::click(),
+                                )
+                                .on_hover_text(path.display().to_string())
+                            };
+                            let response = match stop {
+                                None => row(ui),
+                                Some((glyph, tip, scanning)) => {
+                                    // The row and, at its end, Stop or Resume (D-195).
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), ROW),
+                                        Sense::hover(),
+                                    );
+                                    let button = Rect::from_min_max(
+                                        egui::pos2(rect.right() - ROW, rect.top()),
+                                        rect.max,
+                                    );
+                                    let main = Rect::from_min_max(
+                                        rect.min,
+                                        egui::pos2(button.left() - t::SMALL, rect.bottom()),
+                                    );
+                                    let response = ui
+                                        .scope_builder(UiBuilder::new().max_rect(main), row)
+                                        .inner;
+                                    ui.scope_builder(UiBuilder::new().max_rect(button), |ui| {
+                                        if t::icon_button(ui, glyph, &i18n::t(tip)).clicked() {
+                                            let root = listing.root.clone();
+                                            emit(if scanning {
+                                                Intent::StopLibraryScan(root)
+                                            } else {
+                                                Intent::RescanLibrary(Some(root))
+                                            });
+                                        }
+                                    });
+                                    response
+                                }
+                            };
+                            target(ui, response.rect, Some(&path));
+                            if response.contains_pointer() {
+                                widgets::hint(
+                                    ui.ctx(),
+                                    widgets::Hint::new(i18n::t("browser-folder"))
+                                        .key(i18n::t("key-click"), i18n::t("browser-do-open"))
+                                        .key(
+                                            keys::t("key-alt-click"),
+                                            i18n::t("browser-do-subtree"),
+                                        )
+                                        .key(keys::t("key-paste"), i18n::t("browser-do-paste"))
+                                        .key(
+                                            i18n::t("key-right-click"),
+                                            i18n::t("browser-do-menu"),
+                                        ),
+                                );
                             }
+                            response
+                        };
+                        ids.insert(response.id);
+                        if selected_here && self.focus {
+                            response.request_focus();
+                            self.focus = false;
                         }
+                        if response.clicked() {
+                            let subtree = ui.input(|i| i.modifiers.alt);
+                            todo = Some(Do::Toggle {
+                                section,
+                                root,
+                                folder,
+                                subtree,
+                            });
+                            self.folder = Some(path.clone());
+                            picked = Some((
+                                index,
+                                Selected {
+                                    path: path.clone(),
+                                    section,
+                                },
+                                false,
+                            ));
+                        }
+                        response.context_menu(|ui| {
+                            self.folder_menu(
+                                ui, &path, root, folder, section, found, favourite, emit, &mut todo,
+                            );
+                        });
                     }
-                    Row::Sample { path, depth } => {
-                        let name = path.file_name().map_or_else(
-                            || i18n::t("rail-sample").into(),
-                            |name| name.to_string_lossy(),
-                        );
-                        let selected = self.selected.as_ref() == Some(path);
+                    Row::Sample {
+                        root,
+                        file,
+                        depth,
+                        section,
+                        found,
+                    } => {
+                        let Some(listing) = self.listing(root) else {
+                            continue;
+                        };
+                        let path = listing.file_path(file);
+                        let favourite = self.favourites.contains(&path);
+                        let name = listing.file_name(file).to_owned();
+                        let hint = if found {
+                            folder_hint(listing, listing.files[file as usize].folder)
+                        } else {
+                            String::new()
+                        };
                         let response = row_button(
                             ui,
-                            *depth,
+                            usize::from(depth),
                             (
                                 t::icon(icons::FILE_AUDIO).size(t::META_SIZE),
-                                name.into_owned(),
+                                name,
+                                t::meta(hint, t::MUTED),
                             ),
-                            selected,
-                            Some(sample_id(path)),
+                            None,
+                            favourite,
+                            selected_here,
+                            Id::new(("browser-file", section, root, file)),
                             Sense::click_and_drag(),
                         )
                         .on_hover_text(path.display().to_string());
+                        ids.insert(response.id);
                         target(ui, response.rect, path.parent());
                         if response.contains_pointer() {
                             widgets::hint(
@@ -424,40 +1139,88 @@ impl Library {
                                 widgets::Hint::new(i18n::t("rail-sample"))
                                     .key(i18n::t("key-click"), i18n::t("browser-do-preview"))
                                     .key(i18n::t("key-double-click"), i18n::t("browser-do-load"))
-                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-sample")),
+                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-sample"))
+                                    .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
                             );
                         }
-                        if selected && self.focus {
+                        if selected_here && self.focus {
                             response.request_focus();
                             self.focus = false;
                         }
                         if ready {
                             response.dnd_set_drag_payload(DragItem::Sample(path.clone()));
                             if response.double_clicked() {
-                                use_sample(emit, path, channel);
+                                use_sample(emit, &path, channel);
                             } else if response.clicked() {
-                                self.selected = Some(path.clone());
                                 self.folder = path.parent().map(Path::to_path_buf);
-                                emit(Intent::Job(Job::AuditionFile(path.clone())));
+                                picked = Some((
+                                    index,
+                                    Selected {
+                                        path: path.clone(),
+                                        section,
+                                    },
+                                    true,
+                                ));
                             }
                         }
-                    }
-                    Row::Note(note) => {
-                        let note = note.text();
-                        ui.add_sized(
-                            [ui.available_width(), ROW],
-                            egui::Label::new(t::muted(&note)).truncate(),
-                        )
-                        .on_hover_text(note);
+                        response.context_menu(|ui| {
+                            favourite_item(ui, &path, favourite, emit);
+                            if (found || section != Section::Tree)
+                                && ui.button(i18n::t("browser-show-in-folder")).clicked()
+                            {
+                                todo = Some(Do::ShowInFolder(path.clone()));
+                                ui.close();
+                            }
+                            if ui.button(keys::t("browser-reveal")).clicked() {
+                                emit(Intent::Reveal(path.clone()));
+                                ui.close();
+                            }
+                            if section == Section::Recent
+                                && ui.button(i18n::t("browser-remove-recent")).clicked()
+                            {
+                                emit(Intent::Job(Job::ForgetLibraryRecent(Some(path.clone()))));
+                                ui.close();
+                            }
+                        });
                     }
                 }
             }
         });
-        if let Some(path) = toggle {
-            if !self.expanded.remove(&path) {
-                self.expanded.insert(path);
+        self.rows = rows;
+        self.row_ids = ids;
+        if let Some((index, selected, audition)) = picked {
+            if audition {
+                emit(Intent::Job(Job::AuditionFile(selected.path.clone())));
             }
-            self.rebuild();
+            self.selected = Some(selected);
+            self.selected_row = Some(index);
+        }
+        match todo {
+            Some(Do::Toggle {
+                section,
+                root,
+                folder,
+                subtree,
+            }) => self.toggle(section, root, folder, subtree),
+            Some(Do::Head(Head::Recent)) => {
+                self.recent_closed = !self.recent_closed;
+                self.rebuild();
+            }
+            Some(Do::Head(Head::Favourites)) => {
+                self.favourites_closed = !self.favourites_closed;
+                self.rebuild();
+            }
+            Some(Do::ShowAllRecent) => {
+                self.recent_all = true;
+                self.rebuild();
+            }
+            Some(Do::Scope(path)) => {
+                self.scope = Some(path);
+                ui.memory_mut(|memory| memory.request_focus(search_id()));
+                self.rebuild();
+            }
+            Some(Do::ShowInFolder(path)) => self.show_file(path),
+            None => {}
         }
         if let Some(folder) = dropped_on
             && let Some(drop) = self.drop.take()
@@ -466,176 +1229,293 @@ impl Library {
         }
     }
 
-    fn step(&mut self, direction: i32, focus: bool, emit: Emit<'_>) {
-        let current = self.rows.iter().position(
-            |row| matches!(row, Row::Sample { path, .. } if Some(path) == self.selected.as_ref()),
-        );
-        let index = if direction > 0 {
-            (current.map_or(0, |i| i + 1)..self.rows.len())
-                .find(|&i| matches!(self.rows[i], Row::Sample { .. }))
-        } else {
-            (0..current.unwrap_or(self.rows.len()))
-                .rev()
-                .find(|&i| matches!(self.rows[i], Row::Sample { .. }))
-        };
-        if let Some(i) = index
-            && let Row::Sample { path, .. } = &self.rows[i]
+    #[allow(clippy::too_many_arguments)] // The row's parts, passed flat.
+    fn folder_menu(
+        &self,
+        ui: &mut Ui,
+        path: &Path,
+        root: u16,
+        folder: u32,
+        section: Section,
+        found: bool,
+        favourite: bool,
+        emit: Emit<'_>,
+        todo: &mut Option<Do>,
+    ) {
+        favourite_item(ui, path, favourite, emit);
+        if ui.button(i18n::t("browser-search-in")).clicked() {
+            *todo = Some(Do::Scope(path.to_path_buf()));
+            ui.close();
+        }
+        if (found || section != Section::Tree)
+            && ui.button(i18n::t("browser-show-in-folder")).clicked()
         {
-            self.selected = Some(path.clone());
-            self.reveal = Some(i);
-            self.focus = focus;
-            emit(Intent::Job(Job::AuditionFile(path.clone())));
+            *todo = Some(Do::ShowInFolder(path.to_path_buf()));
+            ui.close();
+        }
+        if ui.button(keys::t("browser-reveal")).clicked() {
+            emit(Intent::Reveal(path.to_path_buf()));
+            ui.close();
+        }
+        if folder == 0 && section == Section::Tree {
+            ui.separator();
+            let root_path = self.listing(root).map(|l| l.root.clone());
+            if ui.button(i18n::t("browser-rescan-folder")).clicked() {
+                emit(Intent::RescanLibrary(root_path.clone()));
+                ui.close();
+            }
+            if ui.button(i18n::t("browser-remove-folder")).clicked() {
+                if let Some(root) = root_path {
+                    emit(Intent::Job(Job::RemoveLibrary(root)));
+                }
+                ui.close();
+            }
+        }
+    }
+
+    /// Opens or closes a folder, or with Alt everything inside it too (D-198).
+    fn toggle(&mut self, section: Section, root: u16, folder: u32, subtree: bool) {
+        let key = (section, root, folder);
+        let open = !self.expanded.contains(&key);
+        if subtree && let Some(listing) = self.listing.clone() {
+            let l = &listing[usize::from(root)];
+            for f in folder..l.folders[folder as usize].subtree_end {
+                if open {
+                    if l.folders[f as usize].total > 0 {
+                        self.expanded.insert((section, root, f));
+                    }
+                } else {
+                    self.expanded.remove(&(section, root, f));
+                }
+            }
+        } else if open {
+            self.expanded.insert(key);
+        } else {
+            self.expanded.remove(&key);
+        }
+        self.rebuild();
+    }
+
+    /// The Browser's keys while it has the focus (D-198): Up and Down through every
+    /// row, Left and Right to close and open, Enter to load or open.
+    fn keyboard(
+        &mut self,
+        ui: &Ui,
+        focused_row: bool,
+        search_focused: bool,
+        channel: Option<&Channel>,
+        emit: Emit<'_>,
+    ) {
+        let (down, up, left, right, enter) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                focused_row && i.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                focused_row && i.consume_key(Modifiers::NONE, Key::ArrowRight),
+                focused_row && i.consume_key(Modifiers::NONE, Key::Enter),
+            )
+        });
+        if down || up {
+            self.step(if down { 1 } else { -1 }, !search_focused, emit);
+            return;
+        }
+        let Some(index) = self.selected_row else {
+            return;
+        };
+        let Some(&row) = self.rows.get(index) else {
+            return;
+        };
+        match row {
+            Row::Folder {
+                root,
+                folder,
+                section,
+                ..
+            } => {
+                let open = self.expanded.contains(&(section, root, folder));
+                if (left && open) || (right && !open) {
+                    self.toggle(section, root, folder, false);
+                    self.focus = true;
+                } else if left {
+                    self.select_parent(index);
+                } else if enter {
+                    if self.kit(root, folder).is_some() {
+                        if let Some(path) = self.row_path(row) {
+                            use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
+                        }
+                    } else {
+                        self.toggle(section, root, folder, false);
+                        self.focus = true;
+                    }
+                }
+            }
+            Row::Sample { .. } => {
+                if left {
+                    self.select_parent(index);
+                } else if enter && let Some(path) = self.row_path(row) {
+                    use_sample(emit, &path, channel);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Selects the folder row a row sits in, for Left on a sample or a closed folder.
+    fn select_parent(&mut self, index: usize) {
+        let depth = row_depth(self.rows[index]);
+        if depth == 0 {
+            return;
+        }
+        if let Some(parent) = (0..index).rev().find(|&i| {
+            matches!(self.rows[i], Row::Folder { .. }) && row_depth(self.rows[i]) < depth
+        }) && let Some(path) = self.row_path(self.rows[parent])
+        {
+            let section = row_section(self.rows[parent]).unwrap_or(Section::Tree);
+            self.selected = Some(Selected { path, section });
+            self.selected_row = Some(parent);
+            self.reveal = Some(parent);
+            self.focus = true;
+        }
+    }
+
+    fn step(&mut self, direction: i32, focus: bool, emit: Emit<'_>) {
+        let selectable = |row: &Row| matches!(row, Row::Folder { .. } | Row::Sample { .. });
+        let index = if direction > 0 {
+            (self.selected_row.map_or(0, |i| i + 1)..self.rows.len())
+                .find(|&i| selectable(&self.rows[i]))
+        } else {
+            (0..self.selected_row.unwrap_or(self.rows.len()))
+                .rev()
+                .find(|&i| selectable(&self.rows[i]))
+        };
+        let Some(i) = index else {
+            return;
+        };
+        let row = self.rows[i];
+        let Some(path) = self.row_path(row) else {
+            return;
+        };
+        let section = row_section(row).unwrap_or(Section::Tree);
+        self.selected = Some(Selected {
+            path: path.clone(),
+            section,
+        });
+        self.selected_row = Some(i);
+        self.reveal = Some(i);
+        self.focus = focus;
+        // A sample is heard as it is reached; a folder is only selected.
+        if matches!(row, Row::Sample { .. }) {
+            emit(Intent::Job(Job::AuditionFile(path)));
         }
     }
 
     /// A kit's name in the Browser: its folder, then *› Half* when it keeps its files in
     /// one subfolder (D-114).
-    fn kit_name(&self, path: &Path) -> String {
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        match self.inner.get(path) {
+    fn kit_name(&self, root: u16, folder: u32) -> String {
+        let Some(listing) = self.listing(root) else {
+            return String::new();
+        };
+        let name = if folder == 0 {
+            display_name(&listing.root)
+        } else {
+            listing.folder_name(folder).to_owned()
+        };
+        match self.kit(root, folder).and_then(|kit| kit.inner.as_deref()) {
             Some(inner) => format!("{name} › {inner}"),
             None => name,
         }
     }
+}
 
-    fn rebuild(&mut self) {
-        self.fill_rows();
-        if let Some(pending) = &self.pending
-            && let Some(index) = self
-                .rows
-                .iter()
-                .position(|row| matches!(row, Row::Sample { path, .. } if path == pending))
-        {
-            self.reveal = Some(index);
-            self.pending = None;
-        }
-    }
-
-    fn fill_rows(&mut self) {
-        self.rows.clear();
-        let Some(listing) = &self.listing else {
-            self.kits.clear();
-            self.inner.clear();
-            return;
-        };
-        self.inner = listing
-            .iter()
-            .flat_map(|folder| {
-                folder
-                    .kits
-                    .iter()
-                    .filter_map(|kit| Some((kit_path(&folder.root, &kit.path), kit.inner.clone()?)))
-            })
-            .collect();
-        self.kits = listing
-            .iter()
-            .flat_map(|folder| {
-                folder
-                    .kits
-                    .iter()
-                    .map(|kit| (kit_path(&folder.root, &kit.path), kit.clone()))
-            })
-            .collect();
-        let terms: Vec<_> = self
-            .query
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
-        if !terms.is_empty() {
-            for folder in &**listing {
-                for kit in &folder.kits {
-                    let path = kit_path(&folder.root, &kit.path);
-                    let lower = format!(
-                        "{} {}",
-                        kit.path.to_lowercase(),
-                        kit.inner.as_deref().unwrap_or_default().to_lowercase()
-                    );
-                    if terms.iter().all(|term| lower.contains(term)) {
-                        if self.rows.len() >= MAX_RESULTS {
-                            self.rows.push(Row::Note(Note::Limit));
-                            return;
-                        }
-                        self.rows.push(Row::Folder {
-                            path,
-                            depth: 0,
-                            count: None,
-                            kit: Some(kit.clone()),
-                        });
-                    }
-                }
-            }
-            for folder in &**listing {
-                for file in &folder.files {
-                    let lower = file.to_lowercase();
-                    if terms.iter().all(|term| lower.contains(term)) {
-                        if self.rows.len() >= MAX_RESULTS {
-                            self.rows.push(Row::Note(Note::Limit));
-                            return;
-                        }
-                        self.rows.push(Row::Sample {
-                            path: folder.root.join(file),
-                            depth: 0,
-                        });
-                    }
-                }
-            }
-        } else {
-            for folder in &**listing {
-                self.rows.push(Row::Folder {
-                    path: folder.root.clone(),
-                    depth: 0,
-                    count: Some(folder.files.len()),
-                    kit: self.kits.get(&folder.root).cloned(),
-                });
-                if !self.expanded.contains(&folder.root) {
-                    continue;
-                }
-                if let Some(error) = &folder.error {
-                    self.rows.push(Row::Note(Note::Error(error.clone())));
-                } else if folder.truncated {
-                    self.rows
-                        .push(Row::Note(Note::Truncated(folder.files.len())));
-                }
-                let mut ancestors: Vec<(&str, PathBuf, bool)> = Vec::new();
-                for file in &folder.files {
-                    let dirs = file.rsplit_once('/').map_or("", |(dirs, _)| dirs);
-                    let parts: Vec<_> = dirs.split('/').filter(|part| !part.is_empty()).collect();
-                    let common = ancestors
-                        .iter()
-                        .zip(&parts)
-                        .take_while(|(a, part)| a.0 == **part)
-                        .count();
-                    ancestors.truncate(common);
-                    for (index, part) in parts.iter().enumerate().skip(common) {
-                        let path = ancestors.last().map_or(&folder.root, |a| &a.1).join(part);
-                        let visible = ancestors.last().is_none_or(|a| a.2);
-                        let open = visible && self.expanded.contains(&path);
-                        if visible {
-                            self.rows.push(Row::Folder {
-                                kit: self.kits.get(&path).cloned(),
-                                path: path.clone(),
-                                depth: index + 1,
-                                count: None,
-                            });
-                        }
-                        ancestors.push((part, path, open));
-                    }
-                    if ancestors.last().is_none_or(|a| a.2) {
-                        self.rows.push(Row::Sample {
-                            path: folder.root.join(file),
-                            depth: ancestors.len() + 1,
-                        });
-                    }
-                }
-            }
-        }
+fn entry_row(root: u16, entry: Entry, depth: u16, section: Section, found: bool) -> Row {
+    match entry {
+        Entry::Folder(folder) => Row::Folder {
+            root,
+            folder,
+            depth,
+            section,
+            found,
+        },
+        Entry::File(file) => Row::Sample {
+            root,
+            file,
+            depth,
+            section,
+            found,
+        },
     }
 }
 
-fn same_listing(a: Option<&Arc<Vec<LibraryFolder>>>, b: Option<&Arc<Vec<LibraryFolder>>>) -> bool {
+fn row_section(row: Row) -> Option<Section> {
+    match row {
+        Row::Folder { section, .. } | Row::Sample { section, .. } => Some(section),
+        _ => None,
+    }
+}
+
+fn row_depth(row: Row) -> u16 {
+    match row {
+        Row::Folder { depth, .. } | Row::Sample { depth, .. } => depth,
+        _ => 0,
+    }
+}
+
+/// Whether `term`, which has a `/` in it, appears in `path/name` across the slash
+/// between them (D-197), without building the joined string.
+fn spans(path: &str, name: &str, term: &str) -> bool {
+    if path.is_empty() {
+        return name.contains(term);
+    }
+    term.match_indices('/').any(|(at, _)| {
+        let (head, tail) = (&term[..at], &term[at + 1..]);
+        path.ends_with(head) && name.starts_with(tail)
+    })
+}
+
+/// The folder path shown after a search result's name, its middle cut so the name
+/// stays readable in a narrow dock (D-198); hovering shows the full path. Empty for a
+/// file straight in a library folder.
+fn folder_hint(listing: &LibraryFolder, folder: u32) -> String {
+    if folder == 0 || folder == hs_session::library::NONE {
+        return String::new();
+    }
+    /// Characters kept from each end of a long folder path.
+    const ENDS: usize = 14;
+    let path = listing.folder_relative(folder);
+    let parts: Vec<&str> = path.split('/').collect();
+    let path = match parts.as_slice() {
+        [first, .., last] if parts.len() > 2 => format!("{first}/…/{last}"),
+        _ => path.clone(),
+    };
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= ENDS * 2 + 1 {
+        return path;
+    }
+    let head: String = chars[..ENDS].iter().collect();
+    let tail: String = chars[chars.len() - ENDS..].iter().collect();
+    format!("{}…{}", head.trim_end(), tail.trim_start())
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+fn favourite_item(ui: &mut Ui, path: &Path, favourite: bool, emit: Emit<'_>) {
+    let label = if favourite {
+        "browser-remove-favourite"
+    } else {
+        "browser-add-favourite"
+    };
+    if ui.button(i18n::t(label)).clicked() {
+        emit(Intent::Job(Job::ToggleFavourite(path.to_path_buf())));
+        ui.close();
+    }
+}
+
+fn same_listing(a: Option<&Arc<Libraries>>, b: Option<&Arc<Libraries>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -647,45 +1527,89 @@ fn search_id() -> Id {
     Id::new("browser-search")
 }
 
-fn sample_id(path: &Path) -> Id {
-    Id::new(("sample-file", path))
-}
-
+#[allow(clippy::too_many_arguments)] // A row's parts, passed flat.
 fn row_button<'a>(
     ui: &mut Ui,
     depth: usize,
     atoms: impl egui::IntoAtoms<'a>,
+    right: Option<RichText>,
+    star: bool,
     selected: bool,
-    id: Option<Id>,
+    id: Id,
     sense: Sense,
 ) -> egui::Response {
+    let mut atoms = egui::Atoms::new(atoms);
+    if star {
+        // A favourite (D-198), in the icon font, after the name.
+        atoms.push_right(t::icon(icons::STAR).size(t::META_SIZE).color(t::MUTED));
+    }
     // A fixed row height: a centred layout would otherwise float a short list mid-panel.
     let size = egui::vec2(ui.available_width(), ROW);
     let result = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.add_space(depth.min(10) as f32 * t::GAP);
         ui.spacing_mut().button_padding = egui::vec2(t::SMALL, 0.0);
-        let add = |ui: &mut Ui| {
-            ui.add(
-                Button::new(atoms)
-                    .selected(selected)
-                    .frame_when_inactive(selected)
-                    .min_size(egui::vec2(0.0, ROW))
-                    .sense(sense)
-                    .truncate(),
-            )
-        };
-        let response = if let Some(id) = id {
-            ui.push_id(id, add).inner
-        } else {
-            add(ui)
-        };
-        if let Some(id) = id {
-            // Mirror the real widget id for keyboard navigation between virtual rows.
-            ui.data_mut(|data| data.insert_temp(id, response.id));
-        }
-        response
+        // Salted by section, so a sample in Recent and in the tree are two widgets
+        // (D-198).
+        ui.push_id(id, |ui| {
+            // The whole width, so counts and stars line up at the dock's edge (D-198).
+            let mut button = Button::new(atoms)
+                .selected(selected)
+                .frame_when_inactive(selected)
+                .min_size(egui::vec2(ui.available_width(), ROW))
+                .sense(sense)
+                .truncate();
+            // Right text, even empty, keeps a full-width button's content on the left.
+            button = button.right_text(right.unwrap_or_default());
+            ui.add(button)
+        })
+        .inner
     });
     result.inner
+}
+
+/// The action bar for a selected sample: hear it, load it into the selected channel,
+/// or make a channel for it.
+fn sample_actions(
+    ui: &mut Ui,
+    path: &Path,
+    channel: Option<&Channel>,
+    ready: bool,
+    emit: Emit<'_>,
+) {
+    let name = path.file_name().map_or_else(
+        || i18n::t("rail-sample"),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    ui.add(egui::Label::new(t::meta(name, t::TEXT)).truncate());
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(ready, |ui| {
+            if t::icon_button(ui, icons::PLAY, &i18n::t("browser-preview-selected")).clicked() {
+                emit(Intent::Job(Job::AuditionFile(path.to_path_buf())));
+            }
+            if let Some(channel) = channel {
+                let load = t::primary(
+                    ui,
+                    i18n::tf(
+                        "browser-load-into",
+                        &[("channel", channel.name.as_str().into())],
+                    ),
+                );
+                if widgets::describe(
+                    load,
+                    &i18n::t("browser-load-into-hint"),
+                    &i18n::t("key-double-click"),
+                )
+                .clicked()
+                {
+                    use_sample(emit, path, Some(channel));
+                }
+            }
+            let create = ui.button(i18n::t("browser-new-channel"));
+            if widgets::describe(create, &i18n::t("browser-new-channel-hint"), "").clicked() {
+                use_sample(emit, path, None);
+            }
+        });
+    });
 }
 
 /// Copies files into a library folder (D-124).
@@ -762,4 +1686,323 @@ fn use_kit(emit: Emit<'_>, path: &Path, channel: Option<&Channel>) {
         channel: channel.map(|c| c.id),
         path: Some(path.to_owned()),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library(paths: &[&str]) -> Library {
+        let listing =
+            LibraryFolder::from_paths(Path::new("Lib"), paths.iter().map(|p| (*p).to_owned()));
+        let mut library = Library::default();
+        library.replace_listing(Some(Arc::new(vec![Arc::new(listing)])));
+        library.rebuild();
+        library
+    }
+
+    fn names(library: &Library) -> Vec<String> {
+        library
+            .rows
+            .iter()
+            .filter_map(|&row| {
+                let (root, entry) = library.row_entry(row)?;
+                let listing = library.listing(root)?;
+                Some(match entry {
+                    Entry::Folder(f) => format!("{}/", listing.folder_relative(f)),
+                    Entry::File(f) => listing
+                        .file_path(f)
+                        .strip_prefix("Lib")
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                })
+            })
+            .collect()
+    }
+
+    fn search(library: &mut Library, query: &str) -> Vec<String> {
+        library.query = query.to_owned();
+        library.rebuild();
+        names(library)
+    }
+
+    /// Sample packs, a loose file and a 12-key kit with a loop beside it (so Keys
+    /// stays a folder, D-114).
+    fn packs() -> Library {
+        let notes = [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ];
+        let keys: Vec<String> = notes
+            .iter()
+            .map(|n| format!("Keys/Grand/Piano_{n}5.wav"))
+            .collect();
+        let mut paths = vec![
+            "Pack A/Kicks/Hard 01.wav",
+            "Pack A/Kicks/Soft 02.wav",
+            "Pack A/Snares/Hard 01.wav",
+            "Pack B/Kicks/Hard 03.wav",
+            "Pack B/Deep/Er/Kicks/x.wav",
+            "loose kick.wav",
+            "Keys/Loops/loop.wav",
+        ];
+        paths.extend(keys.iter().map(String::as_str));
+        library(&paths)
+    }
+
+    #[test]
+    fn a_word_matches_the_folder_path_or_the_name() {
+        let mut library = packs();
+        assert_eq!(
+            search(&mut library, "kicks hard"),
+            ["Pack A/Kicks/Hard 01.wav", "Pack B/Kicks/Hard 03.wav"]
+        );
+        // A word with `/` spans the folder and the name, as the joined path did.
+        assert_eq!(
+            search(&mut library, "kicks/hard"),
+            ["Pack A/Kicks/Hard 01.wav", "Pack B/Kicks/Hard 03.wav"]
+        );
+        assert_eq!(
+            search(&mut library, "a/kicks/s"),
+            ["Pack A/Kicks/Soft 02.wav"]
+        );
+        assert_eq!(search(&mut library, "LOOSE"), ["loose kick.wav"]);
+        assert!(search(&mut library, "nothing here").is_empty());
+        // Kits come first and are counted.
+        let keys = search(&mut library, "grand");
+        assert_eq!(keys[0], "Keys/Grand/");
+        assert!(matches!(library.notes[0], Note::Matches(13)));
+    }
+
+    #[test]
+    fn a_growing_query_narrows_to_the_same_rows_as_a_fresh_search() {
+        let mut growing = packs();
+        for query in [
+            "k", "ki", "kick", "kicks h", "kicks ha", "kxcks", "kicks", "a kicks", "kicks",
+        ] {
+            let narrowed = search(&mut growing, query);
+            let fresh = search(&mut packs(), query);
+            assert_eq!(narrowed, fresh, "{query:?}");
+        }
+    }
+
+    #[test]
+    fn a_search_in_a_folder_stays_in_it() {
+        let mut library = packs();
+        library.scope = Some(Path::new("Lib").join("Pack A"));
+        assert_eq!(
+            search(&mut library, "hard"),
+            ["Pack A/Kicks/Hard 01.wav", "Pack A/Snares/Hard 01.wav"]
+        );
+        // With no words, the chip lists everything in the folder.
+        assert_eq!(search(&mut library, "").len(), 3);
+        // Kits outside the folder are left out; inside it, they are found.
+        assert!(search(&mut library, "grand").is_empty());
+        library.scope = Some(Path::new("Lib").join("Keys"));
+        assert_eq!(search(&mut library, "grand")[0], "Keys/Grand/");
+    }
+
+    #[test]
+    fn recent_shows_eight_then_all_and_skips_what_is_gone() {
+        let files: Vec<String> = (1..=12).map(|n| format!("Pack/{n}.wav")).collect();
+        let paths: Vec<&str> = files.iter().map(String::as_str).collect();
+        let mut library = library(&paths);
+        library.recent = (1..=12)
+            .rev()
+            .map(|n| Path::new("Lib").join("Pack").join(format!("{n}.wav")))
+            .chain([
+                Path::new("Lib").join("gone.wav"),
+                Path::new("Lib").join("Pack"),
+            ])
+            .collect();
+        library.rebuild();
+        let recent = |library: &Library| {
+            library
+                .rows
+                .iter()
+                .filter(|row| row_section(**row) == Some(Section::Recent))
+                .count()
+        };
+        assert!(matches!(library.rows[0], Row::Header(Head::Recent)));
+        assert_eq!(recent(&library), RECENT_SHOWN);
+        assert!(library.rows.iter().any(|row| matches!(row, Row::More(12))));
+        library.recent_all = true;
+        library.rebuild();
+        // The missing file and the plain folder (not a kit) aren't listed.
+        assert_eq!(recent(&library), 12);
+        assert!(!library.rows.iter().any(|row| matches!(row, Row::More(_))));
+        assert_eq!(names(&library)[0], "Pack/12.wav");
+    }
+
+    #[test]
+    fn a_favourite_folder_opens_apart_from_the_tree() {
+        let mut library = packs();
+        library.favourites = vec![Path::new("Lib").join("Pack A")];
+        library.rebuild();
+        let Some(Row::Folder {
+            root,
+            folder,
+            section,
+            ..
+        }) = library
+            .rows
+            .iter()
+            .copied()
+            .find(|row| row_section(*row) == Some(Section::Favourite(0)))
+        else {
+            panic!("no favourite row: {:?}", library.rows);
+        };
+        library.toggle(section, root, folder, false);
+        let rows = names(&library);
+        assert!(rows.contains(&"Pack A/Kicks/".to_owned()), "{rows:?}");
+        // The tree's own Pack A stays closed.
+        assert!(!library.expanded.contains(&(Section::Tree, root, folder)));
+        // A sample in both places is two widgets with two ids.
+        let ids: HashSet<Id> = library
+            .rows
+            .iter()
+            .filter_map(|&row| match row {
+                Row::Folder {
+                    section,
+                    root,
+                    folder,
+                    ..
+                } => Some(Id::new(("browser-folder", section, root, folder))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ids.len(),
+            library
+                .rows
+                .iter()
+                .filter(|r| matches!(r, Row::Folder { .. }))
+                .count()
+        );
+    }
+
+    #[test]
+    fn alt_click_opens_a_whole_subtree_and_collapse_all_closes_it() {
+        let mut library = packs();
+        let Some((root, Entry::Folder(pack))) = library.find(&Path::new("Lib").join("Pack B"))
+        else {
+            panic!("Pack B");
+        };
+        library.toggle(Section::Tree, root, pack, true);
+        let rows = names(&library);
+        assert!(
+            rows.contains(&"Pack B/Deep/Er/Kicks/x.wav".to_owned()),
+            "{rows:?}"
+        );
+        library.collapse_all();
+        assert_eq!(
+            names(&library),
+            ["/", "Keys/", "loose kick.wav", "Pack A/", "Pack B/"]
+        );
+    }
+
+    #[test]
+    fn the_arrows_reach_folders_and_samples_and_only_samples_are_heard() {
+        let mut library = library(&["a/1.wav", "2.wav"]);
+        let mut heard = Vec::new();
+        let mut emit = |intent: Intent| {
+            if let Intent::Job(Job::AuditionFile(path)) = intent {
+                heard.push(path);
+            }
+        };
+        // The library folder, `2.wav` (numbers sort first), then the closed `a`.
+        library.step(1, false, &mut emit);
+        assert_eq!(library.selected.as_ref().unwrap().path, Path::new("Lib"));
+        library.step(1, false, &mut emit);
+        library.step(1, false, &mut emit);
+        assert_eq!(
+            library.selected.as_ref().unwrap().path,
+            Path::new("Lib").join("a")
+        );
+        assert_eq!(heard, [Path::new("Lib").join("2.wav")]);
+    }
+
+    #[test]
+    fn rows_stay_small() {
+        // D-197: a row is indexes, so 200,000 results stay cheap.
+        assert!(
+            std::mem::size_of::<Row>() <= 16,
+            "{}",
+            std::mem::size_of::<Row>()
+        );
+    }
+
+    #[test]
+    fn a_long_folder_path_is_cut_in_the_middle() {
+        let listing = LibraryFolder::from_paths(Path::new("L"), ["a/b/c/d/x.wav".to_owned()]);
+        let folder = listing.files[0].folder;
+        assert_eq!(folder_hint(&listing, folder), "a/…/d");
+        let short = LibraryFolder::from_paths(Path::new("L"), ["a/b/x.wav".to_owned()]);
+        assert_eq!(folder_hint(&short, short.files[0].folder), "a/b");
+        let long = LibraryFolder::from_paths(
+            Path::new("L"),
+            ["Producer Name Here Vol 000/Snares Hard/x.wav".to_owned()],
+        );
+        assert_eq!(
+            folder_hint(&long, long.files[0].folder),
+            "Producer Name…00/Snares Hard"
+        );
+        assert!(spans("pack/kicks", "hard.wav", "kicks/ha"));
+        assert!(spans("pack/kicks", "hard.wav", "ks/hard"));
+        assert!(!spans("pack/kicks", "hard.wav", "pack/hard"));
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+    use std::time::Instant;
+
+    /// `cargo test -p hitsounds-rs --release -- --ignored a_keystroke_in_a_200k --nocapture`
+    /// times design.md §24.3's UI-thread targets: a search keystroke and an Alt+click.
+    #[test]
+    #[ignore = "timing; run in release by hand"]
+    fn a_keystroke_in_a_200k_library_is_quick() {
+        let kinds = [
+            "Kick", "Snare", "Hat", "Clap", "Perc", "Cymbal", "FX", "Tom",
+        ];
+        let paths: Vec<String> = (0..200_000)
+            .map(|i| {
+                let (pack, kind, part, n) = (i / 240, kinds[(i / 30) % 8], (i / 10) % 3, i % 10);
+                format!(
+                    "Producer {} Vol {pack:04}/{kind}s {part}/PK{pack:04} {kind} {part}-{n:02}.wav",
+                    pack % 9
+                )
+            })
+            .collect();
+        let listing = LibraryFolder::from_paths(Path::new("Lib"), paths);
+        let mut library = Library::default();
+        library.replace_listing(Some(Arc::new(vec![Arc::new(listing)])));
+        let time = |library: &mut Library, query: &str| {
+            library.query = query.to_owned();
+            let t = Instant::now();
+            library.rebuild();
+            (t.elapsed(), library.rows.len())
+        };
+        // The first search builds the folder paths once; then keystrokes.
+        let first = time(&mut library, "k");
+        let grow: Vec<_> = ["ki", "kic", "kick", "kick 1"]
+            .iter()
+            .map(|q| time(&mut library, q))
+            .collect();
+        let fresh = time(&mut library, "snare");
+        let cleared = time(&mut library, "");
+        // The library folder starts open: the first Alt+click closes it all, the
+        // second opens every folder, listing every row.
+        let mut alt = || {
+            let t = Instant::now();
+            library.toggle(Section::Tree, 0, 0, true);
+            (t.elapsed(), library.rows.len())
+        };
+        let (close_all, open_all) = (alt(), alt());
+        eprintln!(
+            "first {first:?}, growing {grow:?}, fresh {fresh:?}, cleared {cleared:?}, \
+             Alt+click closing {close_all:?}, opening {open_all:?}"
+        );
+    }
 }

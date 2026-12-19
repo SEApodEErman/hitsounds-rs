@@ -14,6 +14,7 @@
 //!   `paste_clipboard_files` (QA hook)
 //! - settings: [`reduce_motion`], [`locale_name`], [`local_time`]
 //! - shell: [`reveal`], [`open_folder`], [`open_url`]
+//! - files: [`is_drive_root`]
 //! - processes: [`process_image`]
 //! - startup: [`harden_dll_search`]
 //! - osu!: [`registered_osu_install`]
@@ -37,6 +38,13 @@ pub use macos::*;
 mod linux;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use linux::*;
+
+/// A whole drive: a path with no parent (`C:\`, `/`, a network share's root), or on
+/// macOS a volume under `/Volumes`. Adding one to the library asks first (D-195).
+pub fn is_drive_root(path: &std::path::Path) -> bool {
+    path.parent().is_none()
+        || (cfg!(target_os = "macos") && path.parent() == Some(std::path::Path::new("/Volumes")))
+}
 
 /// How often the app refused a quit the OS was waiting on, recorded on the calling
 /// thread for the app's tests. Every OS's `refuse_quit` notes a call here in test

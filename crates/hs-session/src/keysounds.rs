@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 pub struct KitFolder {
     /// Relative to the library root, `/`-separated; empty for the root itself.
     pub path: String,
+    /// Its folder's index in the listing (D-197).
+    pub folder: u32,
     pub keys: usize,
     /// Length variants (subfolders); 1 for a kit without them.
     pub variants: usize,
@@ -87,9 +89,32 @@ fn summary(keys: &BTreeSet<KeyName>) -> String {
 /// subfolders are listed as well, so two different instruments that happen to share
 /// their keys and a parent folder can still be used one at a time (D-106).
 pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
+    // D-197: each folder's own names come straight from the table. Folders with no
+    // audio of their own aren't keys here, so one with none under it is ignored (D-114).
+    let relative: Vec<String> = (0..listing.folders.len() as u32)
+        .map(|f| {
+            if listing.folders[f as usize].total == 0 {
+                String::new()
+            } else {
+                listing.folder_relative(f)
+            }
+        })
+        .collect();
+    let index: HashMap<&str, u32> = relative
+        .iter()
+        .enumerate()
+        .filter(|(f, _)| listing.folders[*f].total > 0 || *f == 0)
+        .map(|(f, path)| (path.as_str(), f as u32))
+        .collect();
     let mut by_dir: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for file in &listing.files {
-        by_dir.entry(parent(file)).or_default().push(stem(file));
+    for (f, folder) in listing.folders.iter().enumerate() {
+        if folder.file_count == 0 {
+            continue;
+        }
+        let stems = by_dir.entry(relative[f].as_str()).or_default();
+        for file in listing.own_files(f as u32) {
+            stems.push(stem(listing.file_name(file)));
+        }
     }
     let keys_of = |stems: &[&str]| -> BTreeSet<KeyName> {
         stems
@@ -137,6 +162,7 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
             };
             out.push(KitFolder {
                 path: (*dir).to_owned(),
+                folder: index.get(dir).copied().unwrap_or(0),
                 keys: all.len(),
                 variants: children.len(),
                 summary: text,
@@ -148,6 +174,7 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
     for (dir, keys) in kits.iter().filter(|(dir, _)| !inner.contains(*dir)) {
         out.push(KitFolder {
             path: (*dir).to_owned(),
+            folder: index.get(dir).copied().unwrap_or(0),
             keys: keys.len(),
             variants: 1,
             summary: summary(keys),
@@ -798,8 +825,13 @@ mod tests {
         );
         let listing = crate::library::scan(root);
         let kits = kit_folders(&listing);
+        let folder = |path: &str| match listing.find(&root.join(path)) {
+            Some(crate::library::Entry::Folder(f)) => f,
+            other => panic!("{path}: {other:?}"),
+        };
         let kit = |path: &str, keys, variants| KitFolder {
             path: path.into(),
+            folder: folder(path),
             keys,
             variants,
             summary: format!("{keys} keys · C5–B5"),
@@ -815,6 +847,7 @@ mod tests {
                 },
                 KitFolder {
                     path: "Keys/Grand/long".into(),
+                    folder: folder("Keys/Grand/long"),
                     keys: 11,
                     variants: 1,
                     summary: "11 keys · C5–A#5".into(),

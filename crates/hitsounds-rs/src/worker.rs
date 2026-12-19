@@ -19,7 +19,7 @@ use hs_session::keysounds::{Font, PresetInfo};
 use hs_session::midi_import::{ImportChange, PendingImport};
 use hs_session::{
     Clock, Levels, OnMapsetChange, Session, Settings, Transport, import,
-    library::{self, LibraryFolder},
+    library::{self, Libraries},
     recovery,
     separation::{self, Request, SeparatedStem},
     settings::AppSettings,
@@ -90,7 +90,6 @@ pub enum Busy {
     ReloadingMidi,
     UnlinkingMidi,
     ImportingMidi,
-    ScanningLibrary,
     BuildingExportPreview,
     ComparingOsuLines,
     WritingExport,
@@ -146,7 +145,6 @@ impl Busy {
             Self::ReloadingMidi => "busy-reloading-midi",
             Self::UnlinkingMidi => "busy-unlinking-midi",
             Self::ImportingMidi => "busy-importing-midi",
-            Self::ScanningLibrary => "busy-scanning-library",
             Self::BuildingExportPreview => "busy-building-export-preview",
             Self::ComparingOsuLines => "busy-comparing-osu-lines",
             Self::WritingExport => "busy-writing-export",
@@ -237,8 +235,17 @@ pub enum Job {
     /// Where new projects go without asking (D-82).
     ChooseProjectsDir,
     ClearProjectsDir,
+    /// Pick a library folder. A whole drive or the home folder is asked about first
+    /// (D-195).
     AddLibrary,
+    /// Add this library folder: it was confirmed, or needs no asking (D-195).
+    AddLibraryFolder(PathBuf),
     RemoveLibrary(PathBuf),
+    /// Take one entry off the Browser's Recent, or all of them with `None` (D-198).
+    ForgetLibraryRecent(Option<PathBuf>),
+    /// Add a library folder or sample to the Browser's Favourites, or take it off
+    /// (D-198).
+    ToggleFavourite(PathBuf),
     ForgetRecent(PathBuf),
     ReduceMotion(Option<bool>),
     /// Turn the startup update check on or off (D-84).
@@ -381,7 +388,6 @@ pub enum Job {
         set: SampleSet,
         sound: hs_core::packing::SliderSound,
     },
-    ScanLibrary,
     BuildExport(ExportRequest),
     ReadDiff(String),
     WriteExport,
@@ -467,7 +473,11 @@ impl Job {
             Self::ChooseSkin | Self::ClearSkin => Busy::UpdatingSkinFolder,
             Self::ChooseSongs | Self::ClearSongs => Busy::UpdatingSongsFolder,
             Self::ChooseProjectsDir | Self::ClearProjectsDir => Busy::UpdatingProjectsFolder,
-            Self::AddLibrary | Self::RemoveLibrary(_) => Busy::UpdatingLibraryFolders,
+            Self::AddLibrary
+            | Self::AddLibraryFolder(_)
+            | Self::RemoveLibrary(_)
+            | Self::ForgetLibraryRecent(_)
+            | Self::ToggleFavourite(_) => Busy::UpdatingLibraryFolders,
             Self::ForgetRecent(_)
             | Self::ReduceMotion(_)
             | Self::UpdateChecks(_)
@@ -520,7 +530,6 @@ impl Job {
             Self::EditMidiLink(_) => Busy::ReadingMidi,
             Self::UnlinkMidi(_) => Busy::UnlinkingMidi,
             Self::CommitMidi => Busy::ImportingMidi,
-            Self::ScanLibrary => Busy::ScanningLibrary,
             Self::BuildExport(_) => Busy::BuildingExportPreview,
             Self::ReadDiff(_) => Busy::ComparingOsuLines,
             Self::WriteExport => Busy::WritingExport,
@@ -555,8 +564,9 @@ impl Job {
                 | Self::HsAudition(_)
                 | Self::HsAuditionInstrument(_)
                 | Self::HsAuditionMix { .. }
-                | Self::ScanLibrary
                 | Self::AddToLibrary { .. }
+                | Self::ForgetLibraryRecent(_)
+                | Self::ToggleFavourite(_)
                 | Self::ReadDiff(_)
                 | Self::ChooseModel(_)
                 | Self::MakeModelScript
@@ -685,7 +695,12 @@ pub struct Snapshot {
     pub projects_ready: bool,
     pub warning: Option<hs_session::Notice>,
     pub active: Option<Arc<ProjectView>>,
-    pub library: Option<Arc<Vec<LibraryFolder>>>,
+    /// Every library folder's listing (D-195). The app's scanner owns them and puts
+    /// them here each frame; the worker never fills it.
+    pub library: Option<Arc<Libraries>>,
+    /// What each library folder's row says (D-195), in the settings' order; filled by
+    /// the app like `library`.
+    pub library_status: Vec<crate::scanner::RootState>,
     /// The presets of each SoundFont in the settings list (D-100), or why it can't be read.
     pub soundfonts: SoundFonts,
 }
@@ -1231,6 +1246,14 @@ pub enum Outcome {
     LibraryAdded {
         notice: String,
         show: Option<PathBuf>,
+        /// The folder the files went into, for the scanner to re-read (D-195).
+        folder: PathBuf,
+    },
+    /// The picked library folder is a whole drive or the home folder: ask before adding
+    /// it (D-195).
+    ConfirmLibrary {
+        path: PathBuf,
+        home: bool,
     },
     /// Select what an import added (D-101), optionally announcing a concise summary.
     SelectHits {
@@ -1562,7 +1585,6 @@ struct State {
     backups: Option<Arc<Vec<hs_export::BackupEntry>>>,
     diff_badges: Option<BTreeMap<String, usize>>,
     project_view: Option<Arc<ProjectView>>,
-    library: Option<Arc<Vec<LibraryFolder>>>,
     /// The Songs folder of the standard osu! install, looked up once (D-82).
     detected_songs: Option<PathBuf>,
     soundfonts: SoundFonts,
@@ -1862,7 +1884,6 @@ impl State {
             backups: None,
             diff_badges: None,
             project_view: None,
-            library: None,
             detected_songs: detect_songs_dir(),
             soundfonts: Arc::default(),
             picked: RefCell::default(),
@@ -1969,7 +1990,8 @@ impl State {
             settings,
             warning: self.settings.warning.clone(),
             active: self.project_view.clone(),
-            library: self.library.clone(),
+            library: None,
+            library_status: Vec::new(),
             soundfonts: self.soundfonts.clone(),
         };
         let sent = replies.send(Reply { snapshot, result }).is_ok();
@@ -2546,14 +2568,32 @@ impl State {
                     return Ok(None);
                 };
                 let path = readable_dir(path)?;
+                // D-195: a whole drive or the home folder is asked about first.
+                let home = dirs::home_dir().is_some_and(|home| {
+                    hs_core::paths::host_key(&home) == hs_core::paths::host_key(&path)
+                });
+                if home || crate::platform::is_drive_root(&path) {
+                    return Ok(Some(Outcome::ConfirmLibrary { path, home }));
+                }
                 self.change_settings(|settings| settings.add_library(&path))?;
-                self.library = None;
+                "worker-library-added"
+            }
+            Job::AddLibraryFolder(path) => {
+                let path = readable_dir(path)?;
+                self.change_settings(|settings| settings.add_library(&path))?;
                 "worker-library-added"
             }
             Job::RemoveLibrary(path) => {
                 self.change_settings(|settings| settings.remove_library(&path))?;
-                self.library = None;
                 "worker-library-removed"
+            }
+            Job::ForgetLibraryRecent(path) => {
+                self.change_settings(|settings| settings.forget_library_recent(path.as_deref()))?;
+                return Ok(None);
+            }
+            Job::ToggleFavourite(path) => {
+                self.change_settings(|settings| settings.toggle_library_favourite(&path))?;
+                return Ok(None);
             }
             Job::ForgetRecent(path) => {
                 self.change_settings(|settings| settings.forget_recent(&path))?;
@@ -2784,6 +2824,7 @@ impl State {
                     .transpose()?;
                 // D-45: only copy a library file when it is assigned to a channel.
                 let path = session.import_audio(&file, false)?;
+                self.settings.touch_library_recent(&file);
                 let trimmed = session.take_trimmed();
                 let sample = SampleSource::File { path };
                 let id = if let Some((id, mut props)) = target {
@@ -2829,6 +2870,7 @@ impl State {
                     .map(ChannelProps::from)
                     .ok_or_else(|| i18n::t("worker-channel-gone"))?;
                 let path = session.import_audio_whole(&file)?;
+                self.settings.touch_library_recent(&file);
                 props.sample = SampleSource::File { path };
                 session.edit(&Edit::SetChannel { id, props })?;
                 return Ok(Some(Outcome::SelectChannel(id)));
@@ -2864,6 +2906,7 @@ impl State {
                 let session = active(slot)?;
                 let color = theme::channel_default(session.project.next_channel_id);
                 let (id, scan) = session.use_kit(channel, &path, middle_c, color)?;
+                self.settings.touch_library_recent(&path);
                 // Keys, not files: a key in two length variants is still one key.
                 let keys = scan
                     .kit
@@ -2977,6 +3020,7 @@ impl State {
             Job::MidiSample { source, path } => {
                 // D-45: a library file is copied once it is used.
                 active(slot)?.import_sample(source, &path)?;
+                self.settings.touch_library_recent(&path);
                 return Ok(None);
             }
             Job::MidiKit { source, path } => {
@@ -2985,6 +3029,7 @@ impl State {
                 let mut scan = hs_session::keysounds::scan_kit(&path, middle_c)?;
                 scan.kit.name =
                     hs_session::keysounds::unique_kit_name(&session.project, &scan.kit.name, &path);
+                self.settings.touch_library_recent(&path);
                 let choice = session
                     .import
                     .as_ref()
@@ -3177,17 +3222,20 @@ impl State {
                     return Err(i18n::t("worker-not-in-library"));
                 }
                 let added = library::add_files(&folder, &files)?;
-                self.library = Some(Arc::new(
-                    self.settings
-                        .value
-                        .library
-                        .iter()
-                        .map(|path| library::scan(path))
-                        .collect(),
-                ));
+                // D-195: the app's scanner re-reads just this folder; the paths go back
+                // without the verbatim prefix `canonicalize` adds, as the library has
+                // them.
+                let plain = |path: &Path| {
+                    PathBuf::from(hs_core::paths::strip_verbatim(&path.to_string_lossy()))
+                };
                 return Ok(Some(Outcome::LibraryAdded {
-                    notice: added_notice(&added, &folder),
-                    show: added.copied.first().or(added.present.first()).cloned(),
+                    notice: added_notice(&added, &plain(&folder)),
+                    show: added
+                        .copied
+                        .first()
+                        .or(added.present.first())
+                        .map(|p| plain(p)),
+                    folder: plain(&folder),
                 }));
             }
             Job::NewChannels(files) => {
@@ -3205,6 +3253,7 @@ impl State {
                 for (offset, file) in audio_files.iter().enumerate() {
                     // D-45: a sample is copied into the project when a channel uses it.
                     let path = session.import_audio(file, false)?;
+                    self.settings.touch_library_recent(file);
                     trimmed.extend(session.take_trimmed());
                     let id = first + offset as u32;
                     let name = file.file_stem().map_or_else(
@@ -3388,17 +3437,6 @@ impl State {
             }
             Job::AuditionSliderSample { sample, set, sound } => {
                 active(slot)?.audition_slider_sample(&sample, set, sound)?;
-                return Ok(None);
-            }
-            Job::ScanLibrary => {
-                self.library = Some(Arc::new(
-                    self.settings
-                        .value
-                        .library
-                        .iter()
-                        .map(|path| library::scan(path))
-                        .collect(),
-                ));
                 return Ok(None);
             }
             Job::BuildExport(request) => {

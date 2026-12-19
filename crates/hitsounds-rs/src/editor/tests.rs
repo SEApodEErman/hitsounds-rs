@@ -394,6 +394,7 @@ fn workspace_survives_tiny_frames_during_refresh_and_restore() {
             warning: None,
             active: Some(Arc::new(fixture.view)),
             library: None,
+            library_status: Vec::new(),
             soundfonts: Arc::default(),
         };
         let view = state.active.as_ref().unwrap();
@@ -1680,7 +1681,7 @@ fn the_preset_picker_searches_and_uses_a_preset() {
 
 #[test]
 fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
-    use hs_session::{keysounds::KitFolder, library::LibraryFolder};
+    use hs_session::library::LibraryFolder;
     struct Browser {
         library: super::library::Library,
         state: Snapshot,
@@ -1696,20 +1697,11 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
             ][k]
         )
     });
-    let listing = LibraryFolder {
-        root: root.clone(),
-        files: files.collect(),
-        truncated: false,
-        error: None,
-        kits: vec![KitFolder {
-            path: "Keys/Grand".into(),
-            keys: 12,
-            variants: 1,
-            summary: "12 keys · C5–B5".into(),
-            range: Some(("C5".into(), "B5".into())),
-            inner: None,
-        }],
-    };
+    // A loop beside the kit, so Keys stays a folder rather than *Keys › Grand* (D-114).
+    let files = files.chain(["Keys/Loops/loop 1.wav".to_owned()]);
+    let listing = LibraryFolder::from_paths(&root, files);
+    assert_eq!(listing.kits.len(), 1, "Keys/Grand is a kit");
+    assert_eq!(listing.kits[0].path, "Keys/Grand");
     let mut settings = hs_session::settings::AppSettings::default();
     settings.library.push(root.clone());
     let mut channel = Channel::instrument(0, "Piano", None);
@@ -1728,7 +1720,8 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
             projects_ready: false,
             warning: None,
             active: None,
-            library: Some(Arc::new(vec![listing])),
+            library: Some(Arc::new(vec![Arc::new(listing)])),
+            library_status: Vec::new(),
             soundfonts: Arc::default(),
         },
         channel,
@@ -1774,6 +1767,72 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
     assert_eq!(h.state().kits, [(Some(4), kit.clone()), (None, kit)]);
     // Opening the kit lists its files like any folder.
     let _ = h.get_by_label_contains("Piano_C5.wav");
+}
+
+#[test]
+fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
+    // D-198: Left and Right close and open the selected folder while a Browser row has
+    // the focus; the app then leaves the playhead alone (D-174).
+    use hs_session::library::LibraryFolder;
+    struct Browser {
+        library: super::library::Library,
+        state: Snapshot,
+    }
+    let root = PathBuf::from("Library");
+    let listing = LibraryFolder::from_paths(
+        &root,
+        ["Pack/kick.wav".to_owned(), "Pack/snare.wav".to_owned()],
+    );
+    let mut settings = hs_session::settings::AppSettings::default();
+    settings.library.push(root.clone());
+    let browser = Browser {
+        library: Default::default(),
+        state: Snapshot {
+            settings,
+            skin_ready: false,
+            model_ready: false,
+            made_model: None,
+            runtime_ready: false,
+            recent_exists: Vec::new(),
+            songs_dir: None,
+            songs_detected: false,
+            projects_ready: false,
+            warning: None,
+            active: None,
+            library: Some(Arc::new(vec![Arc::new(listing)])),
+            library_status: Vec::new(),
+            soundfonts: Arc::default(),
+        },
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(320.0, 480.0))
+        .build_ui_state(
+            move |ui, b: &mut Browser| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                b.library.show(ui, &b.state, None, true, &mut |_| {});
+            },
+            browser,
+        );
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("kick.wav").is_none());
+    h.get_by_label_contains(" Pack").click();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("kick.wav").is_some());
+    // The click selects the folder; the arrows take it from there.
+    h.get_by_label_contains(" Pack").focus();
+    h.run_steps(2);
+    assert!(h.state().library.has_focus());
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("kick.wav").is_none());
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("kick.wav").is_some());
 }
 
 #[test]
@@ -4112,6 +4171,7 @@ fn os_drop_reaches_rack_when_browser_is_closed() {
         warning: None,
         active: Some(Arc::new(fixture.view)),
         library: None,
+        library_status: Vec::new(),
         soundfonts: Arc::default(),
     };
     let mut editor = super::Editor::new(None);
@@ -5089,6 +5149,7 @@ fn workspace_at(
         warning: None,
         active: Some(Arc::new(fixture.view)),
         library: None,
+        library_status: Vec::new(),
         soundfonts: Arc::default(),
     };
     let mut installed = false;
@@ -5564,6 +5625,7 @@ fn project_settings_fit_in_every_language() {
             warning: None,
             active: state.active.clone(),
             library: None,
+            library_status: Vec::new(),
             soundfonts: Arc::default(),
         };
         let mut logo = None;

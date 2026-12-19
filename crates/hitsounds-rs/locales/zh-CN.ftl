@@ -215,6 +215,11 @@ dialog-this-project = 此项目
 dialog-save-and-continue = 保存并继续
 dialog-discard-changes = 放弃更改
 dialog-cancel = 取消
+dialog-add-whole-drive = 添加整个驱动器？
+dialog-add-home-folder = 添加整个主文件夹？
+dialog-whole-drive-scan = 扫描会列出该驱动器上的所有音频文件（包括系统声音），可能需要几分钟。你可以在浏览器中它所在的行停止扫描。
+dialog-home-folder-scan = 扫描会列出主文件夹中的所有音频文件，可能需要几分钟。你可以在浏览器中它所在的行停止扫描。
+dialog-add-anyway = 仍然添加
 dialog-save-before-leaving = 离开前是否保存对“{ $project }”的更改？
 dialog-close-esc = 关闭（Esc）
 
@@ -644,6 +649,7 @@ palette-new-from-hitsounds = 从已配音效的难度新建项目
 palette-new-pattern = 新建样式
 palette-choose-skin = 选择皮肤文件夹
 palette-add-library = 添加采样库文件夹
+palette-rescan-library = 重新扫描采样库文件夹
 palette-back-to-editor = 返回编辑器
 palette-save = 保存项目
 palette-go-to-start = 回到开头
@@ -1040,6 +1046,8 @@ key-alt-wheel = { $alt }+滚轮
 key-ctrl-wheel = { $ctrl }+滚轮
 key-ctrl-click = { $ctrl }+点击
 key-shift-drag = { $shift }+拖动
+key-alt-click = { $alt }+点击
+key-paste = { $paste }
 key-click-or-drag = 点击或拖动
 key-drag-across = 划过
 key-release = 松开
@@ -1622,11 +1630,7 @@ browser-no-folders = 尚无采样文件夹
 browser-no-folders-help = 添加存放个人音效采样的文件夹，即可在此试听并将其拖放到通道上。
 browser-add-folder = 添加文件夹…
 browser-search = 搜索采样
-browser-help = 点击采样即可试听；双击或拖放到通道上即可使用。将套件拖放到“添加通道”可作为乐器演奏。从{ $os ->
-    [windows] 资源管理器
-    [macos] 访达
-   *[other] 文件管理器
-}拖放或粘贴（{ $paste }）文件到文件夹上即可复制进去。
+browser-help = 点击采样即可试听
 browser-preview-selected = 试听所选采样
 browser-load-into = 载入到 { $channel }
 browser-load-into-hint = 用此文件替换所选通道的采样
@@ -1642,8 +1646,38 @@ browser-do-drop-kit = 拖放到“添加通道”或乐器通道上
 browser-do-preview = 试听
 browser-do-load = 载入到所选通道
 browser-do-drop-sample = 拖放到通道上
-browser-limit = 仅显示前 500 条结果，请细化搜索条件以查看更多。
-browser-truncated = 仅显示前 { $count } 个文件。
+browser-matches = { $count } 个匹配
+browser-scanning = 正在扫描… { $count } 个文件
+browser-checking = 正在检查…
+browser-stopped = 已停止，共 { $count } 个文件
+browser-stop = 停止扫描
+browser-resume = 重新扫描
+browser-recent = 最近使用
+browser-favourites = 收藏
+browser-show-all = 显示全部 ({ $count })
+browser-add-favourite = 添加到收藏
+browser-remove-favourite = 从收藏中移除
+browser-remove-recent = 从最近使用中移除
+browser-clear-recent = 清空最近使用
+browser-search-in = 在此文件夹中搜索
+# The search box's chip while a search is kept to one folder.
+browser-scope = 在 { $folder } 中
+browser-clear-scope = 搜索整个采样库
+browser-show-in-folder = 在文件夹中显示
+browser-reveal = { $os ->
+    [windows] 在文件资源管理器中显示
+    [macos] 在访达中显示
+   *[other] 在文件管理器中显示
+}
+browser-rescan-folder = 重新扫描此文件夹
+browser-remove-folder = 从采样库中移除
+browser-collapse-all = 折叠所有文件夹
+browser-folder = 文件夹
+browser-folder-files = { $count } 个音频文件
+browser-do-open = 展开或折叠
+browser-do-subtree = 展开或折叠其中的全部内容
+browser-do-menu = 更多操作
+browser-do-paste = 将复制的文件粘贴到此处
 browser-preview-kit = 试听此套件：播放中央 C 附近的几个音符
 browser-use-on = 应用到 { $channel }
 browser-use-on-hint = 使用此套件演奏所选乐器通道的音符
@@ -1954,7 +1988,6 @@ busy-checking-midi-links = 正在检查关联的 MIDI 文件
 busy-reloading-midi = 正在重新加载 MIDI
 busy-unlinking-midi = 正在取消关联 MIDI
 busy-importing-midi = 正在导入 MIDI
-busy-scanning-library = 正在扫描采样文件夹
 busy-building-export-preview = 正在生成导出预览
 busy-comparing-osu-lines = 正在对比 .osu 文件行
 busy-writing-export = 正在写入导出文件

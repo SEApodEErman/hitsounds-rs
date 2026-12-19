@@ -13,6 +13,7 @@ mod mapsets;
 mod notices;
 mod palette;
 mod platform;
+mod scanner;
 mod theme;
 mod update;
 mod views;

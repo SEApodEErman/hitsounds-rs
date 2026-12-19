@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_RECENT: usize = 12;
+/// How many library samples and kits Recent keeps (D-198).
+pub const MAX_LIBRARY_RECENT: usize = 30;
 
 /// A saved MIDI mapping (design.md §12.9): what each drum key and program became, so
 /// a DAW kit layout carries over to the next song.
@@ -144,6 +146,15 @@ pub struct AppSettings {
     /// Folders browsed by the sample library (D-45).
     #[serde(default)]
     pub library: Vec<PathBuf>,
+    /// Library samples and kit folders loaded onto a channel, newest first, at most
+    /// [`MAX_LIBRARY_RECENT`] (D-198). Only paths under a library folder are kept, and
+    /// they never count toward [`AppSettings::network_trust`] (D-127).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_recent: Vec<PathBuf>,
+    /// Favourite library folders and samples, in the order added (D-198). Not in
+    /// [`AppSettings::network_trust`] either (D-127).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_favourites: Vec<PathBuf>,
     /// None follows the Windows animation preference (D-54, D-55).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reduce_motion: Option<bool>,
@@ -429,6 +440,57 @@ impl Settings {
         self.update(|v| v.library.retain(|d| path_key(d) != key))
     }
 
+    /// Puts a library sample or kit folder at the top of Recent (D-198). A path that
+    /// isn't under a library folder, such as one chosen with *Choose file…*, is left
+    /// out, so it can't push library samples off the list.
+    pub fn touch_library_recent(&mut self, path: &Path) {
+        let path = plain(path);
+        if !self
+            .value
+            .library
+            .iter()
+            .any(|root| hs_core::paths::is_under(&path, &plain(root)))
+        {
+            return;
+        }
+        let key = path_key(&path);
+        if self
+            .value
+            .library_recent
+            .first()
+            .is_some_and(|p| path_key(p) == key)
+        {
+            return;
+        }
+        let recent = &mut self.value.library_recent;
+        recent.retain(|p| path_key(p) != key);
+        recent.insert(0, path);
+        recent.truncate(MAX_LIBRARY_RECENT);
+        self.save_or_warn();
+    }
+
+    /// Takes one entry off Recent, or every entry with `None` (D-198).
+    pub fn forget_library_recent(&mut self, path: Option<&Path>) -> Result<(), String> {
+        let key = path.map(path_key);
+        self.update(|v| match &key {
+            Some(key) => v.library_recent.retain(|p| path_key(p) != *key),
+            None => v.library_recent.clear(),
+        })
+    }
+
+    /// Adds a library folder or sample to Favourites, or takes it off (D-198).
+    pub fn toggle_library_favourite(&mut self, path: &Path) -> Result<(), String> {
+        let path = plain(path);
+        let key = path_key(&path);
+        self.update(|v| {
+            let before = v.library_favourites.len();
+            v.library_favourites.retain(|p| path_key(p) != key);
+            if v.library_favourites.len() == before {
+                v.library_favourites.push(path);
+            }
+        })
+    }
+
     /// Adds a SoundFont after checking that it reads and has a preset (D-100).
     pub fn add_soundfont(&mut self, file: &Path) -> Result<(), String> {
         let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -670,6 +732,58 @@ mod tests {
             .forget_recent(Path::new(r"\\?\C:\a\project.json"))
             .unwrap();
         assert!(settings.value.recent.is_empty());
+    }
+
+    #[test]
+    fn library_recent_keeps_library_files_only_and_favourites_toggle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut settings = Settings::load(Some(path.clone()));
+        let library = dir.path().join("Samples");
+        settings.add_library(&library).unwrap();
+        // D-198: a file from elsewhere doesn't push library samples off Recent.
+        settings.touch_library_recent(&dir.path().join("Downloads").join("kick.wav"));
+        assert!(settings.value.library_recent.is_empty());
+        for n in 0..MAX_LIBRARY_RECENT + 5 {
+            settings.touch_library_recent(&library.join(format!("{n}.wav")));
+        }
+        assert_eq!(settings.value.library_recent.len(), MAX_LIBRARY_RECENT);
+        settings.touch_library_recent(&library.join("10.wav"));
+        assert_eq!(settings.value.library_recent[0], library.join("10.wav"));
+        assert_eq!(
+            settings
+                .value
+                .library_recent
+                .iter()
+                .filter(|p| p.ends_with("10.wav"))
+                .count(),
+            1
+        );
+        settings
+            .forget_library_recent(Some(&library.join("10.wav")))
+            .unwrap();
+        assert!(
+            !settings
+                .value
+                .library_recent
+                .contains(&library.join("10.wav"))
+        );
+        settings.forget_library_recent(None).unwrap();
+        assert!(settings.value.library_recent.is_empty());
+
+        let pack = library.join("Pack");
+        settings.toggle_library_favourite(&pack).unwrap();
+        settings
+            .toggle_library_favourite(&library.join("a.wav"))
+            .unwrap();
+        assert_eq!(
+            settings.value.library_favourites,
+            [pack.clone(), library.join("a.wav")]
+        );
+        settings.toggle_library_favourite(&pack).unwrap();
+        assert_eq!(settings.value.library_favourites, [library.join("a.wav")]);
+        let back = Settings::load(Some(path));
+        assert_eq!(back.value.library_favourites, [library.join("a.wav")]);
     }
 
     #[test]

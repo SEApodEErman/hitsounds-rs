@@ -189,6 +189,11 @@ dialog-this-project = このプロジェクト
 dialog-save-and-continue = 保存して続行
 dialog-discard-changes = 変更を破棄
 dialog-cancel = キャンセル
+dialog-add-whole-drive = ドライブ全体を追加しますか？
+dialog-add-home-folder = ホームフォルダー全体を追加しますか？
+dialog-whole-drive-scan = スキャンするとシステムサウンドを含むドライブ上のすべてのオーディオファイルが一覧に入り、数分かかることがあります。スキャンはブラウザーのその行から停止できます。
+dialog-home-folder-scan = スキャンするとホームフォルダー内のすべてのオーディオファイルが一覧に入り、数分かかることがあります。スキャンはブラウザーのその行から停止できます。
+dialog-add-anyway = 追加する
 dialog-save-before-leaving = 閉じる前に「{ $project }」への変更を保存しますか？
 dialog-close-esc = 閉じる (Esc)
 
@@ -618,6 +623,7 @@ palette-new-from-hitsounds = ヒットサウンド付き難易度から新規プ
 palette-new-pattern = 新しいパターン
 palette-choose-skin = スキンフォルダーを選択
 palette-add-library = サンプルライブラリーフォルダーを追加
+palette-rescan-library = サンプルライブラリーフォルダーを再スキャン
 palette-back-to-editor = エディターに戻る
 palette-save = プロジェクトを保存
 palette-go-to-start = 先頭へ移動
@@ -1015,6 +1021,8 @@ key-alt-wheel = { $alt }+ホイール
 key-ctrl-wheel = { $ctrl }+ホイール
 key-ctrl-click = { $ctrl }+クリック
 key-shift-drag = { $shift }+ドラッグ
+key-alt-click = { $alt }+クリック
+key-paste = { $paste }
 key-click-or-drag = クリックまたはドラッグ
 key-drag-across = ドラッグでなぞる
 key-release = 離す
@@ -1593,11 +1601,7 @@ browser-no-folders = サンプルフォルダーがまだありません
 browser-no-folders-help = ヒットサウンドサンプルを保存しているフォルダーを追加すると、ここで試聴してチャンネルへドラッグできます。
 browser-add-folder = フォルダーを追加…
 browser-search = サンプルを検索
-browser-help = サンプルをクリックで試聴、ダブルクリックまたはチャンネルへドラッグで適用します。キットを「チャンネルを追加」へドラッグすると楽器として鳴らせます。{ $os ->
-    [windows] エクスプローラー
-    [macos] Finder
-   *[other] ファイルマネージャー
-}からフォルダーへドロップまたは貼り付け ({ $paste }) するとコピーされます。
+browser-help = サンプルをクリックで試聴
 browser-preview-selected = 選択中のサンプルを試聴
 browser-load-into = { $channel } に読み込む
 browser-load-into-hint = 選択中のチャンネルのサンプルをこのファイルに置き換えます
@@ -1613,8 +1617,38 @@ browser-do-drop-kit = 「チャンネルを追加」またはインストゥル�
 browser-do-preview = 試聴
 browser-do-load = 選択中のチャンネルに読み込む
 browser-do-drop-sample = チャンネルにドロップ
-browser-limit = 最初の 500 件を表示しています。検索条件を絞り込んでください。
-browser-truncated = 最初の { $count } ファイルを表示しています。
+browser-matches = { $count } 件一致
+browser-scanning = スキャン中… { $count } ファイル
+browser-checking = 確認中…
+browser-stopped = { $count } ファイルで停止
+browser-stop = スキャンを停止
+browser-resume = 再スキャン
+browser-recent = 最近使用
+browser-favourites = お気に入り
+browser-show-all = すべて表示 ({ $count })
+browser-add-favourite = お気に入りに追加
+browser-remove-favourite = お気に入りから削除
+browser-remove-recent = 最近使用から削除
+browser-clear-recent = 最近使用をクリア
+browser-search-in = このフォルダー内を検索
+# The search box's chip while a search is kept to one folder.
+browser-scope = { $folder } 内
+browser-clear-scope = ライブラリー全体を検索
+browser-show-in-folder = フォルダー内で表示
+browser-reveal = { $os ->
+    [windows] エクスプローラーで表示
+    [macos] Finder で表示
+   *[other] ファイルマネージャーで表示
+}
+browser-rescan-folder = このフォルダーを再スキャン
+browser-remove-folder = ライブラリーから削除
+browser-collapse-all = すべてのフォルダーを閉じる
+browser-folder = フォルダー
+browser-folder-files = オーディオファイル { $count } 個
+browser-do-open = 開く・閉じる
+browser-do-subtree = 中身をすべて開く・閉じる
+browser-do-menu = その他の操作
+browser-do-paste = コピーしたファイルをここに貼り付け
 browser-preview-kit = このキットを試聴 (中央 C 付近の数音)
 browser-use-on = { $channel } で使用
 browser-use-on-hint = 選択中のインストゥルメントチャンネルのノートをこのキットで再生します
@@ -1925,7 +1959,6 @@ busy-checking-midi-links = リンク済み MIDI ファイルを確認中
 busy-reloading-midi = MIDI を再読み込み中
 busy-unlinking-midi = MIDI のリンクを解除中
 busy-importing-midi = MIDI をインポート中
-busy-scanning-library = サンプルフォルダーをスキャン中
 busy-building-export-preview = エクスポートプレビューを作成中
 busy-comparing-osu-lines = .osu の差分を比較中
 busy-writing-export = エクスポートを書き込み中

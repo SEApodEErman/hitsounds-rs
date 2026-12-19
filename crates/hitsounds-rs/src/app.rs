@@ -76,6 +76,12 @@ pub enum Intent {
     OpenWiki,
     /// Show a folder in File Explorer (D-160).
     OpenFolder(std::path::PathBuf),
+    /// Show a file or folder selected in File Explorer, Finder or the file manager.
+    Reveal(std::path::PathBuf),
+    /// Read a library folder, or every one, again from the start (D-195).
+    RescanLibrary(Option<std::path::PathBuf>),
+    /// Stop a library folder's scan; what it found stays listed (D-195).
+    StopLibraryScan(std::path::PathBuf),
     OpenExport,
     CloseExport,
     HideExportDiff,
@@ -187,6 +193,11 @@ pub struct Studio {
     update_started: bool,
     /// The "update ready" toast has been shown.
     update_announced: bool,
+    /// Every library folder's listing, scanned and checked off the UI thread (D-195).
+    library: crate::scanner::Scanner,
+    /// A whole drive or the home folder waiting to be confirmed as a library folder,
+    /// and whether it is the home folder (D-195).
+    library_confirm: Option<(std::path::PathBuf, bool)>,
     /// A crash that ended the last run and that the user has not been told about, off
     /// Windows, where nobody sees stderr (§17.9). Shown once as a toast.
     crash_notice: Option<crash::Pending>,
@@ -224,7 +235,9 @@ impl Studio {
                 }
             });
         }
-        let mut studio = Self::build(ctx, cc.storage, icon, custom_frame, worker);
+        // D-196: library indexes live with the app's other local data.
+        let library = crate::worker::local_folder().map(|dir| dir.join("library"));
+        let mut studio = Self::build(ctx, cc.storage, icon, custom_frame, worker, library);
         // Windows already showed a dialog when it crashed; elsewhere the user is told now.
         studio.crash_notice = if cfg!(windows) {
             None
@@ -242,7 +255,7 @@ impl Studio {
             height: 1,
         };
         let worker = Worker::start_for_test(ctx.clone(), recovery_dir).expect("start test worker");
-        Self::build(ctx, None, &icon, false, worker)
+        Self::build(ctx, None, &icon, false, worker, None)
     }
 
     fn build(
@@ -251,6 +264,7 @@ impl Studio {
         icon: &IconData,
         custom_frame: bool,
         worker: Worker,
+        library: Option<std::path::PathBuf>,
     ) -> Self {
         let logo = ctx.load_texture(
             "hitsounds-rs mark",
@@ -302,6 +316,8 @@ impl Studio {
             audio_choice: None,
             update_started: false,
             update_announced: false,
+            library: crate::scanner::Scanner::new(library),
+            library_confirm: None,
             crash_notice: None,
         }
     }
@@ -667,6 +683,26 @@ impl Studio {
         }
     }
 
+    /// Keeps the scanner in step with the library folders in the settings, and puts its
+    /// listings where every view reads them (D-195). The worker's snapshot is replaced
+    /// on each reply, so this runs every frame.
+    fn poll_library(&mut self, ctx: &Context) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        self.library.sync(&state.settings.library, ctx);
+        self.library.poll(ctx);
+        let listings = self.library.listings();
+        if !state
+            .library
+            .as_ref()
+            .is_some_and(|l| Arc::ptr_eq(l, &listings))
+        {
+            state.library = Some(listings);
+        }
+        state.library_status = self.library.status();
+    }
+
     fn poll(&mut self, ctx: &Context, now: f64) {
         if self.offline {
             return;
@@ -822,11 +858,20 @@ impl Studio {
                         self.audio_choice = Some((prompt, selected));
                         self.dialog = Some(Dialog::ChooseAudio);
                     }
-                    Some(Outcome::LibraryAdded { notice, show }) => {
+                    Some(Outcome::LibraryAdded {
+                        notice,
+                        show,
+                        folder,
+                    }) => {
                         self.announce(notice, false, now);
+                        // D-195: only the folder the files went into is read again.
+                        self.library.refresh(&folder, ctx);
                         if let Some(path) = show {
                             self.editor.show_library_file(path);
                         }
+                    }
+                    Some(Outcome::ConfirmLibrary { path, home }) => {
+                        self.library_confirm = Some((path, home));
                     }
                     Some(Outcome::Created(message)) => {
                         self.announce(message, false, now);
@@ -924,6 +969,15 @@ impl Studio {
                     self.announce(i18n::t("app-folder-gone"), false, now);
                 }
             }
+            Intent::Reveal(path) => {
+                if path.exists() {
+                    crate::platform::reveal(&path);
+                } else {
+                    self.announce(i18n::t("app-folder-gone"), false, now);
+                }
+            }
+            Intent::RescanLibrary(root) => self.library.rescan(root.as_deref(), ctx),
+            Intent::StopLibraryScan(root) => self.library.stop(&root),
             Intent::Show(dialog) => {
                 if dialog == Dialog::Palette {
                     self.palette = Palette::default();
@@ -942,6 +996,7 @@ impl Studio {
                 self.dialog = None;
                 self.picker = None;
                 self.audio_choice = None;
+                self.library_confirm = None;
                 if matches!(self.pending_departure.take(), Some(Departure::Exit)) {
                     // Staying open also cancels "Restart to update", and a quit the OS
                     // is waiting on (macOS Quit, logout, restart).
@@ -1207,6 +1262,8 @@ impl Studio {
         let larger = t::step_scale(ctx, scale, true);
         let smaller = t::step_scale(ctx, scale, false);
         let map = keys::current();
+        // D-198: while the Browser has the keyboard, its arrows open and close folders.
+        let browser = self.editor.browser_has_focus();
         let pressed = |i: &mut egui::InputState, action| map.pressed(i, action);
         ctx.input_mut(|i| {
             // `?` stays a fixed second key for the gesture sheet unless a binding uses it.
@@ -1274,10 +1331,10 @@ impl Studio {
             if pressed(i, Action::NextBookmark) {
                 return Some(Intent::Editor(Act::NextBookmark));
             }
-            if pressed(i, Action::SeekBack) {
+            if !browser && pressed(i, Action::SeekBack) {
                 return Some(Intent::Editor(Act::StepSnap(-1)));
             }
-            if pressed(i, Action::SeekForward) {
+            if !browser && pressed(i, Action::SeekForward) {
                 return Some(Intent::Editor(Act::StepSnap(1)));
             }
             // D-191: four snaps at once, as Shift+wheel steps.
@@ -1434,6 +1491,7 @@ impl eframe::App for Studio {
         if let Some(state) = &self.state {
             keys::install(&state.settings.keybinds);
         }
+        self.poll_library(ctx);
         self.watch_crash_notice(now);
         self.watch_updates(ctx, now);
         self.handle_exit_requests(ctx, now);
@@ -1496,22 +1554,13 @@ impl eframe::App for Studio {
             self.dispatch(intent, ctx, now);
         }
         self.watch(ctx, now);
-        if self.ready() && self.dialog.is_none() {
-            if let Some(export) = self.export.as_mut() {
-                if self.refresh_at.is_none()
-                    && let Some(job) = export.build(ctx, now)
-                {
-                    self.start(job, now);
-                }
-            } else if self.editor.browser_open
-                && self.state.as_ref().is_some_and(|state| {
-                    state.active.is_some()
-                        && state.library.is_none()
-                        && !state.settings.library.is_empty()
-                })
-            {
-                self.start(Job::ScanLibrary, now);
-            }
+        if self.ready()
+            && self.dialog.is_none()
+            && let Some(export) = self.export.as_mut()
+            && self.refresh_at.is_none()
+            && let Some(job) = export.build(ctx, now)
+        {
+            self.start(job, now);
         }
         let reduced = self
             .state
@@ -1715,6 +1764,8 @@ impl eframe::App for Studio {
             && let Some((prompt, selected)) = self.audio_choice.as_mut()
         {
             views::choose_audio_dialog(ctx, prompt, selected, available, emit);
+        } else if let Some((path, home)) = &self.library_confirm {
+            views::confirm_library_dialog(ctx, path, *home, self.ready(), emit);
         } else if let Some(dialog) = self.dialog {
             let updates = if dialog == Dialog::Settings {
                 update::status()

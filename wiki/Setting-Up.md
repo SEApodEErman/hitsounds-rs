@@ -107,6 +107,16 @@ To add samples, drop files from Explorer on a Browser folder, or copy them in Ex
 and press **Ctrl+V** over the Browser. Folders of per-note samples show as keysound
 kits; see [[Keysounds]].
 
+Libraries of any size are listed in full. The first scan runs in the background, and
+later starts open the Browser at once. In a big library:
+
+- **Recent** at the top lists the samples and kits you loaded last.
+- **Right-click** a folder or sample to add it to **Favourites**, or to **Search in this
+  folder** (also **Ctrl+F** with a folder selected).
+- **Alt+click** a folder to open or close everything inside it.
+- Files added outside the app show up the next time it starts. To see them now, use the
+  refresh button at the top of the Browser.
+
 ### Keysounds (optional)
 
 To keysound with a SoundFont, add the `.sf2` file here with **Add SoundFont…**, or

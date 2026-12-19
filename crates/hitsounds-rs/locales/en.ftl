@@ -194,6 +194,11 @@ dialog-this-project = this project
 dialog-save-and-continue = Save and continue
 dialog-discard-changes = Discard changes
 dialog-cancel = Cancel
+dialog-add-whole-drive = Add a whole drive?
+dialog-add-home-folder = Add your whole home folder?
+dialog-whole-drive-scan = Scanning it lists every audio file on the drive, system sounds included, and can take minutes. You can stop the scan from its row in the Browser.
+dialog-home-folder-scan = Scanning it lists every audio file in your home folder and can take minutes. You can stop the scan from its row in the Browser.
+dialog-add-anyway = Add anyway
 # $project is the project's name, or dialog-this-project.
 dialog-save-before-leaving = Save the changes to { $project } before leaving?
 # The X button of the mapset picker.
@@ -667,6 +672,7 @@ palette-new-from-hitsounds = New project from a hitsounded difficulty
 palette-new-pattern = New pattern
 palette-choose-skin = Choose skin folder
 palette-add-library = Add sample library folder
+palette-rescan-library = Rescan sample library folders
 palette-back-to-editor = Back to the editor
 palette-save = Save project
 palette-go-to-start = Go to start
@@ -1248,6 +1254,8 @@ key-alt-wheel = { $alt }+Wheel
 key-ctrl-wheel = { $ctrl }+Wheel
 key-ctrl-click = { $ctrl }+Click
 key-shift-drag = { $shift }+Drag
+key-alt-click = { $alt }+Click
+key-paste = { $paste }
 key-click-or-drag = Click or drag
 key-drag-across = Drag across
 key-release = Release
@@ -1949,11 +1957,7 @@ browser-no-folders = No sample folders yet
 browser-no-folders-help = Add the folders where you keep your hitsound samples. You can then preview them here and drag them onto channels.
 browser-add-folder = Add folder…
 browser-search = Search samples
-browser-help = Click a sample to hear it. Double-click it, or drag it onto a channel, to use it. Drag a kit onto Add channel to play it as an instrument. Drop or paste ({ $paste }) files from { $os ->
-    [windows] Explorer
-    [macos] Finder
-   *[other] your file manager
-} on a folder to copy them in.
+browser-help = Click a sample to hear it.
 browser-preview-selected = Preview the selected sample
 browser-load-into = Load into { $channel }
 browser-load-into-hint = Replace the selected channel's sample with this file
@@ -1970,8 +1974,54 @@ browser-do-drop-kit = Drop on Add channel or an instrument channel
 browser-do-preview = Preview
 browser-do-load = Load into the selected channel
 browser-do-drop-sample = Drop on a channel
-browser-limit = Showing the first 500 results. Refine the search to see others.
-browser-truncated = Showing the first { $count } files.
+browser-matches =
+    { $count ->
+        [one] { $count } match
+       *[other] { $count } matches
+    }
+browser-scanning =
+    { $count ->
+        [one] Scanning… { $count } file
+       *[other] Scanning… { $count } files
+    }
+browser-checking = Checking…
+browser-stopped =
+    { $count ->
+        [one] Stopped at { $count } file
+       *[other] Stopped at { $count } files
+    }
+browser-stop = Stop scanning
+browser-resume = Scan again
+browser-recent = Recent
+browser-favourites = Favourites
+browser-show-all = Show all { $count }
+browser-add-favourite = Add to Favourites
+browser-remove-favourite = Remove from Favourites
+browser-remove-recent = Remove from Recent
+browser-clear-recent = Clear Recent
+browser-search-in = Search in this folder
+# The search box's chip while a search is kept to one folder.
+browser-scope = in { $folder }
+browser-clear-scope = Search the whole library
+browser-show-in-folder = Show in folder
+browser-reveal = { $os ->
+    [windows] Show in File Explorer
+    [macos] Show in Finder
+   *[other] Show in the file manager
+}
+browser-rescan-folder = Rescan this folder
+browser-remove-folder = Remove from library
+browser-collapse-all = Collapse all folders
+browser-folder = Folder
+browser-folder-files =
+    { $count ->
+        [one] { $count } audio file
+       *[other] { $count } audio files
+    }
+browser-do-open = Open or close
+browser-do-subtree = Open or close everything inside
+browser-do-menu = More actions
+browser-do-paste = Paste copied files here
 browser-preview-kit = Preview this kit: a few notes around middle C
 browser-use-on = Use on { $channel }
 browser-use-on-hint = Play the selected instrument channel's notes with this kit
@@ -2465,7 +2515,6 @@ busy-checking-midi-links = Checking linked MIDI files
 busy-reloading-midi = Reloading MIDI
 busy-unlinking-midi = Unlinking MIDI
 busy-importing-midi = Importing MIDI
-busy-scanning-library = Scanning sample folders
 busy-building-export-preview = Building export preview
 busy-comparing-osu-lines = Comparing .osu lines
 busy-writing-export = Writing export

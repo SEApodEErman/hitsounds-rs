@@ -205,6 +205,11 @@ dialog-this-project = этот проект
 dialog-save-and-continue = Сохранить и продолжить
 dialog-discard-changes = Не сохранять
 dialog-cancel = Отмена
+dialog-add-whole-drive = Добавить весь диск?
+dialog-add-home-folder = Добавить всю домашнюю папку?
+dialog-whole-drive-scan = При сканировании в список попадут все аудиофайлы на диске, включая системные звуки, и это может занять несколько минут. Сканирование можно остановить в его строке в Браузере.
+dialog-home-folder-scan = При сканировании в список попадут все аудиофайлы в домашней папке, и это может занять несколько минут. Сканирование можно остановить в его строке в Браузере.
+dialog-add-anyway = Всё равно добавить
 dialog-save-before-leaving = Сохранить изменения в «{ $project }» перед выходом?
 dialog-close-esc = Закрыть (Esc)
 
@@ -639,6 +644,7 @@ palette-new-from-hitsounds = Новый проект из сложности с 
 palette-new-pattern = Новый паттерн
 palette-choose-skin = Выбрать папку скина
 palette-add-library = Добавить папку библиотеки сэмплов
+palette-rescan-library = Пересканировать папки библиотеки сэмплов
 palette-back-to-editor = Вернуться в редактор
 palette-save = Сохранить проект
 palette-go-to-start = В начало
@@ -1193,6 +1199,8 @@ key-alt-wheel = { $alt }+Колесо
 key-ctrl-wheel = { $ctrl }+Колесо
 key-ctrl-click = { $ctrl }+Клик
 key-shift-drag = { $shift }+Перетащить
+key-alt-click = { $alt }+Клик
+key-paste = { $paste }
 key-click-or-drag = Клик или протяжка
 key-drag-across = Протяжка
 key-release = Отпустить
@@ -1856,11 +1864,7 @@ browser-no-folders = Папки сэмплов не добавлены
 browser-no-folders-help = Добавьте папки, где хранятся ваши сэмплы хитсаундов. После этого их можно прослушивать здесь и перетаскивать на каналы.
 browser-add-folder = Добавить папку…
 browser-search = Поиск сэмплов
-browser-help = Кликните по сэмплу для прослушивания. Двойной клик или перетаскивание на канал назначит его. Перетащите набор на «Добавить канал», чтобы играть на нём как на инструменте. Перетащите или вставьте ({ $paste }) файлы из { $os ->
-    [windows] Проводника
-    [macos] Finder
-   *[other] файлового менеджера
-} на папку, чтобы скопировать их туда.
+browser-help = Щёлкните сэмпл, чтобы прослушать.
 browser-preview-selected = Прослушать выбранный сэмпл
 browser-load-into = Загрузить в «{ $channel }»
 browser-load-into-hint = Заменить сэмпл выбранного канала этим файлом
@@ -1876,8 +1880,62 @@ browser-do-drop-kit = Бросить на «Добавить канал» или
 browser-do-preview = Прослушать
 browser-do-load = Загрузить в выбранный канал
 browser-do-drop-sample = Бросить на канал
-browser-limit = Показаны первые 500 результатов. Уточните поиск, чтобы увидеть остальные.
-browser-truncated = Показаны первые { $count } файлов.
+browser-matches =
+    { $count ->
+        [one] { $count } совпадение
+        [few] { $count } совпадения
+        [many] { $count } совпадений
+       *[other] { $count } совпадения
+    }
+browser-scanning =
+    { $count ->
+        [one] Сканирование… { $count } файл
+        [few] Сканирование… { $count } файла
+        [many] Сканирование… { $count } файлов
+       *[other] Сканирование… { $count } файла
+    }
+browser-checking = Проверка…
+browser-stopped =
+    { $count ->
+        [one] Остановлено: { $count } файл
+        [few] Остановлено: { $count } файла
+        [many] Остановлено: { $count } файлов
+       *[other] Остановлено: { $count } файла
+    }
+browser-stop = Остановить сканирование
+browser-resume = Сканировать заново
+browser-recent = Недавние
+browser-favourites = Избранное
+browser-show-all = Показать все ({ $count })
+browser-add-favourite = Добавить в избранное
+browser-remove-favourite = Убрать из избранного
+browser-remove-recent = Убрать из недавних
+browser-clear-recent = Очистить недавние
+browser-search-in = Искать в этой папке
+# The search box's chip while a search is kept to one folder.
+browser-scope = в { $folder }
+browser-clear-scope = Искать во всей библиотеке
+browser-show-in-folder = Показать в папке
+browser-reveal = { $os ->
+    [windows] Показать в Проводнике
+    [macos] Показать в Finder
+   *[other] Показать в файловом менеджере
+}
+browser-rescan-folder = Сканировать эту папку заново
+browser-remove-folder = Убрать из библиотеки
+browser-collapse-all = Свернуть все папки
+browser-folder = Папка
+browser-folder-files =
+    { $count ->
+        [one] { $count } аудиофайл
+        [few] { $count } аудиофайла
+        [many] { $count } аудиофайлов
+       *[other] { $count } аудиофайла
+    }
+browser-do-open = Открыть или закрыть
+browser-do-subtree = Открыть или закрыть всё внутри
+browser-do-menu = Другие действия
+browser-do-paste = Вставить сюда скопированные файлы
 browser-preview-kit = Прослушать набор: несколько нот около До первой октавы
 browser-use-on = Назначить на «{ $channel }»
 browser-use-on-hint = Играть ноты выбранного инструментального канала этим набором
@@ -2408,7 +2466,6 @@ busy-checking-midi-links = Проверка связанных MIDI-файлов
 busy-reloading-midi = Перезагрузка MIDI
 busy-unlinking-midi = Отвязка MIDI
 busy-importing-midi = Импорт MIDI
-busy-scanning-library = Сканирование папок сэмплов
 busy-building-export-preview = Подготовка обзора экспорта
 busy-comparing-osu-lines = Сравнение строк .osu
 busy-writing-export = Запись экспорта

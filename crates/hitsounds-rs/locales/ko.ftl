@@ -182,6 +182,11 @@ dialog-this-project = 이 프로젝트
 dialog-save-and-continue = 저장하고 계속
 dialog-discard-changes = 변경 사항 버리기
 dialog-cancel = 취소
+dialog-add-whole-drive = 드라이브 전체를 추가할까요?
+dialog-add-home-folder = 홈 폴더 전체를 추가할까요?
+dialog-whole-drive-scan = 스캔하면 시스템 사운드를 포함해 드라이브의 모든 오디오 파일이 목록에 들어가며 몇 분이 걸릴 수 있습니다. 스캔은 브라우저의 해당 행에서 중지할 수 있습니다.
+dialog-home-folder-scan = 스캔하면 홈 폴더의 모든 오디오 파일이 목록에 들어가며 몇 분이 걸릴 수 있습니다. 스캔은 브라우저의 해당 행에서 중지할 수 있습니다.
+dialog-add-anyway = 그래도 추가
 dialog-save-before-leaving = 나가기 전에 { $project }의 변경 사항을 저장할까요?
 dialog-close-esc = 닫기 (Esc)
 
@@ -611,6 +616,7 @@ palette-new-from-hitsounds = 히트사운드가 적용된 난이도에서 새 �
 palette-new-pattern = 새 패턴
 palette-choose-skin = 스킨 폴더 선택
 palette-add-library = 샘플 라이브러리 폴더 추가
+palette-rescan-library = 샘플 라이브러리 폴더 다시 스캔
 palette-back-to-editor = 에디터로 돌아가기
 palette-save = 프로젝트 저장
 palette-go-to-start = 처음으로 이동
@@ -1007,6 +1013,8 @@ key-alt-wheel = { $alt }+휠
 key-ctrl-wheel = { $ctrl }+휠
 key-ctrl-click = { $ctrl }+클릭
 key-shift-drag = { $shift }+드래그
+key-alt-click = { $alt }+클릭
+key-paste = { $paste }
 key-click-or-drag = 클릭 또는 드래그
 key-drag-across = 가로질러 드래그
 key-release = 놓기
@@ -1587,11 +1595,7 @@ browser-no-folders = 아직 샘플 폴더가 없습니다
 browser-no-folders-help = 히트사운드 샘플을 보관하는 폴더를 추가하세요. 여기서 미리 듣고 채널로 드래그할 수 있습니다.
 browser-add-folder = 폴더 추가…
 browser-search = 샘플 검색
-browser-help = 샘플을 클릭하면 미리 듣습니다. 더블클릭하거나 채널로 드래그해 적용하세요. 키트를 '채널 추가'로 드래그하면 악기로 재생합니다. { $os ->
-    [windows] 파일 탐색기
-    [macos] Finder
-   *[other] 파일 관리자
-}에서 폴더로 파일을 드래그하거나 붙여넣기({ $paste })하면 복사됩니다.
+browser-help = 샘플을 클릭해 미리 듣기
 browser-preview-selected = 선택한 샘플 미리 듣기
 browser-load-into = { $channel }에 불러오기
 browser-load-into-hint = 선택한 채널의 샘플을 이 파일로 교체합니다
@@ -1607,8 +1611,38 @@ browser-do-drop-kit = '채널 추가' 또는 악기 채널에 놓기
 browser-do-preview = 미리 듣기
 browser-do-load = 선택한 채널에 불러오기
 browser-do-drop-sample = 채널에 놓기
-browser-limit = 처음 500개 결과만 표시합니다. 다른 항목을 보려면 검색어를 좁히세요.
-browser-truncated = 처음 { $count }개 파일만 표시합니다.
+browser-matches = { $count }개 일치
+browser-scanning = 스캔 중… 파일 { $count }개
+browser-checking = 확인 중…
+browser-stopped = 파일 { $count }개에서 중지됨
+browser-stop = 스캔 중지
+browser-resume = 다시 스캔
+browser-recent = 최근 항목
+browser-favourites = 즐겨찾기
+browser-show-all = 모두 보기 ({ $count })
+browser-add-favourite = 즐겨찾기에 추가
+browser-remove-favourite = 즐겨찾기에서 제거
+browser-remove-recent = 최근 항목에서 제거
+browser-clear-recent = 최근 항목 지우기
+browser-search-in = 이 폴더에서 검색
+# The search box's chip while a search is kept to one folder.
+browser-scope = { $folder } 안
+browser-clear-scope = 라이브러리 전체 검색
+browser-show-in-folder = 폴더에서 보기
+browser-reveal = { $os ->
+    [windows] 파일 탐색기에서 보기
+    [macos] Finder에서 보기
+   *[other] 파일 관리자에서 보기
+}
+browser-rescan-folder = 이 폴더 다시 스캔
+browser-remove-folder = 라이브러리에서 제거
+browser-collapse-all = 모든 폴더 접기
+browser-folder = 폴더
+browser-folder-files = 오디오 파일 { $count }개
+browser-do-open = 열기 또는 닫기
+browser-do-subtree = 안의 모든 항목 열기 또는 닫기
+browser-do-menu = 기타 작업
+browser-do-paste = 복사한 파일을 여기에 붙여넣기
 browser-preview-kit = 이 키트 미리 듣기: 가온 다 주변 노트 몇 개를 재생합니다
 browser-use-on = { $channel }에 사용
 browser-use-on-hint = 선택한 악기 채널의 노트를 이 키트로 재생합니다
@@ -1919,7 +1953,6 @@ busy-checking-midi-links = 연결된 MIDI 파일 확인 중
 busy-reloading-midi = MIDI 다시 불러오는 중
 busy-unlinking-midi = MIDI 연결 해제 중
 busy-importing-midi = MIDI 가져오는 중
-busy-scanning-library = 샘플 폴더 스캔 중
 busy-building-export-preview = 내보내기 미리보기 생성 중
 busy-comparing-osu-lines = .osu 줄 비교 중
 busy-writing-export = 내보내기 작성 중

@@ -2,8 +2,9 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/large-libraries.md](../decisions/large-libraries.md) · Checklist: [roadmap/large-libraries.md](../roadmap/large-libraries.md)
 
-Status: **planned** (D-195 to D-198). Reviewed 2026-12-19 by a second model; its
-findings are folded in.
+Status: **built** (D-195 to D-199) on `main`; the hand checks in the checklist remain.
+Reviewed 2026-12-19 by a second model; its findings are folded in. §24.7 says what
+was measured.
 
 ## 24.1 Why
 
@@ -96,7 +97,7 @@ measured here (§24.4 sets the budget).
   *Add to Favourites* (or *Remove from Favourites*). A favourite folder expands in place
   to its whole subtree, so a mapper's go-to pack is always one click away, however deep
   it is in the library. Its expanded folders are kept apart from the same folders in
-  the tree below. Favourite rows show a star.
+  the tree below. A favourite shows a star after its name, wherever it is listed.
 - **Recent and Favourites can be collapsed** by their headers, and the app remembers
   which are open. Both are hidden while a search is typed. Rows in different sections
   never share an egui ID, so focus, drags and the keyboard always act on the row the
@@ -122,6 +123,11 @@ measured here (§24.4 sets the budget).
   on a folder row expands or collapses its whole subtree. The hint bar names both.
 - **A library folder's right-click menu** adds *Rescan this folder* and *Remove from
   library* (the same as in Settings).
+- **Few words** (user, 2026-12-19). With nothing selected, the action bar says only
+  *Click a sample to hear it.* The rest is said where it applies: hovering a row names
+  its gestures in the hint bar (a folder's include *Ctrl+V: Paste copied files here*,
+  D-124), and the buttons name their actions. Rows span the dock's width, with counts at
+  its right edge.
 
 ### Keyboard
 
@@ -157,39 +163,40 @@ they are found, drags onto channels, and drop and paste into folders (D-124).
 
 ### Who owns the listing
 
-Today the job worker builds the listing and hands it out in its snapshot as
+The job worker used to build the listing and hand it out in its snapshot as
 `state.library`. That's read by the Browser, the rail's channel menu, the inspector,
-the piano roll, MIDI import and Home setup (`has_kits`). In the new design:
+the piano roll, MIDI import and Home setup (`has_kits`). As built:
 
-- **The app owns a scanner** and keeps the current listings
-  (`Arc<Vec<LibraryFolder>>`). It passes them to every place that reads
-  `state.library` today. `state.library` and `Job::ScanLibrary` are removed, and so is
-  `Busy::ScanningLibrary` and its string.
-- **The scanner is one coordinating thread**, the only one that changes a listing.
-  Each root's walk or check runs on a short-lived thread of its own, so a slow or
-  unplugged network share can't hold up a local SSD. When the app needs to repaint,
-  the scanner asks for it.
+- **The app owns a `Scanner`** (`src/scanner.rs`), polled every frame as the Songs list
+  is. It is the only owner of the listings (`hs_session::library::Libraries`, one
+  `Arc<LibraryFolder>` per library folder). Each frame the app writes them, with each
+  folder's state, into `state.library` and `state.library_status`, so every view reads
+  them where it did before. The worker never fills them. `Job::ScanLibrary`,
+  `Busy::ScanningLibrary` and its string are gone.
+- **Each library folder's walk or check runs on a short-lived thread of its own**, so a
+  slow or unplugged network share can't hold up a local SSD. The thread sends its
+  result back and asks for a repaint; the live count is an atomic the row reads.
 
-| Message | What it does |
+| Call | What it does |
 |---|---|
-| `Load(roots)` | At startup: reads **every** root's saved index and sends them all to the app, then checks each root on its own thread |
-| `Scan(root)` | A full walk. Sends a progress count about four times a second, and the listing when the root is done |
-| `Refresh(folder)` | Re-reads one folder after a drop or paste (D-124). Updates **every** root the folder is under, since library folders can be nested, and runs kit detection again on them. Saves an index only for a root that is `Ready` |
-| `Stop(root)` | Cancels a walk. Cancellation is checked between folders and every 256 entries within one, so a huge flat folder stops too |
-| `Forget(root)` | The root was removed from the library: deletes its listing and its index |
+| `sync(roots)` | Every frame: a new library folder loads its saved index (shown at once) and is checked, or is scanned when it has none; a removed one is forgotten and its index deleted. The first call also sweeps indexes of folders no longer in the library |
+| `rescan(root)` | A full walk of one folder or all of them, about four count updates a second while it runs |
+| `refresh(folder)` | Re-reads one folder after a drop or paste (D-124), in **every** library folder it is under, since they can be nested, and runs kit detection again. A refresh asked for while a walk runs waits for it. Saves an index only for a listing that isn't stopped |
+| `stop(root)` | Cancels a walk. Cancellation is checked between folders and every 256 entries within one, so a huge flat folder stops too |
 
 **How the jobs connect.** *Add library folder* still opens the folder picker on the
-worker. It no longer saves the folder straight away; it returns the picked path to the
-app. The app asks first if the path is a drive root or the home folder, then runs a job
-that saves the setting, then sends `Scan(root)`. Removing a library folder (from
-Settings or the Browser) sends `Forget(root)`. A drop or paste still copies the files
-on the worker. Its `Outcome::LibraryAdded` carries the folder, and the app sends
-`Refresh(folder)`. The folder is matched to library folders with the same plain,
-non-verbatim path form that `settings.rs` stores, because the worker canonicalizes it
-(`\\?\C:\…` on Windows).
+worker. A drive root or the home folder comes back as `Outcome::ConfirmLibrary`; the
+app asks, and *Add anyway* runs `Job::AddLibraryFolder`, which saves the setting. Any
+other folder is saved at once. Either way the scanner's next `sync` sees the new folder
+and scans it; a removed folder is forgotten the same way. A drop or paste still copies
+the files on the worker. Its `Outcome::LibraryAdded` carries the folder, and the app
+calls `refresh(folder)`. The worker hands back plain paths, without the verbatim prefix
+`canonicalize` adds (`\\?\C:\…` on Windows), and the scanner strips it too before
+matching library folders.
 
-**Root states:** `Scanning(n)`, `Checking`, `Ready`, `Stopped(n)`, `Error`. Kit
-detection runs on whatever is listed, a stopped listing included.
+**Folder states** (`scanner::RootState`): `Scanning(n)`, `Checking`, `Ready`,
+`Stopped(n)`; an unreadable folder keeps its error on the listing. Kit detection runs on
+whatever is listed, a stopped listing included.
 
 ### The listing in memory (D-197)
 
@@ -229,15 +236,14 @@ LibraryFolder
   Today it costs a full relative path plus a 24-byte `String` header.
 
 **Browser rows** are small enums of indexes: a folder, a file or a kit, by root and
-index, with its section (tree, Recent or Favourites) for its egui ID. Notes (errors,
-the count line) live in a side list, so a row stays at 12 bytes or less even when
-200,000 results are listed. A path is built only for a row being drawn and for the
-selection.
+index, with its section (tree, Recent or a favourite) for its egui ID. Notes (errors,
+the count line) live in a side list, so a row stays at 16 bytes or less even when
+200,000 results are listed (a test checks it). A path is built only for a row being
+drawn and for the selection.
 
-- **Expanded folders** are kept per listing as a bit set by folder index, plus a
-  separate set for each favourite folder's subtree. When a listing is replaced, they
-  are carried over by relative path once. `fill_rows` never builds a `PathBuf` per
-  folder.
+- **Expanded folders** are a set of (section, library folder, folder index), so each
+  favourite's subtree opens apart from the tree. When a listing is replaced, they are
+  carried over by path once. `fill_rows` never builds a `PathBuf` per folder.
 - **Kits** are keyed by folder index on the `LibraryFolder`, so the Browser no longer
   rebuilds its `kits` and `inner` maps on every rebuild.
 
@@ -338,6 +344,12 @@ first scan.
 modified time doesn't reliably change when files are added. The check can then miss
 new files until Rescan. The Browser doesn't try to detect these drives.
 
+**Long paths** (D-199). Rust's own file calls already reach paths past 260 characters
+on Windows: they add the `\\?\` prefix themselves (checked: a 678-character path read
+without a manifest). So the walk never skipped deep packs. The app's manifest is
+`longPathAware` as well, so the file dialogs and shell calls take such paths too where
+Windows allows them (the `LongPathsEnabled` policy). It also states `asInvoker`.
+
 **Clean-up.** Removing a library folder deletes its index. At startup, `*.idx` files
 that belong to no library folder are deleted (never temporary files, which may be
 another copy of the app's write in progress).
@@ -370,4 +382,23 @@ take away that server's trust.
 | Favourites: folders only, or samples too? | *Claude's call:* **both.** |
 | Recent: how many? | *Claude's call:* **30**, across all projects, 8 shown until *Show all*; library files only. |
 | Duplicate hiding? | *Claude's call:* **not now.** It would mean hashing every file, which is the cost this spec avoids. |
-| Long paths on Windows? | *Claude's call:* **a separate follow-up.** The app has no `longPathAware` manifest, so a pack nested deeper than 260 characters is skipped by the walk today. Fixing it is app-wide, not specific to the Browser; it's listed in the checklist. |
+| Long paths on Windows? | **Add `longPathAware` to the app's manifest** (user, 2026-12-19; D-199). The review thought deep packs were skipped; they weren't, since Rust's file calls handle long paths themselves, but the manifest helps the file dialogs and the shell. |
+| The Browser's help text? | **Fewer words** (user, 2026-12-19): one short line when nothing is selected; gestures go in the hint bar and actions on the buttons. |
+
+## 24.7 As built
+
+- **Measured on this machine (SSD).** In the running app, a synthetic 25,000-file
+  library is listed in full, with no wait, and its saved index is 239 KB, about 9.6
+  bytes a file. Search for *punchy* lists all 5,000 matches.
+- **At 200,000 files** (20,836 folders, release build; the ignored
+  `a_200k_file_library_meets_the_targets` and `a_keystroke_in_a_200k_library_is_quick`
+  tests): a search keystroke 5.8 ms fresh and under 1 ms growing, Alt+click opening
+  every row 6.2 ms, tables 21 bytes a file plus names, the index 10.3 bytes a file. The
+  index loads in 157 ms, over its 100 ms target but off the UI thread; the check takes
+  about 1 s with ten files a folder; the first walk 4 s. Details in the checklist.
+- **Tests:** the listing, walk, check, race window, case-only rename, links and
+  Unicode names (`hs-session/src/library/tests.rs`); the index's round trip, damaged
+  and crafted inputs and the size budget (`library/index/tests.rs`); the scanner's
+  load, refresh of nested folders, stop and forget (`scanner.rs`); search, narrowing,
+  scope, Recent, Favourites, subtrees and the arrows (`editor/library.rs`); the
+  keyboard in the real Browser (`editor/tests.rs`); Recent and Favourites in settings.

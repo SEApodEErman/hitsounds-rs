@@ -276,6 +276,12 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             icons::FOLDER_PLUS,
             Intent::Job(Job::AddLibrary),
         ));
+        list.push(Command::text(
+            "palette-rescan-library",
+            "",
+            icons::ARROWS_CLOCKWISE,
+            Intent::RescanLibrary(None),
+        ));
         scales(&mut list);
         languages(&mut list);
         dialogs(&mut list);
@@ -580,6 +586,12 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         "",
         icons::ARROWS_CLOCKWISE,
         Intent::Job(Job::Refresh { automatic: false }),
+    ));
+    list.push(Command::text(
+        "palette-rescan-library",
+        "",
+        icons::ARROWS_CLOCKWISE,
+        Intent::RescanLibrary(None),
     ));
     list.push(Command::text(
         "palette-change-mapset",

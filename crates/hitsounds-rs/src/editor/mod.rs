@@ -423,6 +423,12 @@ impl Editor {
     }
 
     /// Selects a file just copied into the library (D-124).
+    /// The Browser has the keyboard: Left and Right are its own, not the playhead's
+    /// (D-198, D-174).
+    pub fn browser_has_focus(&self) -> bool {
+        self.browser_open && self.library.has_focus()
+    }
+
     pub fn show_library_file(&mut self, path: std::path::PathBuf) {
         self.browser_open = true;
         self.library.show_file(path);
@@ -855,13 +861,24 @@ impl Editor {
                 .frame(frame()),
             self.browser_open,
             &mut |ui| {
+                let mut collapse = false;
                 close_browser = dock_heading(ui, &Panel::Browser.label(), |ui| {
+                    // D-195: a rescan runs off the job worker, so it is always there.
+                    if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("editor-rescan"))
+                        .clicked()
+                    {
+                        emit(Intent::RescanLibrary(None));
+                    }
+                    if t::icon_button(
+                        ui,
+                        icons::ARROWS_IN_LINE_VERTICAL,
+                        &i18n::t("browser-collapse-all"),
+                    )
+                    .clicked()
+                    {
+                        collapse = true;
+                    }
                     ui.add_enabled_ui(ready, |ui| {
-                        if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("editor-rescan"))
-                            .clicked()
-                        {
-                            emit(Intent::Job(Job::ScanLibrary));
-                        }
                         if t::icon_button(ui, icons::FOLDER_PLUS, &i18n::t("editor-add-folder"))
                             .clicked()
                         {
@@ -869,6 +886,9 @@ impl Editor {
                         }
                     });
                 });
+                if collapse {
+                    self.library.collapse_all();
+                }
                 let target = self
                     .timeline
                     .channel

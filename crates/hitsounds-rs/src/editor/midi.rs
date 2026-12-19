@@ -18,7 +18,7 @@ use egui_phosphor::regular as icons;
 use hs_core::midi::{Anchor, Division, Snap, SourceKey, Timing, TimingMode, gm};
 use hs_core::{InstrumentSource, SampleSource};
 use hs_session::Clock;
-use hs_session::library::LibraryFolder;
+use hs_session::library::Libraries;
 use hs_session::midi_import::{Choice, ImportChange, Row};
 use osu_format::Hitsound;
 
@@ -32,7 +32,7 @@ pub fn show(
     view: &ProjectView,
     import: &ImportView,
     soundfonts: &SoundFonts,
-    library: Option<&Vec<LibraryFolder>>,
+    library: Option<&Libraries>,
     maps: &[String],
     clock: &Clock,
     ready: bool,
@@ -376,7 +376,7 @@ fn mapping(
     view: &ProjectView,
     import: &ImportView,
     soundfonts: &SoundFonts,
-    library: Option<&Vec<LibraryFolder>>,
+    library: Option<&Libraries>,
     maps: &[String],
     emit: Emit<'_>,
 ) {
@@ -475,7 +475,7 @@ fn mapping_row(
     import: &ImportView,
     row: &Row,
     soundfonts: &SoundFonts,
-    library: Option<&Vec<LibraryFolder>>,
+    library: Option<&Libraries>,
     emit: Emit<'_>,
 ) {
     let source = row.info.key;

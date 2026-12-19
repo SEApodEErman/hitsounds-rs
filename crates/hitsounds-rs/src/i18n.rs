@@ -1162,7 +1162,9 @@ mod tests {
                         crate::keys::t_for("settings-makes-text-and-controls-larger", macos, os);
                     let bind_help =
                         crate::keys::t_for("settings-click-change-and-press-the", macos, os);
-                    let browser = crate::keys::t_for("browser-help", macos, os);
+                    // D-124's paste names the OS shortcut; Show in names its file manager.
+                    let paste = crate::keys::t_for("key-paste", macos, os);
+                    let browser = crate::keys::t_for("browser-reveal", macos, os);
                     let shift_drag = crate::keys::t_for("key-shift-drag", macos, os);
                     let midi_help = crate::keys::t_for("midi-offset-help", macos, os);
                     let follow = t("settings-follow-the-windows-setting");
@@ -1190,7 +1192,7 @@ mod tests {
                             midi_help.contains('⇧') && !midi_help.contains("Shift"),
                             "{tag}: {midi_help}"
                         );
-                        assert!(browser.contains("⌘V"), "{tag}");
+                        assert!(paste.contains("⌘V"), "{tag}");
                         assert!(
                             browser.contains("Finder") || browser.contains("访达"),
                             "{tag}: {browser}"
@@ -1207,7 +1209,7 @@ mod tests {
                             midi_help.contains("Shift") && !midi_help.contains('⇧'),
                             "{tag}: {midi_help}"
                         );
-                        assert!(browser.contains("Ctrl+V"), "{tag}");
+                        assert!(paste.contains("Ctrl+V"), "{tag}");
                         if os == "linux" {
                             assert!(!browser.contains("Windows"), "{tag}: {browser}");
                             assert!(!browser.contains("Finder"), "{tag}: {browser}");

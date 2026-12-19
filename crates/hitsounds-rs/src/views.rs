@@ -1599,6 +1599,59 @@ pub fn dialog(
     }
 }
 
+/// D-195: asks before a whole drive or the home folder becomes a library folder, since
+/// scanning one lists every audio file on it and can take minutes.
+pub fn confirm_library_dialog(
+    ctx: &Context,
+    path: &Path,
+    home: bool,
+    available: bool,
+    emit: Emit<'_>,
+) {
+    let id = Id::new("library-whole-drive");
+    let width = (ctx.content_rect().width() - t::PAGE_MARGIN * 2.0).min(t::MODAL_WIDTH);
+    let modal = egui::Modal::new(id)
+        .frame(t::overlay())
+        .backdrop_color(t::SCRIM)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(t::icon(icons::WARNING).size(18.0).color(t::WARNING));
+                ui.label(t::display(
+                    i18n::t(if home {
+                        "dialog-add-home-folder"
+                    } else {
+                        "dialog-add-whole-drive"
+                    }),
+                    t::HEADING_SIZE,
+                ));
+            });
+            ui.add_space(t::GAP);
+            ui.label(t::meta(path.display().to_string(), t::TEXT));
+            ui.add_space(t::SMALL);
+            ui.label(t::muted(i18n::t(if home {
+                "dialog-home-folder-scan"
+            } else {
+                "dialog-whole-drive-scan"
+            })));
+            ui.add_space(t::SPACE);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(available, |ui| {
+                    if t::primary(ui, i18n::t("dialog-add-anyway")).clicked() {
+                        emit(Intent::Job(Job::AddLibraryFolder(path.to_path_buf())));
+                        emit(Intent::DismissDialog);
+                    }
+                });
+                if ui.button(i18n::t("dialog-cancel")).clicked() {
+                    emit(Intent::DismissDialog);
+                }
+            });
+        });
+    if modal.should_close() {
+        emit(Intent::DismissDialog);
+    }
+}
+
 /// Modal warning that a mapset uses multiple song audio files (e.g. rate-changed
 /// practice diffs) and letting the user choose which one to use during project creation.
 pub fn choose_audio_dialog(
@@ -3838,6 +3891,7 @@ mod tests {
             warning: None,
             active: None,
             library: None,
+            library_status: Vec::new(),
             soundfonts: Default::default(),
         }
     }
