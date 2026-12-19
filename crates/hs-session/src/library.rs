@@ -328,7 +328,13 @@ fn relative_parts(root: &Path, path: &Path) -> Option<Vec<String>> {
 }
 
 fn same_name(a: &str, b: &str) -> bool {
-    a == b || (cfg!(windows) && a.to_lowercase() == b.to_lowercase())
+    a == b
+        || (cfg!(windows)
+            && if a.is_ascii() && b.is_ascii() {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a.to_lowercase() == b.to_lowercase()
+            })
 }
 
 /// The tables a listing is built in: folders depth first, each folder's files after it
@@ -360,6 +366,12 @@ impl Tables {
         }
         self.names.push_str(name);
         Some((start, name_len, lower_start, lower_len))
+    }
+
+    /// A folder's name, for the index's front coding.
+    pub(crate) fn folder_name(&self, folder: u32) -> &str {
+        let f = &self.folders[folder as usize];
+        &self.names[f.name as usize..f.name as usize + usize::from(f.name_len)]
     }
 
     pub(crate) fn folder_count(&self) -> usize {
@@ -509,23 +521,26 @@ pub struct Checked {
 
 /// Checks `old`, loaded from an index written at `written_at` (ns since 1970), against
 /// the disk (D-196). Every folder's time is read; folders whose time changed, or that
-/// fall in the race window, are read again, and so is `force` (a folder something was
-/// just copied into, D-124).
+/// fall in the race window, are read again, and so is every folder in `force` (folders
+/// something was just copied into, D-124).
 pub fn check(
     old: &LibraryFolder,
     written_at: u64,
-    force: Option<&Path>,
+    force: &[PathBuf],
     control: &Control<'_>,
 ) -> Checked {
-    let force = force.and_then(|path| match old.find(path) {
-        Some(Entry::Folder(folder)) => Some(folder),
-        Some(Entry::File(file)) => Some(old.files[file as usize].folder),
-        // A folder that isn't listed yet: its nearest listed parent finds it.
-        None => path.ancestors().skip(1).find_map(|p| match old.find(p) {
+    let force = force
+        .iter()
+        .filter_map(|path| match old.find(path) {
             Some(Entry::Folder(folder)) => Some(folder),
-            _ => None,
-        }),
-    });
+            Some(Entry::File(file)) => Some(old.files[file as usize].folder),
+            // A folder that isn't listed yet: its nearest listed parent finds it.
+            None => path.ancestors().skip(1).find_map(|p| match old.find(p) {
+                Some(Entry::Folder(folder)) => Some(folder),
+                _ => None,
+            }),
+        })
+        .collect();
     let (listing, changed) = build(
         &old.root,
         Some(Old {
@@ -541,7 +556,7 @@ pub fn check(
 struct Old<'a> {
     listing: &'a LibraryFolder,
     written_at: u64,
-    force: Option<u32>,
+    force: std::collections::HashSet<u32>,
 }
 
 struct Walk<'a, 'c> {
@@ -552,6 +567,8 @@ struct Walk<'a, 'c> {
     /// A folder in the race window was read again, so the index should be rewritten
     /// with a newer time even if nothing changed.
     raced: bool,
+    /// The library folder itself couldn't be listed during a check.
+    root_error: Option<std::io::Error>,
 }
 
 fn build(root: &Path, old: Option<Old<'_>>, control: &Control<'_>) -> (LibraryFolder, bool) {
@@ -572,6 +589,7 @@ fn build(root: &Path, old: Option<Old<'_>>, control: &Control<'_>) -> (LibraryFo
         old,
         stopped: false,
         raced: false,
+        root_error: None,
     };
     let Some(top) = walk.tables.push_folder(NONE, "") else {
         return (LibraryFolder::empty(root), false);
@@ -579,7 +597,9 @@ fn build(root: &Path, old: Option<Old<'_>>, control: &Control<'_>) -> (LibraryFo
     walk.tables.set_modified(top, modified(&meta));
     let error = if walk.old.is_some() {
         walk.check_folder(root, top, 0);
-        None
+        walk.root_error
+            .take()
+            .map(|e| format!("{}: {e}", root.display()))
     } else {
         walk.read_folder(root, top)
             .err()
@@ -592,8 +612,11 @@ fn build(root: &Path, old: Option<Old<'_>>, control: &Control<'_>) -> (LibraryFo
         raced,
         ..
     } = walk;
+    // A library folder that can't be listed keeps its saved index: nothing changed
+    // that a later check can't see (D-196).
+    let failed = error.is_some();
     let listing = tables.finish(root, error, stopped);
-    let changed = old.is_some_and(|old| raced || !listing.same_as(old.listing));
+    let changed = !failed && old.is_some_and(|old| raced || !listing.same_as(old.listing));
     (listing, changed)
 }
 
@@ -617,7 +640,11 @@ impl Walk<'_, '_> {
             }
             let sub = path.join(name);
             // Read before its entries, so a file added meanwhile leaves a newer time.
+            // Swapped for a link since it was listed: left out.
             let Ok(meta) = std::fs::symlink_metadata(&sub) else { continue };
+            if !meta.is_dir() {
+                continue;
+            }
             let Some(child) = self.tables.push_folder(folder, name) else { continue };
             self.tables.set_modified(child, modified(&meta));
             // An unreadable subfolder is listed empty rather than failing the library.
@@ -631,7 +658,8 @@ impl Walk<'_, '_> {
     /// its current time already set.
     fn check_folder(&mut self, path: &Path, folder: u32, old_folder: u32) {
         let Some(old) = &self.old else { return };
-        let (listing, written_at, force) = (old.listing, old.written_at, old.force);
+        let (listing, written_at) = (old.listing, old.written_at);
+        let forced = old.force.contains(&old_folder);
         if self.control.cancelled() {
             self.stopped = true;
             return;
@@ -639,7 +667,7 @@ impl Walk<'_, '_> {
         let stored = listing.folders[old_folder as usize].modified;
         let now = self.tables.folders[folder as usize].modified;
         let raced = stored == 0 || stored.saturating_add(RACE_WINDOW_NS) >= written_at;
-        if now == stored && !raced && force != Some(old_folder) {
+        if now == stored && !raced && !forced {
             for file in listing.own_files(old_folder) {
                 self.tables.push_file(folder, listing.file_name(file));
             }
@@ -647,6 +675,11 @@ impl Walk<'_, '_> {
                 .progress
                 .store(self.tables.file_count(), Atomic::Relaxed);
             for old_child in listing.children(old_folder) {
+                // A stop ends the check here rather than visiting every sibling left.
+                if self.stopped || self.control.cancelled() {
+                    self.stopped = true;
+                    return;
+                }
                 let name = listing.folder_name(old_child);
                 let sub = path.join(name);
                 // Gone, or now a link: it drops out.
@@ -661,9 +694,20 @@ impl Walk<'_, '_> {
             return;
         }
         self.raced |= raced;
-        let Ok(Some(entries)) = read_entries(path, self.control) else {
-            self.stopped |= self.control.cancelled();
-            return;
+        let entries = match read_entries(path, self.control) {
+            Ok(Some(entries)) => entries,
+            Ok(None) => {
+                self.stopped = true;
+                return;
+            }
+            Err(e) => {
+                // The library folder itself: an error to show, not an empty listing to
+                // save over the good one.
+                if old_folder == 0 {
+                    self.root_error = Some(e);
+                }
+                return;
+            }
         };
         for name in &entries.files {
             self.tables.push_file(folder, name);
@@ -680,6 +724,9 @@ impl Walk<'_, '_> {
             }
             let sub = path.join(name);
             let Ok(meta) = std::fs::symlink_metadata(&sub) else { continue };
+            if !meta.is_dir() {
+                continue;
+            }
             let Some(child) = self.tables.push_folder(folder, name) else { continue };
             self.tables.set_modified(child, modified(&meta));
             match known.get(name.as_str()) {
@@ -889,7 +936,10 @@ pub(crate) fn natural_key(path: &str) -> Vec<Vec<Chunk>> {
 }
 
 /// [`natural_key`]'s order for two names, without allocating (D-197), so the Browser
-/// can merge a folder's subfolders and files as it builds rows.
+/// can merge a folder's subfolders and files as it builds rows. Letters are lowercased
+/// one at a time, so a Greek capital sigma at the end of a word compares as `σ`, where
+/// `natural_key` would make it `ς`; the walk and the Browser both use this order, so
+/// they agree with each other.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (Runs(a), Runs(b));
     loop {

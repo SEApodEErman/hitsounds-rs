@@ -2691,6 +2691,7 @@ app-recovery-offer = hitsounds-rs closed with unsaved changes to { $project }. R
 app-crash-notice = hitsounds-rs closed unexpectedly last time. The details are in { $path }. Include that file when you report this.
 app-export-written = Export written
 app-folder-gone = That folder no longer exists.
+app-file-gone = That file no longer exists.
 app-separation-running = A drum separation is already running.
 app-separation-wait = Wait for drum separation to finish or cancel it first.
 app-wait-busy = Wait for the current action to finish.

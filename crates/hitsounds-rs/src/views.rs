@@ -1474,6 +1474,7 @@ pub fn dialog(
         Dialog::Palette => i18n::t("dialog-command-palette"),
         Dialog::Mapsets => i18n::t("dialog-choose-a-mapset"),
         Dialog::ChooseAudio => i18n::t("dialog-choose-song-audio"),
+        Dialog::ConfirmLibrary => i18n::t("dialog-add-whole-drive"),
     };
     // A stable id, whatever the title says in the active language (D-151). About
     // and its encore share one, so the encore swaps in place.
@@ -1569,7 +1570,10 @@ pub fn dialog(
                         }
                     }
                     // Drawn by `Palette::show`, `Picker::show`, and `choose_audio_dialog`.
-                    Dialog::Palette | Dialog::Mapsets | Dialog::ChooseAudio => {}
+                    Dialog::Palette
+                    | Dialog::Mapsets
+                    | Dialog::ChooseAudio
+                    | Dialog::ConfirmLibrary => {}
                     Dialog::Confirm => {
                         let name = state.and_then(|s| s.active.as_ref()).map_or_else(
                             || i18n::t("dialog-this-project"),

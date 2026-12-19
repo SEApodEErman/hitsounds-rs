@@ -12,7 +12,7 @@ use hs_session::library::{self, Control, Libraries, LibraryFolder, index};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 /// What a library folder's row says about it (D-195).
@@ -37,14 +37,11 @@ enum Done {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Scan,
-    Check,
-}
-
 struct Task {
-    kind: Kind,
+    /// A full walk is running, rather than a check: set by the thread itself when a
+    /// saved index turns out to be missing or damaged, so the row shows the count and
+    /// Stop (D-195).
+    scanning: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicUsize>,
     done: Receiver<Done>,
@@ -56,7 +53,7 @@ struct Slot {
     /// When the listing's walk started (ns since 1970); 0 before the first one.
     written_at: u64,
     task: Option<Task>,
-    /// Folders files were copied into while a task ran (D-124), refreshed after it.
+    /// Folders files were copied into while a task ran (D-124), all refreshed after it.
     queued: Vec<PathBuf>,
 }
 
@@ -66,6 +63,11 @@ pub struct Scanner {
     slots: Vec<Slot>,
     published: Arc<Libraries>,
     swept: bool,
+    /// Held for every index write and delete, so a removed folder's index can't be
+    /// written back by a walk that was finishing as it was removed (D-196).
+    disk: Arc<Mutex<()>>,
+    /// The sweep and index deletes, running off the UI thread.
+    chores: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Scanner {
@@ -75,6 +77,8 @@ impl Scanner {
             slots: Vec::new(),
             published: Arc::default(),
             swept: false,
+            disk: Arc::default(),
+            chores: Vec::new(),
         }
     }
 
@@ -96,9 +100,17 @@ impl Scanner {
             self.swept = true;
             if let Some(dir) = self.dir.clone() {
                 let roots = roots.to_vec();
-                let _ = std::thread::Builder::new()
+                // Only indexes older than this: one saved for a folder added meanwhile
+                // stays.
+                let started = std::time::SystemTime::now();
+                let disk = Arc::clone(&self.disk);
+                let chore = std::thread::Builder::new()
                     .name("hitsounds-rs-library-sweep".into())
-                    .spawn(move || index::sweep(&dir, &roots));
+                    .spawn(move || {
+                        let _held = disk.lock();
+                        index::sweep(&dir, &roots, started);
+                    });
+                self.chores.extend(chore);
             }
         }
         if self.slots.len() == roots.len()
@@ -122,17 +134,23 @@ impl Scanner {
                         task: None,
                         queued: Vec::new(),
                     };
-                    slot.start(Kind::Check, None, self.dir.clone(), ctx);
+                    slot.start(false, Vec::new(), self.dir.clone(), &self.disk, ctx);
                     self.slots.push(slot);
                 }
             }
         }
-        for gone in old {
-            if let Some(task) = &gone.task {
-                task.cancel.store(true, Ordering::Relaxed);
-            }
-            if let Some(dir) = &self.dir {
-                index::forget(dir, &gone.root);
+        for mut gone in old {
+            // Cancelled first: a walk that hasn't saved yet then never will.
+            gone.cancel();
+            if let Some(dir) = self.dir.clone() {
+                let disk = Arc::clone(&self.disk);
+                let chore = std::thread::Builder::new()
+                    .name("hitsounds-rs-library-forget".into())
+                    .spawn(move || {
+                        let _held = disk.lock();
+                        index::forget(&dir, &gone.root);
+                    });
+                self.chores.extend(chore);
             }
         }
         self.publish();
@@ -140,11 +158,12 @@ impl Scanner {
 
     /// Takes finished loads, scans and checks. Call every frame.
     pub fn poll(&mut self, ctx: &Context) {
+        self.chores.retain(|chore| !chore.is_finished());
         let mut changed = false;
         let mut scanning = false;
         for slot in &mut self.slots {
             let Some(task) = &slot.task else { continue };
-            scanning |= task.kind == Kind::Scan;
+            scanning |= task.scanning.load(Ordering::Relaxed);
             loop {
                 match task.done.try_recv() {
                     Ok(Done::Loaded(listing)) => {
@@ -169,11 +188,9 @@ impl Scanner {
                     }
                 }
             }
-            if slot.task.is_none()
-                && let Some(folder) = slot.queued.pop()
-            {
-                slot.queued.clear();
-                slot.start(Kind::Check, Some(folder), self.dir.clone(), ctx);
+            if slot.task.is_none() && !slot.queued.is_empty() {
+                let force = std::mem::take(&mut slot.queued);
+                slot.start(false, force, self.dir.clone(), &self.disk, ctx);
             }
         }
         if changed {
@@ -191,7 +208,7 @@ impl Scanner {
             if root.is_none_or(|root| slot.root == root) {
                 slot.cancel();
                 slot.queued.clear();
-                slot.start(Kind::Scan, None, self.dir.clone(), ctx);
+                slot.start(true, Vec::new(), self.dir.clone(), &self.disk, ctx);
             }
         }
     }
@@ -218,9 +235,12 @@ impl Scanner {
                 continue;
             }
             if slot.task.is_some() {
-                slot.queued.push(folder.clone());
+                if !slot.queued.contains(&folder) {
+                    slot.queued.push(folder.clone());
+                }
             } else {
-                slot.start(Kind::Check, Some(folder.clone()), self.dir.clone(), ctx);
+                let force = vec![folder.clone()];
+                slot.start(false, force, self.dir.clone(), &self.disk, ctx);
             }
         }
     }
@@ -239,6 +259,9 @@ impl Scanner {
                 .iter()
                 .all(|s| s.task.is_none() && s.queued.is_empty())
             {
+                for chore in self.chores.drain(..) {
+                    let _ = chore.join();
+                }
                 return;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -250,7 +273,7 @@ impl Scanner {
 impl Slot {
     fn state(&self) -> RootState {
         match &self.task {
-            Some(task) if task.kind == Kind::Scan => {
+            Some(task) if task.scanning.load(Ordering::Relaxed) => {
                 RootState::Scanning(task.progress.load(Ordering::Relaxed))
             }
             Some(_) => RootState::Checking,
@@ -265,25 +288,30 @@ impl Slot {
         }
     }
 
-    /// Starts a check of this folder's listing, or a scan when there is nothing to
-    /// check, on a thread of its own. A check of a slot that has never been read
-    /// first looks for its saved index.
-    fn start(&mut self, kind: Kind, force: Option<PathBuf>, dir: Option<PathBuf>, ctx: &Context) {
+    /// Starts a walk of this folder on a thread of its own: a full one with `rescan`,
+    /// else a check of its listing with `force` read again. A folder never read yet
+    /// first looks for its saved index, and is walked in full when there is none.
+    fn start(
+        &mut self,
+        rescan: bool,
+        force: Vec<PathBuf>,
+        dir: Option<PathBuf>,
+        disk: &Arc<Mutex<()>>,
+        ctx: &Context,
+    ) {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicUsize::new(0));
+        let scanning = Arc::new(AtomicBool::new(rescan));
         let (tx, rx) = mpsc::channel();
         let root = self.root.clone();
-        let fresh = self.written_at == 0;
-        let current = (!fresh).then(|| (Arc::clone(&self.listing), self.written_at));
-        // A check of a folder never read yet may find no index: it is a scan then.
-        let shown = if kind == Kind::Check && current.is_none() && !has_index(dir.as_deref(), &root)
-        {
-            Kind::Scan
-        } else {
-            kind
-        };
+        let current = (self.written_at != 0).then(|| (Arc::clone(&self.listing), self.written_at));
         let repaint = ctx.clone();
-        let (c, p) = (Arc::clone(&cancel), Arc::clone(&progress));
+        let (c, p, s) = (
+            Arc::clone(&cancel),
+            Arc::clone(&progress),
+            Arc::clone(&scanning),
+        );
+        let disk = Arc::clone(disk);
         let spawned = std::thread::Builder::new()
             .name("hitsounds-rs-library".into())
             .spawn(move || {
@@ -291,21 +319,27 @@ impl Slot {
                     cancel: &c,
                     progress: &p,
                 };
-                let saved = dir.as_deref();
-                let (listing, written_at) = match (kind, current) {
-                    (Kind::Check, Some((listing, written_at))) => {
-                        check(&listing, written_at, force.as_deref(), saved, &control)
-                    }
-                    (Kind::Check, None) => match saved.and_then(|dir| index::load(dir, &root)) {
+                let saver = Saver {
+                    dir: dir.as_deref(),
+                    disk: &disk,
+                    control: &control,
+                };
+                let (listing, written_at) = match current {
+                    _ if rescan => scan(&root, &saver),
+                    Some((listing, written_at)) => check(&listing, written_at, &force, &saver),
+                    None => match saver.dir.and_then(|dir| index::load(dir, &root)) {
                         Some((listing, written_at)) => {
-                            let shown = listing.clone();
-                            let _ = tx.send(Done::Loaded(shown));
+                            let _ = tx.send(Done::Loaded(listing.clone()));
                             repaint.request_repaint();
-                            check(&listing, written_at, force.as_deref(), saved, &control)
+                            check(&listing, written_at, &force, &saver)
                         }
-                        None => scan(&root, saved, &control),
+                        // No index, or a damaged one: a full walk, shown as one.
+                        None => {
+                            s.store(true, Ordering::Relaxed);
+                            repaint.request_repaint();
+                            scan(&root, &saver)
+                        }
                     },
-                    (Kind::Scan, _) => scan(&root, saved, &control),
                 };
                 let _ = tx.send(Done::Finished {
                     listing,
@@ -315,7 +349,7 @@ impl Slot {
             });
         if spawned.is_ok() {
             self.task = Some(Task {
-                kind: shown,
+                scanning,
                 cancel,
                 progress,
                 done: rx,
@@ -324,8 +358,23 @@ impl Slot {
     }
 }
 
-fn has_index(dir: Option<&Path>, root: &Path) -> bool {
-    dir.is_some_and(|dir| index::path_for(dir, root).is_file())
+/// Where and how a walk saves its index.
+struct Saver<'a> {
+    dir: Option<&'a Path>,
+    disk: &'a Mutex<()>,
+    control: &'a Control<'a>,
+}
+
+impl Saver<'_> {
+    /// Saves `listing`, unless the walk was cancelled: by a rescan, which saves its
+    /// own, or by removing the folder, whose index must stay deleted (D-196).
+    fn save(&self, listing: &LibraryFolder, written_at: u64) {
+        let Some(dir) = self.dir else { return };
+        let _held = self.disk.lock();
+        if !self.control.cancel.load(Ordering::Relaxed) {
+            let _ = index::save(dir, listing, written_at);
+        }
+    }
 }
 
 fn now_ns() -> u64 {
@@ -335,13 +384,11 @@ fn now_ns() -> u64 {
 }
 
 /// A full walk, saved unless it was stopped (D-195, D-196).
-fn scan(root: &Path, dir: Option<&Path>, control: &Control<'_>) -> (LibraryFolder, u64) {
+fn scan(root: &Path, saver: &Saver<'_>) -> (LibraryFolder, u64) {
     // The walk's start: a folder changed while it ran falls in the race window.
     let started = now_ns();
-    let listing = library::scan_with(root, control);
-    if let Some(dir) = dir {
-        let _ = index::save(dir, &listing, started);
-    }
+    let listing = library::scan_with(root, saver.control);
+    saver.save(&listing, started);
     (listing, started)
 }
 
@@ -350,18 +397,15 @@ fn scan(root: &Path, dir: Option<&Path>, control: &Control<'_>) -> (LibraryFolde
 fn check(
     old: &LibraryFolder,
     written_at: u64,
-    force: Option<&Path>,
-    dir: Option<&Path>,
-    control: &Control<'_>,
+    force: &[PathBuf],
+    saver: &Saver<'_>,
 ) -> (LibraryFolder, u64) {
     let started = now_ns();
-    let checked = library::check(old, written_at, force, control);
+    let checked = library::check(old, written_at, force, saver.control);
     let mut listing = checked.listing;
     listing.stopped |= old.stopped;
-    if checked.changed
-        && let Some(dir) = dir
-    {
-        let _ = index::save(dir, &listing, started);
+    if checked.changed {
+        saver.save(&listing, started);
         return (listing, started);
     }
     (listing, written_at)
@@ -393,7 +437,11 @@ mod tests {
         let roots = vec![library.path().to_path_buf()];
         let mut scanner = Scanner::new(Some(cache.path().to_path_buf()));
         scanner.sync(&roots, &ctx);
-        assert!(matches!(scanner.status()[0], RootState::Scanning(_)));
+        // It looks for an index first; finding none, it walks and says so.
+        assert!(matches!(
+            scanner.status()[0],
+            RootState::Checking | RootState::Scanning(_)
+        ));
         scanner.settle(&ctx);
         assert_eq!(scanner.listings()[0].file_count(), 2);
         assert_eq!(scanner.status(), [RootState::Ready]);
@@ -416,12 +464,11 @@ mod tests {
         let mut scanner = Scanner::new(None);
         scanner.sync(&[outer.clone(), inner.clone()], &ctx);
         scanner.settle(&ctx);
-        // As if dropped in the same tick as the scan, so only a refresh finds it.
+        // As if dropped in the same tick as the scan read the folder, so only a forced
+        // re-read finds it.
         write(library.path(), &["Pack/Kicks/k2.wav"]);
-        for slot in &mut scanner.slots {
-            slot.written_at = u64::MAX / 2;
-        }
         let kicks = inner.join("Kicks");
+        same_tick(&mut scanner, &kicks);
         // The worker hands back a canonical (on Windows, verbatim) path.
         let canonical = kicks.canonicalize().unwrap();
         scanner.refresh(&canonical, &ctx);
@@ -429,6 +476,54 @@ mod tests {
         let listings = scanner.listings();
         assert_eq!(listings[0].file_count(), 2);
         assert_eq!(listings[1].file_count(), 2);
+    }
+
+    /// Makes every listing trust `folder`'s current time as the one it was read at, and
+    /// every index look long settled, so a check re-reads it only when forced.
+    fn same_tick(scanner: &mut Scanner, folder: &Path) {
+        let time = std::fs::metadata(folder)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64;
+        for slot in &mut scanner.slots {
+            let listing = Arc::make_mut(&mut slot.listing);
+            if let Some(hs_session::library::Entry::Folder(f)) = listing.find(folder) {
+                listing.folders[f as usize].modified = time;
+            }
+            let newest = listing.folders.iter().map(|f| f.modified).max().unwrap();
+            slot.written_at = newest + 10 * hs_session::library::RACE_WINDOW_NS;
+        }
+    }
+
+    #[test]
+    fn refreshes_asked_for_during_a_walk_all_happen_after_it() {
+        let ctx = Context::default();
+        let library = tempfile::tempdir().unwrap();
+        write(library.path(), &["A/a1.wav", "B/b1.wav"]);
+        let root = library.path().to_path_buf();
+        let mut scanner = Scanner::new(None);
+        scanner.sync(std::slice::from_ref(&root), &ctx);
+        scanner.settle(&ctx);
+        write(library.path(), &["A/a2.wav", "B/b2.wav"]);
+        same_tick(&mut scanner, &root.join("A"));
+        same_tick(&mut scanner, &root.join("B"));
+        // A walk is running: both drops wait for it, and neither is lost.
+        scanner.rescan(None, &ctx);
+        scanner.slots[0]
+            .task
+            .as_ref()
+            .unwrap()
+            .cancel
+            .store(true, Ordering::Relaxed);
+        scanner.refresh(&root.join("A"), &ctx);
+        scanner.refresh(&root.join("B"), &ctx);
+        scanner.refresh(&root.join("B"), &ctx);
+        assert_eq!(scanner.slots[0].queued.len(), 2);
+        scanner.settle(&ctx);
+        assert_eq!(scanner.listings()[0].file_count(), 4);
     }
 
     #[test]
@@ -461,6 +556,7 @@ mod tests {
         scanner.settle(&ctx);
         assert!(index::path_for(cache.path(), library.path()).is_file());
         scanner.sync(&[], &ctx);
+        scanner.settle(&ctx);
         assert!(scanner.listings().is_empty());
         assert!(!index::path_for(cache.path(), library.path()).is_file());
     }

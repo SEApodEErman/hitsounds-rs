@@ -2124,6 +2124,7 @@ app-recovery-offer = hitsounds-rs 上次关闭时“{ $project }”有未保存�
 app-crash-notice = hitsounds-rs 上次意外关闭。详细信息已写入 { $path }。反馈此问题时请附上该文件。
 app-export-written = 导出已写入
 app-folder-gone = 该文件夹已不存在。
+app-file-gone = 该文件已不存在。
 app-separation-running = 鼓组分离已在运行中。
 app-separation-wait = 请先等待鼓组分离完成或将其取消。
 app-wait-busy = 请等待当前操作完成。

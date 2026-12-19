@@ -324,7 +324,7 @@ fn a_check_finds_what_changed() {
     write(root, &["Kicks/k3.wav", "New/n.wav", "loose.wav"]);
     std::fs::remove_file(root.join("Kicks/k1.wav")).unwrap();
     std::fs::remove_dir_all(root.join("Old")).unwrap();
-    let checked = check(&old, settled(&old), None, &Control::none());
+    let checked = check(&old, settled(&old), &[], &Control::none());
     assert!(checked.changed);
     let mut now = paths(&checked.listing);
     now.sort();
@@ -342,7 +342,7 @@ fn a_check_finds_what_changed() {
     let again = check(
         &checked.listing,
         settled(&checked.listing),
-        None,
+        &[],
         &Control::none(),
     );
     assert!(!again.changed);
@@ -357,7 +357,7 @@ fn a_check_shows_a_case_only_rename() {
     let old = scan(root);
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::rename(root.join("pack"), root.join("Pack")).unwrap();
-    let checked = check(&old, settled(&old), None, &Control::none());
+    let checked = check(&old, settled(&old), &[], &Control::none());
     assert_eq!(paths(&checked.listing), ["Pack/a.wav"]);
 }
 
@@ -374,15 +374,63 @@ fn a_folder_in_the_race_window_is_read_again() {
     old.folders[kicks as usize].modified = time;
     let quiet = settled(&old);
     // Well after the folder's time: trusted, so the new file stays unseen.
-    let trusted = check(&old, quiet, None, &Control::none());
+    let trusted = check(&old, quiet, &[], &Control::none());
     assert_eq!(paths(&trusted.listing), ["Kicks/k1.wav"]);
     // Written within the window: read again, and the index is rewritten.
-    let raced = check(&old, time + RACE_WINDOW_NS / 2, None, &Control::none());
+    let raced = check(&old, time + RACE_WINDOW_NS / 2, &[], &Control::none());
     assert_eq!(paths(&raced.listing), ["Kicks/k1.wav", "Kicks/k2.wav"]);
     assert!(raced.changed);
     // A folder something was copied into is read again whatever its time (D-124).
-    let forced = check(&old, quiet, Some(&root.join("Kicks")), &Control::none());
+    let forced = check(&old, quiet, &[root.join("Kicks")], &Control::none());
     assert_eq!(paths(&forced.listing), ["Kicks/k1.wav", "Kicks/k2.wav"]);
+}
+
+#[test]
+fn every_forced_folder_is_read_again() {
+    // Files dropped into two folders while a walk ran: both are refreshed (D-124).
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, &["A/a1.wav", "B/b1.wav"]);
+    let mut old = scan(root);
+    write(root, &["A/a2.wav", "B/b2.wav"]);
+    for name in ["A", "B"] {
+        let f = folder(&old, &root.join(name));
+        old.folders[f as usize].modified = modified(&std::fs::metadata(root.join(name)).unwrap());
+    }
+    let quiet = settled(&old);
+    let forced = check(
+        &old,
+        quiet,
+        &[root.join("A"), root.join("B")],
+        &Control::none(),
+    );
+    assert_eq!(
+        paths(&forced.listing),
+        ["A/a1.wav", "A/a2.wav", "B/b1.wav", "B/b2.wav"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unlistable_library_folder_keeps_its_saved_listing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    write(&root, &["a.wav"]);
+    let old = scan(&root);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Forced, so the library folder itself is read again and fails.
+    let checked = check(&old, settled(&old), &[root.clone()], &Control::none());
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if std::fs::read_dir(&root).is_ok() && checked.listing.error.is_none() {
+        // Running as root: the folder stayed readable, nothing to check.
+        return;
+    }
+    assert!(checked.listing.error.is_some());
+    assert!(
+        !checked.changed,
+        "an empty listing must not replace the saved one"
+    );
 }
 
 #[test]
@@ -392,7 +440,7 @@ fn a_gone_root_keeps_its_error() {
     write(&root, &["a.wav"]);
     let old = scan(&root);
     std::fs::remove_dir_all(&root).unwrap();
-    let checked = check(&old, settled(&old), None, &Control::none());
+    let checked = check(&old, settled(&old), &[], &Control::none());
     assert!(checked.listing.error.is_some());
     // The index isn't rewritten, so a drive plugged back in opens at once (D-196).
     assert!(!checked.changed);
@@ -490,7 +538,7 @@ fn a_200k_file_library_meets_the_targets() {
     let (loaded, written_at) = index::load(cache.path(), root).unwrap();
     let load = t.elapsed();
     let t = Instant::now();
-    let checked = check(&loaded, written_at, None, &Control::none());
+    let checked = check(&loaded, written_at, &[], &Control::none());
     let check_time = t.elapsed();
     assert!(!checked.changed);
     let heap = listing.files.len() * std::mem::size_of::<File>()

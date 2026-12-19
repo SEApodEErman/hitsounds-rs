@@ -3,8 +3,8 @@
 Index: [design.md](../design.md) · Decisions: [decisions/large-libraries.md](../decisions/large-libraries.md) · Checklist: [roadmap/large-libraries.md](../roadmap/large-libraries.md)
 
 Status: **built** (D-195 to D-199) on `main`; the hand checks in the checklist remain.
-Reviewed 2026-12-19 by a second model; its findings are folded in. §24.7 says what
-was measured.
+Reviewed 2026-12-19 by a second model, and the build again on 2026-12-20; both reviews'
+findings are folded in. §24.7 says what was measured.
 
 ## 24.1 Why
 
@@ -52,7 +52,8 @@ measured here (§24.4 sets the budget).
   library folder's first scan runs, its row reads *Scanning… 12,340 files* with a
   **Stop** button, and its files appear once that folder has been read. The app stays
   fully usable the whole time. Stop keeps what was found, marked *Stopped at N files*,
-  with a **Resume** link.
+  with a **Scan again** button. A library folder whose saved index is missing or
+  damaged is walked the same way, count and Stop included.
 - **Opening is instant after the first scan.** Each library folder's saved listing
   (§24.4) is loaded when the app starts, not only when the Browser opens, so kit menus
   and Home setup see the kits at once. Each listing is then checked in the background.
@@ -68,8 +69,10 @@ measured here (§24.4 sets the budget).
   asks *This is a whole drive. Scanning it lists every audio file on it, system sounds
   included, and can take minutes. Add it anyway?* On the home folder it asks *This is
   your whole home folder…* with the same choice. A drive root is a path with no parent,
-  or on macOS a folder directly under `/Volumes`. This replaces the old limit's job of
-  keeping such a folder from stalling the app.
+  or on macOS a folder directly under `/Volumes`; the home folder is compared after
+  resolving links. The question is a dialog of its own, so nothing acts behind it, and
+  closing it goes back to where it was asked from (such as App settings). This replaces
+  the old limit's job of keeping such a folder from stalling the app.
 - **What the scan skips:**
   - folders whose names start with `.`;
   - on Windows, folders that are both Hidden and System (`$Recycle.Bin`, `System
@@ -87,8 +90,9 @@ measured here (§24.4 sets the budget).
 
 - **Recent** is a section at the top of the Browser. It lists library samples and kits
   recently loaded onto a channel, in any project, newest first. It shows up to 8;
-  *Show all* lists up to 30. It works like a folder: click to audition, double-click or
-  drag to load. Only files under a current library folder are recorded, so samples
+  *Show all* lists up to 30. Click a sample to hear it; double-click, Enter or a drag
+  loads a sample or kit. A kit there (or in search results) is a shortcut with nothing
+  to open under it, so it has no arrow. Only files under a current library folder are recorded, so samples
   chosen with *Choose file…* don't push library samples out. An entry that is no
   longer in the listing, or a kit folder that's no longer a kit, isn't shown; this is
   checked against the listing in memory, never the disk. Right-click: *Remove from
@@ -333,7 +337,11 @@ crash can't leave half an index, and two copies of the app never write the same
 temporary file.
 
 **Reading an index safely** (D-126, D-130). The CRC is checked before anything is
-decoded, and no count is trusted beyond what the file's length allows. Each folder's
+decoded, and no count is trusted beyond what the file's length allows. Front coding
+lets a few bytes repeat a long name, so the names an index decodes to are capped at 64
+times its size (at least 1 MiB): a crafted file can't ask for gigabytes. The root
+matches its library folder with any trailing separator ignored, as the file name
+does. Each folder's
 parent must come before it. Names must be non-empty and valid UTF-8, with no
 separators, NUL or `..`, and fit their spans. A file that fails any of these, has the
 wrong magic or version, or names a different root is thrown away, and the root is
@@ -351,8 +359,13 @@ without a manifest). So the walk never skipped deep packs. The app's manifest is
 Windows allows them (the `LongPathsEnabled` policy). It also states `asInvoker`.
 
 **Clean-up.** Removing a library folder deletes its index. At startup, `*.idx` files
-that belong to no library folder are deleted (never temporary files, which may be
-another copy of the app's write in progress).
+that belong to no library folder and are older than the start are deleted (never
+temporary files, which may be another copy of the app's write in progress). Every
+write and delete holds one lock, and a walk saves only if it wasn't cancelled, so a
+folder removed as its walk finishes can't have its index written back.
+
+**A library folder that can't be listed** during a check (it exists, but reading it
+fails) shows the error and keeps its saved index, rather than saving an empty one.
 
 ## 24.5 Settings
 

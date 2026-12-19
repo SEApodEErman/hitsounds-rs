@@ -2756,6 +2756,7 @@ app-recovery-offer = hitsounds-rs se cerró con cambios sin guardar en { $projec
 app-crash-notice = hitsounds-rs se cerró inesperadamente la última vez. Los detalles están en { $path }. Incluye ese archivo si informas de este error.
 app-export-written = Exportación escrita
 app-folder-gone = Esa carpeta ya no existe.
+app-file-gone = Ese archivo ya no existe.
 app-separation-running = Ya hay una separación de batería en curso.
 app-separation-wait = Espera a que termine la separación de batería o cancélala primero.
 app-wait-busy = Espera a que termine la acción actual.

@@ -143,6 +143,12 @@ pub struct Library {
     found: Option<Found>,
     recent: Vec<PathBuf>,
     favourites: Vec<PathBuf>,
+    /// The favourites by host key, which ignores case and slashes on Windows as the
+    /// settings do (D-165), so a star never disagrees with the menu.
+    favourite_keys: HashSet<String>,
+    /// A token per favourite, kept while it stays a favourite, so its subtree stays
+    /// open when another favourite is added or removed.
+    favourite_tokens: HashMap<String, u16>,
     recent_closed: bool,
     favourites_closed: bool,
     recent_all: bool,
@@ -168,6 +174,49 @@ pub struct Library {
 }
 
 impl Library {
+    /// A Browser with Recent and Favourites as they were left last time (D-198).
+    pub fn with_sections_closed(recent: bool, favourites: bool) -> Self {
+        Self {
+            recent_closed: recent,
+            favourites_closed: favourites,
+            ..Self::default()
+        }
+    }
+
+    /// Whether Recent and Favourites are collapsed, for the next start.
+    pub fn sections_closed(&self) -> (bool, bool) {
+        (self.recent_closed, self.favourites_closed)
+    }
+
+    fn is_favourite(&self, path: &Path) -> bool {
+        self.favourite_keys
+            .contains(&hs_core::paths::host_key(path))
+    }
+
+    /// Keeps each favourite's token while it stays one, and gives new ones the next.
+    fn set_favourites(&mut self, favourites: Vec<PathBuf>) {
+        let keys: Vec<String> = favourites
+            .iter()
+            .map(|p| hs_core::paths::host_key(p))
+            .collect();
+        self.favourite_tokens.retain(|key, _| keys.contains(key));
+        for key in &keys {
+            if !self.favourite_tokens.contains_key(key) {
+                let next = (0..=u16::MAX)
+                    .find(|t| !self.favourite_tokens.values().any(|v| v == t))
+                    .unwrap_or(0);
+                self.favourite_tokens.insert(key.clone(), next);
+            }
+        }
+        let live: HashSet<u16> = self.favourite_tokens.values().copied().collect();
+        self.expanded.retain(|(section, _, _)| match section {
+            Section::Favourite(token) => live.contains(token),
+            _ => true,
+        });
+        self.favourite_keys = keys.into_iter().collect();
+        self.favourites = favourites;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -183,6 +232,8 @@ impl Library {
             emit(Intent::Notice(i18n::t("browser-add-folder-first")));
         }
         if state.settings.library.is_empty() {
+            self.has_focus = false;
+            self.row_ids.clear();
             ui.add_space(t::GAP);
             ui.label(t::display(i18n::t("browser-no-folders"), t::TITLE_SIZE));
             widgets::help(ui, &i18n::t("browser-no-folders-help"));
@@ -207,12 +258,14 @@ impl Library {
             || self.favourites != state.settings.library_favourites
         {
             self.recent = state.settings.library_recent.clone();
-            self.favourites = state.settings.library_favourites.clone();
+            self.set_favourites(state.settings.library_favourites.clone());
             dirty = true;
         }
         let search_focused = ui.memory(|memory| memory.has_focus(search_id()));
         // Ctrl+F (Cmd+F) searches, inside the selected folder when one is (D-198).
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+        let free = ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && !egui::Popup::is_any_open(ui.ctx());
+        if free && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             if let Some(folder) = self.selected_folder() {
                 self.scope = Some(folder);
                 dirty = true;
@@ -341,11 +394,12 @@ impl Library {
 
     fn replace_listing(&mut self, next: Option<Arc<Libraries>>) {
         // Expanded folders carry over by path, since indexes change with the listing.
-        let open: Vec<(Section, PathBuf)> = self
+        let open: Vec<(Section, PathBuf, PathBuf)> = self
             .expanded
             .iter()
             .filter_map(|&(section, root, folder)| {
-                Some((section, self.listing(root)?.folder_path(folder)))
+                let listing = self.listing(root)?;
+                Some((section, listing.root.clone(), listing.folder_path(folder)))
             })
             .collect();
         self.listing = next;
@@ -365,8 +419,13 @@ impl Library {
                 self.expanded.insert((Section::Tree, r as u16, 0));
             }
         }
-        for (section, path) in open {
-            if let Some((root, Entry::Folder(folder))) = self.find(&path) {
+        // Into the same library folder first, so nested ones keep their own state.
+        for (section, root_path, path) in open {
+            let own = listing
+                .iter()
+                .position(|l| l.root == root_path)
+                .and_then(|r| Some((r as u16, listing[r].find(&path)?)));
+            if let Some((root, Entry::Folder(folder))) = own.or_else(|| self.find(&path)) {
                 self.expanded.insert((section, root, folder));
             }
         }
@@ -489,16 +548,20 @@ impl Library {
                 }
             }
         }
-        let favourites: Vec<(u16, Entry)> = self
+        let favourites: Vec<(u16, u16, Entry)> = self
             .favourites
             .iter()
-            .filter_map(|path| self.find(path))
+            .filter_map(|path| {
+                let token = *self.favourite_tokens.get(&hs_core::paths::host_key(path))?;
+                let (root, entry) = self.find(path)?;
+                Some((token, root, entry))
+            })
             .collect();
         if !favourites.is_empty() {
             self.rows.push(Row::Header(Head::Favourites));
             if !self.favourites_closed {
-                for (i, &(root, entry)) in favourites.iter().enumerate() {
-                    let section = Section::Favourite(i as u16);
+                for &(token, root, entry) in &favourites {
+                    let section = Section::Favourite(token);
                     self.rows.push(entry_row(root, entry, 1, section, false));
                     if let Entry::Folder(folder) = entry
                         && self.expanded.contains(&(section, root, folder))
@@ -742,7 +805,12 @@ impl Library {
             return;
         };
         let path = selected.path;
-        match self.find(&path) {
+        let entry = self
+            .selected_row
+            .and_then(|i| self.rows.get(i))
+            .and_then(|&row| self.row_entry(row))
+            .or_else(|| self.find(&path));
+        match entry {
             Some((root, Entry::Folder(folder))) => {
                 if let Some(kit) = self.kit(root, folder) {
                     let summary = super::rail::kit_summary(kit);
@@ -926,6 +994,9 @@ impl Library {
                             continue;
                         };
                         let path = listing.folder_path(folder);
+                        // A kit in Recent or the results is a shortcut to it, with nothing
+                        // to open under it there.
+                        let expandable = !found && section != Section::Recent;
                         let open = self.expanded.contains(&(section, root, folder));
                         let caret = t::icon(if open {
                             icons::CARET_DOWN
@@ -933,13 +1004,28 @@ impl Library {
                             icons::CARET_RIGHT
                         })
                         .size(t::META_SIZE);
-                        let favourite = self.favourites.contains(&path);
+                        let caret = if expandable {
+                            caret
+                        } else {
+                            caret.color(egui::Color32::TRANSPARENT)
+                        };
+                        let favourite = self.is_favourite(&path);
                         let id = Id::new(("browser-folder", section, root, folder));
                         let status = (folder == 0 && section == Section::Tree)
                             .then(|| state.library_status.get(usize::from(root)).copied())
                             .flatten();
                         let total = listing.folders[folder as usize].total as usize;
-                        let response = if let Some(kit) = self.kit(root, folder) {
+                        // A library folder that is itself a kit still shows its scan.
+                        let busy = matches!(
+                            status,
+                            Some(
+                                RootState::Scanning(_)
+                                    | RootState::Checking
+                                    | RootState::Stopped(_)
+                            )
+                        );
+                        let kit = if busy { None } else { self.kit(root, folder) };
+                        let response = if let Some(kit) = kit {
                             let summary = super::rail::kit_summary(kit);
                             let mut name = self.kit_name(root, folder);
                             if found {
@@ -979,8 +1065,13 @@ impl Library {
                                     .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
                                 );
                             }
+                            target(ui, response.rect, Some(&path));
                             if ready {
                                 response.dnd_set_drag_payload(DragItem::Kit(path.clone()));
+                                // Double-click loads a kit, as it loads a sample (D-99).
+                                if response.double_clicked() {
+                                    use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
+                                }
                             }
                             response
                         } else {
@@ -1075,13 +1166,17 @@ impl Library {
                             self.focus = false;
                         }
                         if response.clicked() {
-                            let subtree = ui.input(|i| i.modifiers.alt);
-                            todo = Some(Do::Toggle {
-                                section,
-                                root,
-                                folder,
-                                subtree,
-                            });
+                            // A click gives the row the keyboard, for the arrows (D-198).
+                            response.request_focus();
+                            if expandable {
+                                let subtree = ui.input(|i| i.modifiers.alt);
+                                todo = Some(Do::Toggle {
+                                    section,
+                                    root,
+                                    folder,
+                                    subtree,
+                                });
+                            }
                             self.folder = Some(path.clone());
                             picked = Some((
                                 index,
@@ -1109,7 +1204,7 @@ impl Library {
                             continue;
                         };
                         let path = listing.file_path(file);
-                        let favourite = self.favourites.contains(&path);
+                        let favourite = self.is_favourite(&path);
                         let name = listing.file_name(file).to_owned();
                         let hint = if found {
                             folder_hint(listing, listing.files[file as usize].folder)
@@ -1152,6 +1247,8 @@ impl Library {
                             if response.double_clicked() {
                                 use_sample(emit, &path, channel);
                             } else if response.clicked() {
+                                // A click gives the row the keyboard, for the arrows.
+                                response.request_focus();
                                 self.folder = path.parent().map(Path::to_path_buf);
                                 picked = Some((
                                     index,
@@ -1247,6 +1344,12 @@ impl Library {
             *todo = Some(Do::Scope(path.to_path_buf()));
             ui.close();
         }
+        if section == Section::Recent && ui.button(i18n::t("browser-remove-recent")).clicked() {
+            emit(Intent::Job(Job::ForgetLibraryRecent(Some(
+                path.to_path_buf(),
+            ))));
+            ui.close();
+        }
         if (found || section != Section::Tree)
             && ui.button(i18n::t("browser-show-in-folder")).clicked()
         {
@@ -1330,10 +1433,13 @@ impl Library {
                 root,
                 folder,
                 section,
+                found,
                 ..
             } => {
+                // Kits in Recent and the results have nothing to open there.
+                let expandable = !found && section != Section::Recent;
                 let open = self.expanded.contains(&(section, root, folder));
-                if (left && open) || (right && !open) {
+                if expandable && ((left && open) || (right && !open)) {
                     self.toggle(section, root, folder, false);
                     self.focus = true;
                 } else if left {
@@ -1343,7 +1449,7 @@ impl Library {
                         if let Some(path) = self.row_path(row) {
                             use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
                         }
-                    } else {
+                    } else if expandable {
                         self.toggle(section, root, folder, false);
                         self.focus = true;
                     }
@@ -1837,7 +1943,7 @@ mod tests {
     #[test]
     fn a_favourite_folder_opens_apart_from_the_tree() {
         let mut library = packs();
-        library.favourites = vec![Path::new("Lib").join("Pack A")];
+        library.set_favourites(vec![Path::new("Lib").join("Pack A")]);
         library.rebuild();
         let Some(Row::Folder {
             root,
@@ -1879,6 +1985,45 @@ mod tests {
                 .filter(|r| matches!(r, Row::Folder { .. }))
                 .count()
         );
+    }
+
+    #[test]
+    fn a_favourite_keeps_its_open_folders_when_another_goes() {
+        let mut library = packs();
+        let a = Path::new("Lib").join("Pack A");
+        let b = Path::new("Lib").join("Pack B");
+        library.set_favourites(vec![a.clone(), b.clone()]);
+        library.rebuild();
+        let favourite = |library: &Library, name: &str| {
+            library.rows.iter().copied().find(|&row| {
+                matches!(row_section(row), Some(Section::Favourite(_)))
+                    && library.row_path(row).is_some_and(|p| p.ends_with(name))
+            })
+        };
+        let Some(Row::Folder {
+            root,
+            folder,
+            section,
+            ..
+        }) = favourite(&library, "Pack B")
+        else {
+            panic!("Pack B is a favourite");
+        };
+        library.toggle(section, root, folder, false);
+        assert!(names(&library).contains(&"Pack B/Kicks/".to_owned()));
+        // Pack A stops being a favourite: Pack B keeps its token and stays open.
+        library.set_favourites(vec![b]);
+        library.rebuild();
+        assert!(names(&library).contains(&"Pack B/Kicks/".to_owned()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_favourite_is_found_whatever_its_case_on_windows() {
+        // D-165: the settings compare paths ignoring case on Windows; so does the star.
+        let mut library = packs();
+        library.set_favourites(vec![Path::new("lib").join("pack a")]);
+        assert!(library.is_favourite(&Path::new("Lib").join("Pack A")));
     }
 
     #[test]

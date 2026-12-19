@@ -94,6 +94,30 @@ For a tester whose library holds more than 20,000 samples (D-195 to D-199). Buil
 - [x] The Windows manifest declares `longPathAware` and `asInvoker`; the app starts
   with it.
 
+## Second review (2026-12-20)
+
+- [x] A click on a row gives it the keyboard (the arrows did nothing after a click).
+- [x] The whole-drive question is `Dialog::ConfirmLibrary`: nothing acts behind it, and
+  closing it returns to the dialog it came from.
+- [x] A library folder that can't be listed during a check keeps its index and shows
+  its error.
+- [x] Index: the root ignores a trailing separator; decoded names are capped (64 times
+  the file, at least 1 MiB); no copy of every folder name while decoding.
+- [x] Scanner: every queued refresh runs; writes and deletes share a lock and a
+  cancelled walk never saves; the sweep spares newer indexes; a damaged index shows as
+  a scan with its count and Stop; no file check on the UI thread.
+- [x] Browser: kits in Recent and results (no arrow, double-click, *Remove from
+  Recent*), Recent and Favourites collapse kept, favourites by host key with stable
+  tokens, nested library folders keep their open folders, the action bar reads the
+  selected row, Ctrl+F only when nothing is over the Browser, a kit library folder
+  shows its scan, kit folders take drops.
+- [x] Smaller: a MIDI kit joins Recent only once taken; the confirmation shows a plain
+  path and resolves the home folder; revealing a gone sample says the file is gone; the
+  check stops at once and skips folders swapped for links.
+- [x] Tests: forced refreshes of two folders, an unlistable root (Unix), the trailing
+  separator, the decode cap, the sweep's age rule, queued refreshes, the dialog's
+  return, Recent kits, favourites' tokens and case, the keyboard after a plain click.
+
 ## Before release
 
 - [x] A synthetic 25,000-file library in the running app: listed in full, 5,000

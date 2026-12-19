@@ -2089,6 +2089,7 @@ app-recovery-offer = hitsounds-rs가 { $project }의 변경 사항을 저장하�
 app-crash-notice = hitsounds-rs가 지난번에 예기치 않게 종료되었습니다. 자세한 내용은 { $path }에 저장되었습니다. 오류를 제보할 때 이 파일을 함께 첨부하세요.
 app-export-written = 내보내기가 완료되었습니다
 app-folder-gone = 해당 폴더가 더 이상 존재하지 않습니다.
+app-file-gone = 해당 파일이 더 이상 존재하지 않습니다.
 app-separation-running = 드럼 분리가 이미 실행 중입니다.
 app-separation-wait = 드럼 분리가 끝나기를 기다리거나 먼저 취소하세요.
 app-wait-busy = 현재 작업이 끝날 때까지 기다려 주세요.

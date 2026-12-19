@@ -378,7 +378,10 @@ impl Editor {
                 timeline
             },
             inspector: inspector::Inspector::default(),
-            library: library::Library::default(),
+            library: library::Library::with_sections_closed(
+                flag("library-recent-closed", false),
+                flag("library-favourites-closed", false),
+            ),
             browser_open: flag("library-open", true),
             inspector_open: flag("inspector-open", true),
             mixer_open: flag("mixer-open", false),
@@ -399,6 +402,10 @@ impl Editor {
         storage.set_string("waveform-shown", self.timeline.show_wave.to_string());
         storage.set_string("clips-shown", self.timeline.show_clips.to_string());
         storage.set_string("keep-playhead", self.timeline.keep_playhead.to_string());
+        // D-198: Recent and Favourites stay as they were left.
+        let (recent, favourites) = self.library.sections_closed();
+        storage.set_string("library-recent-closed", recent.to_string());
+        storage.set_string("library-favourites-closed", favourites.to_string());
     }
 
     /// Files copied in Explorer and pasted with Ctrl+V (D-124) go into a Browser folder

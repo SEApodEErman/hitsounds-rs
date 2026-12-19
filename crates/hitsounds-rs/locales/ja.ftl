@@ -2095,6 +2095,7 @@ app-recovery-offer = 「{ $project }」に未保存の変更を残したまま h
 app-crash-notice = 前回、hitsounds-rs が予期せず終了しました。詳細は { $path } に記録されています。報告時はこのファイルを添付してください。
 app-export-written = エクスポートを書き込みました
 app-folder-gone = そのフォルダーはすでに存在しません。
+app-file-gone = そのファイルはすでに存在しません。
 app-separation-running = ドラム分離はすでに実行中です。
 app-separation-wait = ドラム分離の完了を待つか、先にキャンセルしてください。
 app-wait-busy = 現在の処理が完了するまでお待ちください。

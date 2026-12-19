@@ -139,7 +139,15 @@ fn a_sweep_keeps_only_indexes_of_library_folders() {
     save(cache.path(), &synthetic(gone, &["a.wav".into()], &[]), 1).unwrap();
     let other = cache.path().join("notes.txt");
     std::fs::write(&other, b"not an index").unwrap();
-    sweep(cache.path(), &[keep.to_path_buf()]);
+    // An index written after the sweep started (a folder added meanwhile) stays.
+    let started = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    sweep(cache.path(), &[keep.to_path_buf()], started);
+    assert!(load(cache.path(), gone).is_some());
+    sweep(
+        cache.path(),
+        &[keep.to_path_buf()],
+        std::time::SystemTime::now() + std::time::Duration::from_secs(1),
+    );
     assert!(load(cache.path(), keep).is_some());
     assert!(load(cache.path(), gone).is_none());
     assert!(other.exists());
@@ -157,6 +165,47 @@ fn a_trailing_separator_names_the_same_index() {
         path_for(dir, Path::new("Samples")),
         path_for(dir, Path::new("Samples 2"))
     );
+}
+
+#[test]
+fn an_index_loads_whatever_its_trailing_separator() {
+    // D-196: `Samples` and `Samples\` share one file, so they must also accept it.
+    let sep = std::path::MAIN_SEPARATOR;
+    let with = std::path::PathBuf::from(format!("Samples{sep}"));
+    let listing = synthetic(&with, &["a.wav".into()], &[]);
+    let bytes = encode(&listing, 1);
+    assert!(decode(&bytes, Path::new("Samples")).is_some());
+    assert!(decode(&bytes, &with).is_some());
+}
+
+#[test]
+fn a_crafted_index_cannot_ask_for_gigabytes() {
+    // D-130: one long name, then thousands of records that repeat it in four bytes
+    // each. Front coding would turn a small file into gigabytes of names.
+    let long = "a".repeat(60_000) + ".wav";
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    out.push(VERSION);
+    varint(&mut out, 1);
+    out.extend_from_slice(b"L");
+    varint(&mut out, 1);
+    varint(&mut out, 1);
+    // The root holds every file.
+    varint(&mut out, 0);
+    front_coded(&mut out, "", "");
+    varint(&mut out, 5);
+    let repeats = 50_000u64;
+    varint(&mut out, repeats + 1);
+    front_coded(&mut out, "", &long);
+    for _ in 0..repeats {
+        varint(&mut out, long.len() as u64);
+        varint(&mut out, 0);
+    }
+    let crc = crc32fast::hash(&out);
+    out.extend_from_slice(&crc.to_le_bytes());
+    // About 250 KB that would decode to 3 GB of names: refused.
+    assert!(out.len() < 300_000);
+    assert!(decode(&out, Path::new("L")).is_none());
 }
 
 #[test]

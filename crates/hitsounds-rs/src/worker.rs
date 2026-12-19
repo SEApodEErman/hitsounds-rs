@@ -2568,11 +2568,17 @@ impl State {
                     return Ok(None);
                 };
                 let path = readable_dir(path)?;
-                // D-195: a whole drive or the home folder is asked about first.
+                // D-195: a whole drive or the home folder is asked about first. The
+                // picked folder is canonical, so the home folder is too (a symlinked
+                // `/home` would otherwise slip past).
                 let home = dirs::home_dir().is_some_and(|home| {
+                    let home = home.canonicalize().unwrap_or(home);
                     hs_core::paths::host_key(&home) == hs_core::paths::host_key(&path)
                 });
                 if home || crate::platform::is_drive_root(&path) {
+                    // Shown as the user knows it, without the `\\?\` `canonicalize` adds.
+                    let path =
+                        PathBuf::from(hs_core::paths::strip_verbatim(&path.to_string_lossy()));
                     return Ok(Some(Outcome::ConfirmLibrary { path, home }));
                 }
                 self.change_settings(|settings| settings.add_library(&path))?;
@@ -3029,13 +3035,14 @@ impl State {
                 let mut scan = hs_session::keysounds::scan_kit(&path, middle_c)?;
                 scan.kit.name =
                     hs_session::keysounds::unique_kit_name(&session.project, &scan.kit.name, &path);
-                self.settings.touch_library_recent(&path);
                 let choice = session
                     .import
                     .as_ref()
                     .and_then(|p| p.with_instrument(source, InstrumentSource::Kit(scan.kit)))
                     .ok_or_else(|| i18n::t("midi-drop-kit-instrument"))?;
                 session.change_import(ImportChange::Row { source, choice })?;
+                // Only a kit that was taken goes into Recent (D-198).
+                self.settings.touch_library_recent(&path);
                 return Ok(None);
             }
             Job::MidiSoundFont {

@@ -1823,8 +1823,7 @@ fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
     h.get_by_label_contains(" Pack").click();
     h.run_steps(3);
     assert!(h.query_by_label_contains("kick.wav").is_some());
-    // The click selects the folder; the arrows take it from there.
-    h.get_by_label_contains(" Pack").focus();
+    // The click alone gives the row the keyboard; the arrows take it from there.
     h.run_steps(2);
     assert!(h.state().library.has_focus());
     h.key_press(Key::ArrowLeft);
@@ -1833,6 +1832,96 @@ fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
     h.key_press(Key::ArrowRight);
     h.run_steps(3);
     assert!(h.query_by_label_contains("kick.wav").is_some());
+}
+
+#[test]
+fn a_kit_in_recent_loads_on_double_click_and_opens_nothing() {
+    // D-198: a kit in Recent is a shortcut. A click selects it without an arrow to
+    // open, a double-click uses it, and its menu can take it off Recent.
+    use hs_session::library::LibraryFolder;
+    struct Browser {
+        library: super::library::Library,
+        state: Snapshot,
+        intents: Vec<Intent>,
+    }
+    let root = PathBuf::from("Library");
+    let notes = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let files = notes
+        .iter()
+        .map(|n| format!("Keys/Grand/Piano_{n}5.wav"))
+        .chain(["Keys/Loops/loop.wav".to_owned()]);
+    let listing = LibraryFolder::from_paths(&root, files);
+    let kit = root.join("Keys").join("Grand");
+    let mut settings = hs_session::settings::AppSettings::default();
+    settings.library.push(root.clone());
+    settings.library_recent.push(kit.clone());
+    let browser = Browser {
+        library: Default::default(),
+        state: Snapshot {
+            settings,
+            skin_ready: false,
+            model_ready: false,
+            made_model: None,
+            runtime_ready: false,
+            recent_exists: Vec::new(),
+            songs_dir: None,
+            songs_detected: false,
+            projects_ready: false,
+            warning: None,
+            active: None,
+            library: Some(Arc::new(vec![Arc::new(listing)])),
+            library_status: Vec::new(),
+            soundfonts: Arc::default(),
+        },
+        intents: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(320.0, 480.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            move |ui, b: &mut Browser| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                b.library
+                    .show(ui, &b.state, None, true, &mut |i| intents.push(i));
+                b.intents.extend(intents);
+            },
+            browser,
+        );
+    h.run_steps(3);
+    // Recent's row comes first (the tree's is inside the closed Keys folder).
+    h.get_by_label_contains("Grand 12 keys").click();
+    h.run_steps(3);
+    assert!(
+        h.query_by_label_contains("Piano_C5.wav").is_none(),
+        "nothing opens under a kit in Recent"
+    );
+    // Two clicks a frame apart: a double-click.
+    let at = h.get_by_label_contains("Grand 12 keys").rect().center();
+    for _ in 0..2 {
+        h.hover_at(at);
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.step();
+    }
+    h.run_steps(3);
+    let used = h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, Intent::Job(Job::UseKit { path: Some(p), .. }) if *p == kit));
+    assert!(used, "a double-click uses the kit");
 }
 
 #[test]

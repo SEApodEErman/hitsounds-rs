@@ -33,21 +33,30 @@ const EXTENSION: &str = "idx";
 /// key, as recovery copies are named, with any trailing separator dropped so
 /// `C:\Samples\` and `C:\Samples` share one index (D-196).
 pub fn path_for(dir: &Path, root: &Path) -> PathBuf {
-    let key = hs_core::paths::host_key(root);
-    let key = key.trim_end_matches(['/', '\\']);
-    let key = if key.is_empty() || key.ends_with(':') {
-        // `/` or `C:\` keep their separator: without it they'd name something else.
-        hs_core::paths::host_key(root)
-    } else {
-        key.to_owned()
-    };
-    let hash: String = Sha256::digest(key.as_bytes())
+    let hash: String = Sha256::digest(root_key(root).as_bytes())
         .iter()
         .take(8)
         .map(|b| format!("{b:02x}"))
         .collect();
     dir.join(format!("{hash}.{EXTENSION}"))
 }
+
+/// A library folder as the index names and checks it: its host key (D-165) without a
+/// trailing separator, except where that would name something else (`/`, `C:\\`).
+fn root_key(root: &Path) -> String {
+    let full = hs_core::paths::host_key(root);
+    let key = full.trim_end_matches(['/', '\\']);
+    if key.is_empty() || key.ends_with(':') {
+        full
+    } else {
+        key.to_owned()
+    }
+}
+
+/// How many bytes of names an index may decode to per byte of its own: front coding
+/// lets a few bytes repeat a long name, so a crafted file could otherwise ask for
+/// gigabytes (D-130). Real indexes stay far below it.
+const NAME_BYTES_PER_BYTE: usize = 64;
 
 /// Writes `listing`'s index, atomically, through a temporary file in `dir`. A stopped
 /// listing is never saved (D-195).
@@ -77,16 +86,21 @@ pub fn forget(dir: &Path, root: &Path) {
     let _ = std::fs::remove_file(path_for(dir, root));
 }
 
-/// Deletes every index in `dir` that belongs to none of `roots`. Only `.idx` files are
+/// Deletes every index in `dir` that belongs to none of `roots` and was written before
+/// `before`, so one saved for a folder added since is kept. Only `.idx` files are
 /// touched, never a temporary file another copy of the app may be writing (D-196).
-pub fn sweep(dir: &Path, roots: &[PathBuf]) {
+pub fn sweep(dir: &Path, roots: &[PathBuf], before: std::time::SystemTime) {
     let keep: Vec<PathBuf> = roots.iter().map(|root| path_for(dir, root)).collect();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == EXTENSION) && !keep.contains(&path) {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < before);
+        if old && path.extension().is_some_and(|e| e == EXTENSION) && !keep.contains(&path) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -143,12 +157,16 @@ pub(crate) fn decode(bytes: &[u8], root: &Path) -> Option<(LibraryFolder, u64)> 
     if crc32fast::hash(body) != u32::from_le_bytes(crc.try_into().ok()?) {
         return None;
     }
-    let mut r = Reader { bytes: body, at: 0 };
+    let mut r = Reader {
+        bytes: body,
+        at: 0,
+        budget: bytes.len().saturating_mul(NAME_BYTES_PER_BYTE).max(1 << 20),
+    };
     if r.take(4)? != MAGIC || r.take(1)?[0] != VERSION {
         return None;
     }
     let stored = r.text()?;
-    if hs_core::paths::host_key(Path::new(&stored)) != hs_core::paths::host_key(root) {
+    if root_key(Path::new(&stored)) != root_key(root) {
         return None;
     }
     let written_at = r.varint()?;
@@ -158,7 +176,6 @@ pub(crate) fn decode(bytes: &[u8], root: &Path) -> Option<(LibraryFolder, u64)> 
         return None;
     }
     let mut tables = Tables::default();
-    let mut names: Vec<String> = Vec::with_capacity(count);
     let mut last_child = vec![NONE; count];
     let mut file_counts = Vec::with_capacity(count);
     // The open folders, deepest last: a record's parent must be on it (depth first).
@@ -187,7 +204,7 @@ pub(crate) fn decode(bytes: &[u8], root: &Path) -> Option<(LibraryFolder, u64)> 
             NONE => "",
             p => match last_child[p as usize] {
                 NONE => "",
-                sibling => names[sibling as usize].as_str(),
+                sibling => tables.folder_name(sibling),
             },
         };
         let name = r.front_coded(previous)?;
@@ -205,7 +222,6 @@ pub(crate) fn decode(bytes: &[u8], root: &Path) -> Option<(LibraryFolder, u64)> 
             last_child[parent as usize] = i;
         }
         open.push(i);
-        names.push(name);
         file_counts.push(files);
     }
     // A file record takes at least 2 bytes.
@@ -263,6 +279,8 @@ fn front_coded(out: &mut Vec<u8>, previous: &str, name: &str) {
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    /// Name bytes still allowed ([`NAME_BYTES_PER_BYTE`]).
+    budget: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -307,6 +325,7 @@ impl<'a> Reader<'a> {
         if shared > previous.len() || shared.checked_add(len)? > usize::from(u16::MAX) {
             return None;
         }
+        self.budget = self.budget.checked_sub(shared + len)?;
         let mut bytes = Vec::with_capacity(shared + len);
         bytes.extend_from_slice(&previous.as_bytes()[..shared]);
         bytes.extend_from_slice(self.take(len)?);

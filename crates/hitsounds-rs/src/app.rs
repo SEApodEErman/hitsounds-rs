@@ -41,6 +41,9 @@ pub enum Dialog {
     /// Choose which song audio file to use when creating a project on a mapset with
     /// multiple `AudioFilename`s (e.g. rate-changed practice difficulties).
     ChooseAudio,
+    /// Asks before a whole drive or the home folder joins the library (D-195), drawn by
+    /// [`views::confirm_library_dialog`].
+    ConfirmLibrary,
 }
 
 pub enum Decision {
@@ -196,8 +199,9 @@ pub struct Studio {
     /// Every library folder's listing, scanned and checked off the UI thread (D-195).
     library: crate::scanner::Scanner,
     /// A whole drive or the home folder waiting to be confirmed as a library folder,
-    /// and whether it is the home folder (D-195).
-    library_confirm: Option<(std::path::PathBuf, bool)>,
+    /// whether it is the home folder, and the dialog it was asked from, which comes
+    /// back when it closes (D-195).
+    library_confirm: Option<(std::path::PathBuf, bool, Option<Dialog>)>,
     /// A crash that ended the last run and that the user has not been told about, off
     /// Windows, where nobody sees stderr (§17.9). Shown once as a toast.
     crash_notice: Option<crash::Pending>,
@@ -871,7 +875,9 @@ impl Studio {
                         }
                     }
                     Some(Outcome::ConfirmLibrary { path, home }) => {
-                        self.library_confirm = Some((path, home));
+                        // A dialog of its own, so nothing acts behind it.
+                        self.library_confirm = Some((path, home, self.dialog));
+                        self.dialog = Some(Dialog::ConfirmLibrary);
                     }
                     Some(Outcome::Created(message)) => {
                         self.announce(message, false, now);
@@ -973,7 +979,15 @@ impl Studio {
                 if path.exists() {
                     crate::platform::reveal(&path);
                 } else {
-                    self.announce(i18n::t("app-folder-gone"), false, now);
+                    // A sample whose folder is still there: it is the file that went.
+                    let file = hs_session::library::is_audio(&path)
+                        && path.parent().is_some_and(std::path::Path::is_dir);
+                    let key = if file {
+                        "app-file-gone"
+                    } else {
+                        "app-folder-gone"
+                    };
+                    self.announce(i18n::t(key), false, now);
                 }
             }
             Intent::RescanLibrary(root) => self.library.rescan(root.as_deref(), ctx),
@@ -990,6 +1004,10 @@ impl Studio {
                 views::reset_modal_tabs(ctx);
                 views::show_settings_tab(ctx, tab);
                 self.dialog = Some(Dialog::Settings);
+            }
+            Intent::DismissDialog if self.dialog == Some(Dialog::ConfirmLibrary) => {
+                // Back to where it was asked from, such as App settings.
+                self.dialog = self.library_confirm.take().and_then(|(_, _, from)| from);
             }
             Intent::DismissDialog => {
                 views::reset_modal_tabs(ctx);
@@ -1764,7 +1782,9 @@ impl eframe::App for Studio {
             && let Some((prompt, selected)) = self.audio_choice.as_mut()
         {
             views::choose_audio_dialog(ctx, prompt, selected, available, emit);
-        } else if let Some((path, home)) = &self.library_confirm {
+        } else if self.dialog == Some(Dialog::ConfirmLibrary)
+            && let Some((path, home, _)) = &self.library_confirm
+        {
             views::confirm_library_dialog(ctx, path, *home, self.ready(), emit);
         } else if let Some(dialog) = self.dialog {
             let updates = if dialog == Dialog::Settings {
@@ -2087,6 +2107,25 @@ mod tests {
         assert!(!studio.exit_approved);
         drop(studio);
         assert!(copy.is_file());
+    }
+
+    #[test]
+    fn the_whole_drive_question_blocks_and_returns_to_its_dialog() {
+        // D-195: asked from App settings, it is a dialog of its own (so no shortcut or
+        // drop acts behind it), and closing it goes back to App settings.
+        let ctx = Context::default();
+        let recovery = tempfile::tempdir().unwrap();
+        let mut studio = Studio::new_for_test(&ctx, recovery.path().to_path_buf());
+        studio.dialog = Some(Dialog::Settings);
+        studio.library_confirm = Some((std::path::PathBuf::from("C:\\"), false, studio.dialog));
+        studio.dialog = Some(Dialog::ConfirmLibrary);
+        assert!(studio.shortcut(&ctx, false).is_none());
+        studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
+        assert!(studio.dialog == Some(Dialog::Settings));
+        assert!(studio.library_confirm.is_none());
+        // Dismissing App settings then closes it as before.
+        studio.dispatch(Intent::DismissDialog, &ctx, 1.0);
+        assert!(studio.dialog.is_none());
     }
 
     #[test]
