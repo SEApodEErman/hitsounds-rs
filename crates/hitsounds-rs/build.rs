@@ -26,8 +26,30 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-/// The exe's icon and version info. `winresource` is a build dependency only on a
-/// Windows host, which is the only host that builds the Windows app.
+/// The app manifest: it runs as the user who started it, and it is long-path aware, so
+/// where Windows allows paths past 260 characters (the `LongPathsEnabled` policy) the
+/// file dialogs and the shell calls take them too. Rust's own file calls already handle
+/// long paths without it (design.md §24).
+#[cfg(windows)]
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+      <ws2:longPathAware>true</ws2:longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>
+"#;
+
+/// The exe's icon, version info and manifest. `winresource` is a build dependency only
+/// on a Windows host, which is the only host that builds the Windows app.
 #[cfg(windows)]
 fn windows_resources() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=assets/icon.ico");
@@ -35,6 +57,7 @@ fn windows_resources() -> std::io::Result<()> {
         .set("ProductName", "hitsounds-rs")
         .set("FileDescription", "hitsounds-rs")
         .set_icon("assets/icon.ico")
+        .set_manifest(MANIFEST)
         .compile()
 }
 
