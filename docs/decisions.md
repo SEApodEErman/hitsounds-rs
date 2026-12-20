@@ -27,6 +27,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-182 to D-191 | UX pass on that round: open calls confirmed, patterns easy to find and edit, tall rows, menus and `?` sheet coverage, mapper-facing names (*On shared hits*, *Volume curve*), state badges, costs where chosen, trim feedback, missing-difficulty removal, smaller follow-ups | [decisions/tester-feedback-1-2-ux.md](decisions/tester-feedback-1-2-ux.md) |
 | D-195 to D-199 | Large sample libraries (built): no file limit and a scanner off the job worker, a compact front-coded index per library folder, a folder-table listing with index rows, Recent, Favourites, search in a folder, a terse Browser, a long-path-aware manifest | [decisions/large-libraries.md](decisions/large-libraries.md) |
 | D-200 | Mixer faders turn with the wheel: 1 % a notch, 5 % with Shift, one undo step per turn | [decisions/mixer-wheel.md](decisions/mixer-wheel.md) |
+| D-201 | App icon is a mascot: a mint-haired chibi over step pads in the app's teal, drawn as a hand-made SVG, ReqTrac's sibling, no osu! circle | [decisions/branding.md](decisions/branding.md) |
 
 ## Answered questions
 

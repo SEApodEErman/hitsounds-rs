@@ -1,8 +1,101 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect x="3" y="3" width="122" height="122" rx="27" fill="#303032"/>
-  <rect x="6" y="6" width="116" height="116" rx="24" fill="#19191B"/>
-  <polygon fill="#4DD6C8" points="28,39 45,29 45,87 28,97"/>
-  <polygon fill="#4DD6C8" points="55,62 72,52 72,96 55,106"/>
-  <polygon fill="#4DD6C8" points="82,31 99,21 99,71 82,81"/>
-  <polygon fill="#A0ECE4" points="82,31 99,21 99,34 82,44"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+<title id="title">hitsounds-rs</title>
+<desc id="desc">A mint-haired chibi in headphones with an eighth-note hair clip, leaning over a row of step pads with two lit teal, on a graphite tile.</desc>
+<defs><clipPath id="tile"><rect x="48" y="48" width="928" height="928" rx="192"/></clipPath></defs>
+<rect x="24" y="24" width="976" height="976" rx="216" fill="#303032"/>
+<g clip-path="url(#tile)">
+<rect x="48" y="48" width="928" height="928" fill="#141415"/>
+<g transform="translate(48 48) scale(0.90625)">
+  <!-- Back locks -->
+  <path fill="#A0ECE4" d="M-24 324 C0 301 27 287 54 282
+    C30 265 21 230 27 203 C129 226 149 150 230 161
+    L108 412 H-24 Z"/>
+  <path fill="#A0ECE4" d="M147 142 C232 15 393 22 515 113
+    L340 181 L159 156Z"/>
+  <path fill="#4DD6C8" d="M134 167 C138 158 142 150 147 142
+    C195 100 275 102 363 146 L340 199
+    C262 174 195 157 134 167Z"/>
+  <path fill="#4DD6C8" d="M105 468 C63 532 50 573 27 601
+    C7 653 19 699 55 728 C61 713 70 696 81 680
+    C89 736 120 777 155 813 L747 875
+    C759 869 770 858 778 847 C781 860 782 871 782 890
+    C847 863 883 785 866 714 L740 428Z"/>
+  <path fill="#A0ECE4" d="M795 323 C854 392 894 462 968 477
+    C963 509 923 539 882 532 C960 624 956 751 906 805
+    C892 772 865 734 835 714 L767 510Z"/>
+
+  <!-- Headphones -->
+  <path fill="#38373E" d="M82 339 C139 177 314 62 514 112
+    C730 148 884 327 843 548 L767 537
+    C776 377 683 251 513 202 C363 160 225 238 159 366Z"/>
+  <path fill="#4DD6C8" d="M-15 420 C11 318 83 284 152 323
+    C212 357 206 434 171 516 C136 599 68 647 -8 574
+    C-35 548 -34 487 -15 420Z"/>
+  <path fill="#4DD6C8" d="M738 517 C849 488 911 569 881 656
+    L857 731 C831 804 769 838 701 812 L629 708Z"/>
+
+  <!-- Side locks and face -->
+  <path fill="#A0ECE4" d="M133 472 C104 534 30 640 125 709
+    L172 731 C191 681 189 574 183 505Z"/>
+  <path fill="#A0ECE4" d="M555 730 L703 672
+    C705 741 697 765 677 818 L614 826Z"/>
+  <path fill="#FDE2D6" d="M149 517 C88 639 179 747 314 807
+    C431 859 631 855 685 713 C726 606 693 467 577 380
+    C424 265 228 359 149 517Z"/>
+  <path fill="#4DD6C8" d="M241 407 C307 390 369 355 411 313
+    L406 248 L290 296Z"/>
+
+  <!-- Fringe and crown -->
+  <path fill="#A0ECE4" d="M183 552
+    C129 543 87 496 101 428
+    C112 371 164 290 237 242
+    C314 190 417 159 512 190
+    C498 84 624 -3 746 8
+    C866 19 930 136 903 179
+    C876 113 800 69 701 97
+    C641 114 588 149 559 206
+    C696 257 782 380 786 511
+    C791 640 715 739 627 713
+    C669 668 686 602 669 547
+    C615 519 576 485 552 448
+    C535 487 518 532 509 573
+    C448 553 385 489 371 425
+    C362 383 366 329 385 280
+    C350 332 310 375 267 399
+    C196 443 154 492 183 552Z"/>
+
+  <path fill="#22C3B4" d="M641 408 L654 342
+    C655 336 663 335 665 341 C669 354 688 354 695 369
+    C701 381 698 394 689 402 C695 386 685 380 674 377
+    C669 376 665 374 662 370 L651 429
+    C647 449 623 462 604 454 C589 448 587 428 602 414
+    C613 403 629 400 641 408Z"/>
+  <g fill="#0E0E10">
+    <rect x="271" y="429" width="64" height="198" rx="32" transform="rotate(19 303 528)"/>
+    <rect x="527" y="514" width="64" height="198" rx="32" transform="rotate(19 559 613)"/>
+  </g>
+  <g fill="#EDA196">
+    <ellipse cx="200" cy="623" rx="46" ry="31" transform="rotate(22 200 623)"/>
+    <ellipse cx="584" cy="746" rx="47" ry="31" transform="rotate(7 584 746)"/>
+  </g>
+
+  <!-- Step pads -->
+  <g transform="translate(0 759) rotate(8.45)">
+    <rect x="-32" width="1140" height="340" fill="#232325"/>
+    <rect x="15" y="39" width="185" height="163" rx="42" fill="#38373E"/>
+    <rect x="224" y="37" width="182" height="164" rx="41" fill="#4DD6C8"/>
+    <rect x="429" y="35" width="183" height="161" rx="40" fill="#38373E"/>
+    <rect x="633" y="35" width="190" height="162" rx="41" fill="#4DD6C8"/>
+    <rect x="844" y="32" width="194" height="164" rx="42" fill="#38373E"/>
+  </g>
+  <g fill="#FDE2D6">
+    <path d="M106 790 C73 809 40 781 55 744
+      C68 711 109 695 150 707 C187 717 213 760 200 790
+      C190 813 160 818 142 799 C128 804 115 799 106 790Z"/>
+    <path d="M632 880 C603 895 573 874 583 840
+      C593 805 636 785 674 800 C711 813 737 851 720 881
+      C709 900 685 902 668 885 C658 892 642 889 632 880Z"/>
+  </g>
+</g>
+</g>
 </svg>

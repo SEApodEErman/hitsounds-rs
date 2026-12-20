@@ -364,6 +364,9 @@ in the rack and across its lane and pads, carries a faint tint of the channel's 
 - **Not osu!'s branding.** No osu! logo or circle motif, and the orchid stays a
   secondary accent that must not read as osu!'s brand pink. Check them side by side
   when building.
+- **The app icon is a mascot** (D-201): a mint-haired chibi over a row of step pads on
+  the graphite tile, in the palette above. It is the title bar logo, the start page's
+  and About's picture, and the OS icon. `assets/icon.svg` is its source.
 
 ### 10.3 Window and platform (D-57, D-58)
 
