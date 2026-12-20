@@ -202,9 +202,10 @@ app asks, and *Add anyway* runs `Job::AddLibraryFolder`, which saves the setting
 other folder is saved at once. Either way the scanner's next `sync` sees the new folder
 and scans it; a removed folder is forgotten the same way. A drop or paste still copies
 the files on the worker. Its `Outcome::LibraryAdded` carries the folder, and the app
-calls `refresh(folder)`. The worker hands back plain paths, without the verbatim prefix
-`canonicalize` adds (`\\?\C:\…` on Windows), and the scanner strips it too before
-matching library folders.
+calls `refresh(folder)`. The worker hands back paths as the library spells them, under
+the root as the settings hold it: not canonical, which resolves symlinks (macOS's `/var`
+is `/private/var`) and on Windows adds the verbatim prefix (`\\?\C:\…`). The scanner
+strips that prefix too before matching library folders.
 
 **Folder states** (`scanner::RootState`): `Scanning(n)`, `Checking`, `Ready`,
 `Stopped(n)`; an unreadable folder keeps its error on the listing. Kit detection runs on

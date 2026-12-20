@@ -3229,12 +3229,10 @@ impl State {
                     return Err(i18n::t("worker-not-in-library"));
                 }
                 let added = library::add_files(&folder, &files)?;
-                // D-195: the app's scanner re-reads just this folder; the paths go back
-                // without the verbatim prefix `canonicalize` adds, as the library has
-                // them.
-                let plain = |path: &Path| {
-                    PathBuf::from(hs_core::paths::strip_verbatim(&path.to_string_lossy()))
-                };
+                // D-195: the app's scanner re-reads just this folder, so the paths go
+                // back as the library has them, not as `canonicalize` gave them.
+                let roots = &self.settings.value.library;
+                let plain = |path: &Path| as_library_has_it(path, roots);
                 return Ok(Some(Outcome::LibraryAdded {
                     notice: added_notice(&added, &plain(&folder)),
                     show: added
@@ -3646,9 +3644,63 @@ fn is_under(child: &Path, parent: &Path) -> bool {
     hs_core::paths::is_under(&resolve(child), &resolve(parent))
 }
 
+/// `path`, a canonical path inside a library folder, spelled under the library root it
+/// is in as the settings hold that root (D-195). `canonicalize` resolves symlinks, such
+/// as macOS's `/var` to `/private/var`, and on Windows adds `\\?\`, and the scanner
+/// matches the folder against its roots as written.
+fn as_library_has_it(path: &Path, roots: &[PathBuf]) -> PathBuf {
+    let plain = |p: &Path| PathBuf::from(hs_core::paths::strip_verbatim(&p.to_string_lossy()));
+    for root in roots {
+        let Ok(canonical) = root.canonicalize() else {
+            continue;
+        };
+        if let Ok(rest) = path.strip_prefix(&canonical) {
+            let spelled = if rest.as_os_str().is_empty() {
+                root.clone()
+            } else {
+                root.join(rest)
+            };
+            return plain(&spelled);
+        }
+    }
+    plain(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_paths_go_back_under_the_root_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Library");
+        std::fs::create_dir_all(root.join("Kicks")).unwrap();
+        let roots = vec![root.clone()];
+        let kicks = root.join("Kicks").canonicalize().unwrap();
+        assert_eq!(as_library_has_it(&kicks, &roots), root.join("Kicks"));
+        let top = root.canonicalize().unwrap();
+        assert_eq!(as_library_has_it(&top, &roots), root);
+        let elsewhere = dir.path().canonicalize().unwrap();
+        assert_eq!(
+            as_library_has_it(&elsewhere, &roots),
+            PathBuf::from(hs_core::paths::strip_verbatim(&elsewhere.to_string_lossy()))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_library_reached_through_a_symlink_keeps_its_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("Real");
+        std::fs::create_dir_all(real.join("Kicks")).unwrap();
+        let link = dir.path().join("Linked");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let kicks = link.join("Kicks").canonicalize().unwrap();
+        assert_eq!(
+            as_library_has_it(&kicks, std::slice::from_ref(&link)),
+            link.join("Kicks")
+        );
+    }
 
     #[test]
     fn model_scripts_are_written_without_touching_a_made_model() {

@@ -483,9 +483,10 @@ mod tests {
         write(library.path(), &["Pack/Kicks/k2.wav"]);
         let kicks = inner.join("Kicks");
         same_tick(&mut scanner, &kicks);
-        // The worker hands back a canonical (on Windows, verbatim) path.
-        let canonical = kicks.canonicalize().unwrap();
-        scanner.refresh(&canonical, &ctx);
+        // The worker hands back the folder as the library spells it
+        // (`worker::as_library_has_it`), never canonical: on macOS the temp folder's
+        // canonical form is under `/private`, which no root here is.
+        scanner.refresh(&kicks, &ctx);
         scanner.settle(&ctx);
         let listings = scanner.listings();
         assert_eq!(listings[0].file_count(), 2);
