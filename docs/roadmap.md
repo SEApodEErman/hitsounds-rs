@@ -68,8 +68,18 @@ Active and planned milestones live here; each larger planned feature gets its ow
   release notes and a wiki step for a macOS app that bounces in the Dock (D-169).
   Same project format 4 as 1.3.0. A `1.3.1` install picks it up on every OS (unit
   test in `update.rs`).
-- [ ] Push `main` and tag `v1.3.2`; the user reviews the drafted notes and publishes,
+- [x] Push `main` and tag `v1.3.2`; published.
+
+## v1.4.0 release
+- [x] Version `1.4.0` (2026-12-21): large sample libraries in the Browser (D-195 to
+  D-199: no file limit, a saved index per library folder, Recent, Favourites, search
+  in a folder, a long-path-aware Windows manifest), mixer faders that turn with the
+  mouse wheel (D-200) and the mascot app icon (D-201). Same project format 4 as 1.3.0.
+  A `1.3.2` install picks it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.4.0`; the user reviews the drafted notes and publishes,
   then run `tools/publish-wiki.ps1`.
+- [ ] The hand checks in [roadmap/large-libraries.md](roadmap/large-libraries.md) (the
+  user may ship before them, as for v1.2.0).
 
 ## Planned milestones
 
