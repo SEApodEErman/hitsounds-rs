@@ -1,4 +1,4 @@
-# hitsounds-rs
+<h1 align="center"><img src="docs/images/logo.png" width="320" alt="hitsounds-rs"></h1>
 
 A DAW-style hitsounding studio for **osu!stable** (standard and catch), for Windows, macOS and Linux.
 
