@@ -2008,6 +2008,8 @@ browser-drop-into = Suelta para copiar los archivos en { $folder }
 # $summary es el tamaño de un kit, como "88 teclas · A1–C9".
 browser-kit-hint = Kit de keysounds  ·  { $summary }
 browser-do-select-open = Seleccionar y abrir
+browser-do-select = Seleccionar
+browser-do-use-kit = Usar este kit
 browser-do-drop-kit = Soltar en Añadir canal o en un canal de instrumento
 browser-do-preview = Escuchar
 browser-do-load = Cargar en el canal seleccionado

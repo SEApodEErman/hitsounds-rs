@@ -110,7 +110,9 @@ measured here (§24.4 sets the budget).
   or select a folder and press Ctrl+F (Cmd+F on macOS). The search box then shows a
   chip, *in Kicks ✕*, and matches only files and kits under that folder. Clicking ✕,
   or pressing Backspace in an empty box, clears the chip. Ctrl+F with no folder
-  selected just focuses the search box.
+  selected just focuses the search box, and so does Ctrl+F in the box, which leaves a
+  cleared chip cleared. The chip takes at most half the row, its name cut, so a narrow
+  dock keeps room to type; hovering it shows the whole path.
 - **Every result is listed.** There is no 500 cap. The first row says how many matched
   (*1,240 matches*; the count includes kits). Kits are listed first, as now. Each
   result shows its name, then its folder path dimmed. When the dock is narrow, the
@@ -123,7 +125,8 @@ measured here (§24.4 sets the budget).
   Explorer* (*Finder*, *file manager*) opens its folder in the OS.
 - **Counts on every folder.** Every folder row shows, dimmed and right-aligned, how
   many audio files are under it (subfolders included), not just the library folder.
-- **Collapse all** is in the Browser's header. **Alt+click** (Option+click on macOS)
+- **Collapse all** is in the Browser's header and closes every folder but the library
+  folders, favourites' open folders included. **Alt+click** (Option+click on macOS)
   on a folder row expands or collapses its whole subtree. The hint bar names both.
 - **A library folder's right-click menu** adds *Rescan this folder* and *Remove from
   library* (the same as in Settings).
@@ -144,7 +147,12 @@ samples only.
   its folder. These keys are taken only while a Browser row or its search box has the
   focus, so everywhere else Left and Right still step the playhead (D-174).
 - **Enter** loads the selected sample or kit into the selected channel, as
-  double-click does, and toggles a selected folder.
+  double-click does, and toggles a selected folder. It works from the search box too:
+  Ctrl+F, a word, Down to a match, Enter.
+- **The arrows scroll only as far as they must** to keep the row in view; *Show in
+  folder* centres the row it jumps to and gives it the keyboard.
+- **Ctrl+V pastes where the selection is** (D-124): into a selected folder, beside a
+  selected sample, whether it was clicked or reached with the arrows.
 - **The action bar follows the selection:** for a sample or kit it shows what it does
   now. For a folder it shows the file count and *Search in this folder*.
 

@@ -1970,6 +1970,8 @@ browser-drop-into = Drop to copy the files into { $folder }
 # $summary is a kit's size, such as "88 keys · A1–C9".
 browser-kit-hint = Keysound kit  ·  { $summary }
 browser-do-select-open = Select and open
+browser-do-select = Select
+browser-do-use-kit = Use this kit
 browser-do-drop-kit = Drop on Add channel or an instrument channel
 browser-do-preview = Preview
 browser-do-load = Load into the selected channel

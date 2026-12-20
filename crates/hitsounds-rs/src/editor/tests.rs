@@ -1924,6 +1924,177 @@ fn a_kit_in_recent_loads_on_double_click_and_opens_nothing() {
     assert!(used, "a double-click uses the kit");
 }
 
+/// A Browser drawn alone in a dock `width` points wide, with what it asks for kept.
+struct Browser {
+    library: super::library::Library,
+    state: Snapshot,
+    intents: Vec<Intent>,
+}
+
+fn browser(
+    listings: Vec<hs_session::library::LibraryFolder>,
+    width: f32,
+) -> Harness<'static, Browser> {
+    let settings = hs_session::settings::AppSettings {
+        library: listings.iter().map(|l| l.root.clone()).collect(),
+        ..Default::default()
+    };
+    let browser = Browser {
+        library: Default::default(),
+        state: Snapshot {
+            settings,
+            skin_ready: false,
+            model_ready: false,
+            made_model: None,
+            runtime_ready: false,
+            recent_exists: Vec::new(),
+            songs_dir: None,
+            songs_detected: false,
+            projects_ready: false,
+            warning: None,
+            active: None,
+            library: Some(Arc::new(listings.into_iter().map(Arc::new).collect())),
+            library_status: Vec::new(),
+            soundfonts: Arc::default(),
+        },
+        intents: Vec::new(),
+    };
+    let mut initialized = false;
+    let mut h = Harness::builder()
+        .with_size(vec2(width, 480.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            move |ui, b: &mut Browser| {
+                if !initialized {
+                    theme::install(ui.ctx());
+                    initialized = true;
+                    return;
+                }
+                let mut intents = Vec::new();
+                b.library
+                    .show(ui, &b.state, None, true, &mut |i| intents.push(i));
+                b.intents.extend(intents);
+            },
+            browser,
+        );
+    h.run_steps(3);
+    h
+}
+
+fn piano_kit(root: &std::path::Path) -> hs_session::library::LibraryFolder {
+    let notes = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let files = notes
+        .iter()
+        .map(|n| format!("Keys/Grand/Piano_{n}5.wav"))
+        // A loop beside the kit, so Keys stays a folder (D-114).
+        .chain(["Keys/Loops/loop.wav".to_owned()]);
+    hs_session::library::LibraryFolder::from_paths(root, files)
+}
+
+#[test]
+fn enter_in_the_browser_search_loads_the_row_the_arrows_reached() {
+    // D-198: Ctrl+F, a word, Down, Enter. The box keeps the keyboard while Down
+    // reaches a match, so Enter there loads it.
+    let root = PathBuf::from("Library");
+    let listing = hs_session::library::LibraryFolder::from_paths(
+        &root,
+        ["Pack/kick.wav".to_owned(), "Pack/snare.wav".to_owned()],
+    );
+    let mut h = browser(vec![listing], 320.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run_steps(2);
+    h.event(Event::Text("kick".into()));
+    h.run_steps(2);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let kick = root.join("Pack").join("kick.wav");
+    let loaded = h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, Intent::Job(Job::UseSample { path: Some(p), .. }) if *p == kick));
+    assert!(loaded, "Enter in the box loads the match");
+}
+
+#[test]
+fn a_double_click_on_a_kit_in_the_tree_uses_it_and_leaves_it_open() {
+    // The first click opens the kit; the second, being a double-click, only uses it.
+    let root = PathBuf::from("Library");
+    let mut h = browser(vec![piano_kit(&root)], 320.0);
+    h.get_by_label_contains(" Keys").click();
+    h.run_steps(3);
+    let at = h.get_by_label_contains("Grand").rect().center();
+    for _ in 0..2 {
+        h.hover_at(at);
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.step();
+    }
+    h.run_steps(3);
+    let kit = root.join("Keys").join("Grand");
+    let used = h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, Intent::Job(Job::UseKit { path: Some(p), .. }) if *p == kit));
+    assert!(used, "a double-click uses the kit");
+    assert!(
+        h.query_by_label_contains("Piano_C5.wav").is_some(),
+        "the double-click's second click doesn't close the kit again"
+    );
+}
+
+#[test]
+fn a_long_scope_chip_leaves_room_to_type() {
+    // D-198: the chip is cut to half the row, so a narrow dock keeps its search box.
+    let root = PathBuf::from("Library");
+    let pack = "A Very Long Sample Pack Folder Name, Volume Three (Deluxe Edition)";
+    let listing =
+        hs_session::library::LibraryFolder::from_paths(&root, [format!("{pack}/kick.wav")]);
+    let mut h = browser(vec![listing], 240.0);
+    h.get_by_label_contains("Volume Three").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run_steps(3);
+    let chip = h.get_by_label_contains("in A Very").rect();
+    let search = h.get_by_role(egui::accesskit::Role::TextInput).rect();
+    assert!(chip.right() <= search.left() + 0.5, "{chip:?} {search:?}");
+    assert!(search.right() <= 240.0 + 0.5, "{search:?}");
+    assert!(search.width() >= 80.0, "{search:?}");
+}
+
+#[test]
+fn ctrl_f_in_the_search_box_keeps_a_cleared_scope_cleared() {
+    let root = PathBuf::from("Library");
+    let listing = hs_session::library::LibraryFolder::from_paths(
+        &root,
+        ["Pack/kick.wav".to_owned(), "Other/snare.wav".to_owned()],
+    );
+    let mut h = browser(vec![listing], 320.0);
+    h.get_by_label_contains(" Pack").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("in Pack").is_some());
+    // Backspace in the empty box drops the chip; Ctrl+F again in the box leaves it off.
+    h.key_press(Key::Backspace);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("in Pack").is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("in Pack").is_none());
+}
+
 #[test]
 fn rail_name_mute_and_solo_edit_the_selected_channel() {
     let mut h = harness(Fixture::new(2));

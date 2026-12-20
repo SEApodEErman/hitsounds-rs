@@ -17,8 +17,8 @@ use crate::{
     worker::{Job, Snapshot},
 };
 use eframe::egui::{
-    self, Align, Button, Id, Key, Layout, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense,
-    TextEdit, Ui, UiBuilder,
+    self, Align, AtomExt as _, Button, Id, Key, Layout, Modifiers, Pos2, Rect, RichText,
+    ScrollArea, Sense, TextEdit, Ui, UiBuilder,
 };
 use egui_phosphor::regular as icons;
 use hs_core::Channel;
@@ -98,6 +98,18 @@ impl Note {
 struct Selected {
     path: PathBuf,
     section: Section,
+    /// The library folder the row was picked in, so a row inside nested library
+    /// folders stays in the one it was picked in; `None` until a fresh copy is listed.
+    root: Option<PathBuf>,
+}
+
+/// How a row is brought into view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reveal {
+    /// Centred: *Show in folder* and a fresh copy, which jump.
+    Centre(usize),
+    /// Scrolled only as far as it takes: the arrows.
+    Near(usize),
 }
 
 /// A search's results, kept so a longer query only filters them (D-197).
@@ -158,9 +170,14 @@ pub struct Library {
     /// A Browser row or its search box had the keyboard last frame, so Left and Right
     /// are the Browser's, not the playhead's (D-198, D-174).
     has_focus: bool,
-    reveal: Option<usize>,
-    /// The row widgets drawn last frame, to tell when one has the focus.
+    reveal: Option<Reveal>,
+    /// The list's scroll offset last frame, so the arrows scroll only as they must.
+    scrolled: f32,
+    /// The folder and sample rows drawn last frame, to tell when one has the focus.
     row_ids: HashSet<Id>,
+    /// The section headers and *Show all*: the keyboard on one of them is the
+    /// Browser's for Up and Down, but Left, Right and Enter are the row's own.
+    nav_ids: HashSet<Id>,
     /// Where files from another app are being dragged, in points (D-124).
     pub drag: Option<Pos2>,
     /// Files from another app dropped this frame, for a folder row to take (D-124).
@@ -234,6 +251,7 @@ impl Library {
         if state.settings.library.is_empty() {
             self.has_focus = false;
             self.row_ids.clear();
+            self.nav_ids.clear();
             ui.add_space(t::GAP);
             ui.label(t::display(i18n::t("browser-no-folders"), t::TITLE_SIZE));
             widgets::help(ui, &i18n::t("browser-no-folders-help"));
@@ -266,12 +284,19 @@ impl Library {
         let free = ui.memory(|m| m.allows_interaction(ui.layer_id()))
             && !egui::Popup::is_any_open(ui.ctx());
         if free && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-            if let Some(folder) = self.selected_folder() {
+            // Pressed again in the box, it keeps the scope as it is, even cleared.
+            if !search_focused && let Some(folder) = self.selected_folder() {
                 self.scope = Some(folder);
                 dirty = true;
             }
             ui.memory_mut(|memory| memory.request_focus(search_id()));
         }
+        // D-198: Enter in the box loads the row the arrows reached. Taken before the box
+        // sees it, which would only let go of the keyboard.
+        let enter = ready
+            && search_focused
+            && self.selected_row.is_some()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         // Backspace in an empty box drops the folder chip.
         if search_focused
             && self.query.is_empty()
@@ -287,12 +312,26 @@ impl Library {
                     || scope.display().to_string(),
                     |n| n.to_string_lossy().into_owned(),
                 );
+                // At most half the row, its name cut, so the box stays wide enough to
+                // type in; the whole path shows on hover.
+                let widest = (ui.available_width() / 2.0).max(4.0 * ROW);
                 let chip = ui
-                    .add(Button::new((
-                        i18n::tf("browser-scope", &[("folder", name.as_str().into())]),
-                        t::icon(icons::X).size(t::META_SIZE),
-                    )))
-                    .on_hover_text(i18n::t("browser-clear-scope"));
+                    .scope(|ui| {
+                        ui.set_max_width(widest);
+                        ui.add(
+                            Button::new((
+                                i18n::tf("browser-scope", &[("folder", name.as_str().into())]),
+                                t::icon(icons::X).size(t::META_SIZE),
+                            ))
+                            .truncate(),
+                        )
+                    })
+                    .inner
+                    .on_hover_text(format!(
+                        "{}\n{}",
+                        scope.display(),
+                        i18n::t("browser-clear-scope")
+                    ));
                 if chip.clicked() {
                     self.scope = None;
                     dirty = true;
@@ -308,6 +347,9 @@ impl Library {
         });
         if dirty {
             self.rebuild();
+        }
+        if enter && let Some(index) = self.selected_row {
+            self.activate(index, false, channel, emit);
         }
         // The action bar stays at the bottom of the dock, whatever the list scrolls to.
         egui::TopBottomPanel::bottom("browser-actions")
@@ -345,10 +387,11 @@ impl Library {
         self.has_focus
     }
 
-    /// Closes every folder of the tree but the library folders themselves (D-198).
+    /// Closes every folder but the library folders themselves, favourites' included
+    /// (D-198).
     pub fn collapse_all(&mut self) {
         self.expanded
-            .retain(|(section, _, folder)| *section != Section::Tree || *folder == 0);
+            .retain(|(section, _, folder)| *section == Section::Tree && *folder == 0);
         self.rebuild();
     }
 
@@ -358,12 +401,17 @@ impl Library {
             .is_some_and(|drop| self.panel.is_some_and(|panel| panel.contains(drop.pos)))
     }
 
-    /// Where Ctrl+V puts files copied in Explorer (D-124): the folder of the row clicked
-    /// last, else the only library folder.
+    /// Where Ctrl+V puts files copied in Explorer (D-124): the folder of the row picked
+    /// last, by click or arrow, else the only library folder.
     pub fn paste_target(&self, roots: &[PathBuf]) -> Option<PathBuf> {
         self.folder
             .clone()
-            .filter(|folder| roots.iter().any(|root| folder.starts_with(root)))
+            // D-165: the host's rules, so case or slashes never lose the target.
+            .filter(|folder| {
+                roots
+                    .iter()
+                    .any(|root| hs_core::paths::is_under(folder, root))
+            })
             .or_else(|| match roots {
                 [root] => Some(root.clone()),
                 _ => None,
@@ -377,12 +425,14 @@ impl Library {
 
     /// Selects `path` in the tree and scrolls to it once the listing has it, opening its
     /// folders: a file just copied into the library (D-124), or *Show in folder*
-    /// (D-198), which also clears the search.
+    /// (D-198), which also clears the search. Ctrl+V then pastes beside it, or into it
+    /// once the listing says it is a folder.
     pub fn show_file(&mut self, path: PathBuf) {
         self.folder = path.parent().map(Path::to_path_buf);
         self.selected = Some(Selected {
             path: path.clone(),
             section: Section::Tree,
+            root: None,
         });
         self.pending = Some(path);
         self.rebuild();
@@ -421,14 +471,43 @@ impl Library {
         }
         // Into the same library folder first, so nested ones keep their own state.
         for (section, root_path, path) in open {
-            let own = listing
-                .iter()
-                .position(|l| l.root == root_path)
-                .and_then(|r| Some((r as u16, listing[r].find(&path)?)));
-            if let Some((root, Entry::Folder(folder))) = own.or_else(|| self.find(&path)) {
+            if let Some((root, Entry::Folder(folder))) = self.find_from(Some(&root_path), &path) {
                 self.expanded.insert((section, root, folder));
             }
         }
+    }
+
+    /// [`Self::find`], looking in the library folder `root` first, so a row inside
+    /// nested library folders stays in its own.
+    fn find_from(&self, root: Option<&Path>, path: &Path) -> Option<(u16, Entry)> {
+        let own = root.and_then(|root| {
+            let listing = self.listing.as_ref()?;
+            let r = listing.iter().position(|l| l.root == root)?;
+            Some((r as u16, listing[r].find(path)?))
+        });
+        own.or_else(|| self.find(path))
+    }
+
+    /// What a row selects: its path, section and library folder.
+    fn selection(&self, row: Row) -> Option<Selected> {
+        let (root, _) = self.row_entry(row)?;
+        Some(Selected {
+            path: self.row_path(row)?,
+            section: row_section(row)?,
+            root: Some(self.listing(root)?.root.clone()),
+        })
+    }
+
+    /// Selects a row as a click would, so Ctrl+V pastes into it (a folder) or beside it
+    /// (a sample) (D-124). Returns its path.
+    fn select_row(&mut self, index: usize) -> Option<PathBuf> {
+        let row = *self.rows.get(index)?;
+        let selected = self.selection(row)?;
+        let path = selected.path.clone();
+        self.folder = paste_folder(row, &path);
+        self.selected = Some(selected);
+        self.selected_row = Some(index);
+        Some(path)
     }
 
     /// The library folder and entry `path` names, the first library folder holding it
@@ -448,8 +527,11 @@ impl Library {
 
     fn selected_folder(&self) -> Option<PathBuf> {
         let selected = self.selected.as_ref()?;
-        matches!(self.find(&selected.path), Some((_, Entry::Folder(_))))
-            .then(|| selected.path.clone())
+        matches!(
+            self.find_from(selected.root.as_deref(), &selected.path),
+            Some((_, Entry::Folder(_)))
+        )
+        .then(|| selected.path.clone())
     }
 
     fn rebuild(&mut self) {
@@ -469,8 +551,15 @@ impl Library {
                 open.push(folder);
                 folder = listing.folders[folder as usize].parent;
             }
+            let root_path = listing.root.clone();
             for folder in open {
                 self.expanded.insert((Section::Tree, root, folder));
+            }
+            if let Entry::Folder(_) = entry {
+                self.folder = Some(pending.clone());
+            }
+            if let Some(selected) = &mut self.selected {
+                selected.root = Some(root_path);
             }
             self.pending = None;
             self.fill_rows();
@@ -478,12 +567,12 @@ impl Library {
                 row_section(row) == Some(Section::Tree)
                     && self.row_entry(row) == Some((root, entry))
             });
-            self.reveal = self.selected_row;
+            self.reveal = self.selected_row.map(Reveal::Centre);
             return;
         }
         self.fill_rows();
         self.selected_row = self.selected.clone().and_then(|selected| {
-            let (root, entry) = self.find(&selected.path)?;
+            let (root, entry) = self.find_from(selected.root.as_deref(), &selected.path)?;
             let matches = |row: &Row| self.row_entry(*row) == Some((root, entry));
             self.rows
                 .iter()
@@ -784,7 +873,9 @@ impl Library {
         });
     }
 
-    /// A kit matches on its path and the subfolder it keeps its files in (D-114).
+    /// A kit matches on its path and the subfolder it keeps its files in (D-114). A
+    /// library folder that is itself a kit has no path inside the library, so its own
+    /// name, which its row shows, stands in for one.
     fn kit_matches(
         &self,
         root: u16,
@@ -796,7 +887,18 @@ impl Library {
             .and_then(|kit| kit.inner.as_deref())
             .map(fold)
             .unwrap_or_default();
-        matches(root, folder, &inner)
+        let name = match self.listing(root) {
+            Some(listing) if folder == 0 => {
+                let own = fold(&display_name(&listing.root));
+                if inner.is_empty() {
+                    own
+                } else {
+                    format!("{own}/{inner}")
+                }
+            }
+            _ => inner,
+        };
+        matches(root, folder, &name)
     }
 
     fn actions(&mut self, ui: &mut Ui, channel: Option<&Channel>, ready: bool, emit: Emit<'_>) {
@@ -809,7 +911,7 @@ impl Library {
             .selected_row
             .and_then(|i| self.rows.get(i))
             .and_then(|&row| self.row_entry(row))
-            .or_else(|| self.find(&path));
+            .or_else(|| self.find_from(selected.root.as_deref(), &path));
         match entry {
             Some((root, Entry::Folder(folder))) => {
                 if let Some(kit) = self.kit(root, folder) {
@@ -852,10 +954,10 @@ impl Library {
         emit: Emit<'_>,
     ) {
         let search_focused = ui.memory(|memory| memory.has_focus(search_id()));
-        let focused_row = ui
-            .memory(|memory| memory.focused())
-            .is_some_and(|id| self.row_ids.contains(&id));
-        self.has_focus = search_focused || focused_row;
+        let focused = ui.memory(|memory| memory.focused());
+        let focused_row = focused.is_some_and(|id| self.row_ids.contains(&id));
+        let focused_nav = focused.is_some_and(|id| self.nav_ids.contains(&id));
+        self.has_focus = search_focused || focused_row || focused_nav;
         if self.listing.is_none() {
             ui.label(t::muted(i18n::t("browser-reading")));
             return;
@@ -870,9 +972,14 @@ impl Library {
         let mut scroll = ScrollArea::vertical()
             .id_salt("library-rows")
             .auto_shrink([false, false]);
-        if let Some(index) = self.reveal.take() {
-            let height = ui.available_height();
-            scroll = scroll.vertical_scroll_offset((index as f32 * ROW - height / 2.0).max(0.0));
+        let height = ui.available_height();
+        let offset = match self.reveal.take() {
+            Some(Reveal::Centre(index)) => Some((index as f32 * ROW - height / 2.0).max(0.0)),
+            Some(Reveal::Near(index)) => near_offset(index, self.scrolled, height),
+            None => None,
+        };
+        if let Some(offset) = offset {
+            scroll = scroll.vertical_scroll_offset(offset);
         }
         let mut todo: Option<Do> = None;
         // D-124: files dragged in from another app light the folder they would go to.
@@ -900,11 +1007,13 @@ impl Library {
             }
         };
         let mut ids = HashSet::new();
-        let mut picked: Option<(usize, Selected, bool)> = None;
+        let mut nav = HashSet::new();
+        // The row clicked, and whether to hear it.
+        let mut picked: Option<(usize, bool)> = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().interact_size.y = ROW;
         let rows = std::mem::take(&mut self.rows);
-        scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
+        let shown = scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
             for (index, &row) in rows.iter().enumerate().skip(range.start).take(range.len()) {
                 let selected_here = self.selected_row == Some(index);
                 match row {
@@ -938,7 +1047,7 @@ impl Library {
                             Id::new(("browser-head", head)),
                             Sense::click(),
                         );
-                        ids.insert(response.id);
+                        nav.insert(response.id);
                         if response.clicked() {
                             todo = Some(Do::Head(head));
                         }
@@ -962,7 +1071,7 @@ impl Library {
                             Id::new("browser-recent-more"),
                             Sense::click(),
                         );
-                        ids.insert(response.id);
+                        nav.insert(response.id);
                         if response.clicked() {
                             todo = Some(Do::ShowAllRecent);
                         }
@@ -1025,27 +1134,33 @@ impl Library {
                             )
                         );
                         let kit = if busy { None } else { self.kit(root, folder) };
+                        // A double-click that used a kit isn't also a second click to
+                        // open or close it.
+                        let mut used = false;
                         let response = if let Some(kit) = kit {
                             let summary = super::rail::kit_summary(kit);
-                            let mut name = self.kit_name(root, folder);
-                            if found {
-                                let hint =
-                                    folder_hint(listing, listing.folders[folder as usize].parent);
-                                if !hint.is_empty() {
-                                    name = format!("{name}   {hint}");
-                                }
+                            let name = self.kit_name(root, folder);
+                            let mut atoms = egui::Atoms::new((
+                                caret,
+                                t::icon(icons::PIANO_KEYS)
+                                    .size(t::META_SIZE)
+                                    .color(t::ACCENT),
+                                name.atom_shrink(true),
+                            ));
+                            // A result's folder path is dimmed, as a sample's is (D-198).
+                            let hint = if found {
+                                folder_hint(listing, listing.folders[folder as usize].parent)
+                            } else {
+                                String::new()
+                            };
+                            if !hint.is_empty() {
+                                atoms.push_right(t::meta(hint, t::MUTED));
                             }
+                            atoms.push_right(t::meta(&summary, t::MUTED));
                             let response = row_button(
                                 ui,
                                 usize::from(depth),
-                                (
-                                    caret,
-                                    t::icon(icons::PIANO_KEYS)
-                                        .size(t::META_SIZE)
-                                        .color(t::ACCENT),
-                                    name,
-                                    t::meta(&summary, t::MUTED),
-                                ),
+                                atoms,
                                 None,
                                 favourite,
                                 selected_here,
@@ -1060,7 +1175,15 @@ impl Library {
                                         "browser-kit-hint",
                                         &[("summary", summary.as_str().into())],
                                     ))
-                                    .key(i18n::t("key-click"), i18n::t("browser-do-select-open"))
+                                    .key(
+                                        i18n::t("key-click"),
+                                        i18n::t(if expandable {
+                                            "browser-do-select-open"
+                                        } else {
+                                            "browser-do-select"
+                                        }),
+                                    )
+                                    .key(i18n::t("key-double-click"), i18n::t("browser-do-use-kit"))
                                     .key(i18n::t("key-drag"), i18n::t("browser-do-drop-kit"))
                                     .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
                                 );
@@ -1071,6 +1194,7 @@ impl Library {
                                 // Double-click loads a kit, as it loads a sample (D-99).
                                 if response.double_clicked() {
                                     use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
+                                    used = true;
                                 }
                             }
                             response
@@ -1100,7 +1224,7 @@ impl Library {
                                 row_button(
                                     ui,
                                     usize::from(depth),
-                                    (caret, name.clone()),
+                                    (caret, name.clone().atom_shrink(true)),
                                     Some(right.clone()),
                                     favourite,
                                     selected_here,
@@ -1165,7 +1289,7 @@ impl Library {
                             response.request_focus();
                             self.focus = false;
                         }
-                        if response.clicked() {
+                        if response.clicked() && !used {
                             // A click gives the row the keyboard, for the arrows (D-198).
                             response.request_focus();
                             if expandable {
@@ -1177,15 +1301,7 @@ impl Library {
                                     subtree,
                                 });
                             }
-                            self.folder = Some(path.clone());
-                            picked = Some((
-                                index,
-                                Selected {
-                                    path: path.clone(),
-                                    section,
-                                },
-                                false,
-                            ));
+                            picked = Some((index, false));
                         }
                         response.context_menu(|ui| {
                             self.folder_menu(
@@ -1216,7 +1332,7 @@ impl Library {
                             usize::from(depth),
                             (
                                 t::icon(icons::FILE_AUDIO).size(t::META_SIZE),
-                                name,
+                                name.atom_shrink(true),
                                 t::meta(hint, t::MUTED),
                             ),
                             None,
@@ -1249,15 +1365,7 @@ impl Library {
                             } else if response.clicked() {
                                 // A click gives the row the keyboard, for the arrows.
                                 response.request_focus();
-                                self.folder = path.parent().map(Path::to_path_buf);
-                                picked = Some((
-                                    index,
-                                    Selected {
-                                        path: path.clone(),
-                                        section,
-                                    },
-                                    true,
-                                ));
+                                picked = Some((index, true));
                             }
                         }
                         response.context_menu(|ui| {
@@ -1283,14 +1391,15 @@ impl Library {
                 }
             }
         });
+        self.scrolled = shown.state.offset.y;
         self.rows = rows;
         self.row_ids = ids;
-        if let Some((index, selected, audition)) = picked {
-            if audition {
-                emit(Intent::Job(Job::AuditionFile(selected.path.clone())));
-            }
-            self.selected = Some(selected);
-            self.selected_row = Some(index);
+        self.nav_ids = nav;
+        if let Some((index, audition)) = picked
+            && let Some(path) = self.select_row(index)
+            && audition
+        {
+            emit(Intent::Job(Job::AuditionFile(path)));
         }
         match todo {
             Some(Do::Toggle {
@@ -1316,7 +1425,11 @@ impl Library {
                 ui.memory_mut(|memory| memory.request_focus(search_id()));
                 self.rebuild();
             }
-            Some(Do::ShowInFolder(path)) => self.show_file(path),
+            Some(Do::ShowInFolder(path)) => {
+                self.show_file(path);
+                // Asked for in the Browser, so the arrows go on from the row it shows.
+                self.focus = true;
+            }
             None => {}
         }
         if let Some(folder) = dropped_on
@@ -1428,37 +1541,54 @@ impl Library {
         let Some(&row) = self.rows.get(index) else {
             return;
         };
+        if enter {
+            self.activate(index, true, channel, emit);
+            return;
+        }
         match row {
             Row::Folder {
                 root,
                 folder,
                 section,
-                found,
                 ..
             } => {
-                // Kits in Recent and the results have nothing to open there.
-                let expandable = !found && section != Section::Recent;
                 let open = self.expanded.contains(&(section, root, folder));
-                if expandable && ((left && open) || (right && !open)) {
+                if expandable(row) && ((left && open) || (right && !open)) {
                     self.toggle(section, root, folder, false);
                     self.focus = true;
                 } else if left {
                     self.select_parent(index);
-                } else if enter {
-                    if self.kit(root, folder).is_some() {
-                        if let Some(path) = self.row_path(row) {
-                            use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
-                        }
-                    } else if expandable {
-                        self.toggle(section, root, folder, false);
-                        self.focus = true;
+                }
+            }
+            Row::Sample { .. } if left => self.select_parent(index),
+            _ => {}
+        }
+    }
+
+    /// Enter on a row (D-198): loads a sample or kit, or opens or closes a folder,
+    /// which then takes the keyboard when `focus`.
+    fn activate(&mut self, index: usize, focus: bool, channel: Option<&Channel>, emit: Emit<'_>) {
+        let Some(&row) = self.rows.get(index) else {
+            return;
+        };
+        match row {
+            Row::Folder {
+                root,
+                folder,
+                section,
+                ..
+            } => {
+                if self.kit(root, folder).is_some() {
+                    if let Some(path) = self.row_path(row) {
+                        use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
                     }
+                } else if expandable(row) {
+                    self.toggle(section, root, folder, false);
+                    self.focus |= focus;
                 }
             }
             Row::Sample { .. } => {
-                if left {
-                    self.select_parent(index);
-                } else if enter && let Some(path) = self.row_path(row) {
+                if let Some(path) = self.row_path(row) {
                     use_sample(emit, &path, channel);
                 }
             }
@@ -1474,12 +1604,9 @@ impl Library {
         }
         if let Some(parent) = (0..index).rev().find(|&i| {
             matches!(self.rows[i], Row::Folder { .. }) && row_depth(self.rows[i]) < depth
-        }) && let Some(path) = self.row_path(self.rows[parent])
+        }) && self.select_row(parent).is_some()
         {
-            let section = row_section(self.rows[parent]).unwrap_or(Section::Tree);
-            self.selected = Some(Selected { path, section });
-            self.selected_row = Some(parent);
-            self.reveal = Some(parent);
+            self.reveal = Some(Reveal::Near(parent));
             self.focus = true;
         }
     }
@@ -1498,16 +1625,10 @@ impl Library {
             return;
         };
         let row = self.rows[i];
-        let Some(path) = self.row_path(row) else {
+        let Some(path) = self.select_row(i) else {
             return;
         };
-        let section = row_section(row).unwrap_or(Section::Tree);
-        self.selected = Some(Selected {
-            path: path.clone(),
-            section,
-        });
-        self.selected_row = Some(i);
-        self.reveal = Some(i);
+        self.reveal = Some(Reveal::Near(i));
         self.focus = focus;
         // A sample is heard as it is reached; a folder is only selected.
         if matches!(row, Row::Sample { .. }) {
@@ -1549,6 +1670,33 @@ fn entry_row(root: u16, entry: Entry, depth: u16, section: Section, found: bool)
             section,
             found,
         },
+    }
+}
+
+/// Whether a folder row opens in place: kits in Recent and the results are shortcuts,
+/// with nothing to open there.
+fn expandable(row: Row) -> bool {
+    matches!(row, Row::Folder { found: false, section, .. } if section != Section::Recent)
+}
+
+/// Where Ctrl+V pastes once a row is picked (D-124): into a folder, beside a sample.
+fn paste_folder(row: Row, path: &Path) -> Option<PathBuf> {
+    match row {
+        Row::Folder { .. } => Some(path.to_path_buf()),
+        _ => path.parent().map(Path::to_path_buf),
+    }
+}
+
+/// The scroll offset that brings row `index` just into a view `height` tall, scrolled
+/// to `offset`, or `None` when it is in view already.
+fn near_offset(index: usize, offset: f32, height: f32) -> Option<f32> {
+    let top = index as f32 * ROW;
+    if top < offset {
+        Some(top)
+    } else if top + ROW > offset + height {
+        Some((top + ROW - height).max(0.0))
+    } else {
+        None
     }
 }
 
@@ -2065,6 +2213,136 @@ mod tests {
             Path::new("Lib").join("a")
         );
         assert_eq!(heard, [Path::new("Lib").join("2.wav")]);
+    }
+
+    #[test]
+    fn a_library_folder_that_is_a_kit_is_found_by_its_own_name() {
+        let notes = [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ];
+        let root = Path::new("Kits").join("Grand Piano");
+        let listing =
+            LibraryFolder::from_paths(&root, notes.iter().map(|n| format!("Piano_{n}5.wav")));
+        assert_eq!(listing.kits.first().map(|kit| kit.folder), Some(0));
+        let mut library = Library::default();
+        library.replace_listing(Some(Arc::new(vec![Arc::new(listing)])));
+        library.query = "grand".to_owned();
+        library.rebuild();
+        assert!(
+            matches!(
+                library.rows.get(1),
+                Some(Row::Folder {
+                    folder: 0,
+                    found: true,
+                    ..
+                })
+            ),
+            "{:?}",
+            library.rows
+        );
+    }
+
+    #[test]
+    fn collapse_all_closes_favourite_folders_too() {
+        let mut library = packs();
+        library.set_favourites(vec![Path::new("Lib").join("Pack A")]);
+        library.rebuild();
+        let Some(Row::Folder {
+            root,
+            folder,
+            section,
+            ..
+        }) = library
+            .rows
+            .iter()
+            .copied()
+            .find(|row| row_section(*row) == Some(Section::Favourite(0)))
+        else {
+            panic!("no favourite row: {:?}", library.rows);
+        };
+        library.toggle(section, root, folder, false);
+        assert!(names(&library).contains(&"Pack A/Kicks/".to_owned()));
+        library.collapse_all();
+        assert!(!names(&library).contains(&"Pack A/Kicks/".to_owned()));
+    }
+
+    #[test]
+    fn the_arrows_scroll_only_as_far_as_they_must() {
+        let view = 10.0 * ROW;
+        // In view: left alone. Above: brought to the top. Below: to the bottom.
+        assert_eq!(near_offset(5, 0.0, view), None);
+        assert_eq!(near_offset(2, 4.0 * ROW, view), Some(2.0 * ROW));
+        assert_eq!(near_offset(10, 0.0, view), Some(ROW));
+        let mut library = library(&["a/1.wav", "2.wav"]);
+        library.step(1, false, &mut |_| {});
+        assert_eq!(library.reveal, Some(Reveal::Near(0)));
+        // *Show in folder* jumps, so it centres.
+        library.show_file(Path::new("Lib").join("a").join("1.wav"));
+        assert!(matches!(library.reveal, Some(Reveal::Centre(_))));
+    }
+
+    #[test]
+    fn the_arrows_and_show_in_folder_move_where_ctrl_v_pastes() {
+        // D-124: into a folder row, beside a sample.
+        let mut library = library(&["a/1.wav", "2.wav"]);
+        let mut emit = |_| {};
+        library.step(1, false, &mut emit);
+        library.step(1, false, &mut emit);
+        assert_eq!(library.folder.as_deref(), Some(Path::new("Lib")), "2.wav");
+        library.step(1, false, &mut emit);
+        assert_eq!(library.folder, Some(Path::new("Lib").join("a")));
+        library.step(-1, false, &mut emit);
+        // *Show in folder* on a folder pastes into it, as a click on it would.
+        library.show_file(Path::new("Lib").join("a"));
+        assert_eq!(library.folder, Some(Path::new("Lib").join("a")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ctrl_v_finds_its_library_folder_whatever_the_case_on_windows() {
+        // D-165: the host's rules, as everywhere else paths are compared.
+        let library = Library {
+            folder: Some(Path::new("lib").join("pack")),
+            ..Library::default()
+        };
+        let roots = [PathBuf::from("Lib"), PathBuf::from("Other")];
+        assert_eq!(
+            library.paste_target(&roots),
+            Some(Path::new("lib").join("pack"))
+        );
+    }
+
+    #[test]
+    fn a_row_in_a_nested_library_folder_stays_selected_in_it() {
+        let outer = LibraryFolder::from_paths(Path::new("Lib"), ["Pack/Kicks/k.wav".to_owned()]);
+        let inner =
+            LibraryFolder::from_paths(&Path::new("Lib").join("Pack"), ["Kicks/k.wav".to_owned()]);
+        let mut library = Library::default();
+        library.replace_listing(Some(Arc::new(vec![Arc::new(outer), Arc::new(inner)])));
+        library.rebuild();
+        // The outer Pack is closed; the inner library folder's Kicks is listed.
+        let kicks = library
+            .rows
+            .iter()
+            .position(|&row| matches!(row, Row::Folder { root: 1, folder, .. } if folder != 0))
+            .expect("the inner Kicks row");
+        library.select_row(kicks);
+        let Row::Folder {
+            root,
+            folder,
+            section,
+            ..
+        } = library.rows[kicks]
+        else {
+            unreachable!()
+        };
+        library.toggle(section, root, folder, false);
+        let at = library.selected_row.expect("still selected");
+        assert!(
+            matches!(library.rows[at], Row::Folder { root: 1, .. }),
+            "{:?}",
+            library.rows[at]
+        );
     }
 
     #[test]
