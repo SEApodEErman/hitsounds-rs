@@ -29,6 +29,7 @@ use crate::{
     worker::{Job, ProjectView, Snapshot},
 };
 pub use canvas::Tool;
+pub use mixer::flush_listening;
 use canvas::{Timeline, seek};
 use eframe::egui::{
     self, Align, Button, Context, Frame, Label, Layout, Margin, RichText, ScrollArea, StrokeKind,

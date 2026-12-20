@@ -3434,6 +3434,11 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-volume"),
                     text(i18n::t("help-sheet-drag-the-knob")),
                 ),
+                // D-200
+                (
+                    i18n::t("help-sheet-nudge-a-mixer-level"),
+                    text(keys::t("help-sheet-wheel-over-a-fader")),
+                ),
                 (
                     i18n::t("help-sheet-rename"),
                     text(i18n::t("help-sheet-double-click-the-name")),
