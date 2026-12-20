@@ -520,12 +520,14 @@ pub struct Checked {
 }
 
 /// Checks `old`, loaded from an index written at `written_at` (ns since 1970), against
-/// the disk (D-196). Every folder's time is read; folders whose time changed, or that
-/// fall in the race window, are read again, and so is every folder in `force` (folders
+/// the disk (D-196), in a check that started at `started` (the time a rewritten index
+/// would carry). Every folder's time is read; folders whose time changed, or that fall
+/// in the race window, are read again, and so is every folder in `force` (folders
 /// something was just copied into, D-124).
 pub fn check(
     old: &LibraryFolder,
     written_at: u64,
+    started: u64,
     force: &[PathBuf],
     control: &Control<'_>,
 ) -> Checked {
@@ -546,6 +548,7 @@ pub fn check(
         Some(Old {
             listing: old,
             written_at,
+            started,
             force,
         }),
         control,
@@ -556,6 +559,8 @@ pub fn check(
 struct Old<'a> {
     listing: &'a LibraryFolder,
     written_at: u64,
+    /// When this check started: an index rewritten now carries this time.
+    started: u64,
     force: std::collections::HashSet<u32>,
 }
 
@@ -658,7 +663,7 @@ impl Walk<'_, '_> {
     /// its current time already set.
     fn check_folder(&mut self, path: &Path, folder: u32, old_folder: u32) {
         let Some(old) = &self.old else { return };
-        let (listing, written_at) = (old.listing, old.written_at);
+        let (listing, written_at, started) = (old.listing, old.written_at, old.started);
         let forced = old.force.contains(&old_folder);
         if self.control.cancelled() {
             self.stopped = true;
@@ -693,7 +698,11 @@ impl Walk<'_, '_> {
             }
             return;
         }
-        self.raced |= raced;
+        // A rewrite moves the folder out of the window only when its time is far enough
+        // before this check. A time in the future (clock skew, a NAS, an archive's
+        // dates) or none at all keeps it in the window whatever the index says, so it
+        // is read again each check but never forces a rewrite on every start.
+        self.raced |= raced && stored != 0 && stored.saturating_add(RACE_WINDOW_NS) < started;
         let entries = match read_entries(path, self.control) {
             Ok(Some(entries)) => entries,
             Ok(None) => {

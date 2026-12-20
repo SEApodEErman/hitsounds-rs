@@ -304,6 +304,23 @@ fn progress_counts_files_as_they_are_listed() {
     assert_eq!(progress.load(Atomic::Relaxed), listed.files.len());
 }
 
+/// [`check`] run well after every folder's time, as on a later start.
+fn check_later(
+    old: &LibraryFolder,
+    written_at: u64,
+    force: &[PathBuf],
+    control: &Control<'_>,
+) -> Checked {
+    let latest = old.folders.iter().map(|f| f.modified).max().unwrap_or(0);
+    check(
+        old,
+        written_at,
+        latest.max(written_at) + 10 * RACE_WINDOW_NS,
+        force,
+        control,
+    )
+}
+
 /// When an index written well after every folder's time would have been written, so
 /// no folder is in the race window.
 fn settled(listing: &LibraryFolder) -> u64 {
@@ -324,7 +341,7 @@ fn a_check_finds_what_changed() {
     write(root, &["Kicks/k3.wav", "New/n.wav", "loose.wav"]);
     std::fs::remove_file(root.join("Kicks/k1.wav")).unwrap();
     std::fs::remove_dir_all(root.join("Old")).unwrap();
-    let checked = check(&old, settled(&old), &[], &Control::none());
+    let checked = check_later(&old, settled(&old), &[], &Control::none());
     assert!(checked.changed);
     let mut now = paths(&checked.listing);
     now.sort();
@@ -339,7 +356,7 @@ fn a_check_finds_what_changed() {
         ]
     );
     // Nothing changed since: the same listing, and no index to write.
-    let again = check(
+    let again = check_later(
         &checked.listing,
         settled(&checked.listing),
         &[],
@@ -357,7 +374,7 @@ fn a_check_shows_a_case_only_rename() {
     let old = scan(root);
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::rename(root.join("pack"), root.join("Pack")).unwrap();
-    let checked = check(&old, settled(&old), &[], &Control::none());
+    let checked = check_later(&old, settled(&old), &[], &Control::none());
     assert_eq!(paths(&checked.listing), ["Pack/a.wav"]);
 }
 
@@ -374,15 +391,39 @@ fn a_folder_in_the_race_window_is_read_again() {
     old.folders[kicks as usize].modified = time;
     let quiet = settled(&old);
     // Well after the folder's time: trusted, so the new file stays unseen.
-    let trusted = check(&old, quiet, &[], &Control::none());
+    let trusted = check_later(&old, quiet, &[], &Control::none());
     assert_eq!(paths(&trusted.listing), ["Kicks/k1.wav"]);
     // Written within the window: read again, and the index is rewritten.
-    let raced = check(&old, time + RACE_WINDOW_NS / 2, &[], &Control::none());
+    let raced = check_later(&old, time + RACE_WINDOW_NS / 2, &[], &Control::none());
     assert_eq!(paths(&raced.listing), ["Kicks/k1.wav", "Kicks/k2.wav"]);
     assert!(raced.changed);
     // A folder something was copied into is read again whatever its time (D-124).
-    let forced = check(&old, quiet, &[root.join("Kicks")], &Control::none());
+    let forced = check_later(&old, quiet, &[root.join("Kicks")], &Control::none());
     assert_eq!(paths(&forced.listing), ["Kicks/k1.wav", "Kicks/k2.wav"]);
+}
+
+#[test]
+fn a_folder_dated_in_the_future_never_forces_a_rewrite() {
+    // Clock skew, a NAS or an archive's dates: however often the index is rewritten,
+    // the folder stays in the race window, so it is read again but not saved again.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, &["Kicks/k1.wav"]);
+    let old = scan(root);
+    let newest = old.folders.iter().map(|f| f.modified).max().unwrap();
+    // The index and the check both dated at the folders' own time: still in the window.
+    let skewed = check(&old, newest, newest, &[], &Control::none());
+    assert_eq!(paths(&skewed.listing), ["Kicks/k1.wav"]);
+    assert!(!skewed.changed);
+    // Once the clock is well past it, one rewrite takes it out of the window.
+    let later = check(
+        &old,
+        newest,
+        newest + 2 * RACE_WINDOW_NS,
+        &[],
+        &Control::none(),
+    );
+    assert!(later.changed);
 }
 
 #[test]
@@ -398,7 +439,7 @@ fn every_forced_folder_is_read_again() {
         old.folders[f as usize].modified = modified(&std::fs::metadata(root.join(name)).unwrap());
     }
     let quiet = settled(&old);
-    let forced = check(
+    let forced = check_later(
         &old,
         quiet,
         &[root.join("A"), root.join("B")],
@@ -420,7 +461,7 @@ fn an_unlistable_library_folder_keeps_its_saved_listing() {
     let old = scan(&root);
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
     // Forced, so the library folder itself is read again and fails.
-    let checked = check(&old, settled(&old), &[root.clone()], &Control::none());
+    let checked = check_later(&old, settled(&old), &[root.clone()], &Control::none());
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
     if std::fs::read_dir(&root).is_ok() && checked.listing.error.is_none() {
         // Running as root: the folder stayed readable, nothing to check.
@@ -440,7 +481,7 @@ fn a_gone_root_keeps_its_error() {
     write(&root, &["a.wav"]);
     let old = scan(&root);
     std::fs::remove_dir_all(&root).unwrap();
-    let checked = check(&old, settled(&old), &[], &Control::none());
+    let checked = check_later(&old, settled(&old), &[], &Control::none());
     assert!(checked.listing.error.is_some());
     // The index isn't rewritten, so a drive plugged back in opens at once (D-196).
     assert!(!checked.changed);
@@ -538,7 +579,7 @@ fn a_200k_file_library_meets_the_targets() {
     let (loaded, written_at) = index::load(cache.path(), root).unwrap();
     let load = t.elapsed();
     let t = Instant::now();
-    let checked = check(&loaded, written_at, &[], &Control::none());
+    let checked = check_later(&loaded, written_at, &[], &Control::none());
     let check_time = t.elapsed();
     assert!(!checked.changed);
     let heap = listing.files.len() * std::mem::size_of::<File>()

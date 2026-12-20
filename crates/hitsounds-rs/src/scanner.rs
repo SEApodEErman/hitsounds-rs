@@ -9,10 +9,11 @@
 
 use eframe::egui::Context;
 use hs_session::library::{self, Control, Libraries, LibraryFolder, index};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 /// What a library folder's row says about it (D-195).
@@ -66,6 +67,9 @@ pub struct Scanner {
     /// Held for every index write and delete, so a removed folder's index can't be
     /// written back by a walk that was finishing as it was removed (D-196).
     disk: Arc<Mutex<()>>,
+    /// The library folders in the settings now. A delete checks it under `disk`, so a
+    /// folder removed and added back at once keeps the index its new walk saves.
+    live: Arc<Mutex<HashSet<PathBuf>>>,
     /// The sweep and index deletes, running off the UI thread.
     chores: Vec<std::thread::JoinHandle<()>>,
 }
@@ -78,6 +82,7 @@ impl Scanner {
             published: Arc::default(),
             swept: false,
             disk: Arc::default(),
+            live: Arc::default(),
             chores: Vec::new(),
         }
     }
@@ -122,6 +127,7 @@ impl Scanner {
         {
             return;
         }
+        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = roots.iter().cloned().collect();
         let mut old = std::mem::take(&mut self.slots);
         for root in roots {
             match old.iter().position(|slot| slot.root == *root) {
@@ -144,11 +150,19 @@ impl Scanner {
             gone.cancel();
             if let Some(dir) = self.dir.clone() {
                 let disk = Arc::clone(&self.disk);
+                let live = Arc::clone(&self.live);
                 let chore = std::thread::Builder::new()
                     .name("hitsounds-rs-library-forget".into())
                     .spawn(move || {
                         let _held = disk.lock();
-                        index::forget(&dir, &gone.root);
+                        // Added back meanwhile: its index is the new walk's to keep.
+                        let back = live
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .contains(&gone.root);
+                        if !back {
+                            index::forget(&dir, &gone.root);
+                        }
                     });
                 self.chores.extend(chore);
             }
@@ -401,7 +415,7 @@ fn check(
     saver: &Saver<'_>,
 ) -> (LibraryFolder, u64) {
     let started = now_ns();
-    let checked = library::check(old, written_at, force, saver.control);
+    let checked = library::check(old, written_at, started, force, saver.control);
     let mut listing = checked.listing;
     listing.stopped |= old.stopped;
     if checked.changed {
@@ -559,5 +573,39 @@ mod tests {
         scanner.settle(&ctx);
         assert!(scanner.listings().is_empty());
         assert!(!index::path_for(cache.path(), library.path()).is_file());
+    }
+
+    #[test]
+    fn a_folder_removed_and_added_back_at_once_keeps_its_index() {
+        let ctx = Context::default();
+        let library = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        write(library.path(), &["a.wav"]);
+        let roots = vec![library.path().to_path_buf()];
+        let mut scanner = Scanner::new(Some(cache.path().to_path_buf()));
+        scanner.sync(&roots, &ctx);
+        scanner.settle(&ctx);
+        // An index long settled, so the check after adding it back writes nothing.
+        let listing = Arc::clone(&scanner.listings()[0]);
+        let newest = listing.folders.iter().map(|f| f.modified).max().unwrap();
+        let settled = newest + 10 * hs_session::library::RACE_WINDOW_NS;
+        index::save(cache.path(), &listing, settled).unwrap();
+        // The delete is held up until the folder is back and checked, as a slow disk
+        // would hold it.
+        let disk = Arc::clone(&scanner.disk);
+        let held = disk.lock();
+        scanner.sync(&[], &ctx);
+        scanner.sync(&roots, &ctx);
+        for _ in 0..2000 {
+            scanner.poll(&ctx);
+            if scanner.slots[0].task.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(held);
+        scanner.settle(&ctx);
+        assert_eq!(scanner.listings()[0].file_count(), 1);
+        assert!(index::path_for(cache.path(), library.path()).is_file());
     }
 }

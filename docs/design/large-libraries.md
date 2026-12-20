@@ -331,7 +331,11 @@ modified time when an entry is added, removed or renamed directly in it.
 - **Unchanged:** nothing to do. **Except** when the stored time is `0`, or within 2
   seconds of the time the index was written: then the folder is read again anyway. A
   file can be added in the same clock tick as the scan read the folder (coarse
-  timestamps on ext4 and FAT, 1 second on HFS+), and this catches it.
+  timestamps on ext4 and FAT, 1 second on HFS+), and this catches it. The index is
+  rewritten for that alone only when the folder's time is more than 2 seconds before
+  the check, so the rewrite takes it out of the window. A folder dated in the future
+  (clock skew, a NAS, an archive's dates) or with no time is read again on each check
+  but doesn't make every start rewrite the index.
 - **Changed:** read that folder again. New files and subfolders are added, gone ones
   removed. A new subfolder is walked in full. Names are compared **exactly**, so a
   case-only rename (`pack` to `Pack`) shows its new name.
@@ -370,7 +374,9 @@ Windows allows them (the `LongPathsEnabled` policy). It also states `asInvoker`.
 that belong to no library folder and are older than the start are deleted (never
 temporary files, which may be another copy of the app's write in progress). Every
 write and delete holds one lock, and a walk saves only if it wasn't cancelled, so a
-folder removed as its walk finishes can't have its index written back.
+folder removed as its walk finishes can't have its index written back. A delete
+checks, under that lock, that the folder wasn't added back meanwhile, so removing a
+folder and adding it straight back keeps the index its new walk saves.
 
 **A library folder that can't be listed** during a check (it exists, but reading it
 fails) shows the error and keeps its saved index, rather than saving an empty one.
