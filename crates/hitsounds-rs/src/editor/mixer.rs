@@ -260,6 +260,48 @@ pub fn show(
         });
 }
 
+/// Finishes any listening-level wheel turn whose fader wasn't drawn in this pass (the
+/// Mixer closed, Export opened or the project closed mid-turn): commits it while ready,
+/// else puts the audio engine back at the saved level so what you hear never drifts
+/// from `levels` (D-77, D-200).
+pub fn flush_listening(
+    ctx: &eframe::egui::Context,
+    levels: &Levels,
+    ready: bool,
+    emit: Emit<'_>,
+) {
+    let mut next = *levels;
+    let mut any = false;
+    let mut dirty = false;
+    for i in 0..3 {
+        let Some(v) = widgets::take_stale_fader_wheel(ctx, Id::new(("listening-fader", i))) else {
+            continue;
+        };
+        any = true;
+        let saved = match i {
+            0 => levels.master,
+            1 => levels.music,
+            _ => levels.effects,
+        };
+        if (v - saved).abs() > 0.0005 {
+            match i {
+                0 => next.master = v,
+                1 => next.music = v,
+                _ => next.effects = v,
+            }
+            dirty = true;
+        }
+    }
+    if !any {
+        return;
+    }
+    if dirty && ready {
+        emit(Intent::Job(Job::Levels(next)));
+    } else {
+        emit(Intent::PreviewLevels(*levels));
+    }
+}
+
 /// A small M or S switch drawn on a strip.
 fn toggle(
     ui: &Ui,

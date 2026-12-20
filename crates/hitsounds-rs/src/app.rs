@@ -1749,6 +1749,9 @@ impl eframe::App for Studio {
                 self.toast = None;
             }
         }
+        if let Some(state) = self.state.as_ref() {
+            crate::editor::flush_listening(ctx, &state.settings.levels, ready, emit);
+        }
         widgets::end_hints(ctx);
         for intent in intents {
             self.dispatch(intent, ctx, now);

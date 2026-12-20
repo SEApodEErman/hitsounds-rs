@@ -1232,6 +1232,83 @@ fn a_fader_leaves_the_wheel_alone_while_the_app_is_busy() {
 }
 
 #[test]
+fn a_listening_turn_flushes_when_the_mixer_closes_mid_turn() {
+    // D-77, D-200: closing the Mixer (or opening Export) within 0.4 s of wheeling a
+    // listening fader commits the previewed level when ready, or restores the saved
+    // preview level when busy, so audio never drifts from settings.
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    let run = |busy_on_close: bool| -> Vec<(bool, f32)> {
+        let fixture = Fixture::new(40);
+        let levels = hs_session::Levels {
+            master: 0.6,
+            ..Default::default()
+        };
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let shown = Rc::new(Cell::new(true));
+        let ready = Rc::new(Cell::new(true));
+        let (log, drawn, on) = (sent.clone(), shown.clone(), ready.clone());
+        let mut h = Harness::builder()
+            .with_size(vec2(900.0, 260.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui(move |ui| {
+                let mut record = |intent| match intent {
+                    Intent::Job(Job::Levels(l)) => log.borrow_mut().push((true, l.master)),
+                    Intent::PreviewLevels(l) => log.borrow_mut().push((false, l.master)),
+                    _ => {}
+                };
+                if drawn.get() {
+                    super::mixer::show(
+                        ui,
+                        &fixture.view,
+                        &levels,
+                        None,
+                        &fixture.clock,
+                        on.get(),
+                        &mut record,
+                    );
+                }
+                super::flush_listening(ui.ctx(), &levels, on.get(), &mut record);
+            });
+        h.step();
+        let master = h.get_by_label("Master volume").rect().center();
+        wheel(&mut h, master, -1.0, Modifiers::NONE);
+        if busy_on_close {
+            ready.set(false);
+        }
+        shown.set(false);
+        h.run_steps(5);
+        // Reopening later must not commit anything stale.
+        shown.set(true);
+        ready.set(true);
+        h.run_steps(40);
+        sent.borrow().clone()
+    };
+
+    let committed = run(false);
+    let commits: Vec<f32> = committed
+        .iter()
+        .filter_map(|&(is_commit, v)| is_commit.then_some(v))
+        .collect();
+    assert_eq!(commits.len(), 1, "one commit on close: {committed:?}");
+    assert!((commits[0] - 0.59).abs() < 1e-6, "{commits:?}");
+
+    let busy = run(true);
+    assert!(
+        !busy.iter().any(|&(is_commit, _)| is_commit),
+        "nothing commits while busy: {busy:?}"
+    );
+    let last_preview = busy
+        .iter()
+        .rev()
+        .find_map(|&(is_commit, v)| (!is_commit).then_some(v))
+        .expect("a preview");
+    assert!((last_preview - 0.6).abs() < 1e-6, "{busy:?}");
+}
+
+#[test]
 fn objects_ticks_and_difficulty_removal_stay_separate_from_base() {
     let mut h = harness(Fixture::new(1).diff());
     let p = pos2(h.state().x(750.0), h.state().geometry().objects.center().y);

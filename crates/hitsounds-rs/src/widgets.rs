@@ -394,6 +394,24 @@ pub fn fader_wheeling(ui: &Ui, id: Id) -> bool {
     ui.data(|data| data.get_temp::<Wheeling>(wheel_ids(id).0).is_some())
 }
 
+/// Takes a fader's uncommitted wheel turn when the fader wasn't drawn in the current
+/// pass (its panel closed, Export opened, the project closed), and drops its held
+/// state so nothing lingers until the fader is drawn again (D-200).
+pub fn take_stale_fader_wheel(ctx: &Context, id: Id) -> Option<f32> {
+    let pass = ctx.cumulative_pass_nr();
+    let (wheel_id, carry_id) = wheel_ids(id);
+    ctx.data_mut(|data| {
+        let turn = data.get_temp::<Wheeling>(wheel_id)?;
+        if turn.seen >= pass {
+            return None;
+        }
+        data.remove::<Wheeling>(wheel_id);
+        data.remove::<Pending>(id);
+        data.remove::<f32>(carry_id);
+        Some(turn.value)
+    })
+}
+
 /// A vertical fader for a 0–1 value: click or drag to set, double-click to reset, turn
 /// the wheel over it for 1 % a notch (5 % with Shift, D-200) while `ready`.
 pub fn fader(
