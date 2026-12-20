@@ -4,7 +4,7 @@
 //! the listening levels (D-77): master, music and effects as in osu!'s options, with
 //! mutes for the music and for every channel at once. They change only what you hear.
 //! The hit volume itself is the envelope on the timeline (D-44), shown here as a meter.
-//! Every fader here also turns with the wheel under the pointer (D-195).
+//! Every fader here also turns with the wheel under the pointer (D-200).
 
 use super::{
     canvas::{edit, envelope},
@@ -142,6 +142,7 @@ pub fn show(
                                 channel.volume.clamp(0.0, 1.0),
                                 1.0,
                                 color,
+                                ready,
                             );
                             fader.widget_info(|| {
                                 WidgetInfo::labeled(
@@ -367,6 +368,7 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             value.clamp(0.0, 1.0),
             reset,
             if silent { t::DIM } else { t::MUTED },
+            ready,
         );
         fader.widget_info(|| {
             WidgetInfo::labeled(
@@ -428,9 +430,10 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             if let Some(v) = commit.or(typed.filter(|v| (v - value).abs() > 0.0005)) {
                 set(&mut next, v);
                 emit(Intent::Job(Job::Levels(next)));
-            } else if (fader.dragged() || widgets::fader_wheeling(ui, fader_id))
-                && (shown - value).abs() > 0.0005
-            {
+            } else if fader.dragged() || widgets::fader_wheeling(ui, fader_id) {
+                // Heard even back at the saved level: a turn or drag that ends where it
+                // began commits nothing, so the engine must not keep a level from its
+                // middle (D-77).
                 set(&mut next, shown);
                 emit(Intent::PreviewLevels(next));
             }

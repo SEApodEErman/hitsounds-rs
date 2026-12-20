@@ -271,17 +271,21 @@ pub fn knob(
     (response, shown, commit)
 }
 
-/// A wheel turn on a fader (D-195): the value it has reached and when the wheel last
+/// A wheel turn on a fader (D-200): the value it has reached and when the wheel last
 /// moved, so a run of notches commits once, as one undo step (D-47).
 #[derive(Clone, Copy)]
 struct Wheeling {
     value: f32,
     last: f64,
+    /// The pass the fader was last drawn in. A turn whose fader wasn't drawn in the
+    /// pass before (the Mixer closed, its strip scrolled away, another project) is
+    /// dropped, never committed later to whatever the fader shows by then.
+    seen: u64,
 }
 
-/// How long after the last notch a wheel turn on a fader commits (D-195).
+/// How long after the last notch a wheel turn on a fader commits (D-200).
 const WHEEL_SETTLE_SECONDS: f64 = 0.4;
-/// One wheel notch on a fader, and one with Shift held (D-195).
+/// One wheel notch on a fader, and one with Shift held (D-200).
 const WHEEL_STEP: f32 = 0.01;
 const WHEEL_SHIFT_STEP: f32 = 0.05;
 /// Points of a smooth (touchpad) scroll that count as one notch, as on the timeline.
@@ -335,6 +339,55 @@ fn wheel_notches(ui: &Ui, carry: &mut f32) -> (i32, bool) {
     (whole as i32, shift)
 }
 
+/// Who a scroll over a fader belongs to, kept while egui spreads it over the frames
+/// after its event (D-200).
+#[derive(Clone, Copy)]
+enum Taken {
+    /// The fader turns: up and down are its, and sideways too for a Shift+wheel,
+    /// which some systems send sideways.
+    Fader { sideways: bool },
+    /// A Ctrl, Alt or Cmd turn: left to the dock.
+    Dock,
+}
+
+/// D-200: the wheel belongs to the fader under the pointer, so the dock around it
+/// mustn't scroll as well. Only what the fader takes is swallowed, so a touchpad's
+/// sideways pan, and a Ctrl or Alt turn, still reach the dock. A scroll keeps its
+/// owner until it has run out, as Shift may be let go before it has.
+fn swallow_wheel(ui: &Ui) {
+    let id = Id::new("fader-wheel-taken");
+    let mut taken = ui.data(|data| data.get_temp::<Taken>(id));
+    ui.input(|input| {
+        for event in &input.events {
+            if let egui::Event::MouseWheel { modifiers, .. } = event {
+                taken = Some(if modifiers.alt || modifiers.ctrl || modifiers.command {
+                    Taken::Dock
+                } else {
+                    Taken::Fader {
+                        sideways: modifiers.shift,
+                    }
+                });
+            }
+        }
+    });
+    let running = ui.ctx().input_mut(|input| {
+        let running = input.smooth_scroll_delta != egui::Vec2::ZERO;
+        if let Some(Taken::Fader { sideways }) = taken {
+            input.smooth_scroll_delta.y = 0.0;
+            input.raw_scroll_delta.y = 0.0;
+            if sideways {
+                input.smooth_scroll_delta.x = 0.0;
+                input.raw_scroll_delta.x = 0.0;
+            }
+        }
+        running
+    });
+    ui.data_mut(|data| match taken {
+        Some(taken) if running => data.insert_temp(id, taken),
+        _ => data.remove::<Taken>(id),
+    });
+}
+
 /// Whether the fader `id` is being turned by the wheel and hasn't committed yet, so a
 /// caller that previews while dragging can preview the turn too.
 pub fn fader_wheeling(ui: &Ui, id: Id) -> bool {
@@ -342,7 +395,7 @@ pub fn fader_wheeling(ui: &Ui, id: Id) -> bool {
 }
 
 /// A vertical fader for a 0–1 value: click or drag to set, double-click to reset, turn
-/// the wheel over it for 1 % a notch (5 % with Shift, D-195).
+/// the wheel over it for 1 % a notch (5 % with Shift, D-200) while `ready`.
 pub fn fader(
     ui: &Ui,
     rect: Rect,
@@ -350,16 +403,27 @@ pub fn fader(
     current: f32,
     reset: f32,
     color: Color32,
+    ready: bool,
 ) -> (Response, f32, Option<f32>) {
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let now = ui.input(|input| input.time);
+    let pass = ui.ctx().cumulative_pass_nr();
     let track = rect.shrink2(vec2(0.0, 8.0));
     let mut pending = ui.data(|data| data.get_temp::<Pending>(id));
     let (wheel_id, carry_id) = wheel_ids(id);
     let mut wheeling = ui.data(|data| data.get_temp::<Wheeling>(wheel_id));
     let mut commit = None;
+    if wheeling.is_some_and(|turn| pass > turn.seen + 1) {
+        // Not drawn since: the turn is stale, and so is the value it held up.
+        wheeling = None;
+        pending = None;
+    }
     if response.double_clicked() || response.dragged() {
         wheeling = None;
+    }
+    if !response.hovered() || response.double_clicked() || response.dragged() {
+        // A touchpad's part notch doesn't wait for the pointer to come back.
+        ui.data_mut(|data| data.remove::<f32>(carry_id));
     }
     if response.double_clicked() {
         commit = Some(reset);
@@ -385,14 +449,8 @@ pub fn fader(
             value: held.value,
             until: now + SETTLE_SECONDS,
         });
-    } else if response.hovered() {
-        // D-195: the wheel belongs to the fader under the pointer, so the dock around
-        // it must not scroll as well. egui spreads a scroll over a few frames, so the
-        // whole hover swallows it, not only the frame of the notch.
-        ui.ctx().input_mut(|input| {
-            input.smooth_scroll_delta = vec2(0.0, 0.0);
-            input.raw_scroll_delta = vec2(0.0, 0.0);
-        });
+    } else if ready && response.hovered() {
+        swallow_wheel(ui);
         let mut carry = ui.data(|data| data.get_temp::<f32>(carry_id).unwrap_or(0.0));
         let (notches, shift) = wheel_notches(ui, &mut carry);
         ui.data_mut(|data| data.insert_temp(carry_id, carry));
@@ -403,7 +461,11 @@ pub fn fader(
             );
             let step = if shift { WHEEL_SHIFT_STEP } else { WHEEL_STEP };
             let value = ((from + notches as f32 * step).clamp(0.0, 1.0) * 100.0).round() / 100.0;
-            wheeling = Some(Wheeling { value, last: now });
+            wheeling = Some(Wheeling {
+                value,
+                last: now,
+                seen: pass,
+            });
             pending = Some(Pending {
                 value,
                 until: f64::INFINITY,
@@ -427,7 +489,7 @@ pub fn fader(
         }
     }
     ui.data_mut(|data| match wheeling {
-        Some(turn) => data.insert_temp(wheel_id, turn),
+        Some(turn) => data.insert_temp(wheel_id, Wheeling { seen: pass, ..turn }),
         None => data.remove::<Wheeling>(wheel_id),
     });
     let shown = settle(ui, id, current, pending);

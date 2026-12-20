@@ -1026,7 +1026,7 @@ fn listening_levels_take_a_typed_value() {
     assert_eq!(sent[0].music, levels.music);
 }
 
-/// D-195: the wheel over a fader moves it 1 % a notch (5 % with Shift), and a run of
+/// D-200: the wheel over a fader moves it 1 % a notch (5 % with Shift), and a run of
 /// notches commits once, as one undo step, after the wheel rests.
 #[test]
 fn mixer_faders_turn_with_the_wheel() {
@@ -1094,6 +1094,141 @@ fn mixer_faders_turn_with_the_wheel() {
         panic!("a channel edit: {sent:?}")
     };
     assert!((volume - 0.98).abs() < 1e-6, "{volume}");
+}
+
+/// What the Mixer sent about the listening levels, in order.
+#[derive(Debug)]
+enum Sent {
+    /// A committed change.
+    Levels,
+    Preview(hs_session::Levels),
+}
+
+/// The Mixer alone, at Master 60 %, drawn while `shown` and ready while `ready`.
+struct MixerRig {
+    h: Harness<'static>,
+    sent: std::rc::Rc<std::cell::RefCell<Vec<Sent>>>,
+    shown: std::rc::Rc<std::cell::Cell<bool>>,
+    ready: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+fn mixer_rig() -> MixerRig {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    let fixture = Fixture::new(40);
+    let levels = hs_session::Levels {
+        master: 0.6,
+        ..Default::default()
+    };
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let shown = Rc::new(Cell::new(true));
+    let ready = Rc::new(Cell::new(true));
+    let (log, drawn, on) = (sent.clone(), shown.clone(), ready.clone());
+    let mut h = Harness::builder()
+        .with_size(vec2(900.0, 260.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui(move |ui| {
+            if !drawn.get() {
+                return;
+            }
+            super::mixer::show(
+                ui,
+                &fixture.view,
+                &levels,
+                None,
+                &fixture.clock,
+                on.get(),
+                &mut |intent| match intent {
+                    Intent::Job(Job::Levels(_)) => log.borrow_mut().push(Sent::Levels),
+                    Intent::PreviewLevels(levels) => log.borrow_mut().push(Sent::Preview(levels)),
+                    _ => {}
+                },
+            );
+        });
+    h.step();
+    MixerRig {
+        h,
+        sent,
+        shown,
+        ready,
+    }
+}
+
+#[test]
+fn a_level_turned_away_and_back_is_heard_where_it_ends() {
+    // D-200, D-77: 60 % down a notch and up again commits nothing, so the last level
+    // heard must be 60 %, not the 59 % from the middle of the turn.
+    let MixerRig { mut h, sent, .. } = mixer_rig();
+    let master = h.get_by_label("Master volume").rect().center();
+    wheel(&mut h, master, -1.0, Modifiers::NONE);
+    wheel(&mut h, master, 1.0, Modifiers::NONE);
+    h.run_steps(40);
+    let sent = sent.borrow();
+    assert!(
+        !sent.iter().any(|s| matches!(s, Sent::Levels)),
+        "nothing to commit: {sent:?}"
+    );
+    let Some(Sent::Preview(last)) = sent.last() else {
+        panic!("a preview: {sent:?}")
+    };
+    assert!((last.master - 0.6).abs() < 1e-6, "{last:?}");
+}
+
+#[test]
+fn a_turn_whose_fader_goes_away_is_dropped_not_committed_later() {
+    // D-200: the Mixer closed mid-turn. Drawn again a second later, it must not send
+    // the old turn as a surprise edit.
+    let MixerRig {
+        mut h, sent, shown, ..
+    } = mixer_rig();
+    let master = h.get_by_label("Master volume").rect().center();
+    wheel(&mut h, master, -1.0, Modifiers::NONE);
+    shown.set(false);
+    h.run_steps(60);
+    shown.set(true);
+    h.run_steps(40);
+    let sent = sent.borrow();
+    assert!(
+        !sent.iter().any(|s| matches!(s, Sent::Levels)),
+        "no stale commit: {sent:?}"
+    );
+}
+
+#[test]
+fn a_sideways_pan_over_a_fader_still_scrolls_the_mixer() {
+    // D-200: the fader takes only up and down (and Shift+wheel); a touchpad's sideways
+    // pan still moves the strips.
+    let MixerRig { mut h, .. } = mixer_rig();
+    let master = h.get_by_label("Master volume").rect().center();
+    h.hover_at(master);
+    h.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(-40.0, 0.0),
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let moved = h.get_by_label("Master volume").rect().center();
+    assert!(moved.x < master.x - 1.0, "{master:?} → {moved:?}");
+}
+
+#[test]
+fn a_fader_leaves_the_wheel_alone_while_the_app_is_busy() {
+    // Nothing would commit, so the fader neither moves nor holds the dock still.
+    let MixerRig {
+        mut h, sent, ready, ..
+    } = mixer_rig();
+    ready.set(false);
+    let master = h.get_by_label("Master volume").rect().center();
+    wheel(&mut h, master, -1.0, Modifiers::SHIFT);
+    h.run_steps(30);
+    assert_ne!(
+        h.get_by_label("Master volume").rect().center(),
+        master,
+        "Shift+wheel scrolls the dock"
+    );
+    assert!(sent.borrow().is_empty());
 }
 
 #[test]
