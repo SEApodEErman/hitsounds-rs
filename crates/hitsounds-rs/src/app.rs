@@ -14,7 +14,7 @@ use crate::{
 };
 use eframe::egui::{
     self, Align, ColorImage, Context, Event, Frame, IconData, Key, Layout, Modifiers,
-    TextureHandle, TextureOptions, ViewportCommand, vec2,
+    TextureFilter, TextureHandle, TextureOptions, ViewportCommand, vec2,
 };
 use hs_core::{ChannelId, project::Monitor};
 use hs_session::{
@@ -276,7 +276,9 @@ impl Studio {
                 [icon.width as usize, icon.height as usize],
                 &icon.rgba,
             ),
-            TextureOptions::LINEAR,
+            // D-201: the 256 px mascot is drawn at 18 to 56 px (title bar, start
+            // page, About); mipmaps keep its eyes and edges from aliasing.
+            TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)),
         );
         // D-56: a startup line with the launch parody's tone.
         let startup_lines = [
