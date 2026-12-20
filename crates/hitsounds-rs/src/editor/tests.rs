@@ -479,7 +479,7 @@ fn drag(h: &mut Harness<'_, Fixture>, from: Pos2, to: Pos2) {
     h.step();
 }
 
-fn wheel(h: &mut Harness<'_, Fixture>, pos: Pos2, delta: f32, mods: Modifiers) {
+fn wheel<S>(h: &mut Harness<'_, S>, pos: Pos2, delta: f32, mods: Modifiers) {
     h.hover_at(pos);
     h.event_modifiers(
         Event::MouseWheel {
@@ -1024,6 +1024,76 @@ fn listening_levels_take_a_typed_value() {
     assert_eq!(sent.len(), 1, "one level change: {sent:?}");
     assert!((sent[0].master - 0.45).abs() < 1e-6, "{:?}", sent[0]);
     assert_eq!(sent[0].music, levels.music);
+}
+
+/// D-195: the wheel over a fader moves it 1 % a notch (5 % with Shift), and a run of
+/// notches commits once, as one undo step, after the wheel rests.
+#[test]
+fn mixer_faders_turn_with_the_wheel() {
+    // Enough strips that the dock can scroll sideways.
+    let fixture = Fixture::new(40);
+    let levels = hs_session::Levels {
+        master: 0.6,
+        ..Default::default()
+    };
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = sent.clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(900.0, 260.0))
+        // Notches come a frame or two apart, well inside the wheel's rest.
+        .with_step_dt(1.0 / 60.0)
+        .build_ui(move |ui| {
+            super::mixer::show(
+                ui,
+                &fixture.view,
+                &levels,
+                None,
+                &fixture.clock,
+                true,
+                &mut |intent| match intent {
+                    Intent::Job(Job::Levels(levels)) => log.borrow_mut().push(Ok(levels)),
+                    Intent::Job(Job::Edit(Edit::SetChannel { props, .. })) => {
+                        log.borrow_mut().push(Err(props.volume));
+                    }
+                    _ => {}
+                },
+            );
+        });
+    h.step();
+
+    let master = h.get_by_label("Master volume").rect().center();
+    for _ in 0..3 {
+        wheel(&mut h, master, -1.0, Modifiers::NONE);
+    }
+    // Shift+wheel down would scroll the dock sideways if the fader let it.
+    wheel(&mut h, master, -1.0, Modifiers::SHIFT);
+    assert!(
+        sent.borrow().is_empty(),
+        "nothing commits while the wheel turns"
+    );
+    h.run_steps(40);
+    let still = h.get_by_label("Master volume").rect().center();
+    assert_eq!(still, master, "the dock doesn't scroll under the fader");
+    {
+        let sent = sent.borrow();
+        assert_eq!(sent.len(), 1, "one level change: {sent:?}");
+        let Ok(levels) = sent[0] else {
+            panic!("a level change: {sent:?}")
+        };
+        assert!((levels.master - 0.52).abs() < 1e-6, "{levels:?}");
+    }
+    sent.borrow_mut().clear();
+
+    let strip = h.get_by_label("Fader of Track 1").rect().center();
+    wheel(&mut h, strip, -1.0, Modifiers::NONE);
+    wheel(&mut h, strip, -1.0, Modifiers::NONE);
+    h.run_steps(40);
+    let sent = sent.borrow();
+    assert_eq!(sent.len(), 1, "one channel edit: {sent:?}");
+    let Err(volume) = sent[0] else {
+        panic!("a channel edit: {sent:?}")
+    };
+    assert!((volume - 0.98).abs() < 1e-6, "{volume}");
 }
 
 #[test]

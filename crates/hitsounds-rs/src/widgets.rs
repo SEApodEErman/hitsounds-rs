@@ -271,7 +271,78 @@ pub fn knob(
     (response, shown, commit)
 }
 
-/// A vertical fader for a 0–1 value: click or drag to set, double-click to reset.
+/// A wheel turn on a fader (D-195): the value it has reached and when the wheel last
+/// moved, so a run of notches commits once, as one undo step (D-47).
+#[derive(Clone, Copy)]
+struct Wheeling {
+    value: f32,
+    last: f64,
+}
+
+/// How long after the last notch a wheel turn on a fader commits (D-195).
+const WHEEL_SETTLE_SECONDS: f64 = 0.4;
+/// One wheel notch on a fader, and one with Shift held (D-195).
+const WHEEL_STEP: f32 = 0.01;
+const WHEEL_SHIFT_STEP: f32 = 0.05;
+/// Points of a smooth (touchpad) scroll that count as one notch, as on the timeline.
+const POINTS_PER_NOTCH: f32 = 40.0;
+
+fn wheel_ids(id: Id) -> (Id, Id) {
+    (id.with("wheel"), id.with("wheel-carry"))
+}
+
+/// Whole wheel notches turned over a fader this frame, up positive, and whether Shift
+/// was held. A touchpad's points gather in `carry` until they make a notch. Shift alone
+/// turns some systems' wheel sideways, so a sideways turn counts then, as on the
+/// timeline. Ctrl and Alt turns are left alone.
+fn wheel_notches(ui: &Ui, carry: &mut f32) -> (i32, bool) {
+    let mut shift = false;
+    ui.input(|input| {
+        for event in &input.events {
+            let egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+            } = *event
+            else {
+                continue;
+            };
+            if modifiers.alt || modifiers.ctrl || modifiers.command {
+                continue;
+            }
+            let y = if delta.y == 0.0 && modifiers.shift {
+                delta.x
+            } else {
+                delta.y
+            };
+            let notches = match unit {
+                egui::MouseWheelUnit::Point => y / POINTS_PER_NOTCH,
+                egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => y,
+            };
+            if notches == 0.0 {
+                continue;
+            }
+            // Turning the other way drops what was gathered, so a touchpad reverses at once.
+            if *carry != 0.0 && carry.signum() != notches.signum() {
+                *carry = 0.0;
+            }
+            *carry += notches;
+            shift |= modifiers.shift;
+        }
+    });
+    let whole = carry.trunc();
+    *carry -= whole;
+    (whole as i32, shift)
+}
+
+/// Whether the fader `id` is being turned by the wheel and hasn't committed yet, so a
+/// caller that previews while dragging can preview the turn too.
+pub fn fader_wheeling(ui: &Ui, id: Id) -> bool {
+    ui.data(|data| data.get_temp::<Wheeling>(wheel_ids(id).0).is_some())
+}
+
+/// A vertical fader for a 0–1 value: click or drag to set, double-click to reset, turn
+/// the wheel over it for 1 % a notch (5 % with Shift, D-195).
 pub fn fader(
     ui: &Ui,
     rect: Rect,
@@ -284,7 +355,12 @@ pub fn fader(
     let now = ui.input(|input| input.time);
     let track = rect.shrink2(vec2(0.0, 8.0));
     let mut pending = ui.data(|data| data.get_temp::<Pending>(id));
+    let (wheel_id, carry_id) = wheel_ids(id);
+    let mut wheeling = ui.data(|data| data.get_temp::<Wheeling>(wheel_id));
     let mut commit = None;
+    if response.double_clicked() || response.dragged() {
+        wheeling = None;
+    }
     if response.double_clicked() {
         commit = Some(reset);
         pending = Some(Pending {
@@ -309,7 +385,51 @@ pub fn fader(
             value: held.value,
             until: now + SETTLE_SECONDS,
         });
+    } else if response.hovered() {
+        // D-195: the wheel belongs to the fader under the pointer, so the dock around
+        // it must not scroll as well. egui spreads a scroll over a few frames, so the
+        // whole hover swallows it, not only the frame of the notch.
+        ui.ctx().input_mut(|input| {
+            input.smooth_scroll_delta = vec2(0.0, 0.0);
+            input.raw_scroll_delta = vec2(0.0, 0.0);
+        });
+        let mut carry = ui.data(|data| data.get_temp::<f32>(carry_id).unwrap_or(0.0));
+        let (notches, shift) = wheel_notches(ui, &mut carry);
+        ui.data_mut(|data| data.insert_temp(carry_id, carry));
+        if notches != 0 {
+            let from = wheeling.map_or_else(
+                || pending.map_or(current, |held| held.value),
+                |turn| turn.value,
+            );
+            let step = if shift { WHEEL_SHIFT_STEP } else { WHEEL_STEP };
+            let value = ((from + notches as f32 * step).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            wheeling = Some(Wheeling { value, last: now });
+            pending = Some(Pending {
+                value,
+                until: f64::INFINITY,
+            });
+        }
     }
+    if let Some(turn) = wheeling {
+        let quiet = now - turn.last;
+        if quiet >= WHEEL_SETTLE_SECONDS || !response.hovered() {
+            if (turn.value - current).abs() > 0.0005 {
+                commit = Some(turn.value);
+            }
+            pending = Some(Pending {
+                value: turn.value,
+                until: now + SETTLE_SECONDS,
+            });
+            wheeling = None;
+        } else {
+            ui.ctx()
+                .request_repaint_after_secs((WHEEL_SETTLE_SECONDS - quiet) as f32);
+        }
+    }
+    ui.data_mut(|data| match wheeling {
+        Some(turn) => data.insert_temp(wheel_id, turn),
+        None => data.remove::<Wheeling>(wheel_id),
+    });
     let shown = settle(ui, id, current, pending);
 
     let p = ui.painter();

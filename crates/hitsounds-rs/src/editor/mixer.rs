@@ -4,6 +4,7 @@
 //! the listening levels (D-77): master, music and effects as in osu!'s options, with
 //! mutes for the music and for every channel at once. They change only what you hear.
 //! The hit volume itself is the envelope on the timeline (D-44), shown here as a meter.
+//! Every fader here also turns with the wheel under the pointer (D-195).
 
 use super::{
     canvas::{edit, envelope},
@@ -11,7 +12,7 @@ use super::{
 };
 use crate::{
     app::Intent,
-    i18n, theme as t,
+    i18n, keys, theme as t,
     views::Emit,
     widgets::{self, Hint},
     worker::Job,
@@ -163,6 +164,10 @@ pub fn show(
                                         ],
                                     ))
                                     .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                                    .key(
+                                        keys::t("help-sheet-wheel-shift-wheel"),
+                                        i18n::t("rail-do-change"),
+                                    )
                                     .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
                                 );
                             }
@@ -354,10 +359,11 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             pos2(left + LEVEL_COLUMN - 4.0, foot),
         );
         let silent = muted == Some(true);
+        let fader_id = Id::new(("listening-fader", i));
         let (fader, shown, commit) = widgets::fader(
             ui,
             lane,
-            Id::new(("listening-fader", i)),
+            fader_id,
             value.clamp(0.0, 1.0),
             reset,
             if silent { t::DIM } else { t::MUTED },
@@ -382,6 +388,10 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
                     &[("volume", (shown * 100.0).round().into())],
                 ))
                 .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                .key(
+                    keys::t("help-sheet-wheel-shift-wheel"),
+                    i18n::t("rail-do-change"),
+                )
                 .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
             );
         }
@@ -418,7 +428,9 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
             if let Some(v) = commit.or(typed.filter(|v| (v - value).abs() > 0.0005)) {
                 set(&mut next, v);
                 emit(Intent::Job(Job::Levels(next)));
-            } else if fader.dragged() && (shown - value).abs() > 0.0005 {
+            } else if (fader.dragged() || widgets::fader_wheeling(ui, fader_id))
+                && (shown - value).abs() > 0.0005
+            {
                 set(&mut next, shown);
                 emit(Intent::PreviewLevels(next));
             }
