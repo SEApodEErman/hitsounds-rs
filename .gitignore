@@ -22,3 +22,6 @@ crates/hitsounds-rs/runtime/
 
 # Packaged releases (tools/package.ps1)
 /dist/
+
+# Local design concepts and prompts
+/design/
