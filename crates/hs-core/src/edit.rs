@@ -71,6 +71,9 @@ pub struct ChannelProps {
     pub hitsound: Hitsound,
     pub sample: SampleSource,
     pub volume: f32,
+    /// Sample shaping (D-203), normalized when applied.
+    #[serde(default)]
+    pub sample_fx: crate::SampleFx,
     /// What the channel does when it shares a moment with a higher one (D-178).
     #[serde(default)]
     pub stacked: crate::Stacked,
@@ -91,6 +94,7 @@ impl From<&Channel> for ChannelProps {
             hitsound: channel.hitsound,
             sample: channel.sample.clone(),
             volume: channel.volume,
+            sample_fx: channel.sample_fx,
             stacked: channel.stacked,
             kind: channel.kind,
             instrument: channel.instrument.clone(),
@@ -103,7 +107,7 @@ impl From<&Channel> for ChannelProps {
 pub struct DiffProps {
     pub enabled: bool,
     pub match_leniency_ms: f64,
-    pub fallback: Option<ChannelId>,
+    pub fallback: crate::FallbackTarget,
     pub tick_policy: TickPolicy,
     pub slider_end_mute: Option<SliderEndMute>,
 }
@@ -210,8 +214,10 @@ pub enum Edit {
         #[serde(default)]
         rows: i32,
     },
+    /// Sets what objects no event lands on play (D-18, D-202). Format 4 journals wrote
+    /// a channel id or `null` here, which still read.
     SetFallback {
-        channel: Option<ChannelId>,
+        channel: crate::FallbackTarget,
     },
     SetDiff {
         file: String,
@@ -345,6 +351,8 @@ fn apply_props(channel: &mut Channel, props: &ChannelProps) -> Result<(), EditEr
     channel.stacked = props.stacked;
     if channel.is_instrument() {
         channel.instrument = props.instrument.clone();
+    } else {
+        channel.sample_fx = props.sample_fx.normalized(); // D-203
     }
     Ok(())
 }
@@ -480,9 +488,11 @@ impl Project {
             .is_instrument())
     }
 
-    fn check_fallback(&self, fallback: Option<ChannelId>) -> Result<(), EditError> {
+    fn check_fallback(&self, fallback: crate::FallbackTarget) -> Result<(), EditError> {
         match fallback {
-            Some(id) if self.is_instrument(id)? => Err(EditError::InstrumentFallback),
+            crate::FallbackTarget::Channel(id) if self.is_instrument(id)? => {
+                Err(EditError::InstrumentFallback)
+            }
             _ => Ok(()),
         }
     }
@@ -539,12 +549,13 @@ impl Project {
                 self.channels.retain(|c| c.id != *id);
                 // Overrides that name the channel stay: ids are never reused, so they
                 // are inert, and undo brings them back to life with the channel.
-                if self.fallback == Some(*id) {
-                    self.fallback = None;
+                let gone = crate::FallbackTarget::Channel(*id);
+                if self.fallback == gone {
+                    self.fallback = crate::FallbackTarget::None;
                 }
                 for d in &mut self.diffs {
-                    if d.fallback == Some(*id) {
-                        d.fallback = None;
+                    if d.fallback == gone {
+                        d.fallback = crate::FallbackTarget::None;
                     }
                 }
             }
@@ -765,7 +776,15 @@ impl Project {
                 }
                 d.overrides.remove(*index);
             }
-            Edit::SetExport { export } => self.export = export.clone(),
+            Edit::SetExport { export } => {
+                self.export = export.clone();
+                // D-202: a format-4 recovery journal replays the old setting; migrate
+                // it as `Project::upgrade` does on load.
+                if let Some(old) = self.export.legacy_addition_only_normal.take() {
+                    self.export.default_hitnormal.source = old.into();
+                }
+                self.export.default_hitnormal = self.export.default_hitnormal.normalized();
+            }
             Edit::SetStem { path, origin } => {
                 self.audio.stem = path.clone();
                 self.audio.stem_origin = path.as_ref().and(origin.clone());
@@ -1052,6 +1071,23 @@ mod tests {
     use super::*;
     use crate::DiffProfile;
 
+    #[test]
+    fn a_format_4_set_export_replays_its_addition_only_normal() {
+        // D-202: a recovery journal written before format 5 still sets the default
+        // hitnormal's source, and leaves nothing legacy behind.
+        let mut export = serde_json::to_value(crate::project::ExportSettings::default()).unwrap();
+        export["addition_only_normal"] = "skin_soft".into();
+        let json = serde_json::json!({ "type": "set_export", "export": export });
+        let edit: Edit = serde_json::from_value(json).unwrap();
+        let mut project = Project::new("Journal", "mapset");
+        project.apply(&edit).unwrap();
+        assert_eq!(
+            project.export.default_hitnormal.source,
+            crate::DefaultHitnormalSource::SkinSoft
+        );
+        assert_eq!(project.export.legacy_addition_only_normal, None);
+    }
+
     fn props(name: &str, set: SampleSet, sound: Hitsound) -> ChannelProps {
         ChannelProps {
             name: name.into(),
@@ -1060,6 +1096,7 @@ mod tests {
             hitsound: sound,
             sample: SampleSource::SkinDefault,
             volume: 1.0,
+            sample_fx: crate::SampleFx::default(),
             stacked: Default::default(),
             kind: ChannelKind::Sample,
             instrument: None,
@@ -1546,10 +1583,23 @@ mod tests {
     #[test]
     fn removing_a_channel_clears_fallbacks() {
         let mut p = project();
-        p.apply(&Edit::SetFallback { channel: Some(2) }).unwrap();
-        p.diffs[0].fallback = Some(2);
+        p.apply(&Edit::SetFallback {
+            channel: crate::FallbackTarget::Channel(2),
+        })
+        .unwrap();
+        p.diffs[0].fallback = crate::FallbackTarget::Channel(2);
         p.apply(&Edit::RemoveChannel { id: 2 }).unwrap();
-        assert_eq!((p.fallback, p.diffs[0].fallback), (None, None));
+        assert_eq!(
+            (p.fallback, p.diffs[0].fallback),
+            (crate::FallbackTarget::None, crate::FallbackTarget::None)
+        );
+        // The default hitnormal isn't a channel: removing one leaves it.
+        p.apply(&Edit::SetFallback {
+            channel: crate::FallbackTarget::DefaultHitnormal,
+        })
+        .unwrap();
+        p.apply(&Edit::RemoveChannel { id: 1 }).unwrap();
+        assert_eq!(p.fallback, crate::FallbackTarget::DefaultHitnormal);
         // Ids are never reused.
         p.apply(&Edit::AddChannel {
             props: props("Hat", SampleSet::Soft, Hitsound::Whistle),
@@ -1710,7 +1760,12 @@ mod tests {
             }
             .undoable()
         );
-        assert!(Edit::SetFallback { channel: None }.undoable());
+        assert!(
+            Edit::SetFallback {
+                channel: crate::FallbackTarget::None
+            }
+            .undoable()
+        );
     }
 
     fn note(time: Ms, key: u8) -> Note {
@@ -1850,7 +1905,9 @@ mod tests {
                 EditError::InstrumentMoment(3),
             ),
             (
-                Edit::SetFallback { channel: Some(3) },
+                Edit::SetFallback {
+                    channel: crate::FallbackTarget::Channel(3),
+                },
                 EditError::InstrumentFallback,
             ),
             (

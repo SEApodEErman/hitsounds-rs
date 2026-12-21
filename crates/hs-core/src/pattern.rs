@@ -48,9 +48,30 @@ pub struct Clip {
     pub start: Ms,
     /// Where it stops: a step at or after `end` is not laid.
     pub end: Ms,
+    /// How many ticks of the pattern a left-edge trim cut off (D-206): `start` plays
+    /// the pattern from this step on, so trimming never shifts the pattern's phase.
+    /// Read modulo the pattern's length.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub offset_ticks: u32,
     /// The hits this clip laid, sorted: what its next layout takes back out.
     #[serde(default)]
     pub hits: Vec<(ChannelId, Ms)>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+impl Clip {
+    /// The hits this clip lays of `pattern` on `grid` (D-206).
+    pub fn lay(
+        &self,
+        pattern: &Pattern,
+        project: &Project,
+        grid: &BeatGrid,
+    ) -> Vec<(ChannelId, Ms)> {
+        pattern.lay_from(project, self.start, self.end, self.offset_ticks, grid)
+    }
 }
 
 /// Where a clip ending at `end` stops, for comparing repeat and step times against: the
@@ -86,6 +107,21 @@ impl Pattern {
         end: Ms,
         grid: &BeatGrid,
     ) -> Vec<(ChannelId, Ms)> {
+        self.lay_from(project, start, end, 0, grid)
+    }
+
+    /// [`Pattern::lay`] for a clip whose left edge was trimmed by `offset_ticks`
+    /// (D-206): `start` sits on step `offset_ticks % length`, the steps before it in
+    /// the first repeat are cut, and later repeats keep the pattern's phase.
+    pub fn lay_from(
+        &self,
+        project: &Project,
+        start: Ms,
+        end: Ms,
+        offset_ticks: u32,
+        grid: &BeatGrid,
+    ) -> Vec<(ChannelId, Ms)> {
+        let offset = u64::from(offset_ticks % self.length.max(1));
         let usable = |id: ChannelId| project.channel(id).is_some_and(|c| !c.is_instrument());
         let steps: Vec<Step> = self
             .steps
@@ -101,11 +137,19 @@ impl Pattern {
         let first = grid.nearest_tick(f64::from(start), TICKS_PER_BEAT);
         let end = clip_end(grid, end);
         for repeat in 0..MAX_REPEATS {
-            let origin = grid.advance(
-                first,
-                TICKS_PER_BEAT,
-                u64::from(repeat) * u64::from(self.length),
-            );
+            let ticks = u64::from(repeat) * u64::from(self.length);
+            if ticks < offset {
+                // The trimmed first repeat: its origin is before `start`, so each kept
+                // step is counted from `start` itself.
+                for step in steps.iter().filter(|s| u64::from(s.at) >= offset) {
+                    let time = grid.advance(first, TICKS_PER_BEAT, u64::from(step.at) - offset);
+                    if time < end {
+                        hits.push((step.channel, time.max(0.0).floor() as Ms));
+                    }
+                }
+                continue;
+            }
+            let origin = grid.advance(first, TICKS_PER_BEAT, ticks - offset);
             if origin >= end {
                 break;
             }
@@ -360,6 +404,7 @@ mod tests {
             pattern: pattern.id,
             start,
             end,
+            offset_ticks: 0,
             hits: pattern.lay(p, start, end, &grid()),
         };
         let clips = vec![
@@ -407,6 +452,7 @@ mod tests {
                 pattern: 1,
                 start: 0,
                 end: 500,
+                offset_ticks: 0,
                 hits,
             }],
         })
@@ -442,6 +488,7 @@ mod tests {
                 pattern: 1,
                 start: 0,
                 end: 500,
+                offset_ticks: 0,
                 hits,
             }],
         })
@@ -464,6 +511,7 @@ mod tests {
             pattern: 0,
             start: 0,
             end: 500,
+            offset_ticks: 0,
             hits,
         };
         p.apply(&Edit::PutPattern {
@@ -483,6 +531,72 @@ mod tests {
     }
 
     #[test]
+    fn a_left_trimmed_clip_keeps_the_pattern_phase() {
+        // D-206: offbeats at 120 BPM (a beat is 500 ms): kick on 0, hats on 12 and 36.
+        let p = project();
+        let pattern = offbeats();
+        // Offset 0 is the old layout exactly.
+        for (start, end) in [(0, 500), (1000, 2000), (333, 2777)] {
+            assert_eq!(
+                pattern.lay_from(&p, start, end, 0, &grid()),
+                pattern.lay(&p, start, end, &grid())
+            );
+        }
+        // Trimmed by a quarter beat: the clip starts on the first hat, and every hit
+        // lands where an untrimmed clip from 1000 puts it.
+        let trimmed = pattern.lay_from(&p, 1125, 2000, 12, &grid());
+        assert_eq!(
+            trimmed,
+            vec![(1, 1500), (2, 1125), (2, 1375), (2, 1625), (2, 1875)]
+        );
+        let untrimmed = pattern.lay(&p, 1000, 2000, &grid());
+        assert_eq!(
+            trimmed,
+            untrimmed
+                .into_iter()
+                .filter(|h| h.1 >= 1125)
+                .collect::<Vec<_>>()
+        );
+        // A trim past the last step of the first repeat cuts it whole.
+        assert_eq!(
+            pattern.lay_from(&p, 0, 600, 40, &grid()),
+            vec![(1, 83), (1, 583), (2, 208), (2, 458)],
+            "the next repeat starts 8 ticks in"
+        );
+        // Offsets wrap at the pattern's length.
+        assert_eq!(
+            pattern.lay_from(&p, 1125, 2000, 12 + 3 * TICKS_PER_BEAT, &grid()),
+            trimmed
+        );
+        assert_eq!(
+            pattern.lay_from(&p, 1000, 2000, TICKS_PER_BEAT, &grid()),
+            pattern.lay(&p, 1000, 2000, &grid())
+        );
+        // A clip carries its offset into its layout, and the file leaves 0 out.
+        let clip = Clip {
+            id: 1,
+            pattern: 1,
+            start: 1125,
+            end: 2000,
+            offset_ticks: 12,
+            hits: Vec::new(),
+        };
+        assert_eq!(clip.lay(&pattern, &p, &grid()), trimmed);
+        let json = serde_json::to_value(&clip).unwrap();
+        assert_eq!(json["offset_ticks"], 12);
+        let plain = Clip {
+            offset_ticks: 0,
+            ..clip
+        };
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("offset_ticks")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn overlapping_clips_keep_a_shared_hit() {
         let mut p = project();
         let pattern = offbeats();
@@ -492,6 +606,7 @@ mod tests {
             pattern: 1,
             start: 0,
             end: 1000,
+            offset_ticks: 0,
             hits: lay(0, 1000, &p),
         };
         let b = Clip {
@@ -499,6 +614,7 @@ mod tests {
             pattern: 1,
             start: 500,
             end: 1500,
+            offset_ticks: 0,
             hits: lay(500, 1500, &p),
         };
         p.apply(&Edit::PutPattern {

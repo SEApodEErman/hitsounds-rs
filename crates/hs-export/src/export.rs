@@ -5,7 +5,7 @@
 //! [`execute`] writes a plan that has no problems, after backing up what it replaces
 //! (D-19). See docs/architecture.md, "Export pipeline".
 
-use crate::apply::apply_hits;
+use crate::apply::apply_hits_with_default;
 use crate::checks::{SampleFix, SampleIssue, auto_fix_with, check_sample_with, is_sustained_stem};
 use crate::disk::same_file;
 use crate::encode::{SourceKind, encode, extension};
@@ -673,12 +673,25 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     apply_body_anti_leakage(project, prepared.iter_mut().map(|p| &mut p.plan));
 
     // One custom-index schema for the whole mapset (findings 8).
-    let schema = build_schema(
+    let mut schema = build_schema(
         prepared.iter().map(|p| &p.plan),
         &project.schema,
         settings,
         &reserved,
     );
+    // D-202: a custom default hitnormal fills the empty hitnormal slots, so objects
+    // riding an index without a hitnormal of their own play it. The saved schema keeps
+    // only what the hits asked for, so later exports still merge freely.
+    let unfilled = schema.clone();
+    let default_hitnormal = &settings.default_hitnormal;
+    let default_fill = crate::plan::default_fill_source(default_hitnormal);
+    crate::plan::fill_default_hitnormals(
+        &mut schema,
+        default_hitnormal,
+        &crate::plan::default_fill_sets(default_hitnormal, false),
+        None,
+    );
+    let mut base_indices: BTreeSet<u32> = BTreeSet::new();
 
     // Files the export needs, by name, with the content of each.
     // Keyed by file stem (`soft-hitclap2`). The extension follows the export format and
@@ -700,6 +713,9 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             }
         };
         used_indices.extend(indices.iter().copied());
+        if p.profile.is_none() {
+            base_indices.extend(indices.iter().copied());
+        }
         let hits = p.plan.written_hits(p.profile, &indices);
 
         let (mut objects, mut points) = match (p.doc.hit_objects(), p.doc.timing_points()) {
@@ -717,13 +733,14 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         previous_sliders.restore(file, &mut objects, &mut points);
         let body_fields: Vec<_> = objects.iter().map(slider::BodyFields::read).collect();
         let general_set = general_sample_set(&p.doc);
-        apply_hits(
+        apply_hits_with_default(
             &p.plan.timeline,
             &mut objects,
             &mut points,
             &hits,
             &schema,
             general_set,
+            default_fill.as_ref(),
         );
         let expected_edges = edge_sounds(&p.plan.timeline, &objects, &points, general_set);
         if direct && p.profile.is_some() {
@@ -837,23 +854,33 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             }
         }
 
-        // Every sound that plays decides which files must exist.
-        for playing in sounds.iter().flatten() {
-            if playing.index == 0 {
-                continue;
-            }
-            let Some(slot) = sample_file_stem(playing.set, playing.sound, 1) else {
-                continue;
+        // Every sound that plays decides which files must exist. A muted end looks at
+        // the unfilled schema: it never promotes a default-filled hitnormal on its own
+        // (D-202). It still plays that file in game when another hit needs it.
+        let muted = p.plan.muted_edges();
+        for (edge, edge_sounds_now) in sounds.iter().enumerate() {
+            let lookup = if muted.contains(&edge) {
+                &unfilled
+            } else {
+                &schema
             };
-            let mixes = schema
-                .iter()
-                .find(|c| c.index == Some(playing.index))
-                .and_then(|c| c.slots.get(&slot));
-            if let Some(mixes) =
-                mixes.filter(|m| !m.is_empty() && CustomIndex::needs_file(&slot, m))
-                && let Some(stem) = sample_file_stem(playing.set, playing.sound, playing.index)
-            {
-                needed.insert(stem, mixes.clone());
+            for playing in edge_sounds_now {
+                if playing.index == 0 {
+                    continue;
+                }
+                let Some(slot) = sample_file_stem(playing.set, playing.sound, 1) else {
+                    continue;
+                };
+                let mixes = lookup
+                    .iter()
+                    .find(|c| c.index == Some(playing.index))
+                    .and_then(|c| c.slots.get(&slot));
+                if let Some(mixes) =
+                    mixes.filter(|m| !m.is_empty() && CustomIndex::needs_file(&slot, m))
+                    && let Some(stem) = sample_file_stem(playing.set, playing.sound, playing.index)
+                {
+                    needed.insert(stem, mixes.clone());
+                }
             }
         }
 
@@ -1098,7 +1125,25 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         });
     }
 
-    out.schema = packing::prune_schema(schema, &used_indices);
+    // D-202: the hitsound-only and base hitsound difficulty exports are copied onto
+    // other difficulties (Hitsound Copier), so every index they use gets the default
+    // hitnormal of its set, played here or not. A direct export writes only what plays.
+    let coverage = if settings.write_mode == WriteMode::HitsoundOnly {
+        Some(&used_indices)
+    } else {
+        (!base_indices.is_empty()).then_some(&base_indices)
+    };
+    if let Some(only) = coverage {
+        for (stem, mixes) in crate::plan::fill_default_hitnormals(
+            &mut schema,
+            default_hitnormal,
+            &crate::plan::default_fill_sets(default_hitnormal, true),
+            Some(only),
+        ) {
+            needed.entry(stem).or_insert(mixes);
+        }
+    }
+    out.schema = packing::prune_schema(unfilled, &used_indices);
 
     // Render the sample files.
     let mut render_slot = |stem: &str,
@@ -1361,6 +1406,8 @@ struct Single {
     path: PathBuf,
     bytes: Vec<u8>,
     kind: SourceKind,
+    /// Whether the source file is what plays, unchanged: full gain and no shaping
+    /// (D-203). Only then may it be copied as it is.
     full_gain: bool,
     /// A kit key or SoundFont render (D-99, D-100), which *Same as source* writes as
     /// 16-bit PCM WAV unless it already is one (OQ-12).
@@ -1382,10 +1429,12 @@ fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option
     if audible.next().is_some() {
         return None;
     }
-    let keysound = matches!(&mix.source, Source::File { path } if is_keysound(path));
-    let path = match &mix.source {
-        Source::File { path } => library.resolve_path(path),
-        Source::Skin { set, sound } => library.skin_file(*set, *sound).ok()?,
+    let keysound = matches!(&mix.source, Source::File { path, .. } if is_keysound(path));
+    // D-203: a shaped sample is still one source, so it takes the single-sample
+    // format, but it is rendered, never copied unchanged.
+    let (path, shaped) = match &mix.source {
+        Source::File { path, fx } => (library.resolve_path(path), fx.is_some()),
+        Source::Skin { set, sound } => (library.skin_file(*set, *sound).ok()?, false),
         Source::SkinSlider { .. } | Source::Silent => return None,
     };
     // D-127: an untrusted network file is left to `library.load`, which reports it.
@@ -1398,7 +1447,7 @@ fn single_source(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option
         path,
         bytes,
         kind,
-        full_gain: mix.gain_pct == 100,
+        full_gain: mix.gain_pct == 100 && !shaped,
         keysound,
     })
 }
@@ -2112,6 +2161,377 @@ mod tests {
         let next = execute(&plan, &fixture.root).unwrap();
         assert_ne!(next.out_dir, report.out_dir);
         assert!(report.out_dir.is_dir());
+    }
+
+    /// FNV-1a, so a digest stays the same across Rust releases.
+    fn fnv(hash: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *hash ^= u64::from(b);
+            *hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    /// A format-4 project: lone additions under a fixed soft hitnormal, a quieter hat
+    /// mixed into the kick, a fallback channel and an empty object left to reset.
+    fn format_4_fixture() -> (Fixture, serde_json::Value) {
+        let fixture = Fixture::new();
+        let tone = |amp: f32, len: usize| {
+            encode_pcm16(&AudioBuffer {
+                sample_rate: 44_100,
+                channels: 1,
+                samples: (0..len)
+                    .map(|i| amp * if i % 7 < 3 { 1.0 } else { -0.5 })
+                    .collect(),
+            })
+        };
+        fs::write(fixture.root.join("hat.wav"), tone(0.5, 2205)).unwrap();
+        fs::write(fixture.root.join("snare.wav"), tone(0.8, 3300)).unwrap();
+        fs::write(fixture.root.join("pad.wav"), tone(0.3, 4410)).unwrap();
+        let mut project = fixture.project.clone();
+        let mut hat = Channel::new(0, "Hat", SampleSet::Normal, Hitsound::Whistle);
+        hat.sample = SampleSource::File {
+            path: "hat.wav".into(),
+        };
+        hat.volume = 0.6;
+        hat.add_event(1000);
+        hat.add_event(2000);
+        project.add_channel(hat);
+        let mut snare = Channel::new(0, "Snare", SampleSet::Drum, Hitsound::Clap);
+        snare.sample = SampleSource::File {
+            path: "snare.wav".into(),
+        };
+        snare.add_event(3000);
+        project.add_channel(snare);
+        let mut pad = Channel::new(0, "Pad", SampleSet::Soft, Hitsound::Normal);
+        pad.sample = SampleSource::File {
+            path: "pad.wav".into(),
+        };
+        pad.volume = 0.4;
+        let pad = project.add_channel(pad);
+        let mut json = serde_json::to_value(&project).unwrap();
+        json["format_version"] = 4.into();
+        let export = json["export"].as_object_mut().unwrap();
+        export.remove("default_hitnormal");
+        export.insert("addition_only_normal".into(), "skin_soft".into());
+        json["diffs"][0]["fallback"] = pad.into();
+        (fixture, json)
+    }
+
+    fn export_digest(plan: &ExportPlan) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for d in &plan.diffs {
+            fnv(&mut hash, d.out_file.as_bytes());
+            fnv(&mut hash, d.updated.as_bytes());
+        }
+        for s in &plan.samples {
+            fnv(&mut hash, s.name.as_bytes());
+            fnv(&mut hash, &s.bytes);
+        }
+        hash
+    }
+
+    #[test]
+    fn a_format_4_project_exports_bit_for_bit_as_before() {
+        // D-202: the digests are of this export made by the format-4 build (1a65c2d),
+        // direct, and hitsound-only with a base hitsound difficulty.
+        let (mut fixture, json) = format_4_fixture();
+        fixture.project = Project::from_value(json).unwrap();
+        assert_eq!(
+            fixture.project.format_version,
+            hs_core::project::FORMAT_VERSION
+        );
+        assert_eq!(
+            fixture.project.export.default_hitnormal.source,
+            hs_core::DefaultHitnormalSource::SkinSoft
+        );
+        let direct = fixture.plan();
+        assert!(direct.problems.is_empty(), "{:?}", direct.problems);
+        assert_eq!(export_digest(&direct), 0xe2d1_be18_856d_aa04);
+        fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+        fixture.project.export.base_hitsound_diff = true;
+        let hitsound_only = fixture.plan();
+        assert!(
+            hitsound_only.problems.is_empty(),
+            "{:?}",
+            hitsound_only.problems
+        );
+        assert_eq!(export_digest(&hitsound_only), 0xdf08_193e_1abf_4e4c);
+    }
+
+    /// The fixture with a custom soft default hitnormal file (D-202).
+    fn custom_default_fixture(merge: bool) -> Fixture {
+        let mut fixture = Fixture::new();
+        let tone = encode_pcm16(&AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: (0..2205)
+                .map(|i| if i % 5 < 2 { 0.3 } else { -0.2 })
+                .collect(),
+        });
+        fs::create_dir_all(fixture.root.join("samples")).unwrap();
+        fs::write(fixture.root.join("samples/soft-hn.wav"), tone).unwrap();
+        fixture.project.export.default_hitnormal = hs_core::DefaultHitnormal {
+            source: hs_core::DefaultHitnormalSource::File {
+                path: "samples/soft-hn.wav".into(),
+            },
+            sample_set: SampleSet::Soft,
+            volume: None,
+            merge_with_hitnormals: merge,
+        };
+        fixture
+    }
+
+    fn is_default_hn(s: &SampleFile) -> bool {
+        s.mixes.iter().any(|m| {
+            m.source
+                == Source::File {
+                    path: "samples/soft-hn.wav".into(),
+                    fx: None,
+                }
+        })
+    }
+
+    /// The stems of every hit sound the written difficulty plays at a custom index.
+    fn played_stems(plan: &ExportPlan, d: usize) -> BTreeSet<String> {
+        let doc = OsuDocument::parse(&plan.diffs[d].updated);
+        let timeline = DiffTimeline::from_document(&doc).unwrap();
+        let sounds = edge_sounds(
+            &timeline,
+            &doc.hit_objects().unwrap(),
+            &doc.timing_points().unwrap(),
+            general_sample_set(&doc),
+        );
+        sounds
+            .iter()
+            .flatten()
+            .filter(|p| p.index != 0)
+            .filter_map(|p| sample_file_stem(p.set, p.sound, p.index))
+            .collect()
+    }
+
+    #[test]
+    fn a_direct_export_writes_the_custom_default_hitnormal_only_where_it_plays() {
+        // D-202: with no fallback the empty slider and circle reset. Under the mapper's
+        // own index-0 greenline they play the skin, so no default file is written.
+        let mut fixture = custom_default_fixture(false);
+        let defaults_of = |plan: &ExportPlan| -> Vec<String> {
+            assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+            let played = played_stems(plan, 0);
+            let hit_samples: Vec<&SampleFile> = plan
+                .samples
+                .iter()
+                .filter(|s| parse_sample_name(&s.name).is_some_and(|n| n.is_hit()))
+                .collect();
+            for s in &hit_samples {
+                assert!(played.contains(&file_stem(&s.name)), "unplayed {}", s.name);
+            }
+            hit_samples
+                .iter()
+                .filter(|s| is_default_hn(s))
+                .map(|s| s.name.clone())
+                .collect()
+        };
+        assert_eq!(defaults_of(&fixture.plan()), Vec::<String>::new());
+        // Without it they keep the kick's index (D-81), whose empty soft hitnormal is
+        // now the custom default: written for that index alone.
+        let map = MAP.replace("// keep this comment\r\n2000,-100,4,2,0,75,0,1\r\n", "");
+        fs::write(fixture.map(), &map).unwrap();
+        let plan = fixture.plan();
+        assert_eq!(defaults_of(&plan), ["soft-hitnormal2.wav"]);
+        let doc = OsuDocument::parse(&plan.diffs[0].updated);
+        assert!(
+            doc.timing_points()
+                .unwrap()
+                .iter()
+                .all(|t| t.uninherited || t.sample_index != 0),
+            "no reset back to index 0"
+        );
+        // The saved schema keeps only what the hits asked for.
+        assert!(plan.schema.iter().all(|c| {
+            c.slots
+                .values()
+                .flatten()
+                .all(|m| !matches!(&m.source, Source::File { path, .. } if path.ends_with("soft-hn.wav")))
+        }));
+        // As a fallback the empty objects play it in its own set, verified too.
+        fixture.project.diffs[0].fallback = hs_core::FallbackTarget::DefaultHitnormal;
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert_eq!(plan.diffs[0].stats.fallback, 3);
+        let played = played_stems(&plan, 0);
+        for s in plan
+            .samples
+            .iter()
+            .filter(|s| parse_sample_name(&s.name).is_some_and(|n| n.is_hit()))
+        {
+            assert!(played.contains(&file_stem(&s.name)), "unplayed {}", s.name);
+        }
+        assert!(
+            plan.samples
+                .iter()
+                .any(|s| is_default_hn(s) && s.name.starts_with("soft-hitnormal"))
+        );
+        // The preview hears the same: the empty circle plays the custom file.
+        let doc = OsuDocument::parse(&fs::read_to_string(fixture.map()).unwrap());
+        let timeline = DiffTimeline::from_document(&doc).unwrap();
+        let hits = crate::plan::preview(
+            &fixture.project,
+            Some(&crate::plan::PreviewDiff {
+                profile: &fixture.project.diffs[0],
+                timeline: &timeline,
+                objects: &doc.hit_objects().unwrap(),
+                points: &doc.timing_points().unwrap(),
+                general_set: SampleSet::Soft,
+            }),
+        )
+        .unwrap();
+        let last = hits.iter().find(|h| h.time == 4500).unwrap();
+        assert!(last.sounds[0].content.iter().any(|m| matches!(
+            &m.source,
+            Source::File { path, .. } if path.ends_with("soft-hn.wav")
+        )));
+    }
+
+    #[test]
+    fn a_muted_slider_end_never_promotes_the_default_hitnormal_on_its_own() {
+        // D-202 (5): the muted tail keeps the kick's index, whose empty soft hitnormal
+        // is default-filled. No other hit plays it, so no file is written for it and
+        // the preview plays the skin there, as the game would.
+        let mut fixture = custom_default_fixture(false);
+        let kick = &mut fixture.project.channels[0];
+        kick.remove_event(2500);
+        kick.add_event(2000);
+        kick.add_event(4500);
+        let diff = &mut fixture.project.diffs[0];
+        diff.overrides.clear();
+        diff.slider_end_mute = Some(hs_core::SliderEndMute {
+            muted: vec![1],
+            ..hs_core::SliderEndMute::default()
+        });
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert_eq!(plan.diffs[0].stats.muted, 1);
+        let kick_stem = plan
+            .samples
+            .iter()
+            .find(|s| s.name.starts_with("drum-hitnormal"))
+            .map(|s| file_stem(&s.name))
+            .unwrap();
+        let index = parse_sample_name(&format!("{kick_stem}.wav"))
+            .unwrap()
+            .index;
+        let tail = sample_file_stem(SampleSet::Soft, Hitsound::Normal, index).unwrap();
+        assert!(played_stems(&plan, 0).contains(&tail), "the tail rides it");
+        assert!(
+            !plan.samples.iter().any(is_default_hn),
+            "{:?}",
+            plan.samples.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+
+        let doc = OsuDocument::parse(&fs::read_to_string(fixture.map()).unwrap());
+        let timeline = DiffTimeline::from_document(&doc).unwrap();
+        let hits = crate::plan::preview(
+            &fixture.project,
+            Some(&crate::plan::PreviewDiff {
+                profile: &fixture.project.diffs[0],
+                timeline: &timeline,
+                objects: &doc.hit_objects().unwrap(),
+                points: &doc.timing_points().unwrap(),
+                general_set: SampleSet::Soft,
+            }),
+        )
+        .unwrap();
+        let tail = hits.iter().find(|h| h.time == 3000).unwrap();
+        assert!(
+            tail.sounds.iter().all(|s| !s.generated
+                && s.content
+                    .iter()
+                    .all(|m| matches!(m.source, Source::Skin { .. }))),
+            "{:?}",
+            tail.sounds
+        );
+    }
+
+    #[test]
+    fn a_hitsound_only_export_fills_the_default_hitnormal_on_every_index() {
+        // D-202: Hitsound Copier copies these, so every exported index gets the soft
+        // default; an explicit normal hitnormal gets it mixed in only when asked.
+        for merge in [false, true] {
+            let mut fixture = custom_default_fixture(merge);
+            let mut normal = Channel::new(0, "Normal kick", SampleSet::Normal, Hitsound::Normal);
+            normal.sample = SampleSource::File {
+                path: "kick.wav".into(),
+            };
+            normal.add_event(4500);
+            fixture.project.add_channel(normal);
+            fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+            let plan = fixture.plan();
+            assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+            let indices: BTreeSet<u32> = plan
+                .schema
+                .iter()
+                .filter(|c| !c.slots.keys().any(|k| k.ends_with("-slidertick")))
+                .filter_map(|c| c.index)
+                .collect();
+            assert!(!indices.is_empty(), "{indices:?}");
+            for index in &indices {
+                let name = format!(
+                    "{}.wav",
+                    sample_file_stem(SampleSet::Soft, Hitsound::Normal, *index).unwrap()
+                );
+                let sample = plan.samples.iter().find(|s| s.name == name);
+                assert!(sample.is_some_and(is_default_hn), "{name} ({merge})");
+            }
+            let normal_hn: Vec<&SampleFile> = plan
+                .samples
+                .iter()
+                .filter(|s| s.name.starts_with("normal-hitnormal"))
+                .collect();
+            assert!(!normal_hn.is_empty());
+            assert!(
+                normal_hn.iter().all(|s| is_default_hn(s) == merge),
+                "layered only when asked ({merge})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_boosted_sample_is_rendered_louder_and_clipped_never_copied() {
+        // D-203: one source shaped past 100 % is not copied as it is, and mixing never
+        // pulls it back down.
+        let peak_of = |plan: &ExportPlan| {
+            let s = plan
+                .samples
+                .iter()
+                .find(|s| s.name.starts_with("drum-hitnormal") && !s.name.contains("100"))
+                .unwrap();
+            let buf = hs_audio::decode_bytes(s.bytes.clone(), "wav").unwrap();
+            (buf.peak(), s.copied)
+        };
+        let mut fixture = Fixture::new();
+        fixture.project.export.single_format = SampleFormat::Source;
+        fixture.project.export.auto_fix = false;
+        let (plain, copied) = peak_of(&fixture.plan());
+        assert!(copied, "an unshaped source is copied as it is");
+        assert!((plain - 0.125).abs() < 1e-3);
+        fixture.project.channels[0].sample_fx.gain = 2.0;
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let (loud, copied) = peak_of(&plan);
+        assert!(!copied);
+        assert!((loud - 0.25).abs() < 1e-3, "{loud}");
+        fixture.project.channels[0].sample_fx.gain = 4.0;
+        let tone = encode_pcm16(&AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: (0..1000)
+                .map(|i| if i % 2 == 0 { 0.5 } else { -0.5 })
+                .collect(),
+        });
+        fs::write(fixture.root.join("kick.wav"), tone).unwrap();
+        fixture.library.clear();
+        let (clipped, _) = peak_of(&fixture.plan());
+        assert!(clipped > 0.999, "clipped at full scale: {clipped}");
     }
 
     use crate::disk::ignores_case;
@@ -3176,6 +3596,37 @@ mod tests {
     }
 
     #[test]
+    fn a_shaped_single_source_uses_the_single_format_and_is_re_encoded() {
+        // D-203: a boosted kick is still one source. It takes the single-sample
+        // format (OGG), not the mixed one (WAV), and is never copied as it is.
+        let mut fixture = Fixture::new();
+        fixture.project.diffs[0].overrides.clear();
+        fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+        fs::write(
+            fixture.root.join("kick.ogg"),
+            crate::encode::encode_vorbis(&tone()).unwrap(),
+        )
+        .unwrap();
+        fixture.project.channels[0].sample = SampleSource::File {
+            path: "kick.ogg".into(),
+        };
+        fixture.project.channels[0].sample_fx.gain = 1.5;
+        fixture.project.export.single_format = SampleFormat::Ogg;
+        fixture.project.export.mixed_format = SampleFormat::Wav16;
+        let plan = fixture.plan();
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        let kick = plan
+            .samples
+            .iter()
+            .find(|s| s.name.starts_with("drum-hitnormal"))
+            .unwrap();
+        assert!(kick.name.ends_with(".ogg"), "{}", kick.name);
+        assert!(!kick.copied, "shaped, so re-encoded");
+        let source = fs::read(fixture.root.join("kick.ogg")).unwrap();
+        assert_ne!(kick.bytes, source);
+    }
+
+    #[test]
     fn custom_slider_defaults_render_at_custom_indices_and_match_preview() {
         use crate::plan::{PreviewDiff, preview};
         let mut fixture = Fixture::new();
@@ -3252,6 +3703,7 @@ mod tests {
                     m.source
                         == Source::File {
                             path: "slide_loop.wav".into(),
+                            fx: None,
                         }
                 })
         });
@@ -3262,6 +3714,7 @@ mod tests {
                     m.source
                         == Source::File {
                             path: "tick_def.wav".into(),
+                            fx: None,
                         }
                         && m.gain_pct == 75
                 })

@@ -280,6 +280,102 @@ fn crossfade(from: [f32; 2], to: [f32; 2], w: f32) -> [f32; 2] {
     ]
 }
 
+/// The attack a one-shot stretch leaves untouched (D-203).
+pub const ONE_SHOT_ATTACK_MS: f64 = 12.0;
+
+/// Offline, pitch-keeping speed change of a one-shot sample (D-203): the first
+/// [`ONE_SHOT_ATTACK_MS`] pass through untouched, so a drum hit keeps one clean
+/// attack, and only the tail is stretched by WSOLA to `1 / speed` of its length. Any
+/// channel count.
+pub fn stretch_one_shot(buf: &AudioBuffer, speed: f64) -> AudioBuffer {
+    let channels = buf.channels.max(1) as usize;
+    let frames = buf.frames();
+    if !speed.is_finite() || speed <= 0.0 || (speed - 1.0).abs() < 1e-9 || frames == 0 {
+        return buf.clone();
+    }
+    let rate = f64::from(buf.sample_rate.max(1));
+    let ms = |ms: f64| ((ms * rate / 1000.0).round() as usize).max(1);
+    let attack = ms(ONE_SHOT_ATTACK_MS).min(frames);
+    let tail = frames - attack;
+    let out_tail = (tail as f64 / speed).round() as usize;
+    let mut out = Vec::with_capacity((attack + out_tail) * channels);
+    out.extend_from_slice(&buf.samples[..attack * channels]);
+    out.resize((attack + out_tail) * channels, 0.0);
+    if out_tail == 0 {
+        return AudioBuffer {
+            samples: out,
+            ..buf.clone()
+        };
+    }
+    let grain = ms(SEQUENCE_MS).max(4);
+    let overlap = ms(OVERLAP_MS).min(grain / 2).max(1);
+    let hop = grain - overlap;
+    let seek = ms(8.0) as isize;
+    // Source frame `i` of channel `c`, silence outside the sample.
+    let at = |i: isize, c: usize| -> f32 {
+        if i < 0 || i as usize >= frames {
+            0.0
+        } else {
+            buf.samples[i as usize * channels + c]
+        }
+    };
+    let last = frames as isize - 1;
+    let mut prev_src = attack as isize;
+    let mut o = 0usize;
+    let mut first = true;
+    while o < out_tail {
+        let src = if first {
+            attack as isize
+        } else {
+            // Where the clock wants the grain, moved to best continue the last one.
+            let target = attack as isize + (o as f64 * speed).round() as isize;
+            let cont = prev_src + hop as isize;
+            let lo = (target - seek).max(attack as isize);
+            let hi = (target + seek).min(last).max(lo);
+            let mut best = (lo, f32::MIN);
+            for cand in lo..=hi {
+                let mut score = 0.0f32;
+                let mut energy = 1e-9f32;
+                for j in 0..overlap as isize {
+                    for c in 0..channels {
+                        let a = at(cand + j, c);
+                        score += a * at(cont + j, c);
+                        energy += a * a;
+                    }
+                }
+                let score = score / energy.sqrt();
+                if score > best.1 {
+                    best = (cand, score);
+                }
+            }
+            best.0
+        };
+        for j in 0..grain {
+            let oi = o + j;
+            if oi >= out_tail {
+                break;
+            }
+            let base = (attack + oi) * channels;
+            for c in 0..channels {
+                let new = at(src + j as isize, c);
+                out[base + c] = if !first && j < overlap {
+                    let w = (j as f32 + 0.5) / overlap as f32;
+                    out[base + c] * (1.0 - w) + new * w
+                } else {
+                    new
+                };
+            }
+        }
+        prev_src = src;
+        first = false;
+        o += hop;
+    }
+    AudioBuffer {
+        samples: out,
+        ..buf.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

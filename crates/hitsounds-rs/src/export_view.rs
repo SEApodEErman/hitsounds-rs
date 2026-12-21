@@ -7,7 +7,7 @@ use crate::{
 };
 use eframe::egui::{self, Align, Button, Context, Frame, Layout, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as icons;
-use hs_core::project::{AdditionOnlyNormal, ExportSettings, SampleFormat, WriteMode};
+use hs_core::project::{DefaultHitnormalSource, ExportSettings, SampleFormat, WriteMode};
 use hs_export::{
     BackupEntry, ExportPlan, SampleFix, SampleIssue,
     export::{DiffExport, DiffStats},
@@ -187,12 +187,12 @@ impl ExportPage {
     /// Takes the project's *Lone additions* and *Slider sounds* when Project settings
     /// changed them while this page is open, and rebuilds the preview (D-158).
     pub fn sync_project_options(&mut self, export: &ExportSettings) {
-        if self.options.addition_only_normal == export.addition_only_normal
+        if self.options.default_hitnormal == export.default_hitnormal
             && self.options.slider_samples == export.slider_samples
         {
             return;
         }
-        self.options.addition_only_normal = export.addition_only_normal;
+        self.options.default_hitnormal = export.default_hitnormal.clone();
         self.options.slider_samples = export.slider_samples.clone();
         self.completed = None;
         self.invalidate();
@@ -681,7 +681,7 @@ fn options(
                     configure_row(
                         ui,
                         &i18n::t("export-lone-additions"),
-                        &addition_only_label(options.addition_only_normal),
+                        &addition_only_label(&options.default_hitnormal.source),
                         emit,
                     );
                     widgets::help(ui, &i18n::t("export-lone-additions-help"));
@@ -752,7 +752,7 @@ fn advanced_summary(options: &ExportSettings) -> String {
             &[("ms", ms.into())],
         ));
     }
-    if options.addition_only_normal != defaults.addition_only_normal {
+    if options.default_hitnormal != defaults.default_hitnormal {
         parts.push(i18n::t("export-summary-lone-additions"));
     }
     if options.slider_samples != defaults.slider_samples {
@@ -865,16 +865,40 @@ pub fn slider_defaults_summary(defaults: &hs_core::SliderDefaults) -> String {
 }
 
 /// How the hitnormal under a lone addition is described in Project settings and Export
-/// (D-78, D-91).
-pub fn addition_only_label(choice: AdditionOnlyNormal) -> String {
+/// (D-78, D-91); a custom file by its name (D-202).
+pub fn addition_only_label(choice: &DefaultHitnormalSource) -> String {
     i18n::t(match choice {
-        AdditionOnlyNormal::Difficulty => "export-lone-difficulty-set",
-        AdditionOnlyNormal::AdditionsSet => "export-lone-additions-set",
-        AdditionOnlyNormal::SkinSoft => "export-lone-skin-soft",
-        AdditionOnlyNormal::SkinNormal => "export-lone-skin-normal",
-        AdditionOnlyNormal::SkinDrum => "export-lone-skin-drum",
-        AdditionOnlyNormal::Silent => "export-lone-silent",
+        DefaultHitnormalSource::Difficulty => "export-lone-difficulty-set",
+        DefaultHitnormalSource::AdditionsSet => "export-lone-additions-set",
+        DefaultHitnormalSource::SkinSoft => "export-lone-skin-soft",
+        DefaultHitnormalSource::SkinNormal => "export-lone-skin-normal",
+        DefaultHitnormalSource::SkinDrum => "export-lone-skin-drum",
+        DefaultHitnormalSource::Silent => "export-lone-silent",
+        DefaultHitnormalSource::File { path } => {
+            return path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+        }
     })
+}
+
+/// The name of what empty objects play (D-18, D-202): a channel, the default
+/// hitnormal's sound, or `none` when nothing is set.
+pub(crate) fn fallback_label(
+    project: &hs_core::Project,
+    target: hs_core::FallbackTarget,
+    none: impl FnOnce() -> String,
+) -> String {
+    match target {
+        hs_core::FallbackTarget::None => none(),
+        hs_core::FallbackTarget::Channel(id) => project
+            .channel(id)
+            .map_or_else(none, |channel| channel.name.clone()),
+        hs_core::FallbackTarget::DefaultHitnormal => {
+            addition_only_label(&project.export.default_hitnormal.source)
+        }
+    }
 }
 
 fn format_label(format: SampleFormat) -> String {
@@ -1367,7 +1391,7 @@ mod tests {
             body_sample_first_index: 200,
             allow_growth: false,
             grouping_leniency_ms: 20.0,
-            addition_only_normal: AdditionOnlyNormal::Silent,
+            default_hitnormal: hs_core::DefaultHitnormal::new(DefaultHitnormalSource::Silent),
             auto_fix: false,
             remove_redundant_greenlines: false,
             take_over_samples: true,

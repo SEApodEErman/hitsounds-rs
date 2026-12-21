@@ -1,12 +1,15 @@
 //! Loading sample sources and rendering merged sample files.
 
 use crate::lookup::Lookup;
+use hs_audio::fx::{FxParams, ProcessStats};
 use hs_audio::{AudioBuffer, conform, decode_file};
+use hs_core::SampleFxKey;
 use hs_core::packing::{Source, SourceMix};
 use hs_core::paths::NetworkTrust;
 use osu_format::sample::sample_file_stem;
 use osu_format::{Hitsound, SampleSet};
 use std::collections::{BTreeSet, HashMap};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -43,6 +46,53 @@ fn find_sample_in(lookup: &Lookup, stem: &str) -> Option<PathBuf> {
         .find_map(|ext| lookup.find_file(&format!("{stem}.{ext}")))
 }
 
+/// How many shaped results [`SampleLibrary`] keeps, and how many shaped sources it
+/// keeps conformed (D-203). Dragging a shaping control makes a new shaping per step;
+/// the least recently used go first. Raw decodes are kept whatever happens.
+pub const MAX_SHAPED: usize = 64;
+
+/// Drops the least recently used entries `counted` selects until at most `cap` remain.
+fn evict_lru<K: Clone + Eq + Hash, V>(
+    map: &mut HashMap<K, (V, u64)>,
+    cap: usize,
+    counted: impl Fn(&K) -> bool,
+) {
+    let mut held: Vec<(u64, K)> = map
+        .iter()
+        .filter(|(k, _)| counted(k))
+        .map(|(k, (_, used))| (*used, k.clone()))
+        .collect();
+    if held.len() <= cap {
+        return;
+    }
+    held.sort_unstable_by_key(|(used, _)| *used);
+    let excess = held.len() - cap;
+    for (_, k) in held.into_iter().take(excess) {
+        map.remove(&k);
+    }
+}
+
+fn is_shaped(source: &Source) -> bool {
+    matches!(source, Source::File { fx: Some(_), .. })
+}
+
+/// The shaping of a sample in `hs-audio`'s terms (D-203).
+pub fn fx_params(key: &SampleFxKey) -> FxParams {
+    FxParams {
+        gain_pct: key.gain_pct,
+        soft_clip: key.soft_clip,
+        start_ms: key.start_ms,
+        end_ms: key.end_ms,
+        fade_out_ms: key.fade_out_ms,
+        anti_click_in: key.anti_click_in,
+        speed_pct: key.speed_pct,
+        keep_pitch: key.keep_pitch,
+    }
+}
+
+/// One shaped file and what shaping found (D-203).
+type Shaped = (Arc<AudioBuffer>, ProcessStats);
+
 /// Decodes and caches the audio behind [`Source`]s for one project.
 pub struct SampleLibrary {
     project_dir: PathBuf,
@@ -51,10 +101,18 @@ pub struct SampleLibrary {
     skin: Option<Lookup>,
     /// The project folder's own server is always trusted; others come from the app (D-127).
     trust: NetworkTrust,
+    /// Decoded sources. A file is decoded once, as `Source::File { fx: None }`, however
+    /// it is shaped (D-203).
     cache: HashMap<Source, Result<Arc<AudioBuffer>, RenderError>>,
+    /// Shaped files by path and shaping (D-203), so changing a shaping never decodes
+    /// the file again. At most [`MAX_SHAPED`], with when each was last used.
+    processed: HashMap<(PathBuf, SampleFxKey), (Shaped, u64)>,
     /// Sources already conformed to `(RENDER_RATE, channels)` for [`Self::render`],
     /// so a 48 kHz sample mixed into dozens of slots is resampled once, not per mix.
-    conformed: HashMap<(Source, u16), Arc<AudioBuffer>>,
+    /// Shaped sources are held to [`MAX_SHAPED`] like `processed`.
+    conformed: HashMap<(Source, u16), (Arc<AudioBuffer>, u64)>,
+    /// The use clock of the two bounded caches.
+    clock: u64,
 }
 
 impl SampleLibrary {
@@ -67,8 +125,15 @@ impl SampleLibrary {
             skin_dir,
             trust,
             cache: HashMap::new(),
+            processed: HashMap::new(),
             conformed: HashMap::new(),
+            clock: 0,
         }
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
     }
 
     /// The servers a sample path may be on (D-127), on top of the project folder's.
@@ -104,6 +169,7 @@ impl SampleLibrary {
     /// Forgets everything, e.g. after sample files changed on disk.
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.processed.clear();
         self.conformed.clear();
         self.forget_skin_listing();
     }
@@ -117,8 +183,48 @@ impl SampleLibrary {
     /// Seeds the cache with an already-decoded buffer so a pending import can preview
     /// its samples in memory without writing files into `samples/` before commit.
     pub fn insert(&mut self, source: Source, audio: Arc<AudioBuffer>) {
-        self.conformed.retain(|(s, _), _| s != &source);
+        if let Source::File { path, .. } = &source {
+            // Shaped copies of a replaced file are stale.
+            self.processed.retain(|(p, _), _| p != path);
+            self.conformed
+                .retain(|(s, _), _| !matches!(s, Source::File { path: p, .. } if p == path));
+        } else {
+            self.conformed.retain(|(s, _), _| s != &source);
+        }
         self.cache.insert(source, Ok(audio));
+    }
+
+    /// Forgets one file, decoded and shaped, e.g. after it changed on disk.
+    pub fn forget_file(&mut self, path: &Path) {
+        self.cache
+            .retain(|s, _| !matches!(s, Source::File { path: p, .. } if p == path));
+        self.processed.retain(|(p, _), _| p != path);
+        self.conformed
+            .retain(|(s, _), _| !matches!(s, Source::File { path: p, .. } if p == path));
+    }
+
+    /// A file shaped by `fx` and what shaping found (D-203): the decode is cached by
+    /// path and the result by path and shaping.
+    pub fn load_shaped(
+        &mut self,
+        path: &Path,
+        fx: &SampleFxKey,
+    ) -> Result<(Arc<AudioBuffer>, ProcessStats), RenderError> {
+        let key = (path.to_path_buf(), *fx);
+        let now = self.tick();
+        if let Some((hit, used)) = self.processed.get_mut(&key) {
+            *used = now;
+            return Ok(hit.clone());
+        }
+        let raw = self.load(&Source::File {
+            path: path.to_path_buf(),
+            fx: None,
+        })?;
+        let (buf, stats) = hs_audio::fx::process(&raw, &fx_params(fx));
+        let out = (Arc::new(buf), stats);
+        self.processed.insert(key, (out.clone(), now));
+        evict_lru(&mut self.processed, MAX_SHAPED, |_| true);
+        Ok(out)
     }
 
     /// A project-relative (or absolute) sample path as a real path.
@@ -149,6 +255,10 @@ impl SampleLibrary {
 
     /// The decoded audio of one source, at its native rate and layout.
     pub fn load(&mut self, source: &Source) -> Result<Arc<AudioBuffer>, RenderError> {
+        if let Source::File { path, fx: Some(fx) } = source {
+            // D-203: shaped from the raw decode, which `allows` guards (D-127).
+            return self.load_shaped(path, fx).map(|(buf, _)| buf);
+        }
         if let Some(hit) = self.cache.get(source) {
             return hit.clone();
         }
@@ -168,7 +278,7 @@ impl SampleLibrary {
                     });
                 path.and_then(|p| decode_file(&p).map_err(|e| RenderError::Decode(e.to_string())))
             }
-            Source::File { path } => {
+            Source::File { path, .. } => {
                 let path = self.resolve_path(path);
                 if self.allows(&path) {
                     decode_file(&path).map_err(|e| RenderError::Decode(e.to_string()))
@@ -210,15 +320,22 @@ impl SampleLibrary {
             }
             let ready = if buf.sample_rate == RENDER_RATE && buf.channels == channels {
                 buf
-            } else if let Some(cached) = self.conformed.get(&(source.clone(), channels)) {
+            } else if let Some((cached, used)) = self.conformed.get_mut(&(source.clone(), channels))
+            {
+                self.clock += 1;
+                *used = self.clock;
                 Arc::clone(cached)
             } else {
                 let c = Arc::new(
                     conform(&buf, RENDER_RATE, channels)
                         .map_err(|e| RenderError::Decode(e.to_string()))?,
                 );
+                let now = self.tick();
                 self.conformed
-                    .insert((source.clone(), channels), Arc::clone(&c));
+                    .insert((source.clone(), channels), (Arc::clone(&c), now));
+                if is_shaped(source) {
+                    evict_lru(&mut self.conformed, MAX_SHAPED, |(s, _)| is_shaped(s));
+                }
                 c
             };
             conformed.push((ready, gain));
@@ -248,10 +365,16 @@ pub fn describe(mixes: &BTreeSet<SourceMix>) -> String {
                 Source::SkinSlider { set, sound } => {
                     format!("skin {}", sound.stem(*set, 1).unwrap_or_default())
                 }
-                Source::File { path } => path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                ),
+                Source::File { path, fx } => {
+                    let name = path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    match fx {
+                        Some(fx) => format!("{name} (shaped, gain {}%)", fx.gain_pct),
+                        None => name,
+                    }
+                }
             };
             if m.gain_pct == 100 {
                 name
@@ -279,11 +402,127 @@ mod tests {
         let mut library = SampleLibrary::new(dir.path(), None);
         let stored = PathBuf::from(r"samples\kits\Piano\C4.wav");
         assert_eq!(library.resolve_path(&stored), folder.join("C4.wav"));
-        let source = Source::File { path: stored };
+        let source = Source::File {
+            path: stored,
+            fx: None,
+        };
         assert_eq!(library.load(&source).unwrap().frames(), 4410);
         // Forward slashes, as a project made elsewhere may have them, resolve the same.
         let slashes = PathBuf::from("samples/kits/Piano/C4.wav");
         assert_eq!(library.resolve_path(&slashes), folder.join("C4.wav"));
+    }
+
+    #[test]
+    fn a_shaped_file_is_decoded_once_and_shaped_per_key() {
+        // D-203: changing the shaping never decodes the file again.
+        let dir = tempfile::tempdir().unwrap();
+        let tone = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: (0..4410)
+                .map(|i| if i % 2 == 0 { 0.4 } else { -0.4 })
+                .collect(),
+        };
+        std::fs::write(dir.path().join("kick.wav"), crate::wav::encode_pcm16(&tone)).unwrap();
+        let mut library = SampleLibrary::new(dir.path(), None);
+        let shaped = |gain: f32| Source::File {
+            path: "kick.wav".into(),
+            fx: hs_core::SampleFx {
+                gain,
+                ..hs_core::SampleFx::default()
+            }
+            .to_key(),
+        };
+        let raw = library.load(&shaped(1.0)).unwrap();
+        let loud = library.load(&shaped(2.0)).unwrap();
+        assert!((raw.peak() - 0.4).abs() < 1e-3);
+        assert!((loud.peak() - 0.8).abs() < 1e-3);
+        // Gone from disk: shaped copies still come from the one cached decode.
+        std::fs::remove_file(dir.path().join("kick.wav")).unwrap();
+        let hard = library.load(&shaped(3.0)).unwrap();
+        assert!((hard.peak() - 1.0).abs() < 1e-6, "clipped at full scale");
+        let Source::File { fx: Some(key), .. } = shaped(3.0) else {
+            unreachable!()
+        };
+        let (_, stats) = library.load_shaped(Path::new("kick.wav"), &key).unwrap();
+        assert!(stats.clipped && (stats.pre_clip_peak - 1.2).abs() < 1e-3);
+        // A file replaced in memory drops its shaped copies.
+        library.insert(
+            Source::File {
+                path: "kick.wav".into(),
+                fx: None,
+            },
+            Arc::new(AudioBuffer::silent(44_100, 1, 10)),
+        );
+        assert_eq!(library.load(&shaped(2.0)).unwrap().peak(), 0.0);
+        library.forget_file(Path::new("kick.wav"));
+        assert!(library.load(&shaped(2.0)).is_err());
+    }
+
+    #[test]
+    fn shaped_results_are_capped_and_the_least_recently_used_go_first() {
+        // D-203: a gain drag makes a new shaping per step. The caches stay bounded,
+        // the one decode stays, and the shaping still in use survives.
+        let dir = tempfile::tempdir().unwrap();
+        let tone = AudioBuffer {
+            sample_rate: 22_050,
+            channels: 1,
+            samples: (0..441)
+                .map(|i| if i % 2 == 0 { 0.4 } else { -0.4 })
+                .collect(),
+        };
+        std::fs::write(dir.path().join("kick.wav"), crate::wav::encode_pcm16(&tone)).unwrap();
+        let mut library = SampleLibrary::new(dir.path(), None);
+        let shaped = |gain_pct: u16| Source::File {
+            path: "kick.wav".into(),
+            fx: Some(SampleFxKey {
+                gain_pct,
+                soft_clip: false,
+                start_ms: 0,
+                end_ms: None,
+                fade_out_ms: 0,
+                anti_click_in: false,
+                speed_pct: 100,
+                keep_pitch: false,
+            }),
+        };
+        let render = |library: &mut SampleLibrary, gain_pct| {
+            let mixes = BTreeSet::from([SourceMix {
+                source: shaped(gain_pct),
+                gain_pct: 100,
+            }]);
+            library.render(&mixes).unwrap()
+        };
+        let kept = 101;
+        render(&mut library, kept);
+        for gain_pct in 102..102 + 2 * MAX_SHAPED as u16 {
+            render(&mut library, gain_pct);
+            render(&mut library, kept);
+        }
+        assert_eq!(library.processed.len(), MAX_SHAPED);
+        let shaped_conformed = library.conformed.keys().filter(|(s, _)| is_shaped(s));
+        assert_eq!(shaped_conformed.count(), MAX_SHAPED);
+        assert_eq!(library.cache.len(), 1, "the raw decode is kept");
+        let Source::File { fx: Some(key), .. } = shaped(kept) else {
+            unreachable!()
+        };
+        assert!(
+            library
+                .processed
+                .contains_key(&(PathBuf::from("kick.wav"), key))
+        );
+        assert!(library.conformed.contains_key(&(shaped(kept), 1)));
+        let Source::File {
+            fx: Some(first), ..
+        } = shaped(102)
+        else {
+            unreachable!()
+        };
+        assert!(
+            !library
+                .processed
+                .contains_key(&(PathBuf::from("kick.wav"), first))
+        );
     }
 
     #[test]
@@ -354,9 +593,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut library = SampleLibrary::new(dir.path(), None);
         let path = PathBuf::from(r"\\hitsounds-rs-test.invalid\share\kick.wav");
-        let source = Source::File { path: path.clone() };
+        let source = Source::File {
+            path: path.clone(),
+            fx: None,
+        };
         assert!(matches!(
             library.load(&source),
+            Err(RenderError::Untrusted(_))
+        ));
+        // A shaped copy is refused too: it is made from the raw file.
+        let shaped = Source::File {
+            path: path.clone(),
+            fx: hs_core::SampleFx {
+                gain: 2.0,
+                ..hs_core::SampleFx::default()
+            }
+            .to_key(),
+        };
+        assert!(matches!(
+            library.load(&shaped),
             Err(RenderError::Untrusted(_))
         ));
         library.set_trust(std::iter::once(&path).collect());

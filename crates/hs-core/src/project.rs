@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 /// sample fields on `Override::SliderBody`. Format 4 (D-181) adds linked pattern clips
 /// (`patterns`, `clips`), and with them the channel fields of the same release: row
 /// heights, groups, *when stacked* rules and level curves (D-176 to D-179), which a
-/// format-3 app would drop on save. Format 1 to 3 files load and upgrade.
-pub const FORMAT_VERSION: u32 = 4;
+/// format-3 app would drop on save. Format 5 (D-202, D-203, D-206) adds the default
+/// hitnormal, fallback targets, per-channel sample shaping and clip offsets. Format 1 to
+/// 4 files load and upgrade.
+pub const FORMAT_VERSION: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -126,6 +128,193 @@ impl AdditionOnlyNormal {
     }
 }
 
+/// What the always-playing hitnormal is where no channel gives one (D-202): under lone
+/// additions, on empty objects with the *Default hitnormal* fallback, and layered under
+/// other hitnormals when asked.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultHitnormalSource {
+    /// The skin hitnormal of the set the difficulty gives the object (D-91).
+    #[default]
+    Difficulty,
+    /// The skin hitnormal of the top addition's set (D-31).
+    AdditionsSet,
+    /// The skin's `soft-hitnormal` (D-78).
+    SkinSoft,
+    /// The skin's `normal-hitnormal` (D-78).
+    SkinNormal,
+    /// The skin's `drum-hitnormal` (D-78).
+    SkinDrum,
+    /// A 44-byte silent file.
+    Silent,
+    /// A sample file, project-relative under `samples/` (D-202).
+    File { path: PathBuf },
+}
+
+impl From<AdditionOnlyNormal> for DefaultHitnormalSource {
+    fn from(old: AdditionOnlyNormal) -> Self {
+        match old {
+            AdditionOnlyNormal::Difficulty => Self::Difficulty,
+            AdditionOnlyNormal::AdditionsSet => Self::AdditionsSet,
+            AdditionOnlyNormal::SkinNormal => Self::SkinNormal,
+            AdditionOnlyNormal::SkinSoft => Self::SkinSoft,
+            AdditionOnlyNormal::SkinDrum => Self::SkinDrum,
+            AdditionOnlyNormal::Silent => Self::Silent,
+        }
+    }
+}
+
+/// The project's default hitnormal (D-202), replacing format 4's `addition_only_normal`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct DefaultHitnormal {
+    #[serde(default)]
+    pub source: DefaultHitnormalSource,
+    /// The set a custom file plays in; `Auto` follows the difficulty like `Difficulty`.
+    #[serde(default)]
+    pub sample_set: SampleSet,
+    /// A custom file's volume: `None` matches the moment's volume, `Some(v)` is fixed
+    /// in `0.05..=1.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f32>,
+    /// Also layer it under moments that already have a hitnormal channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge_with_hitnormals: bool,
+}
+
+impl DefaultHitnormal {
+    pub fn new(source: DefaultHitnormalSource) -> Self {
+        Self {
+            source,
+            ..Self::default()
+        }
+    }
+
+    /// A custom sample file.
+    pub fn file(&self) -> Option<&Path> {
+        match &self.source {
+            DefaultHitnormalSource::File { path } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The hitnormal's own sample set when it doesn't follow the additions (D-78, D-91,
+    /// D-202). `point_set` is the set the difficulty gives the object; `Auto` when there
+    /// is no difficulty (the base layer).
+    pub fn hitnormal_set(&self, point_set: SampleSet) -> Option<SampleSet> {
+        let difficulty = (point_set != SampleSet::Auto).then_some(point_set);
+        match self.source {
+            DefaultHitnormalSource::Difficulty => difficulty,
+            DefaultHitnormalSource::SkinNormal => Some(SampleSet::Normal),
+            DefaultHitnormalSource::SkinSoft => Some(SampleSet::Soft),
+            DefaultHitnormalSource::SkinDrum => Some(SampleSet::Drum),
+            DefaultHitnormalSource::File { .. } => (self.sample_set != SampleSet::Auto)
+                .then_some(self.sample_set)
+                .or(difficulty),
+            DefaultHitnormalSource::AdditionsSet | DefaultHitnormalSource::Silent => None,
+        }
+    }
+
+    /// What it sounds like when it plays as the hitnormal of `set`.
+    pub fn source_in(&self, set: SampleSet) -> crate::packing::Source {
+        use crate::packing::Source;
+        match &self.source {
+            DefaultHitnormalSource::Silent => Source::Silent,
+            DefaultHitnormalSource::File { path } => Source::File {
+                path: path.clone(),
+                fx: None,
+            },
+            _ => Source::Skin {
+                set,
+                sound: osu_format::Hitsound::Normal,
+            },
+        }
+    }
+
+    /// The fixed volume of a custom file; `None` matches the moment (D-202).
+    pub fn fixed_volume(&self) -> Option<f32> {
+        self.file().and(self.volume)
+    }
+
+    pub fn is_silent(&self) -> bool {
+        self.source == DefaultHitnormalSource::Silent
+    }
+
+    /// The volume inside `0.05..=1.0` (`None` when not finite), and the set never Auto
+    /// for a skin source's purposes.
+    pub fn normalized(&self) -> Self {
+        let mut out = self.clone();
+        out.volume = self
+            .volume
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.05, 1.0));
+        out
+    }
+}
+
+/// What an object no event lands on plays (D-18, D-202).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FallbackTarget {
+    #[default]
+    None,
+    Channel(ChannelId),
+    /// The project's default hitnormal (D-202).
+    DefaultHitnormal,
+}
+
+impl FallbackTarget {
+    pub fn channel(self) -> Option<ChannelId> {
+        match self {
+            Self::Channel(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn is_none(self) -> bool {
+        self == Self::None
+    }
+}
+
+impl From<Option<ChannelId>> for FallbackTarget {
+    fn from(channel: Option<ChannelId>) -> Self {
+        channel.map_or(Self::None, Self::Channel)
+    }
+}
+
+/// Written as format 4 wrote `Option<ChannelId>`: `null` or the channel id, plus the
+/// string `"default_hitnormal"` (D-202).
+impl Serialize for FallbackTarget {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::None => s.serialize_none(),
+            Self::Channel(id) => s.serialize_some(id),
+            Self::DefaultHitnormal => s.serialize_str("default_hitnormal"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for FallbackTarget {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Id(ChannelId),
+            Name(String),
+            Channel { channel: ChannelId },
+        }
+        match Option::<Raw>::deserialize(d)? {
+            None => Ok(Self::None),
+            Some(Raw::Id(id) | Raw::Channel { channel: id }) => Ok(Self::Channel(id)),
+            Some(Raw::Name(name)) => match name.as_str() {
+                "default_hitnormal" => Ok(Self::DefaultHitnormal),
+                "none" | "" => Ok(Self::None),
+                other => Err(serde::de::Error::custom(format!(
+                    "unknown fallback {other:?}"
+                ))),
+            },
+        }
+    }
+}
+
 /// The file type of exported hitsound samples (D-69), as in Mapping Tools' Hitsound
 /// Studio. A 44-byte blank is always WAV, which the ranking criteria require.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -157,8 +346,13 @@ pub struct ExportSettings {
     /// Events closer than this are one moment (Mapping Tools `ZipLayersLeniency`: 15).
     #[serde(default = "fifteen")]
     pub grouping_leniency_ms: f64,
+    /// The hitnormal under lone additions, on *Default hitnormal* fallbacks and, when
+    /// asked, under other hitnormals (D-202).
     #[serde(default)]
-    pub addition_only_normal: AdditionOnlyNormal,
+    pub default_hitnormal: DefaultHitnormal,
+    /// Format-1 to 4 setting migrated into `default_hitnormal` on load (D-202).
+    #[serde(rename = "addition_only_normal", default, skip_serializing)]
+    pub legacy_addition_only_normal: Option<AdditionOnlyNormal>,
     /// Let a re-export add new custom indices to the saved schema (Mapping Tools
     /// "allow growth"). When off, the saved schema must already fit every hit.
     #[serde(default = "yes")]
@@ -221,7 +415,8 @@ impl Default for ExportSettings {
             first_custom_index: 1,
             body_sample_first_index: 100,
             grouping_leniency_ms: 15.0,
-            addition_only_normal: AdditionOnlyNormal::Difficulty,
+            default_hitnormal: DefaultHitnormal::default(),
+            legacy_addition_only_normal: None,
             allow_growth: true,
             auto_fix: true,
             take_over_samples: false,
@@ -251,9 +446,10 @@ pub struct Project {
     /// Order = mixing priority: index 0 is the top channel and wins clashes (D-09).
     #[serde(default)]
     pub channels: Vec<Channel>,
-    /// Channel used for objects no event lands on (e.g. a soft-hitnormal channel).
+    /// What objects no event lands on play: a channel (e.g. a soft-hitnormal channel)
+    /// or the default hitnormal (D-18, D-202).
     #[serde(default)]
-    pub fallback: Option<ChannelId>,
+    pub fallback: FallbackTarget,
     /// Master volume envelope shared by every difficulty (D-44).
     #[serde(default)]
     pub volume: crate::VolumeEnvelope,
@@ -296,7 +492,7 @@ impl Project {
             legacy_skin_dir: None,
             audio: AudioSettings::default(),
             channels: Vec::new(),
-            fallback: None,
+            fallback: FallbackTarget::None,
             volume: crate::VolumeEnvelope::default(),
             diffs: Vec::new(),
             export: ExportSettings::default(),
@@ -433,6 +629,11 @@ impl Project {
             self.export.legacy_mute_slider_ticks = false;
         }
         self.export.slider_samples.normalize();
+        // D-202: format 1-4 `addition_only_normal` becomes the default hitnormal's source.
+        if let Some(old) = self.export.legacy_addition_only_normal.take() {
+            self.export.default_hitnormal.source = old.into();
+        }
+        self.export.default_hitnormal = self.export.default_hitnormal.normalized();
         self.volume = crate::VolumeEnvelope::new(std::mem::take(&mut self.volume.points));
         for diff in &mut self.diffs {
             if !diff.match_leniency_ms.is_finite() {
@@ -466,6 +667,12 @@ impl Project {
                 channel.volume = channel.volume.clamp(0.0, 1.0);
             }
             channel.level = crate::VolumeEnvelope::new(std::mem::take(&mut channel.level.points));
+            // D-203: shaping only lives on sample channels, clamped and snapped.
+            channel.sample_fx = if channel.is_instrument() {
+                crate::SampleFx::default()
+            } else {
+                channel.sample_fx.normalized()
+            };
             let heights = crate::channel::ROW_HEIGHTS;
             channel.row_height = channel
                 .row_height
@@ -520,7 +727,7 @@ mod tests {
         c.add_event(1000);
         c.add_event(500);
         let id = p.add_channel(c);
-        p.fallback = Some(id);
+        p.fallback = FallbackTarget::Channel(id);
         p.diffs
             .push(DiffProfile::new("Artist - Title (me) [Hard].osu", "Hard"));
         let json = serde_json::to_string(&p).unwrap();
@@ -733,7 +940,7 @@ mod tests {
         });
         std::fs::write(&path, v3.to_string()).unwrap();
         let mut p = Project::load(&path).unwrap();
-        assert_eq!(p.format_version, 4);
+        assert_eq!(p.format_version, FORMAT_VERSION);
         assert!(p.patterns.is_empty() && p.clips.is_empty());
         assert_eq!(p.channels[0].events, vec![0, 500]);
         p.save(&path).unwrap();
@@ -759,6 +966,7 @@ mod tests {
                 pattern: 1,
                 start: 1000,
                 end: 2000,
+                offset_ticks: 0,
                 hits,
             }],
         })
@@ -769,7 +977,7 @@ mod tests {
         assert_eq!(back, p);
         let mut json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(json["format_version"], 4);
+        assert_eq!(json["format_version"], FORMAT_VERSION);
         assert_eq!(
             json["clips"][0]["hits"],
             serde_json::json!([[1, 1000], [1, 1500]])
@@ -794,42 +1002,114 @@ mod tests {
     fn a_newer_format_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("project.json");
-        std::fs::write(&path, r#"{"format_version":5,"name":"t","mapset_dir":"m"}"#).unwrap();
+        std::fs::write(&path, r#"{"format_version":6,"name":"t","mapset_dir":"m"}"#).unwrap();
         assert!(matches!(
             Project::load(&path),
-            Err(ProjectError::TooNew { found: 5 })
+            Err(ProjectError::TooNew { found: 6 })
         ));
     }
 
     #[test]
-    fn addition_only_normal_keeps_its_old_names() {
-        // D-91: the old default becomes the new one, the difficulty's set.
-        let old: ExportSettings =
-            serde_json::from_str(r#"{"addition_only_normal":"skin_default"}"#).unwrap();
-        assert_eq!(old.addition_only_normal, AdditionOnlyNormal::Difficulty);
-        let missing: ExportSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(missing.addition_only_normal, AdditionOnlyNormal::Difficulty);
-        let json = serde_json::to_value(ExportSettings::default()).unwrap();
-        assert_eq!(json["addition_only_normal"], "difficulty");
-        let additions: ExportSettings =
-            serde_json::from_str(r#"{"addition_only_normal":"additions_set"}"#).unwrap();
-        assert_eq!(
-            additions.addition_only_normal,
-            AdditionOnlyNormal::AdditionsSet
-        );
-        let silent: ExportSettings =
-            serde_json::from_str(r#"{"addition_only_normal":"silent"}"#).unwrap();
-        assert_eq!(silent.addition_only_normal, AdditionOnlyNormal::Silent);
-        let soft = ExportSettings {
-            addition_only_normal: AdditionOnlyNormal::SkinSoft,
-            ..ExportSettings::default()
+    fn addition_only_normal_migrates_into_the_default_hitnormal() {
+        // D-91, D-202: the old names load, `skin_default` as the difficulty's set, and
+        // the old field is never written back.
+        let load = |export: serde_json::Value| {
+            Project::from_value(serde_json::json!({
+                "format_version": 4, "name": "t", "mapset_dir": "m", "export": export
+            }))
+            .unwrap()
         };
-        let json = serde_json::to_value(&soft).unwrap();
-        assert_eq!(json["addition_only_normal"], "skin_soft");
+        for (old, new) in [
+            ("skin_default", DefaultHitnormalSource::Difficulty),
+            ("difficulty", DefaultHitnormalSource::Difficulty),
+            ("additions_set", DefaultHitnormalSource::AdditionsSet),
+            ("skin_soft", DefaultHitnormalSource::SkinSoft),
+            ("skin_normal", DefaultHitnormalSource::SkinNormal),
+            ("skin_drum", DefaultHitnormalSource::SkinDrum),
+            ("silent", DefaultHitnormalSource::Silent),
+        ] {
+            let p = load(serde_json::json!({ "addition_only_normal": old }));
+            assert_eq!(
+                p.export.default_hitnormal,
+                DefaultHitnormal::new(new),
+                "{old}"
+            );
+            assert_eq!(p.export.legacy_addition_only_normal, None);
+            let json = serde_json::to_value(&p).unwrap();
+            assert!(json["export"].get("addition_only_normal").is_none());
+            assert_eq!(Project::from_value(json).unwrap(), p);
+        }
         assert_eq!(
-            serde_json::from_value::<ExportSettings>(json).unwrap(),
-            soft
+            load(serde_json::json!({})).export.default_hitnormal,
+            DefaultHitnormal::default()
         );
+        // A custom file with a fixed volume round-trips; a wild volume is clamped.
+        let mut p = Project::new("t", "m");
+        p.export.default_hitnormal = DefaultHitnormal {
+            source: DefaultHitnormalSource::File {
+                path: "samples/soft-hitnormal.wav".into(),
+            },
+            sample_set: SampleSet::Soft,
+            volume: Some(0.6),
+            merge_with_hitnormals: true,
+        };
+        let mut json = serde_json::to_value(&p).unwrap();
+        assert_eq!(
+            json["export"]["default_hitnormal"]["source"],
+            serde_json::json!({"file": {"path": "samples/soft-hitnormal.wav"}})
+        );
+        assert_eq!(Project::from_value(json.clone()).unwrap(), p);
+        json["export"]["default_hitnormal"]["volume"] = 7.0.into();
+        let loaded = Project::from_value(json).unwrap();
+        assert_eq!(loaded.export.default_hitnormal.volume, Some(1.0));
+    }
+
+    #[test]
+    fn fallback_targets_read_format_4_values() {
+        // D-202: `null` and a channel id as format 4 wrote them, plus the new name.
+        let read = |v: serde_json::Value| serde_json::from_value::<FallbackTarget>(v).unwrap();
+        assert_eq!(read(serde_json::Value::Null), FallbackTarget::None);
+        assert_eq!(read(3.into()), FallbackTarget::Channel(3));
+        assert_eq!(
+            read("default_hitnormal".into()),
+            FallbackTarget::DefaultHitnormal
+        );
+        for target in [
+            FallbackTarget::None,
+            FallbackTarget::Channel(7),
+            FallbackTarget::DefaultHitnormal,
+        ] {
+            assert_eq!(read(serde_json::to_value(target).unwrap()), target);
+        }
+        assert_eq!(serde_json::to_value(FallbackTarget::Channel(7)).unwrap(), 7);
+        let p: Project = serde_json::from_str(
+            r#"{"format_version":4,"name":"t","mapset_dir":"m","fallback":2,
+                "diffs":[{"file":"a.osu","label":"A","fallback":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.fallback, FallbackTarget::Channel(2));
+        assert_eq!(p.diffs[0].fallback, FallbackTarget::None);
+        let missing: Project =
+            serde_json::from_str(r#"{"format_version":4,"name":"t","mapset_dir":"m"}"#).unwrap();
+        assert_eq!(missing.fallback, FallbackTarget::None);
+    }
+
+    #[test]
+    fn sample_fx_is_written_only_when_set_and_sanitized_on_load() {
+        // D-203.
+        let mut p = Project::new("t", "m");
+        p.add_channel(Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal));
+        let json = serde_json::to_value(&p).unwrap();
+        assert!(json["channels"][0].get("sample_fx").is_none());
+        p.channels[0].sample_fx.gain = 2.0;
+        let mut json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["channels"][0]["sample_fx"]["gain"], 2.0);
+        assert_eq!(Project::from_value(json.clone()).unwrap(), p);
+        json["channels"][0]["sample_fx"] = serde_json::json!({"gain": 99.0, "speed": 0.0001,
+            "start_ms": 30, "end_ms": 10});
+        let loaded = Project::from_value(json).unwrap();
+        let fx = loaded.channels[0].sample_fx;
+        assert_eq!((fx.gain, fx.speed, fx.end_ms), (4.0, 0.25, None));
     }
 
     #[test]

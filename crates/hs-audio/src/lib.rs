@@ -7,6 +7,8 @@
 //! * [`mixer`]: the real-time mix of song and scheduled hitsound voices; [`engine`]
 //!   runs it on the output device.
 //! * [`stretch`]: keeps the song's pitch when playback is slowed (D-90).
+//! * [`fx`]: non-destructive shaping of one sample: trim, fades, speed, gain and clip
+//!   (D-203).
 //! * [`peaks`]: waveform overview for the timeline.
 //! * [`soundfont`]: SoundFont notes rendered to samples (D-100).
 //! * [`guard`]: a decoder panic on a bad file becomes an error (D-130).
@@ -16,6 +18,7 @@
 pub mod buffer;
 pub mod decode;
 pub mod engine;
+pub mod fx;
 pub mod guard;
 pub mod mix;
 pub mod mixer;
@@ -32,6 +35,8 @@ pub use decode::{
     DecodeError, Mp3Trim, decode_bytes, decode_file, decode_file_with_mp3_trim, duration_ms,
 };
 pub use engine::{Engine, EngineError};
-pub use mixer::{Command, FILE_VOICES, Mixer, SKIN_DEFAULT_VOICES, Scheduled, cut_short};
+pub use mixer::{
+    Command, FILE_VOICES, LoopRegion, Mixer, SKIN_DEFAULT_VOICES, Scheduled, cut_short,
+};
 pub use resample::{conform, resample};
 pub use transport::{MonitorSource, TransportState};

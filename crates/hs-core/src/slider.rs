@@ -85,7 +85,10 @@ impl SliderSample {
                 gain_pct: 100,
             },
             Self::File { path, .. } => SourceMix {
-                source: Source::File { path: path.clone() },
+                source: Source::File {
+                    path: path.clone(),
+                    fx: None,
+                },
                 gain_pct: self.gain_pct(),
             },
         }

@@ -2,6 +2,10 @@
 /// silence, which loading trims from both ends (D-180). The export's auto-fix uses the
 /// same share for leading silence (D-12).
 pub const SILENCE_SHARE: f32 = 0.001;
+/// A hit's impact is taken to arrive when its signal first reaches this share of its
+/// peak: the export's late-peak check (D-12) and the editor's badge (D-203) share it.
+/// Modelled on Mapset Verifier's delay check; the exact share is **unverified**.
+pub const IMPACT_SHARE: f32 = 0.5;
 
 /// Interleaved f32 PCM.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +52,13 @@ impl AudioBuffer {
         self.samples[i * ch..(i + 1) * ch]
             .iter()
             .fold(0.0, |m, s| m.max(s.abs()))
+    }
+
+    /// The first frame reaching [`IMPACT_SHARE`] of the peak: when the hit is heard
+    /// (0 for a silent or empty buffer).
+    pub fn impact_frame(&self) -> usize {
+        self.first_frame_above(self.peak() * IMPACT_SHARE)
+            .unwrap_or(0)
     }
 
     /// First frame whose level reaches `threshold`, if any.

@@ -2,8 +2,8 @@
 
 use crate::Notice;
 use hs_audio::{
-    AudioBuffer, Command, Engine, FILE_VOICES, MonitorSource, Mp3Trim, SKIN_DEFAULT_VOICES,
-    Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
+    AudioBuffer, Command, Engine, FILE_VOICES, LoopRegion, MonitorSource, Mp3Trim,
+    SKIN_DEFAULT_VOICES, Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
 };
 use hs_core::packing::{Source, SourceMix};
 use hs_core::project::Monitor;
@@ -151,6 +151,19 @@ pub struct Playback {
     /// file, as stable does past 8 at once (OQ-11, design.md §12.8).
     cut_short: Vec<hs_core::Ms>,
     pub waveform_version: u32,
+    /// The song's schedule as last sent, to put back when a pattern loop stops.
+    song_schedule: Vec<Scheduled>,
+    /// A pattern loop playing instead of the song (D-206). Behind a lock so a transport
+    /// command, which only reads the session, can end it.
+    looping: std::sync::Mutex<Option<Looping>>,
+}
+
+/// What a pattern loop replaced (D-206).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Looping {
+    /// Where the song's playhead was, to return to.
+    resume_ms: f64,
+    length_ms: f64,
 }
 
 impl Playback {
@@ -168,7 +181,18 @@ impl Playback {
             preview_warnings: BTreeSet::new(),
             cut_short: Vec::new(),
             waveform_version: 0,
+            song_schedule: Vec::new(),
+            looping: std::sync::Mutex::new(None),
         }
+    }
+
+    fn loop_state(&self) -> Option<Looping> {
+        *self.looping.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The length of the pattern loop playing, if one is (D-206).
+    pub fn loop_length_ms(&self) -> Option<f64> {
+        self.loop_state().map(|l| l.length_ms)
     }
 
     /// Where the preview cuts a sample short (OQ-11), in song ms.
@@ -300,7 +324,35 @@ impl Playback {
                 return;
             }
         };
-        let Ok(engine) = &self.engine else { return };
+        if self.engine.is_err() {
+            return;
+        }
+        let schedule = self.render_schedule(hits, library, fix);
+        self.cut_short = hs_audio::cut_short(&schedule)
+            .into_iter()
+            .map(|time| time.round() as hs_core::Ms)
+            .collect();
+        self.cut_short.dedup();
+        self.song_schedule = schedule.clone();
+        // D-206: a pattern loop keeps playing; the song's schedule waits for its end.
+        if self.loop_state().is_none()
+            && let Ok(engine) = &self.engine
+        {
+            engine.send(Command::SetSchedule(schedule));
+        }
+    }
+
+    /// Renders previewed hits into the mixer's schedule, sorted by time, reusing renders
+    /// of the same content.
+    fn render_schedule(
+        &mut self,
+        hits: Vec<hs_export::PreviewHit>,
+        library: &mut SampleLibrary,
+        fix: bool,
+    ) -> Vec<Scheduled> {
+        let Ok(engine) = &self.engine else {
+            return Vec::new();
+        };
         self.render_gen = self.render_gen.wrapping_add(1);
         let epoch = self.render_gen;
         let mut schedule = Vec::with_capacity(hits.len());
@@ -347,12 +399,85 @@ impl Playback {
             self.renders.retain(|_, (last_gen, _)| *last_gen == epoch);
         }
         schedule.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
-        self.cut_short = hs_audio::cut_short(&schedule)
-            .into_iter()
-            .map(|time| time.round() as hs_core::Ms)
-            .collect();
-        self.cut_short.dedup();
-        engine.send(Command::SetSchedule(schedule));
+        schedule
+    }
+
+    /// Plays `hits`, laid from 0 over `length_ms`, as a seamless loop without the song
+    /// (D-206), from the top: what still rings from a previous loop stops. Switching
+    /// from another loop keeps that loop's `resume_ms`, where the song's playhead
+    /// returns to; else it is `resume_ms`.
+    pub fn start_loop(
+        &mut self,
+        hits: Vec<hs_export::PreviewHit>,
+        library: &mut SampleLibrary,
+        fix: bool,
+        length_ms: f64,
+        resume_ms: f64,
+    ) -> Result<(), String> {
+        self.lay_loop(hits, library, fix, length_ms, Some(resume_ms))
+    }
+
+    /// Replaces the sound of the loop playing after an edit of its own pattern
+    /// (D-206), keeping its place. An error when no loop plays.
+    pub fn refresh_loop(
+        &mut self,
+        hits: Vec<hs_export::PreviewHit>,
+        library: &mut SampleLibrary,
+        fix: bool,
+        length_ms: f64,
+    ) -> Result<(), String> {
+        self.lay_loop(hits, library, fix, length_ms, None)
+    }
+
+    /// [`Self::start_loop`] with `Some(resume_ms)`, [`Self::refresh_loop`] with `None`.
+    fn lay_loop(
+        &mut self,
+        hits: Vec<hs_export::PreviewHit>,
+        library: &mut SampleLibrary,
+        fix: bool,
+        length_ms: f64,
+        restart: Option<f64>,
+    ) -> Result<(), String> {
+        if !length_ms.is_finite() || length_ms <= 1.0 {
+            return Err("The pattern is too short to loop.".into());
+        }
+        self.engine.as_ref().map_err(Clone::clone)?;
+        if restart.is_none() && self.loop_state().is_none() {
+            return Err("No pattern loop is playing.".into());
+        }
+        let schedule = self.render_schedule(hits, library, fix);
+        let engine = self.engine.as_ref().map_err(Clone::clone)?;
+        let mut looping = self.looping.lock().unwrap_or_else(|e| e.into_inner());
+        let commands = loop_commands(&mut looping, schedule, length_ms, restart)
+            .ok_or("No pattern loop is playing.")?;
+        for command in commands {
+            engine.send(command);
+        }
+        Ok(())
+    }
+
+    /// Ends a pattern loop (D-206): the song's schedule comes back and, when `resume`,
+    /// the playhead goes back where it was, paused. Whether a loop was playing.
+    pub fn stop_loop(&self, resume: bool) -> bool {
+        let mut looping = self.looping.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(commands) = unloop_commands(&mut looping, &self.song_schedule, resume) else {
+            return false;
+        };
+        if let Ok(engine) = &self.engine {
+            for command in commands {
+                engine.send(command);
+            }
+        }
+        true
+    }
+
+    /// Marks a loop as playing without an output device, for session tests.
+    #[cfg(test)]
+    pub(crate) fn fake_loop(&self, resume_ms: f64, length_ms: f64) {
+        *self.looping.lock().unwrap_or_else(|e| e.into_inner()) = Some(Looping {
+            resume_ms,
+            length_ms,
+        });
     }
 
     pub fn audition(&self, audio: &AudioBuffer, gain: f32) -> Result<(), String> {
@@ -406,9 +531,107 @@ fn voice_limit(content: &BTreeSet<SourceMix>) -> u8 {
     }
 }
 
+/// What laying a pattern loop sends (D-206), updating `looping`. `restart` holds the
+/// song position to return to: the loop starts from the top, a seek clearing what
+/// still rings, and an earlier loop's position wins. `None` refreshes the loop
+/// playing in place, and gives `None` when there is none.
+fn loop_commands(
+    looping: &mut Option<Looping>,
+    schedule: Vec<Scheduled>,
+    length_ms: f64,
+    restart: Option<f64>,
+) -> Option<Vec<Command>> {
+    let resume_ms = match (*looping, restart) {
+        (Some(l), _) => l.resume_ms,
+        (None, Some(resume_ms)) => resume_ms,
+        (None, None) => return None,
+    };
+    *looping = Some(Looping {
+        resume_ms,
+        length_ms,
+    });
+    let mut out = vec![
+        Command::SetSchedule(schedule),
+        Command::SetLoop(Some(LoopRegion {
+            start_ms: 0.0,
+            end_ms: length_ms,
+            music: false,
+        })),
+    ];
+    if restart.is_some() {
+        out.extend([Command::Seek(0.0), Command::Play]);
+    }
+    Some(out)
+}
+
+/// What ending a pattern loop sends (D-206), or `None` when none plays.
+fn unloop_commands(
+    looping: &mut Option<Looping>,
+    song_schedule: &[Scheduled],
+    resume: bool,
+) -> Option<Vec<Command>> {
+    let state = looping.take()?;
+    let mut out = vec![
+        Command::SetLoop(None),
+        Command::Pause,
+        Command::SetSchedule(song_schedule.to_vec()),
+    ];
+    if resume {
+        out.push(Command::Seek(state.resume_ms));
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names(commands: &[Command]) -> Vec<String> {
+        commands
+            .iter()
+            .map(|c| match c {
+                Command::Seek(ms) => format!("Seek({ms})"),
+                Command::SetLoop(Some(r)) => format!("Loop({})", r.end_ms),
+                Command::SetLoop(None) => "Unloop".into(),
+                other => format!("{other:?}")
+                    .split(['(', ' ', '{'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn switching_patterns_restarts_from_the_top_and_keeps_the_songs_place() {
+        // D-206: pattern A from song 5000 ms, then B. B starts from its top with A's
+        // ringing voices cleared, and stopping goes back to 5000 ms, not B's place.
+        let mut looping = None;
+        let a = loop_commands(&mut looping, Vec::new(), 1000.0, Some(5000.0)).unwrap();
+        assert_eq!(names(&a), ["SetSchedule", "Loop(1000)", "Seek(0)", "Play"]);
+        let b = loop_commands(&mut looping, Vec::new(), 2000.0, Some(750.0)).unwrap();
+        assert_eq!(names(&b), ["SetSchedule", "Loop(2000)", "Seek(0)", "Play"]);
+        assert_eq!(
+            looping,
+            Some(Looping {
+                resume_ms: 5000.0,
+                length_ms: 2000.0
+            })
+        );
+        // An edit of B while it loops keeps its place.
+        let edit = loop_commands(&mut looping, Vec::new(), 1500.0, None).unwrap();
+        assert_eq!(names(&edit), ["SetSchedule", "Loop(1500)"]);
+        let stop = unloop_commands(&mut looping, &[], true).unwrap();
+        assert_eq!(
+            names(&stop),
+            ["Unloop", "Pause", "SetSchedule", "Seek(5000)"]
+        );
+        assert_eq!(looping, None);
+        // Nothing to refresh or stop once it ended.
+        assert!(loop_commands(&mut looping, Vec::new(), 1500.0, None).is_none());
+        assert!(unloop_commands(&mut looping, &[], true).is_none());
+        assert_eq!(looping, None);
+    }
 
     #[test]
     fn skin_defaults_keep_five_playbacks_and_files_eight() {
@@ -423,6 +646,7 @@ mod tests {
         });
         let file = mix(Source::File {
             path: "a.wav".into(),
+            fx: None,
         });
         assert_eq!(
             voice_limit(&BTreeSet::from([skin.clone()])),
@@ -461,6 +685,8 @@ mod tests {
             preview_warnings: BTreeSet::new(),
             cut_short: Vec::new(),
             waveform_version: 0,
+            song_schedule: Vec::new(),
+            looping: std::sync::Mutex::new(None),
         };
         let original = Some(song_path.as_path());
         let stem = Some(stem_path.as_path());

@@ -19,7 +19,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icons;
 use hs_core::{
     Edit,
-    project::{AdditionOnlyNormal, ExportSettings, Monitor},
+    project::{AdditionOnlyNormal, DefaultHitnormal, ExportSettings, Monitor},
 };
 use hs_session::Transport;
 use std::path::Path;
@@ -1983,16 +1983,24 @@ fn project_settings(
         });
         widgets::section(ui, &i18n::t("project-fallback-channel"), |ui| {
             let mut fallback = project.project.fallback;
-            let current = fallback
-                .and_then(|id| project.project.channel(id))
-                .map_or_else(|| i18n::t("project-none"), |channel| channel.name.clone());
+            let current = crate::export_view::fallback_label(&project.project, fallback, || {
+                i18n::t("project-none")
+            });
             egui::ComboBox::from_id_salt("default-fallback")
                 .selected_text(current)
                 .width(220.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut fallback, None, i18n::t("project-none"));
+                    ui.selectable_value(
+                        &mut fallback,
+                        hs_core::FallbackTarget::None,
+                        i18n::t("project-none"),
+                    );
                     for channel in &project.project.channels {
-                        ui.selectable_value(&mut fallback, Some(channel.id), &channel.name);
+                        ui.selectable_value(
+                            &mut fallback,
+                            hs_core::FallbackTarget::Channel(channel.id),
+                            &channel.name,
+                        );
                     }
                 });
             if fallback != project.project.fallback {
@@ -2005,19 +2013,23 @@ fn project_settings(
             &i18n::t("project-hitnormal-under-lone-additions"),
             |ui| {
                 let export = &project.project.export;
-                let mut choice = export.addition_only_normal;
+                let mut choice = export.default_hitnormal.source.clone();
                 egui::ComboBox::from_id_salt("addition-only-normal")
-                    .selected_text(addition_only_label(choice))
+                    .selected_text(addition_only_label(&choice))
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        for option in AdditionOnlyNormal::ALL {
-                            ui.selectable_value(&mut choice, option, addition_only_label(option));
+                        for option in AdditionOnlyNormal::ALL.map(Into::into) {
+                            let label = addition_only_label(&option);
+                            ui.selectable_value(&mut choice, option, label);
                         }
                     });
-                if choice != export.addition_only_normal {
+                if choice != export.default_hitnormal.source {
                     emit(Intent::Job(Job::Edit(Edit::SetExport {
                         export: ExportSettings {
-                            addition_only_normal: choice,
+                            default_hitnormal: DefaultHitnormal {
+                                source: choice,
+                                ..export.default_hitnormal.clone()
+                            },
                             ..export.clone()
                         },
                     })));

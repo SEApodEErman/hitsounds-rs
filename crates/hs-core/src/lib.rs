@@ -24,6 +24,7 @@ pub mod pattern;
 pub mod project;
 pub mod projection;
 pub mod resolve;
+pub mod sample_fx;
 pub mod slider;
 pub mod volume;
 
@@ -34,10 +35,13 @@ pub use group::{ChannelGroup, GroupId};
 pub use instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
 pub use mute::SliderEndMute;
 pub use pattern::{Clip, ClipId, Pattern, PatternId, Step};
-pub use project::{Project, ProjectError, StemOrigin};
+pub use project::{
+    DefaultHitnormal, DefaultHitnormalSource, FallbackTarget, Project, ProjectError, StemOrigin,
+};
 pub use projection::{
     DiffTimeline, Edge, EdgeKind, HitKind, ProjectedHit, Projection, Target, Warning,
 };
+pub use sample_fx::{SampleFx, SampleFxKey};
 pub use slider::{PerSet, SliderDefaults, SliderSample};
 pub use volume::{Curve, VolumeEnvelope, VolumePoint};
 

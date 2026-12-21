@@ -8,7 +8,7 @@
 //! SV, kiai, meter, redlines, positions and everything else are preserved; greenlines
 //! are merged with [`TimingPointChange`] exactly like Mapping Tools does.
 
-use hs_core::packing::CustomIndex;
+use hs_core::packing::{CustomIndex, Source, SourceMix};
 use hs_core::projection::{DiffTimeline, EdgeKind};
 use osu_format::sample::{HitsoundFlags, sample_file_stem, slider_file_stem};
 use osu_format::timing::{active_point, active_point_sorted};
@@ -83,6 +83,21 @@ pub fn apply_hits(
     hits: &[WrittenHit],
     schema: &[CustomIndex],
     general_set: SampleSet,
+) {
+    apply_hits_with_default(timeline, objects, points, hits, schema, general_set, None);
+}
+
+/// [`apply_hits`] where a hitnormal slot holding exactly `default_hitnormal` at full
+/// gain plays the expected default too (D-81 generalised by D-202): a reset edge keeps
+/// such an index, as it keeps one that plays the skin's sound.
+pub fn apply_hits_with_default(
+    timeline: &DiffTimeline,
+    objects: &mut [HitObject],
+    points: &mut Vec<TimingPoint>,
+    hits: &[WrittenHit],
+    schema: &[CustomIndex],
+    general_set: SampleSet,
+    default_hitnormal: Option<&Source>,
 ) {
     let fallback_volume = points.first().map_or(100, |p| p.volume);
     let mut changes = Vec::with_capacity(hits.len());
@@ -204,7 +219,12 @@ pub fn apply_hits(
                 }
             }
         }
-        if plays_skin(&schema_by_index, point.sample_index, &stems) {
+        if plays_default(
+            &schema_by_index,
+            point.sample_index,
+            &stems,
+            default_hitnormal,
+        ) {
             continue;
         }
         let mut change = TimingPointChange::hitsound(TimingPoint {
@@ -239,16 +259,34 @@ pub fn apply_hits(
     }
 }
 
-/// Whether every sound in `stems` plays the skin's own sample at `index`: the index is
-/// 0, or the export writes it and has no file for any of them. An index the export
-/// doesn't write (the mapper's own files) may have any file, so it never counts.
-fn plays_skin(schema: &HashMap<u32, &CustomIndex>, index: u32, stems: &[String]) -> bool {
+/// Whether every sound in `stems` plays the expected default at `index` (D-81, D-202):
+/// the index is 0, or the export writes it and has no file for any of them, or the
+/// file of a hitnormal is the project's default hitnormal alone at full gain. An index
+/// the export doesn't write (the mapper's own files) may have any file, so it never
+/// counts.
+fn plays_default(
+    schema: &HashMap<u32, &CustomIndex>,
+    index: u32,
+    stems: &[String],
+    default_hitnormal: Option<&Source>,
+) -> bool {
+    let is_default = |stem: &str, mixes: &std::collections::BTreeSet<SourceMix>| {
+        stem.ends_with("-hitnormal")
+            && default_hitnormal.is_some_and(|source| {
+                mixes.len() == 1
+                    && mixes
+                        .iter()
+                        .all(|m| &m.source == source && m.gain_pct == 100)
+            })
+    };
     index == 0
         || schema.get(&index).is_some_and(|c| {
             stems.iter().all(|stem| {
-                c.slots
-                    .get(stem)
-                    .is_none_or(|mixes| mixes.is_empty() || !CustomIndex::needs_file(stem, mixes))
+                c.slots.get(stem).is_none_or(|mixes| {
+                    mixes.is_empty()
+                        || !CustomIndex::needs_file(stem, mixes)
+                        || is_default(stem, mixes)
+                })
             })
         })
 }
@@ -386,10 +424,12 @@ SliderTickRate:1
     /// Index 7 holds a custom `drum-hitclap` (the snare) and, optionally, a custom
     /// `soft-hitnormal`.
     fn schema_7(soft_hitnormal: bool) -> Vec<CustomIndex> {
-        use hs_core::packing::{Source, SourceMix};
         let file = |path: &str| {
             std::collections::BTreeSet::from([SourceMix {
-                source: Source::File { path: path.into() },
+                source: Source::File {
+                    path: path.into(),
+                    fx: None,
+                },
                 gain_pct: 100,
             }])
         };

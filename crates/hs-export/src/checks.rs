@@ -29,9 +29,6 @@ pub const MIN_LENGTH_MS: f64 = 25.0;
 /// Smaller sample files play as silence in osu!stable (findings §2).
 pub const MIN_AUDIBLE_BYTES: usize = 1024;
 pub const MAX_PEAK_DELAY_MS: f64 = 5.0;
-/// The impact is taken to arrive when the signal first reaches this share of its peak.
-/// Modelled on Mapset Verifier's delay check; the exact share is **unverified**.
-const IMPACT_SHARE: f32 = 0.5;
 // Below this share of the peak (-60 dB) the start of a sample counts as silence, as a
 // loaded sample does at both ends (D-180).
 use hs_audio::buffer::SILENCE_SHARE;
@@ -40,11 +37,10 @@ fn frames_to_ms(buf: &AudioBuffer, frames: usize) -> f64 {
     frames as f64 * 1000.0 / f64::from(buf.sample_rate.max(1))
 }
 
-/// Time until the signal first reaches half of its peak level.
+/// Time until the signal first reaches half of its peak level
+/// ([`hs_audio::buffer::IMPACT_SHARE`], shared with the editor's badge, D-203).
 pub fn impact_delay_ms(buf: &AudioBuffer) -> f64 {
-    let peak = buf.peak();
-    buf.first_frame_above(peak * IMPACT_SHARE)
-        .map_or(0.0, |f| frames_to_ms(buf, f))
+    frames_to_ms(buf, buf.impact_frame())
 }
 
 /// Continuous looping slider body sounds (`sliderslide`, `sliderwhistle`) skip onset
@@ -124,6 +120,23 @@ pub fn auto_fix_with(buf: &mut AudioBuffer, sustained: bool) -> Vec<SampleFix> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shaping_badge_uses_the_late_peak_rule() {
+        // D-203: a 60 % transient at 1 ms before the 100 % peak at 8 ms is heard at
+        // 1 ms. The editor's badge and the export's LatePeak check must agree.
+        let mut b = AudioBuffer::silent(44_100, 1, 44_100 * 30 / 1000);
+        b.samples[44] = 0.6;
+        b.samples[353] = 1.0;
+        let (out, stats) = hs_audio::fx::process(&b, &hs_audio::fx::FxParams::default());
+        assert_eq!(stats.peak_ms, impact_delay_ms(&out));
+        assert!(stats.peak_ms < MAX_PEAK_DELAY_MS, "{stats:?}");
+        assert!(
+            !check_sample(&out, false)
+                .iter()
+                .any(|i| matches!(i, SampleIssue::LatePeak { .. }))
+        );
+    }
 
     #[test]
     fn flags_short_and_late_samples() {

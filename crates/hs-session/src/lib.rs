@@ -20,8 +20,10 @@ pub mod session;
 pub mod settings;
 pub mod songs;
 mod trim;
+pub mod wave;
 pub use trim::{Cut, Trimmed};
 
+pub use hs_audio::fx::ProcessStats;
 /// For the app's panic hook and its own file readers (D-130).
 pub use hs_audio::guard;
 pub use hs_audio::unmix;
@@ -33,3 +35,4 @@ pub use session::{
     Session, Transport, Workspace, moved_mapset,
 };
 pub use settings::{Levels, Settings};
+pub use wave::SampleWave;

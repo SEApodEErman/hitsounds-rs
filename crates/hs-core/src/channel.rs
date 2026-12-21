@@ -194,6 +194,10 @@ pub struct Channel {
     pub sample: SampleSource,
     /// Linear gain 0.0..=1.0, mapped to osu! volume on export.
     pub volume: f32,
+    /// How a sample file is shaped before mixing (D-203): gain past 100 %, trim,
+    /// fades and speed. Only used with [`SampleSource::File`].
+    #[serde(default, skip_serializing_if = "crate::SampleFx::is_default")]
+    pub sample_fx: crate::SampleFx,
     /// What it does at a moment it shares with a higher channel (D-178).
     #[serde(default, skip_serializing_if = "Stacked::is_keep")]
     pub stacked: Stacked,
@@ -246,6 +250,7 @@ impl Channel {
             hitsound,
             sample: SampleSource::SkinDefault,
             volume: 1.0,
+            sample_fx: crate::SampleFx::default(),
             stacked: Stacked::Keep,
             level: crate::VolumeEnvelope::default(),
             muted: false,

@@ -1631,7 +1631,7 @@ fn check(
             continue;
         };
         let point_set = timeline.edges[i].point_set;
-        let resolved = resolve(&package, scratch.export.addition_only_normal, point_set);
+        let resolved = resolve(&package, &scratch.export.default_hitnormal, point_set);
         let mut out: RebuiltSlots = BTreeMap::new();
         let mut non_silent_normal = false;
         for (stem, mixes) in resolved.requirement.slots {
@@ -1643,7 +1643,7 @@ fn check(
                     non_silent_normal = true;
                 }
                 let key = match &mix.source {
-                    Source::File { path } => part_of.get(path).copied(),
+                    Source::File { path, .. } => part_of.get(path).copied(),
                     Source::Skin { set, sound }
                         if !(*sound == Hitsound::Normal && *set == point_set) =>
                     {

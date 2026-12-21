@@ -77,6 +77,19 @@ pub enum Command {
         buffer: Arc<AudioBuffer>,
         gain: f32,
     },
+    /// Wraps playback around a region, seamlessly (D-206); `None` plays on as usual.
+    /// A playhead outside the region moves to its start.
+    SetLoop(Option<LoopRegion>),
+}
+
+/// A stretch of the timeline playback repeats (D-206, the pattern loop preview).
+/// Voices ringing at the wrap play on, so it never clicks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoopRegion {
+    pub start_ms: f64,
+    pub end_ms: f64,
+    /// Whether the song plays under it.
+    pub music: bool,
 }
 
 struct Voice {
@@ -124,6 +137,7 @@ pub struct Mixer {
     voices: Vec<Voice>,
     scratch: Vec<f32>,
     retire: Option<Sender<Retired>>,
+    looping: Option<LoopRegion>,
 }
 
 impl Mixer {
@@ -148,6 +162,7 @@ impl Mixer {
             voices: Vec::with_capacity(256),
             scratch: Vec::with_capacity(8192),
             retire: None,
+            looping: None,
         }
     }
 
@@ -185,6 +200,19 @@ impl Mixer {
 
     pub fn monitor(&self) -> MonitorSource {
         self.monitor
+    }
+
+    /// The region playback wraps around in, if any (D-206).
+    pub fn looping(&self) -> Option<LoopRegion> {
+        self.looping
+    }
+
+    /// The loop region in frames, when it is a real one.
+    fn loop_frames(&self) -> Option<(f64, f64)> {
+        let l = self.looping?;
+        let (start, end) = (self.frame_of(l.start_ms), self.frame_of(l.end_ms));
+        (start.is_finite() && end.is_finite() && start >= 0.0 && end > start + 1.0)
+            .then_some((start, end))
     }
 
     pub fn position_ms(&self) -> f64 {
@@ -292,6 +320,17 @@ impl Mixer {
                     self.stretcher.reset();
                 }
             }
+            Command::SetLoop(region) => {
+                self.looping = region;
+                if let Some((start, end)) = self.loop_frames()
+                    && !(start..end).contains(&self.pos)
+                {
+                    self.pos = start;
+                    self.voices.retain(|v| !v.hit);
+                    self.stretcher.reset();
+                    self.reset_cursor();
+                }
+            }
             Command::OneShot { buffer, gain } => {
                 if is_stereo(&buffer) && gain.is_finite() {
                     self.voices.push(Voice {
@@ -330,7 +369,12 @@ impl Mixer {
         let was_playing = self.playing;
         let mut played_frames = 0usize;
         if self.playing {
-            let music = self.music();
+            let looped = self.loop_frames();
+            let music = if self.looping.is_some_and(|l| !l.music) {
+                None
+            } else {
+                self.music()
+            };
             let per_ms = f64::from(self.sample_rate) / 1000.0;
             let end = self.frame_of(self.length_ms());
             for i in 0..frames {
@@ -363,7 +407,17 @@ impl Mixer {
                 }
                 played_frames = i + 1;
                 self.pos += self.rate;
-                if self.pos >= end {
+                if let Some((start, stop)) = looped {
+                    if self.pos >= stop {
+                        // D-206: wrap to the start; hits from there on play again and
+                        // ringing voices finish.
+                        self.pos = start + (self.pos - stop).min(stop - start);
+                        self.cursor = self
+                            .schedule
+                            .partition_point(|s| s.time_ms * per_ms < start);
+                        self.stretcher.reset();
+                    }
+                } else if self.pos >= end {
                     self.playing = false;
                     break;
                 }
@@ -581,6 +635,71 @@ mod tests {
         let out = render(&mut m, 10);
         assert_eq!(out[0], 0.5);
         assert!(out[1..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn a_loop_region_repeats_its_hits_and_lets_tails_ring_over_the_wrap() {
+        // D-206: hits at 0 and 50 in a 100 ms loop, with a 30 ms tail on the second.
+        let mut m = Mixer::new(RATE);
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.3)),
+            stem: None,
+        });
+        m.handle(Command::SetVolumes {
+            music: 1.0,
+            hitsounds: 1.0,
+            auditions: 1.0,
+        });
+        m.handle(Command::SetSchedule(vec![
+            Scheduled {
+                time_ms: 0.0,
+                end_ms: None,
+                buffer: click(1, 0.25),
+                gain: 1.0,
+                max_voices: 0,
+            },
+            Scheduled {
+                time_ms: 50.0,
+                end_ms: None,
+                buffer: click(60, 0.125),
+                gain: 1.0,
+                max_voices: 0,
+            },
+            Scheduled {
+                time_ms: 500.0,
+                end_ms: None,
+                buffer: click(1, 0.5),
+                gain: 1.0,
+                max_voices: 0,
+            },
+        ]));
+        m.handle(Command::Seek(400.0));
+        m.handle(Command::SetLoop(Some(LoopRegion {
+            start_ms: 0.0,
+            end_ms: 100.0,
+            music: false,
+        })));
+        assert_eq!(m.position_ms(), 0.0, "moved into the region");
+        m.handle(Command::Play);
+        let mut out = render(&mut m, 120);
+        out.extend(render(&mut m, 130));
+        // No song under the loop, and the hit at 500 never plays.
+        assert_eq!(out[1], 0.0);
+        assert!(out.iter().all(|s| *s != 0.5 && *s != 0.3));
+        // The first hit at 0, 100 and 200; the tail from 50 rings on past 100.
+        for at in [0, 100, 200] {
+            assert_eq!(out[at], 0.25 + if at == 0 { 0.0 } else { 0.125 }, "{at}");
+        }
+        assert_eq!(out[99], 0.125);
+        assert_eq!(out[109], 0.125);
+        assert_eq!(out[110], 0.0, "the tail ends 60 frames after 50");
+        assert_eq!(out[150], 0.125);
+        assert!(m.playing());
+        assert!(m.position_ms() >= 50.0 && m.position_ms() < 51.0);
+        // Cleared: plays on from where it is.
+        m.handle(Command::SetLoop(None));
+        let out = render(&mut m, 500);
+        assert!(out.iter().any(|s| (*s - 0.8).abs() < 1e-6), "song and hit");
     }
 
     #[test]

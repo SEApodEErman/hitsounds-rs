@@ -286,7 +286,7 @@ pub enum Job {
     Separate,
     /// Make a finished separation the project's stem, as one undo step (D-72).
     ApplySeparation(Box<SeparatedStem>),
-    Fallback(Option<u32>),
+    Fallback(hs_core::FallbackTarget),
     History {
         redo: bool,
     },
@@ -3448,7 +3448,7 @@ impl State {
                 let session = active(slot)?;
                 let mut export = request.settings;
                 // Project settings owns these (D-78, D-142); the export page only shows them.
-                export.addition_only_normal = session.project.export.addition_only_normal;
+                export.default_hitnormal = session.project.export.default_hitnormal.clone();
                 export.slider_samples = session.project.export.slider_samples.clone();
                 let mut edits = vec![Edit::SetExport { export }];
                 // D-94: the export view's include switches are the difficulties' own.
@@ -3580,6 +3580,7 @@ fn new_channel(id: u32, name: String, sample: SampleSource, slot: (SampleSet, Hi
             hitsound: slot.1,
             sample,
             volume: 1.0,
+            sample_fx: hs_core::SampleFx::default(),
             stacked: Default::default(),
             kind: ChannelKind::Sample,
             instrument: None,

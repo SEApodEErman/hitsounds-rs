@@ -7,7 +7,7 @@
 //! * which events have no object (orphaned) or land on a slider tick.
 
 use crate::diff::TickPolicy;
-use crate::{ChannelId, DiffProfile, Ms, Project};
+use crate::{ChannelId, DiffProfile, FallbackTarget, Ms, Project};
 use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point_sorted};
 use osu_format::{HitObject, HitObjectKind, OsuDocument, SampleSet, TimingPoint};
 use serde::Serialize;
@@ -299,7 +299,8 @@ pub enum Target {
 pub enum HitKind {
     /// One or more events landed here.
     Matched,
-    /// Nothing landed; the fallback channel plays.
+    /// Nothing landed; the fallback channel plays, or the project's default hitnormal
+    /// when the hit has no channel (D-202).
     Fallback,
     /// Nothing landed and the slider-end mute filter selected it.
     Muted,
@@ -315,7 +316,8 @@ pub enum HitKind {
 pub struct ProjectedHit {
     pub time: Ms,
     pub target: Target,
-    /// Empty for `Muted` and `Empty`.
+    /// Empty for `Muted` and `Empty`, and for a `Fallback` to the default hitnormal
+    /// (D-202).
     pub channels: Vec<ChannelId>,
     pub kind: HitKind,
     /// The events that landed here as `(channel, event time)`, sorted. An instrument
@@ -471,12 +473,18 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
         orphans.push((t, channel));
     }
 
-    // A fallback has no pitch, so an instrument channel never is one (D-96).
-    let usable = |id: &ChannelId| project.channel(*id).is_some_and(|c| !c.is_instrument());
-    let fallback = diff
-        .fallback
-        .filter(usable)
-        .or(project.fallback.filter(usable));
+    // A fallback has no pitch, so an instrument channel never is one (D-96). The
+    // difficulty's own fallback wins over the project's (D-18, D-202). `Some(None)` is
+    // the default hitnormal.
+    let usable = |target: FallbackTarget| match target {
+        FallbackTarget::Channel(id) => project
+            .channel(id)
+            .is_some_and(|c| !c.is_instrument())
+            .then_some(Some(id)),
+        FallbackTarget::DefaultHitnormal => Some(None),
+        FallbackTarget::None => None,
+    };
+    let fallback = usable(diff.fallback).or_else(|| usable(project.fallback));
     let channels_of = |events: &mut Vec<(ChannelId, Ms)>| {
         events.sort_unstable();
         events.dedup();
@@ -515,7 +523,7 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
             out.hits.push(ProjectedHit {
                 time,
                 target,
-                channels: vec![fb],
+                channels: fb.into_iter().collect(),
                 kind: HitKind::Fallback,
                 events,
             });
@@ -601,7 +609,7 @@ mod tests {
     #[test]
     fn edge_without_event_or_fallback_is_an_empty_hit_with_a_warning() {
         let (mut p, _, _) = project_with_kick_and_fallback();
-        p.fallback = None;
+        p.fallback = crate::FallbackTarget::None;
         let out = project(
             &p,
             &DiffProfile::new("hard.osu", "Hard"),
@@ -609,6 +617,31 @@ mod tests {
         );
         assert_eq!(out.hits[1].kind, HitKind::Empty);
         assert!(out.warnings.contains(&Warning::Unhitsounded { time: 2000 }));
+    }
+
+    #[test]
+    fn a_default_hitnormal_fallback_is_a_fallback_with_no_channel() {
+        // D-202: the difficulty's own target wins over the project's, and a muted end
+        // stays muted.
+        let (mut p, kick, soft) = project_with_kick_and_fallback();
+        p.fallback = crate::FallbackTarget::DefaultHitnormal;
+        let diff = DiffProfile::new("hard.osu", "Hard");
+        let out = project(&p, &diff, &timeline(&[1000, 2000]));
+        assert_eq!(out.hits[0].channels, vec![kick]);
+        assert_eq!(
+            (out.hits[1].kind, out.hits[1].channels.clone()),
+            (HitKind::Fallback, vec![])
+        );
+        assert!(!out.warnings.contains(&Warning::Unhitsounded { time: 2000 }));
+        let mut own = diff.clone();
+        own.fallback = crate::FallbackTarget::Channel(soft);
+        let out = project(&p, &own, &timeline(&[1000, 2000]));
+        assert_eq!(out.hits[1].channels, vec![soft]);
+        p.fallback = crate::FallbackTarget::Channel(soft);
+        own.fallback = crate::FallbackTarget::DefaultHitnormal;
+        let out = project(&p, &own, &timeline(&[1000, 2000]));
+        assert!(out.hits[1].channels.is_empty());
+        assert_eq!(out.hits[1].kind, HitKind::Fallback);
     }
 
     #[test]
@@ -674,7 +707,7 @@ mod tests {
             SampleSet::Soft,
             Hitsound::Normal,
         ));
-        p.fallback = Some(soft);
+        p.fallback = crate::FallbackTarget::Channel(soft);
         (p, kick, soft)
     }
 

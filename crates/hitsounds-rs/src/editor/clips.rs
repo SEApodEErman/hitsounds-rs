@@ -76,7 +76,7 @@ pub(crate) fn relaid(view: &ProjectView, pattern: Pattern) -> Edit {
         .iter()
         .filter(|c| c.pattern == pattern.id)
         .map(|c| Clip {
-            hits: pattern.lay(&view.project, c.start, c.end, &view.layer.grid),
+            hits: c.lay(&pattern, &view.project, &view.layer.grid),
             ..c.clone()
         })
         .collect();
@@ -86,7 +86,14 @@ pub(crate) fn relaid(view: &ProjectView, pattern: Pattern) -> Edit {
 /// One clip laid where `start` and `end` say.
 fn moved(view: &ProjectView, clip: &Clip, start: Ms, end: Ms) -> Option<Edit> {
     let pattern = view.project.pattern(clip.pattern)?.clone();
-    let hits = pattern.lay(&view.project, start, end, &view.layer.grid);
+    // D-206: a left-trimmed clip keeps its offset.
+    let hits = pattern.lay_from(
+        &view.project,
+        start,
+        end,
+        clip.offset_ticks,
+        &view.layer.grid,
+    );
     Some(Edit::PutPattern {
         pattern,
         clips: vec![Clip {
@@ -159,6 +166,7 @@ pub(crate) fn from_selection(view: &ProjectView, hits: &[(ChannelId, Ms)]) -> Op
                     pattern: 0,
                     start,
                     end,
+                    offset_ticks: 0,
                     hits: laid,
                 }],
             },
@@ -197,6 +205,7 @@ pub(crate) fn new_pattern(view: &ProjectView, at: f64) -> Option<(Edit, PatternI
             pattern: 0,
             start,
             end,
+            offset_ticks: 0,
             hits: Vec::new(),
         }],
     };
@@ -750,6 +759,7 @@ impl Clips {
                             pattern: pattern.id,
                             start: at,
                             end,
+                            offset_ticks: 0,
                             hits: Vec::new(),
                         };
                         if let Some(change) = moved(view, &clip, at, end) {

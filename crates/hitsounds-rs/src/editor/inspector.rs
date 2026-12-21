@@ -1367,21 +1367,25 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
         widgets::help(ui, &i18n::t("rules-match-within-help"));
 
         widgets::field(ui, &i18n::t("rules-empty-objects"), |ui| {
-            let fallback = props
-                .fallback
-                .and_then(|id| view.project.channel(id))
-                .map_or_else(|| i18n::t("rules-project-fallback"), |c| c.name.clone());
+            let fallback =
+                crate::export_view::fallback_label(&view.project, props.fallback, || {
+                    i18n::t("rules-project-fallback")
+                });
             ComboBox::from_id_salt("diff-fallback")
                 .selected_text(fallback)
                 .width(ui.available_width() - 8.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut props.fallback,
-                        None,
+                        hs_core::FallbackTarget::None,
                         i18n::t("rules-project-fallback"),
                     );
                     for channel in &view.project.channels {
-                        ui.selectable_value(&mut props.fallback, Some(channel.id), &channel.name);
+                        ui.selectable_value(
+                            &mut props.fallback,
+                            hs_core::FallbackTarget::Channel(channel.id),
+                            &channel.name,
+                        );
                     }
                 });
         });

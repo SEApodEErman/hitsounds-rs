@@ -83,9 +83,9 @@ pub struct DiffProfile {
     /// Max distance between a base event and a diff object to count as a match.
     #[serde(default = "default_match_leniency")]
     pub match_leniency_ms: f64,
-    /// Overrides the project fallback for objects no event lands on.
+    /// Overrides the project fallback for objects no event lands on (D-18, D-202).
     #[serde(default)]
-    pub fallback: Option<ChannelId>,
+    pub fallback: crate::FallbackTarget,
     #[serde(default)]
     pub tick_policy: TickPolicy,
     /// Mute empty slider/spinner ends by snap and length (`None` = off).
@@ -113,7 +113,7 @@ impl DiffProfile {
             label: label.into(),
             enabled: true,
             match_leniency_ms: default_match_leniency(),
-            fallback: None,
+            fallback: crate::FallbackTarget::None,
             tick_policy: TickPolicy::Ignore,
             slider_end_mute: None,
             overrides: Vec::new(),

@@ -14,9 +14,9 @@
 //! * **Volume.** The loudest sample at a moment sets the greenline volume; quieter
 //!   samples are baked into the mix at their relative gain.
 
-use crate::project::AdditionOnlyNormal;
+use crate::project::DefaultHitnormal;
 use crate::projection::{HitKind, ProjectedHit, Projection, Target};
-use crate::{Channel, ChannelId, Ms, Project, SampleSource, Stacked};
+use crate::{Channel, ChannelId, Ms, Project, SampleFxKey, SampleSource, Stacked};
 use osu_format::sample::{sample_file_stem, slider_file_stem};
 use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,10 @@ pub enum Source {
     },
     File {
         path: PathBuf,
+        /// The sample shaping baked into the file (D-203). Part of the identity: one
+        /// file shaped two ways is two sources.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fx: Option<SampleFxKey>,
     },
     /// 44-byte silent file.
     Silent,
@@ -94,6 +98,9 @@ pub struct Package {
     pub time: Ms,
     pub target: Target,
     pub samples: Vec<PackedSample>,
+    /// An empty object whose fallback is the project's default hitnormal (D-202):
+    /// [`resolve`] gives it that hitnormal.
+    pub default_hitnormal: bool,
 }
 
 /// The 12-slot requirement or assignment for one custom index.
@@ -234,7 +241,7 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                 for note in ch.notes_at(t) {
                     if let Some(path) = instrument.note_file(note) {
                         let gain = ch.gain_at(hit.time) * note.volume;
-                        samples.push(sample(Source::File { path }, gain));
+                        samples.push(sample(Source::File { path, fx: None }, gain));
                         rules.push(ch.stacked);
                     }
                 }
@@ -245,7 +252,10 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                     set: ch.sample_set,
                     sound: ch.hitsound,
                 },
-                SampleSource::File { path } => Source::File { path: path.clone() },
+                SampleSource::File { path } => Source::File {
+                    path: path.clone(),
+                    fx: ch.sample_fx.to_key(), // D-203
+                },
             };
             // D-179: the level curve sets the channel's share of the mix at this hit.
             samples.push(sample(source, ch.gain_at(hit.time)));
@@ -257,6 +267,8 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
         time: hit.time,
         target: hit.target,
         samples,
+        // D-202: a fallback with no channel is the default hitnormal.
+        default_hitnormal: hit.kind == HitKind::Fallback && hit.channels.is_empty(),
     }
 }
 
@@ -417,11 +429,15 @@ fn top_set<'a>(samples: impl Iterator<Item = &'a PackedSample>) -> Option<Sample
 
 /// Applies the hierarchy rule and volume balancing to one package. `point_set` is the
 /// set the difficulty's greenlines give the edge ([`crate::projection::Edge::point_set`]).
+/// `default_hitnormal` is what plays where no channel gives the hitnormal (D-202).
 pub fn resolve(
     package: &Package,
-    addition_only_normal: AdditionOnlyNormal,
+    default_hitnormal: &DefaultHitnormal,
     point_set: SampleSet,
 ) -> ResolvedPackage {
+    if package.default_hitnormal {
+        return resolve_default_hitnormal(package, default_hitnormal, point_set);
+    }
     let normals = || {
         package
             .samples
@@ -429,17 +445,25 @@ pub fn resolve(
             .filter(|s| s.sound == Hitsound::Normal)
     };
     let additions = || package.samples.iter().filter(|s| s.sound.is_addition());
+    let lone = normals().next().is_none();
 
-    // With no hitnormal channel, the hitnormal takes the difficulty's set (D-91) or the
-    // project's fixed set (D-78), otherwise the top addition's set as in Mapping Tools
-    // (D-31).
+    // With no hitnormal channel, the hitnormal takes the difficulty's set (D-91), the
+    // project's fixed set (D-78) or the custom file's set (D-202), otherwise the top
+    // addition's set as in Mapping Tools (D-31).
+    let default_set = default_hitnormal.hitnormal_set(point_set);
     let normal_set = top_set(normals())
-        .or(addition_only_normal.hitnormal_set(point_set))
+        .or(default_set)
         .or_else(|| top_set(additions()))
         .unwrap_or(SampleSet::Soft);
     let addition_set = top_set(additions()).unwrap_or(normal_set);
 
-    let max_vol = max_volume(package);
+    // D-202: a fixed volume under lone additions takes part in the moment's volume; a
+    // matched one (and any layered under real hitnormals) does not.
+    let fixed = default_hitnormal.fixed_volume();
+    let mut max_vol = max_volume(package);
+    if lone && let Some(v) = fixed {
+        max_vol = max_vol.max(v);
+    }
 
     let mut requirement = CustomIndex::default();
     let mut put = |set: SampleSet, sound: Hitsound, mix: SourceMix| {
@@ -462,23 +486,30 @@ pub fn resolve(
             },
         );
     }
-    if normals().next().is_none() {
+    let default_gain = fixed.map_or(100, |v| relative_gain(v, max_vol).min(100));
+    if lone {
         // Hitnormal always plays in standard/catch; decide what it is.
-        let source = match addition_only_normal {
-            AdditionOnlyNormal::Silent => Source::Silent,
-            _ => Source::Skin {
-                set: normal_set,
-                sound: Hitsound::Normal,
-            },
-        };
         put(
             normal_set,
             Hitsound::Normal,
             SourceMix {
-                source,
-                gain_pct: 100,
+                source: default_hitnormal.source_in(normal_set),
+                gain_pct: default_gain,
             },
         );
+    } else if default_hitnormal.merge_with_hitnormals && !default_hitnormal.is_silent() {
+        // D-202: layered under the winning hitnormal slot, here and not in `package()`
+        // so set clashes and *when stacked* rules never see it.
+        let source = default_hitnormal.source_in(default_set.unwrap_or(normal_set));
+        if let Some(key) = sample_file_stem(normal_set, Hitsound::Normal, 1) {
+            let slot = requirement.slots.entry(key).or_default();
+            if !slot.iter().any(|m| m.source == source) {
+                slot.insert(SourceMix {
+                    source,
+                    gain_pct: default_gain,
+                });
+            }
+        }
     }
 
     let has = |h: Hitsound| package.samples.iter().any(|s| s.sound == h);
@@ -491,6 +522,41 @@ pub fn resolve(
         finish: has(Hitsound::Finish),
         clap: has(Hitsound::Clap),
         volume: point_volume(max_vol),
+        requirement,
+    }
+}
+
+/// An empty object playing the default hitnormal (D-202): its own set, so a soft custom
+/// file reaches normal-set sections too, at its fixed volume or full volume. The master
+/// envelope scales the greenline afterwards (D-44).
+fn resolve_default_hitnormal(
+    package: &Package,
+    default_hitnormal: &DefaultHitnormal,
+    point_set: SampleSet,
+) -> ResolvedPackage {
+    let set = default_hitnormal
+        .hitnormal_set(point_set)
+        .or((point_set != SampleSet::Auto).then_some(point_set))
+        .unwrap_or(SampleSet::Soft);
+    let mut requirement = CustomIndex::default();
+    if let Some(key) = sample_file_stem(set, Hitsound::Normal, 1) {
+        requirement.slots.insert(
+            key,
+            BTreeSet::from([SourceMix {
+                source: default_hitnormal.source_in(set),
+                gain_pct: 100,
+            }]),
+        );
+    }
+    ResolvedPackage {
+        time: package.time,
+        target: package.target,
+        normal_set: set,
+        addition_set: set,
+        whistle: false,
+        finish: false,
+        clap: false,
+        volume: point_volume(default_hitnormal.fixed_volume().unwrap_or(1.0)),
         requirement,
     }
 }
@@ -725,9 +791,10 @@ impl CompactIndex {
 struct CompactPool<'a> {
     /// Fast path: maps raw `OsStr` -> canonical source ID, avoiding repeated Windows
     /// `Path::components()` parsing when identical `PathBuf`s are cloned across hits.
-    os_to_source_id: HashMap<&'a OsStr, u32>,
+    /// Keyed with the sample shaping too: one file shaped two ways is two sources (D-203).
+    os_to_source_id: HashMap<(&'a OsStr, Option<&'a SampleFxKey>), u32>,
     /// Canonical path map preserving `Path::eq` equivalence (e.g. `/` vs `\\`) on misses.
-    path_to_source_id: HashMap<&'a Path, u32>,
+    path_to_source_id: HashMap<(&'a Path, Option<&'a SampleFxKey>), u32>,
     next_source_id: u32,
     mix_to_id: HashMap<Vec<(u32, u8)>, u32>,
     id_to_mix: Vec<&'a BTreeSet<SourceMix>>,
@@ -782,13 +849,13 @@ impl<'a> CompactPool<'a> {
                 };
                 17 + s * 3 + k
             }
-            Source::File { path } => {
-                let raw = path.as_os_str();
-                if let Some(&id) = self.os_to_source_id.get(raw) {
+            Source::File { path, fx } => {
+                let raw = (path.as_os_str(), fx.as_ref());
+                if let Some(&id) = self.os_to_source_id.get(&raw) {
                     return id;
                 }
-                let p = path.as_path();
-                let id = match self.path_to_source_id.get(p) {
+                let p = (path.as_path(), fx.as_ref());
+                let id = match self.path_to_source_id.get(&p) {
                     Some(&id) => id,
                     None => {
                         let id = self.next_source_id;
@@ -1010,6 +1077,7 @@ pub fn assign(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::DefaultHitnormalSource;
 
     #[test]
     fn set_clashes_name_the_top_channel_and_the_ones_merged_into_its_set() {
@@ -1111,7 +1179,13 @@ mod tests {
     fn resolved(p: &Project, projection: &Projection) -> Vec<ResolvedPackage> {
         packages_for(p, projection)
             .iter()
-            .map(|pkg| resolve(pkg, AdditionOnlyNormal::Difficulty, SampleSet::Soft))
+            .map(|pkg| {
+                resolve(
+                    pkg,
+                    &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+                    SampleSet::Soft,
+                )
+            })
             .collect()
     }
 
@@ -1123,7 +1197,7 @@ mod tests {
                 mixes
                     .iter()
                     .filter_map(|m| match &m.source {
-                        Source::File { path } => Some(path.display().to_string()),
+                        Source::File { path, .. } => Some(path.display().to_string()),
                         _ => None,
                     })
                     .collect()
@@ -1268,7 +1342,10 @@ mod tests {
             priority,
             set,
             sound,
-            source: Source::File { path: file.into() },
+            source: Source::File {
+                path: file.into(),
+                fx: None,
+            },
             volume: 1.0,
         }
     }
@@ -1278,6 +1355,7 @@ mod tests {
             time,
             target: Target::Edge(0),
             samples,
+            default_hitnormal: false,
         }
     }
 
@@ -1291,7 +1369,11 @@ mod tests {
                 sample(1, SampleSet::Soft, Hitsound::Normal, "pad.wav"),
             ],
         );
-        let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
+            SampleSet::Auto,
+        );
         assert_eq!(r.normal_set, SampleSet::Normal);
         let slot = &r.requirement.slots["normal-hitnormal"];
         assert_eq!(slot.len(), 2);
@@ -1309,7 +1391,11 @@ mod tests {
                 sample(2, SampleSet::Soft, Hitsound::Whistle, "hat.wav"),
             ],
         );
-        let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
+            SampleSet::Auto,
+        );
         assert_eq!(
             (r.normal_set, r.addition_set),
             (SampleSet::Soft, SampleSet::Drum)
@@ -1325,7 +1411,11 @@ mod tests {
             0,
             vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")],
         );
-        let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
+            SampleSet::Auto,
+        );
         assert_eq!(r.normal_set, SampleSet::Drum);
         let normal = &r.requirement.slots["drum-hitnormal"];
         assert!(!CustomIndex::needs_file("drum-hitnormal", normal));
@@ -1342,7 +1432,11 @@ mod tests {
                 sample(2, SampleSet::Normal, Hitsound::Finish, "crash.wav"),
             ],
         );
-        let r = resolve(&p, AdditionOnlyNormal::AdditionsSet, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
+            SampleSet::Auto,
+        );
         let normal_slots: Vec<_> = r
             .requirement
             .slots
@@ -1369,7 +1463,11 @@ mod tests {
                 sample(1, SampleSet::Soft, Hitsound::Clap, "snare.wav"),
             ],
         );
-        let r = resolve(&p, AdditionOnlyNormal::SkinSoft, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::SkinSoft),
+            SampleSet::Auto,
+        );
         assert_eq!(
             (r.normal_set, r.addition_set),
             (SampleSet::Soft, SampleSet::Normal)
@@ -1394,7 +1492,11 @@ mod tests {
             0,
             vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")],
         );
-        let r = resolve(&p, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+            SampleSet::Soft,
+        );
         assert_eq!(
             (r.normal_set, r.addition_set),
             (SampleSet::Soft, SampleSet::Drum)
@@ -1414,11 +1516,19 @@ mod tests {
                 sample(1, SampleSet::Normal, Hitsound::Normal, "kick.wav"),
             ],
         );
-        let r = resolve(&with_kick, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
+        let r = resolve(
+            &with_kick,
+            &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+            SampleSet::Soft,
+        );
         assert_eq!(r.normal_set, SampleSet::Normal);
 
         // Without a difficulty (the base layer) it follows the additions, as D-31.
-        let r = resolve(&p, AdditionOnlyNormal::Difficulty, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+            SampleSet::Auto,
+        );
         assert_eq!(r.normal_set, SampleSet::Drum);
     }
 
@@ -1431,7 +1541,11 @@ mod tests {
                 sample(1, SampleSet::Drum, Hitsound::Normal, "kick.wav"),
             ],
         );
-        let r = resolve(&p, AdditionOnlyNormal::SkinSoft, SampleSet::Auto);
+        let r = resolve(
+            &p,
+            &DefaultHitnormal::new(DefaultHitnormalSource::SkinSoft),
+            SampleSet::Auto,
+        );
         assert_eq!(
             (r.normal_set, r.addition_set),
             (SampleSet::Drum, SampleSet::Normal)
@@ -1451,7 +1565,7 @@ mod tests {
                 0,
                 vec![sample(0, SampleSet::Soft, Hitsound::Normal, "kick.wav")],
             ),
-            AdditionOnlyNormal::AdditionsSet,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
             SampleSet::Auto,
         );
         let b = resolve(
@@ -1462,7 +1576,7 @@ mod tests {
                     sample(1, SampleSet::Soft, Hitsound::Clap, "snare.wav"),
                 ],
             ),
-            AdditionOnlyNormal::AdditionsSet,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
             SampleSet::Auto,
         );
         let c = resolve(
@@ -1470,7 +1584,7 @@ mod tests {
                 20,
                 vec![sample(0, SampleSet::Soft, Hitsound::Normal, "other.wav")],
             ),
-            AdditionOnlyNormal::AdditionsSet,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
             SampleSet::Auto,
         );
         let reqs: Vec<_> = [&a, &b, &c].iter().map(|r| r.requirement.clone()).collect();
@@ -1524,7 +1638,9 @@ mod tests {
 
         fn file(sample: &PackedSample) -> String {
             match &sample.source {
-                Source::File { path } => path.file_name().unwrap().to_string_lossy().into_owned(),
+                Source::File { path, .. } => {
+                    path.file_name().unwrap().to_string_lossy().into_owned()
+                }
                 other => panic!("{other:?}"),
             }
         }
@@ -1555,7 +1671,11 @@ mod tests {
             );
 
             // All on the channel's slot, with the quieter notes at half the loudest.
-            let r = resolve(chord, AdditionOnlyNormal::Difficulty, SampleSet::Soft);
+            let r = resolve(
+                chord,
+                &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+                SampleSet::Soft,
+            );
             assert_eq!(r.volume, 80);
             let whistle = &r.requirement.slots["soft-hitwhistle"];
             assert_eq!(
@@ -1567,7 +1687,11 @@ mod tests {
         #[test]
         fn gains_quantise_to_the_step() {
             let pkgs = packages(vec![n(1000, 60, 1.0), n(1000, 64, 0.33)]);
-            let r = resolve(&pkgs[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft);
+            let r = resolve(
+                &pkgs[0],
+                &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+                SampleSet::Soft,
+            );
             let gains: Vec<u8> = r.requirement.slots["soft-hitwhistle"]
                 .iter()
                 .map(|m| m.gain_pct)
@@ -1580,8 +1704,16 @@ mod tests {
             let quiet = packages(vec![n(1000, 60, 0.5)]);
             let loud = packages(vec![n(1000, 60, 1.0)]);
             let (rq, rl) = (
-                resolve(&quiet[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft),
-                resolve(&loud[0], AdditionOnlyNormal::Difficulty, SampleSet::Soft),
+                resolve(
+                    &quiet[0],
+                    &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+                    SampleSet::Soft,
+                ),
+                resolve(
+                    &loud[0],
+                    &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),
+                    SampleSet::Soft,
+                ),
             );
             assert_eq!((rq.volume, rl.volume), (40, 80));
             // Same file at full relative gain: one requirement, so one custom index.
@@ -1663,7 +1795,8 @@ mod tests {
             "soft-sliderslide",
             &mix(
                 Source::File {
-                    path: "samples/s.wav".into()
+                    path: "samples/s.wav".into(),
+                    fx: None,
                 },
                 100
             ),
@@ -1678,7 +1811,7 @@ mod tests {
         loud.volume = 0.8;
         let r = resolve(
             &pkg(0, vec![loud, quiet]),
-            AdditionOnlyNormal::AdditionsSet,
+            &DefaultHitnormal::new(DefaultHitnormalSource::AdditionsSet),
             SampleSet::Auto,
         );
         assert_eq!(r.volume, 80);
@@ -1693,7 +1826,10 @@ mod tests {
             for &(slot, file) in slots {
                 let mut set = BTreeSet::new();
                 set.insert(SourceMix {
-                    source: Source::File { path: file.into() },
+                    source: Source::File {
+                        path: file.into(),
+                        fx: None,
+                    },
                     gain_pct: 100,
                 });
                 ci.slots.insert(slot.into(), set);
@@ -1744,6 +1880,7 @@ mod tests {
             BTreeSet::from([SourceMix {
                 source: Source::File {
                     path: "samples/kick.wav".into(),
+                    fx: None,
                 },
                 gain_pct: 100,
             }]),
@@ -1754,6 +1891,7 @@ mod tests {
             BTreeSet::from([SourceMix {
                 source: Source::File {
                     path: "samples\\kick.wav".into(),
+                    fx: None,
                 },
                 gain_pct: 100,
             }]),
@@ -1767,5 +1905,263 @@ mod tests {
         );
         #[cfg(not(windows))]
         assert_eq!(schema.len(), 2);
+    }
+
+    fn custom_default(set: SampleSet, volume: Option<f32>, merge: bool) -> DefaultHitnormal {
+        DefaultHitnormal {
+            source: DefaultHitnormalSource::File {
+                path: "samples/soft-hn.wav".into(),
+            },
+            sample_set: set,
+            volume,
+            merge_with_hitnormals: merge,
+        }
+    }
+
+    fn custom_hn() -> Source {
+        Source::File {
+            path: "samples/soft-hn.wav".into(),
+            fx: None,
+        }
+    }
+
+    #[test]
+    fn one_file_shaped_two_ways_is_two_indices() {
+        // C1, D-203: the pool keys a file on its path and its shaping.
+        let shaped = |gain: f32| {
+            let fx = crate::SampleFx {
+                gain,
+                ..crate::SampleFx::default()
+            };
+            let mut ci = CustomIndex::default();
+            ci.slots.insert(
+                "soft-hitnormal".into(),
+                BTreeSet::from([SourceMix {
+                    source: Source::File {
+                        path: "samples/kick.wav".into(),
+                        fx: fx.to_key(),
+                    },
+                    gain_pct: 100,
+                }]),
+            );
+            ci
+        };
+        let reqs = [shaped(1.0), shaped(2.0), shaped(1.5), shaped(2.0)];
+        let schema = build_schema(&reqs, None, true, 1, &BTreeSet::new());
+        assert_eq!(schema.len(), 3, "plain, x2 and x1.5 each need a file");
+        let packages: Vec<ResolvedPackage> = reqs
+            .iter()
+            .enumerate()
+            .map(|(i, r)| ResolvedPackage {
+                time: i as Ms * 100,
+                target: Target::Edge(i),
+                normal_set: SampleSet::Soft,
+                addition_set: SampleSet::Soft,
+                whistle: false,
+                finish: false,
+                clap: false,
+                volume: 100,
+                requirement: r.clone(),
+            })
+            .collect();
+        let idx = assign(&packages, &schema).unwrap();
+        assert_ne!(idx[0], idx[1]);
+        assert_ne!(idx[1], idx[2]);
+        assert_eq!(idx[1], idx[3]);
+    }
+
+    #[test]
+    fn a_shaped_channel_packs_its_fx_key() {
+        let (mut p, projection) = drum_kit(Stacked::Keep);
+        p.channels[0].sample_fx.gain = 2.0;
+        let pkgs = packages_for(&p, &projection);
+        let kick = &pkgs[0].samples[0];
+        assert!(matches!(&kick.source, Source::File { fx: Some(k), .. } if k.gain_pct == 200));
+        let hat = &pkgs[0].samples[1];
+        assert!(matches!(&hat.source, Source::File { fx: None, .. }));
+    }
+
+    #[test]
+    fn a_custom_default_hitnormal_plays_under_lone_additions_in_its_set() {
+        // D-202: a soft custom file under a drum clap on a normal greenline.
+        let clap = pkg(
+            0,
+            vec![sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav")],
+        );
+        let r = resolve(
+            &clap,
+            &custom_default(SampleSet::Soft, None, false),
+            SampleSet::Normal,
+        );
+        assert_eq!(
+            (r.normal_set, r.addition_set),
+            (SampleSet::Soft, SampleSet::Drum)
+        );
+        let normal = &r.requirement.slots["soft-hitnormal"];
+        assert_eq!(
+            normal.iter().cloned().collect::<Vec<_>>(),
+            vec![SourceMix {
+                source: custom_hn(),
+                gain_pct: 100
+            }]
+        );
+        assert_eq!(r.volume, 100, "a matched volume leaves the moment alone");
+        // An Auto set follows the difficulty, like `Difficulty`.
+        let r = resolve(
+            &clap,
+            &custom_default(SampleSet::Auto, None, false),
+            SampleSet::Normal,
+        );
+        assert_eq!(r.normal_set, SampleSet::Normal);
+        assert!(
+            r.requirement.slots["normal-hitnormal"]
+                .iter()
+                .any(|m| m.source == custom_hn())
+        );
+    }
+
+    #[test]
+    fn a_fixed_default_volume_takes_part_in_the_moment() {
+        let mut quiet = sample(0, SampleSet::Drum, Hitsound::Clap, "snare.wav");
+        quiet.volume = 0.4;
+        let p = pkg(0, vec![quiet]);
+        // Louder than the clap: it sets the greenline and the clap mixes in below it.
+        let r = resolve(
+            &p,
+            &custom_default(SampleSet::Soft, Some(0.8), false),
+            SampleSet::Soft,
+        );
+        assert_eq!(r.volume, 80);
+        assert_eq!(
+            r.requirement.slots["drum-hitclap"]
+                .iter()
+                .next()
+                .unwrap()
+                .gain_pct,
+            50
+        );
+        assert_eq!(
+            r.requirement.slots["soft-hitnormal"]
+                .iter()
+                .next()
+                .unwrap()
+                .gain_pct,
+            100
+        );
+        // Quieter than the clap: baked in at its share.
+        let r = resolve(
+            &p,
+            &custom_default(SampleSet::Soft, Some(0.2), false),
+            SampleSet::Soft,
+        );
+        assert_eq!(r.volume, 40);
+        assert_eq!(
+            r.requirement.slots["soft-hitnormal"]
+                .iter()
+                .next()
+                .unwrap()
+                .gain_pct,
+            50
+        );
+    }
+
+    #[test]
+    fn layering_under_real_hitnormals_is_opt_in() {
+        let mut kick = sample(0, SampleSet::Drum, Hitsound::Normal, "kick.wav");
+        kick.volume = 0.5;
+        let p = pkg(0, vec![kick]);
+        let off = resolve(
+            &p,
+            &custom_default(SampleSet::Soft, None, false),
+            SampleSet::Soft,
+        );
+        assert_eq!(off.requirement.slots["drum-hitnormal"].len(), 1);
+        let on = resolve(
+            &p,
+            &custom_default(SampleSet::Soft, None, true),
+            SampleSet::Soft,
+        );
+        // Into the winning drum slot, at full share; the moment's volume is the kick's.
+        assert_eq!(on.normal_set, SampleSet::Drum);
+        assert_eq!(on.volume, 50);
+        let slot = &on.requirement.slots["drum-hitnormal"];
+        assert!(slot.contains(&SourceMix {
+            source: custom_hn(),
+            gain_pct: 100
+        }));
+        assert!(!on.requirement.slots.contains_key("soft-hitnormal"));
+        // A fixed volume never raises the moment: capped at the loudest hit.
+        let fixed = resolve(
+            &p,
+            &custom_default(SampleSet::Soft, Some(1.0), true),
+            SampleSet::Soft,
+        );
+        assert_eq!(fixed.volume, 50);
+        assert!(
+            fixed.requirement.slots["drum-hitnormal"]
+                .iter()
+                .any(|m| m.source == custom_hn() && m.gain_pct == 100)
+        );
+        // Silence is never layered.
+        let silent = DefaultHitnormal {
+            source: DefaultHitnormalSource::Silent,
+            merge_with_hitnormals: true,
+            ..DefaultHitnormal::default()
+        };
+        assert_eq!(
+            resolve(&p, &silent, SampleSet::Soft).requirement.slots["drum-hitnormal"].len(),
+            1
+        );
+        // Not in the package, so set clashes and stacking never see it.
+        assert_eq!(p.samples.len(), 1);
+    }
+
+    #[test]
+    fn an_empty_object_plays_the_default_hitnormal_in_its_own_set() {
+        // D-202: a default hitnormal fallback on a normal greenline.
+        use crate::ProjectedHit;
+        let mut project = Project::new("t", ".");
+        project.export.default_hitnormal = custom_default(SampleSet::Soft, Some(0.6), false);
+        let projection = Projection {
+            hits: vec![ProjectedHit {
+                time: 500,
+                target: Target::Edge(0),
+                channels: Vec::new(),
+                kind: HitKind::Fallback,
+                events: Vec::new(),
+            }],
+            warnings: Vec::new(),
+        };
+        let pkgs = packages_for(&project, &projection);
+        assert!(pkgs[0].default_hitnormal && pkgs[0].samples.is_empty());
+        let r = resolve(
+            &pkgs[0],
+            &project.export.default_hitnormal,
+            SampleSet::Normal,
+        );
+        assert_eq!(
+            (r.normal_set, r.addition_set),
+            (SampleSet::Soft, SampleSet::Soft)
+        );
+        assert!(!r.whistle && !r.finish && !r.clap);
+        assert_eq!(r.volume, 60);
+        assert_eq!(
+            r.requirement.slots["soft-hitnormal"]
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![SourceMix {
+                source: custom_hn(),
+                gain_pct: 100
+            }]
+        );
+        assert!(set_clashes(&project, &projection).is_empty());
+        // A skin default plays the difficulty's own hitnormal at full volume.
+        let skin = resolve(&pkgs[0], &DefaultHitnormal::default(), SampleSet::Drum);
+        assert_eq!((skin.normal_set, skin.volume), (SampleSet::Drum, 100));
+        assert!(!CustomIndex::needs_file(
+            "drum-hitnormal",
+            &skin.requirement.slots["drum-hitnormal"]
+        ));
     }
 }

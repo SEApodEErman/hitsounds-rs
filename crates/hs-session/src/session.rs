@@ -73,6 +73,21 @@ pub struct Session {
     trust: NetworkTrust,
     /// What every slider body in the open difficulty actually plays right now (D-148).
     slider_plays: std::collections::BTreeMap<Ms, hs_export::SliderBodyPlay>,
+    /// Sample waveforms by stored path, with the stamp of the file they came from
+    /// (D-203).
+    waves: std::collections::HashMap<PathBuf, (Option<FileStamp>, Arc<crate::SampleWave>)>,
+    /// The pattern looping in preview, if any (D-206).
+    pattern_loop: Option<PatternLoop>,
+}
+
+/// A pattern looping in preview (D-206).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PatternLoop {
+    pattern: hs_core::PatternId,
+    /// Where the tempo was read, in song ms.
+    at_ms: f64,
+    beat_ms: f64,
+    length_ms: f64,
 }
 
 /// What reloading one linked MIDI file does or did (§12.12), for the toast.
@@ -457,6 +472,8 @@ impl Session {
             link_warnings: std::collections::BTreeMap::new(),
             trust,
             slider_plays: std::collections::BTreeMap::new(),
+            waves: std::collections::HashMap::new(),
+            pattern_loop: None,
         };
         session.watch();
         session.sync_playback();
@@ -1173,6 +1190,7 @@ impl Session {
         }
         self.playback
             .set_schedule(preview, &mut self.library, shown.export.auto_fix);
+        self.refresh_pattern_loop();
     }
 
     pub fn set_monitor(&mut self, monitor: Monitor) -> Result<(), String> {
@@ -1187,6 +1205,245 @@ impl Session {
         Ok(())
     }
 
+    /// A sample file's waveform (D-203), read once and kept until the file changes.
+    /// `path` is as a channel stores it. `None` when it can't be read.
+    pub fn sample_wave(&mut self, path: &Path) -> Option<Arc<crate::SampleWave>> {
+        let stamp = FileStamp::of(&self.library.resolve_path(path));
+        if let Some((seen, wave)) = self.waves.get(path)
+            && *seen == stamp
+        {
+            return Some(Arc::clone(wave));
+        }
+        // A file replaced on disk is decoded again, shaped copies and all.
+        if self.waves.remove(path).is_some() {
+            self.library.forget_file(path);
+        }
+        let raw = self
+            .library
+            .load(&Source::File {
+                path: path.to_path_buf(),
+                fx: None,
+            })
+            .ok()?;
+        let wave = Arc::new(crate::SampleWave::of(&raw));
+        self.waves
+            .insert(path.to_path_buf(), (stamp, Arc::clone(&wave)));
+        Some(wave)
+    }
+
+    /// What shaping `path` by `fx` gives (D-203): its pre-clip peak, whether it clips,
+    /// when its peak plays and how long it lasts, for the Sample section's badges.
+    pub fn sample_fx_stats(
+        &mut self,
+        path: &Path,
+        fx: &hs_core::SampleFx,
+    ) -> Option<crate::ProcessStats> {
+        self.sample_wave(path)?;
+        match fx.to_key() {
+            Some(key) => self.library.load_shaped(path, &key).ok().map(|(_, s)| s),
+            None => {
+                let raw = self
+                    .library
+                    .load(&Source::File {
+                        path: path.to_path_buf(),
+                        fx: None,
+                    })
+                    .ok()?;
+                Some(hs_audio::fx::process(&raw, &hs_audio::fx::FxParams::default()).1)
+            }
+        }
+    }
+
+    /// What a channel's sample shaping costs (D-188, D-203): the custom indices the
+    /// shown project needs, and how many it would need unshaped. `None` for a channel
+    /// whose shaping changes nothing.
+    pub fn fx_file_cost(&self, channel: hs_core::ChannelId) -> Option<(usize, usize)> {
+        self.costs(
+            |c| {
+                c.id == channel
+                    && matches!(c.sample, SampleSource::File { .. })
+                    && !c.sample_fx.is_default()
+            },
+            |c| c.sample_fx = hs_core::SampleFx::default(),
+        )
+        .get(&channel)
+        .copied()
+    }
+
+    /// Plays the project's default hitnormal once (D-202): its custom file at its
+    /// volume, or the skin hitnormal it stands for. Silence plays nothing.
+    pub fn audition_default_hitnormal(&mut self) -> Result<(), String> {
+        let default = self.shown().export.default_hitnormal.clone();
+        if default.is_silent() {
+            return Ok(());
+        }
+        let point_set = self
+            .reference()
+            .map_or(osu_format::SampleSet::Auto, |d| d.timeline.point_set_at(0));
+        let set = default
+            .hitnormal_set(point_set)
+            .unwrap_or(osu_format::SampleSet::Soft);
+        let audio = self.library.load(&default.source_in(set)).map_err(err)?;
+        self.playback
+            .audition(&audio, default.fixed_volume().unwrap_or(1.0))
+    }
+
+    /// Makes a copy of `path` in `samples/`, silence trimmed (D-180), the project's
+    /// default hitnormal (D-202). With no fallback set, empty objects play it too. One
+    /// undo step.
+    pub fn import_default_hitnormal(&mut self, path: &Path) -> Result<PathBuf, String> {
+        let resolved = self.library.resolve_path(path);
+        if !self.library.allows(&resolved) {
+            return Err(untrusted_message(&resolved));
+        }
+        let rel = self.copy_audio(&resolved, false, true)?;
+        let mut export = self.project.export.clone();
+        export.default_hitnormal.source =
+            hs_core::DefaultHitnormalSource::File { path: rel.clone() };
+        let mut edits = vec![Edit::SetExport { export }];
+        if self.project.fallback.is_none() {
+            edits.push(Edit::SetFallback {
+                channel: hs_core::FallbackTarget::DefaultHitnormal,
+            });
+        }
+        self.library.forget_file(&rel);
+        self.waves.remove(&rel);
+        self.edit(&Edit::Batch { edits })?;
+        Ok(rel)
+    }
+
+    /// Loops `pattern` in preview at the tempo of the red line at `bpm_at_ms` (the
+    /// first red line, or 120 BPM, when there is none), through the same packing as
+    /// an export (D-26, D-206): mute and solo, shaping, merges, *when stacked* rules and
+    /// the default hitnormal all apply. The song pauses; [`Session::stop_pattern_loop`]
+    /// or playing the song ends it.
+    pub fn start_pattern_loop(
+        &mut self,
+        pattern: hs_core::PatternId,
+        bpm_at_ms: f64,
+    ) -> Result<(), String> {
+        let resume = self.playback.clock().position_ms;
+        let (hits, state) = self.pattern_loop_hits(pattern, bpm_at_ms)?;
+        let fix = self.shown().export.auto_fix;
+        self.playback
+            .start_loop(hits, &mut self.library, fix, state.length_ms, resume)?;
+        self.pattern_loop = Some(state);
+        Ok(())
+    }
+
+    /// Ends a pattern loop and puts the song back where it was (D-206).
+    pub fn stop_pattern_loop(&mut self) {
+        self.pattern_loop = None;
+        self.playback.stop_loop(true);
+    }
+
+    /// The pattern looping and the beat it is on, in `[0, beats)` (D-206).
+    pub fn pattern_loop(&self) -> Option<(hs_core::PatternId, f64)> {
+        let state = self.pattern_loop?;
+        self.playback.loop_length_ms()?;
+        let at = self
+            .playback
+            .clock()
+            .position_ms
+            .rem_euclid(state.length_ms);
+        Some((state.pattern, at / state.beat_ms))
+    }
+
+    /// Lays a pattern loop again after an edit, or ends it when its pattern is gone.
+    fn refresh_pattern_loop(&mut self) {
+        let Some(state) = self.pattern_loop else {
+            return;
+        };
+        if self.playback.loop_length_ms().is_none() {
+            self.pattern_loop = None;
+            return;
+        }
+        match self.pattern_loop_hits(state.pattern, state.at_ms) {
+            Ok((hits, fresh)) => {
+                let fix = self.shown().export.auto_fix;
+                if self
+                    .playback
+                    .refresh_loop(hits, &mut self.library, fix, fresh.length_ms)
+                    .is_ok()
+                {
+                    self.pattern_loop = Some(fresh);
+                }
+            }
+            Err(_) => self.stop_pattern_loop(),
+        }
+    }
+
+    /// The tempo a pattern loop plays at: the red line at `at_ms`, else the first one,
+    /// else 120 BPM, as one beat in ms.
+    fn loop_beat_ms(&self, at_ms: f64) -> f64 {
+        let lines = self.base_redlines();
+        let pos = lines.partition_point(|r| r.time <= at_ms);
+        lines
+            .get(pos.saturating_sub(1))
+            .map(|r| r.beat_length)
+            .filter(|b| b.is_finite() && *b > 0.0)
+            .unwrap_or(500.0)
+    }
+
+    /// The previewed hits of one pass of `pattern`, laid from 0 on a virtual project
+    /// that holds only them (D-206), and the loop it makes.
+    fn pattern_loop_hits(
+        &self,
+        id: hs_core::PatternId,
+        at_ms: f64,
+    ) -> Result<(Vec<hs_export::PreviewHit>, PatternLoop), String> {
+        let shown = self.shown();
+        let pattern = shown
+            .pattern(id)
+            .ok_or("This pattern no longer exists.")?
+            .clone();
+        let beat_ms = self.loop_beat_ms(at_ms);
+        let length_ms =
+            f64::from(pattern.length) / f64::from(hs_core::pattern::TICKS_PER_BEAT) * beat_ms;
+        let mut virtual_project = shown.clone();
+        virtual_project.clips.clear();
+        // The song's own curves are read at song times, which the loop doesn't have.
+        virtual_project.volume = hs_core::VolumeEnvelope::default();
+        for channel in &mut virtual_project.channels {
+            channel.events.clear();
+            channel.notes.clear();
+            channel.level = hs_core::VolumeEnvelope::default();
+        }
+        let grid = hs_core::grid::BeatGrid::new(vec![Redline {
+            time: 0.0,
+            beat_length: beat_ms,
+            meter: 4,
+        }]);
+        let end = length_ms.round() as Ms;
+        for (channel, time) in pattern.lay(&virtual_project, 0, end, &grid) {
+            if let Some(c) = virtual_project.channel_mut(channel) {
+                c.add_event(time);
+            }
+        }
+        // D-91: the base layer's hitnormals take the set the reference gives the song
+        // where the loop's tempo was read.
+        let sets = DiffTimeline {
+            sample_sets: vec![(
+                0.0,
+                self.reference().map_or(osu_format::SampleSet::Auto, |d| {
+                    d.timeline.point_set_at(at_ms.max(0.0) as Ms)
+                }),
+            )],
+            ..DiffTimeline::default()
+        };
+        let hits = hs_export::preview_in_project(&virtual_project, None, Some(&sets), self.root())
+            .map_err(err)?;
+        Ok((
+            hits,
+            PatternLoop {
+                pattern: id,
+                at_ms,
+                beat_ms,
+                length_ms,
+            },
+        ))
+    }
+
     pub fn audition(&mut self, id: u32) -> Result<(), String> {
         let channel = self
             .shown()
@@ -1197,7 +1454,11 @@ impl Session {
                 set: channel.sample_set,
                 sound: channel.hitsound,
             },
-            SampleSource::File { path } => Source::File { path: path.clone() },
+            // D-203: the channel's shaping is heard, as it is exported.
+            SampleSource::File { path } => Source::File {
+                path: path.clone(),
+                fx: channel.sample_fx.to_key(),
+            },
         };
         let volume = channel.volume;
         let audio = self.library.load(&source).map_err(err)?;
@@ -1327,6 +1588,7 @@ impl Session {
         {
             let preview_source = Source::File {
                 path: kit.copy_path(variant, key_file),
+                fx: None,
             };
             if let Ok(audio) = self.library.load(&preview_source) {
                 return self.playback.audition(&audio, volume);
@@ -1336,7 +1598,10 @@ impl Session {
         let file = self.keysounds.file_for(&root, &source, key, length)?;
         let audio = self
             .library
-            .load(&Source::File { path: file })
+            .load(&Source::File {
+                path: file,
+                fx: None,
+            })
             .map_err(err)?;
         self.playback.audition(&audio, volume)
     }
@@ -1794,7 +2059,8 @@ impl Session {
         pending.run(&self.project);
         let preview = pending.preview_buffers(&self.project);
         for (path, buf) in preview {
-            self.library.insert(Source::File { path }, Arc::new(buf));
+            self.library
+                .insert(Source::File { path, fx: None }, Arc::new(buf));
         }
         let pending = self.hs_import.as_ref().expect("checked above");
         let mut shown = self.project.clone();
@@ -2257,7 +2523,10 @@ impl Session {
             hs_core::SliderSample::File { path, volume } => {
                 let audio = self
                     .library
-                    .load(&hs_core::packing::Source::File { path: path.clone() })
+                    .load(&hs_core::packing::Source::File {
+                        path: path.clone(),
+                        fx: None,
+                    })
                     .map_err(err)?;
                 let gain = if volume.is_finite() {
                     volume.clamp(0.05, 1.0)
@@ -2480,6 +2749,17 @@ impl Session {
     }
 
     pub fn transport(&self, action: Transport) -> Result<(), String> {
+        // D-206: the song taking over ends a pattern loop. Play goes on from where the
+        // song was and pause leaves it there; a seek goes where it asks.
+        match action {
+            Transport::Play | Transport::Pause => {
+                self.playback.stop_loop(true);
+            }
+            Transport::Seek { .. } => {
+                self.playback.stop_loop(false);
+            }
+            Transport::Rate { .. } => {}
+        }
         self.playback.command(match action {
             Transport::Play => Command::Play,
             Transport::Pause => Command::Pause,
@@ -3513,5 +3793,231 @@ Bookmarks: {bookmarks}
         assert_eq!(std::fs::read_to_string(&diff_path).unwrap(), original);
         assert!(session.pending_export().is_err());
         assert_eq!(session.backups().len(), 2);
+    }
+
+    fn tone_wav(amp: f32, frames: usize) -> Vec<u8> {
+        hs_export::wav::encode_pcm16(&hs_audio::AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: (0..frames)
+                .map(|i| amp * if i % 4 < 2 { 1.0 } else { -1.0 })
+                .collect(),
+        })
+    }
+
+    /// A session on a one-difficulty mapset with a Kick sample channel hitting 1000.
+    fn kick_session(root: &Path) -> (Session, PathBuf) {
+        let dir = mapset(root, "1 A - B", &["Hard"]);
+        let mut session = Session::create(Arc::new(|_| {}), &dir, &root.join("p"), None).unwrap();
+        let file = root.join("kick.wav");
+        std::fs::write(&file, tone_wav(0.5, 4410)).unwrap();
+        let copy = session.import_audio_whole(&file).unwrap();
+        let mut props = hs_core::ChannelProps::from(&hs_core::Channel::new(
+            0,
+            "Kick",
+            osu_format::SampleSet::Drum,
+            osu_format::Hitsound::Normal,
+        ));
+        props.sample = SampleSource::File { path: copy.clone() };
+        session
+            .edit(&Edit::AddChannel {
+                props,
+                index: None,
+                events: vec![1000],
+                notes: vec![],
+            })
+            .unwrap();
+        (session, copy)
+    }
+
+    /// D-203: a sample's waveform is read once, read again when the file changes, and
+    /// shaping is measured from the one decode.
+    #[test]
+    fn sample_waves_are_cached_and_shaping_is_measured() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut session, copy) = kick_session(root.path());
+        let wave = session.sample_wave(&copy).unwrap();
+        assert!((wave.raw_peak - 0.5).abs() < 1e-3);
+        assert!((wave.duration_ms - 100.0).abs() < 0.1);
+        assert_eq!(wave.peaks.len(), crate::wave::WAVE_BUCKETS);
+        assert!(Arc::ptr_eq(&wave, &session.sample_wave(&copy).unwrap()));
+
+        let plain = session
+            .sample_fx_stats(&copy, &hs_core::SampleFx::default())
+            .unwrap();
+        assert!(!plain.clipped && (plain.pre_clip_peak - 0.5).abs() < 1e-3);
+        let loud = hs_core::SampleFx {
+            gain: 3.0,
+            end_ms: Some(50),
+            ..hs_core::SampleFx::default()
+        };
+        let stats = session.sample_fx_stats(&copy, &loud).unwrap();
+        assert!(stats.clipped && (stats.pre_clip_peak - 1.5).abs() < 1e-2);
+        assert!((stats.duration_ms - 50.0).abs() < 0.1);
+
+        // Replaced on disk: a new wave, and shaping measured from the new file.
+        std::fs::write(session.root().join(&copy), tone_wav(0.25, 8820)).unwrap();
+        let again = session.sample_wave(&copy).unwrap();
+        assert!(!Arc::ptr_eq(&wave, &again));
+        assert!((again.duration_ms - 200.0).abs() < 0.1);
+        let stats = session.sample_fx_stats(&copy, &loud).unwrap();
+        assert!((stats.pre_clip_peak - 0.75).abs() < 1e-2);
+        assert!(
+            session
+                .sample_wave(Path::new("samples/missing.wav"))
+                .is_none()
+        );
+
+        // D-188: the file cost of shaping, only for a shaped channel.
+        let id = session.project.channels[0].id;
+        assert_eq!(session.fx_file_cost(id), None);
+        let mut props = hs_core::ChannelProps::from(&session.project.channels[0]);
+        props.sample_fx = loud;
+        session.edit(&Edit::SetChannel { id, props }).unwrap();
+        assert_eq!(session.project.channels[0].sample_fx, loud.normalized());
+        let (with, without) = session.fx_file_cost(id).unwrap();
+        assert_eq!(with, without, "one shaped kick still needs one index");
+    }
+
+    /// D-202: a chosen file becomes the default hitnormal, and empty objects play it
+    /// when nothing else was set; one undo puts both back.
+    #[test]
+    fn importing_a_default_hitnormal_sets_it_and_the_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut session, _) = kick_session(root.path());
+        let file = root.path().join("soft-hn.wav");
+        std::fs::write(&file, tone_wav(0.3, 2205)).unwrap();
+        let copy = session.import_default_hitnormal(&file).unwrap();
+        assert!(session.root().join(&copy).is_file());
+        assert_eq!(
+            session.project.export.default_hitnormal.source,
+            hs_core::DefaultHitnormalSource::File { path: copy.clone() }
+        );
+        assert_eq!(
+            session.project.fallback,
+            hs_core::FallbackTarget::DefaultHitnormal
+        );
+        // Auditioning it needs an output device; without one it says so.
+        let heard = session.audition_default_hitnormal();
+        assert!(heard.is_ok() || session.playback.device_error().is_some());
+        session.step_history(false);
+        assert_eq!(
+            session.project.export.default_hitnormal,
+            hs_core::DefaultHitnormal::default()
+        );
+        assert_eq!(session.project.fallback, hs_core::FallbackTarget::None);
+        // A fallback already chosen is left alone.
+        let id = session.project.channels[0].id;
+        session
+            .edit(&Edit::SetFallback {
+                channel: hs_core::FallbackTarget::Channel(id),
+            })
+            .unwrap();
+        session.import_default_hitnormal(&file).unwrap();
+        assert_eq!(
+            session.project.fallback,
+            hs_core::FallbackTarget::Channel(id)
+        );
+    }
+
+    /// D-206: one pass of a pattern at the red line's tempo, through the export's
+    /// packing: muted channels drop out and the loop is the pattern's length.
+    #[test]
+    fn a_pattern_loop_lays_one_pass_at_the_red_lines_tempo() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut session, _) = kick_session(root.path());
+        let kick = session.project.channels[0].id;
+        let pattern = hs_core::Pattern {
+            id: 0,
+            name: "Beat".into(),
+            length: 2 * hs_core::pattern::TICKS_PER_BEAT,
+            steps: vec![
+                hs_core::Step {
+                    channel: kick,
+                    at: 0,
+                },
+                hs_core::Step {
+                    channel: kick,
+                    at: 24,
+                },
+                hs_core::Step {
+                    channel: kick,
+                    at: 72,
+                },
+            ],
+        };
+        session
+            .edit(&Edit::PutPattern {
+                pattern,
+                clips: vec![],
+            })
+            .unwrap();
+        let id = session.project.patterns[0].id;
+        // The mapset's red line is 500 ms a beat.
+        let (hits, state) = session.pattern_loop_hits(id, 5000.0).unwrap();
+        assert_eq!((state.beat_ms, state.length_ms), (500.0, 1000.0));
+        assert_eq!(
+            hits.iter().map(|h| h.time).collect::<Vec<_>>(),
+            vec![0, 250, 750]
+        );
+        assert!(hits.iter().all(|h| h.sounds.iter().any(|s| {
+            s.content
+                .iter()
+                .any(|m| matches!(&m.source, Source::File { .. }))
+        })));
+        // The song's own kick at 1000 is not in the loop.
+        assert!(hits.iter().all(|h| h.time < 1000));
+        assert!(session.pattern_loop_hits(99, 0.0).is_err());
+
+        session
+            .edit(&Edit::SetMonitor {
+                id: kick,
+                muted: true,
+                solo: false,
+            })
+            .unwrap();
+        let (hits, _) = session.pattern_loop_hits(id, 0.0).unwrap();
+        assert!(hits.iter().all(|h| h.sounds.is_empty()), "{hits:?}");
+
+        // Playing it needs an output device.
+        if session.playback.device_error().is_some() {
+            assert!(session.start_pattern_loop(id, 0.0).is_err());
+            return;
+        }
+        session.start_pattern_loop(id, 0.0).unwrap();
+        let (looping, beat) = session.pattern_loop().unwrap();
+        assert_eq!(looping, id);
+        assert!((0.0..2.0).contains(&beat));
+        session.stop_pattern_loop();
+        assert_eq!(session.pattern_loop(), None);
+        // Playing the song ends a loop too.
+        session.start_pattern_loop(id, 0.0).unwrap();
+        session.transport(Transport::Play).unwrap();
+        assert_eq!(session.pattern_loop(), None);
+        session.transport(Transport::Pause).unwrap();
+    }
+
+    /// D-206: pausing during a pattern loop ends it, so it is never left looping with
+    /// the song's transport stopped.
+    #[test]
+    fn pausing_ends_a_pattern_loop() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut session, _) = kick_session(root.path());
+        session.pattern_loop = Some(PatternLoop {
+            pattern: 0,
+            at_ms: 0.0,
+            beat_ms: 500.0,
+            length_ms: 1000.0,
+        });
+        session.playback.fake_loop(4000.0, 1000.0);
+        assert_eq!(session.playback.loop_length_ms(), Some(1000.0));
+        // Without an output device the pause itself fails, after the loop ends.
+        let _ = session.transport(Transport::Pause);
+        assert_eq!(session.playback.loop_length_ms(), None);
+        assert_eq!(session.pattern_loop(), None);
+        // A rate change leaves a loop alone.
+        session.playback.fake_loop(4000.0, 1000.0);
+        let _ = session.transport(Transport::Rate { rate: 0.5 });
+        assert_eq!(session.playback.loop_length_ms(), Some(1000.0));
     }
 }

@@ -27,9 +27,47 @@ pub fn peaks(buf: &AudioBuffer, bucket_ms: f64) -> Vec<i8> {
     out
 }
 
+/// Min/max across channels of `buckets` equal slices of `buf`, unclamped, for a
+/// sample's waveform where values past ±1.0 show clipping (D-203). Empty for an empty
+/// buffer or no buckets; a buffer shorter than `buckets` repeats frames.
+pub fn float_peaks(buf: &AudioBuffer, buckets: usize) -> Vec<(f32, f32)> {
+    let channels = buf.channels.max(1) as usize;
+    let frames = buf.frames();
+    if frames == 0 || buckets == 0 {
+        return Vec::new();
+    }
+    (0..buckets)
+        .map(|b| {
+            let start = (b * frames / buckets).min(frames - 1);
+            let end = ((b + 1) * frames / buckets).clamp(start + 1, frames);
+            buf.samples[start * channels..end * channels]
+                .iter()
+                .filter(|s| s.is_finite())
+                .fold((0.0f32, 0.0f32), |(lo, hi), &s| (lo.min(s), hi.max(s)))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn float_peaks_keep_values_past_full_scale() {
+        let buf = AudioBuffer {
+            sample_rate: 1000,
+            channels: 2,
+            samples: vec![0.5, -1.5, 0.2, 0.1, 1.25, -0.25, 0.0, 0.0],
+        };
+        assert_eq!(float_peaks(&buf, 2), vec![(-1.5, 0.5), (-0.25, 1.25)]);
+        // More buckets than frames: each bucket still holds a frame.
+        let p = float_peaks(&buf, 8);
+        assert_eq!(p.len(), 8);
+        assert_eq!(p[0], (-1.5, 0.5));
+        assert_eq!(p[7], (0.0, 0.0));
+        assert!(float_peaks(&buf, 0).is_empty());
+        assert!(float_peaks(&AudioBuffer::silent(1000, 1, 0), 10).is_empty());
+    }
 
     #[test]
     fn one_min_max_pair_per_bucket() {

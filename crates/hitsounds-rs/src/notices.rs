@@ -216,7 +216,7 @@ pub fn sample_content(mixes: &[SourceMix], copied: bool) -> String {
                     "notice-source-skin",
                     &[("file", sound.stem(*set, 1).unwrap_or_default().into())],
                 ),
-                Source::File { path } => path.file_name().map_or_else(
+                Source::File { path, .. } => path.file_name().map_or_else(
                     || path.display().to_string(),
                     |n| n.to_string_lossy().into_owned(),
                 ),
@@ -454,6 +454,7 @@ mod tests {
             SourceMix {
                 source: Source::File {
                     path: "kick.wav".into(),
+                    fx: None,
                 },
                 gain_pct: 100,
             },

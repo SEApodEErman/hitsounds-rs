@@ -3836,6 +3836,7 @@ fn with_clip() -> Fixture {
             pattern: 0,
             start: 1000,
             end: 2000,
+            offset_ticks: 0,
             hits,
         }],
     });
@@ -3949,6 +3950,7 @@ fn a_step_in_the_pattern_editor_changes_every_clip() {
             pattern: pattern.id,
             start: 4000,
             end: 4500,
+            offset_ticks: 0,
             hits,
         }],
     });
@@ -6478,6 +6480,7 @@ fn overlapping_clips_are_found_as_spans() {
         pattern: 1,
         start,
         end,
+        offset_ticks: 0,
         hits: Vec::new(),
     };
     let clips = [

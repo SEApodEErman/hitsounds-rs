@@ -1,13 +1,13 @@
 //! From a project and one difficulty to the hits that get written, and to what they
 //! sound like. Export and preview both go through here.
 
-use crate::apply::{WrittenHit, apply_hits};
+use crate::apply::{WrittenHit, apply_hits_with_default};
 use crate::simulate::edge_sounds;
 use crate::slider::{self, Bodies, SliderPlaying};
 use hs_core::packing::{
     self, CustomIndex, PackingError, ResolvedPackage, SliderSound, Source, SourceMix,
 };
-use hs_core::project::ExportSettings;
+use hs_core::project::{DefaultHitnormal, ExportSettings};
 use hs_core::projection::{self, DiffTimeline, EdgeKind, HitKind, Projection, Target};
 use hs_core::resolve::Playing;
 use hs_core::{ChannelId, DiffProfile, Ms, Project, SliderSample};
@@ -61,7 +61,7 @@ impl DiffPlan {
             .map(|p| match p.target {
                 Target::Edge(i) => packing::resolve(
                     p,
-                    project.export.addition_only_normal,
+                    &project.export.default_hitnormal,
                     timeline.edges[i].point_set,
                 ),
                 Target::Tick(i) => {
@@ -206,6 +206,20 @@ impl DiffPlan {
             body_only_edges,
             overridden_body_slots,
         }
+    }
+
+    /// Edges the slider-end mute silenced. A muted end rides whatever index is active
+    /// but never asks for a default-filled hitnormal of its own (D-202).
+    pub(crate) fn muted_edges(&self) -> HashSet<usize> {
+        self.projection
+            .hits
+            .iter()
+            .filter(|h| h.kind == HitKind::Muted)
+            .filter_map(|h| match h.target {
+                Target::Edge(edge) => Some(edge),
+                Target::Tick(_) => None,
+            })
+            .collect()
     }
 
     /// The hits to write once `indices` (one per resolved package, from
@@ -414,6 +428,74 @@ pub(crate) fn build_schema<'a>(
     schema
 }
 
+/// The source a custom default hitnormal fills empty hitnormal slots with (D-202):
+/// only a custom file, as a skin default needs no file and silence is never spread.
+pub(crate) fn default_fill_source(default: &DefaultHitnormal) -> Option<Source> {
+    default.file().map(|path| Source::File {
+        path: path.to_path_buf(),
+        fx: None,
+    })
+}
+
+/// The hitnormal sets a custom default hitnormal fills (D-202): its own set, or every
+/// set when it follows the difficulty. `exhaustive` asks for its own set only, as the
+/// hitsound-only and base hitsound difficulty exports write every filled slot.
+pub(crate) fn default_fill_sets(default: &DefaultHitnormal, exhaustive: bool) -> Vec<SampleSet> {
+    match default.sample_set {
+        SampleSet::Auto if exhaustive => Vec::new(),
+        SampleSet::Auto => vec![SampleSet::Normal, SampleSet::Soft, SampleSet::Drum],
+        set => vec![set],
+    }
+}
+
+/// Fills the empty hitnormal slots of `sets` on the schema's indices (all, or those in
+/// `only`) with the custom default hitnormal (D-202). An object riding such an index
+/// without a hitnormal of its own, such as a reset edge (D-81), then plays the
+/// project's default rather than the skin's. Direct export writes a filled slot's file
+/// only where a non-muted object plays it: a muted end never makes a filled file exist,
+/// and plays one only when another hit already needs it. The returned stems are what the
+/// hitsound-only and base exports write for full coverage.
+pub(crate) fn fill_default_hitnormals(
+    schema: &mut [CustomIndex],
+    default: &DefaultHitnormal,
+    sets: &[SampleSet],
+    only: Option<&BTreeSet<u32>>,
+) -> Vec<(String, BTreeSet<SourceMix>)> {
+    let Some(source) = default_fill_source(default) else {
+        return Vec::new();
+    };
+    let mix = single(source);
+    let mut filled = Vec::new();
+    for entry in schema.iter_mut() {
+        let Some(index) = entry.index else {
+            continue;
+        };
+        if only.is_some_and(|only| !only.contains(&index)) {
+            continue;
+        }
+        // Slider tick indices play no hitnormal.
+        if entry.slots.keys().any(|k| k.ends_with("-slidertick")) {
+            continue;
+        }
+        for &set in sets {
+            let (Some(slot), Some(stem)) = (
+                sample_file_stem(set, Hitsound::Normal, 1),
+                sample_file_stem(set, Hitsound::Normal, index),
+            ) else {
+                continue;
+            };
+            let mixes = entry.slots.entry(slot).or_default();
+            if mixes.is_empty() {
+                *mixes = mix.clone();
+            }
+            if *mixes == mix {
+                filled.push((stem, mix.clone()));
+            }
+        }
+    }
+    filled
+}
+
 /// The content of the sample osu! would load for `playing`: the schema's mix if the
 /// export writes a file for that slot, else the skin's own sound.
 pub fn sound_content(playing: &Playing, schema: &[CustomIndex]) -> BTreeSet<SourceMix> {
@@ -567,20 +649,23 @@ fn preview_with_mapset(
             .filter(|c| !c.muted && (!any_solo || c.solo))
             .map(|c| c.id)
             .collect();
+        let key = |target: Target| match target {
+            Target::Edge(i) => (false, i),
+            Target::Tick(i) => (true, i),
+        };
         for hit in &mut projection.hits {
-            if matches!(hit.kind, HitKind::Matched | HitKind::Fallback) {
+            // D-202: a default hitnormal fallback has no channel to mute.
+            let default_hitnormal = hit.kind == HitKind::Fallback && hit.channels.is_empty();
+            if matches!(hit.kind, HitKind::Matched | HitKind::Fallback) && !default_hitnormal {
                 hit.channels.retain(|c| audible.contains(c));
                 if hit.channels.is_empty() {
-                    silenced.insert(match hit.target {
-                        Target::Edge(i) => (false, i),
-                        Target::Tick(i) => (true, i),
-                    });
+                    silenced.insert(key(hit.target));
                 }
             }
         }
-        projection.hits.retain(|h| {
-            !(matches!(h.kind, HitKind::Matched | HitKind::Fallback) && h.channels.is_empty())
-        });
+        projection
+            .hits
+            .retain(|h| !silenced.contains(&key(h.target)));
     }
     let mut plan = DiffPlan::from_projection(
         project,
@@ -605,9 +690,23 @@ fn preview_with_mapset(
         allow_growth: true,
         ..project.export.clone()
     };
-    let schema = build_schema([&plan], &[], &settings, &reserved);
+    let mut schema = build_schema([&plan], &[], &settings, &reserved);
+    // D-202: as a direct export fills them, so a reset edge sounds the same.
+    let unfilled = schema.clone();
+    let default_hitnormal = &project.export.default_hitnormal;
+    fill_default_hitnormals(
+        &mut schema,
+        default_hitnormal,
+        &default_fill_sets(default_hitnormal, false),
+        None,
+    );
+    let default_fill = default_fill_source(default_hitnormal);
     let schema_by_index: HashMap<u32, &CustomIndex> =
         schema.iter().filter_map(|c| Some((c.index?, c))).collect();
+    let unfilled_by_index: HashMap<u32, &CustomIndex> = unfilled
+        .iter()
+        .filter_map(|c| Some((c.index?, c)))
+        .collect();
     let indices = packing::assign(&plan.resolved, &schema)?;
     let hits = plan.written_hits(diff.map(|d| d.profile), &indices);
 
@@ -622,13 +721,14 @@ fn preview_with_mapset(
             .sliders
             .restore(&diff.profile.file, &mut objects, &mut points);
     }
-    apply_hits(
+    apply_hits_with_default(
         &plan.timeline,
         &mut objects,
         &mut points,
         &hits,
         &schema,
         general_set,
+        default_fill.as_ref(),
     );
     slider::apply(
         &plan.timeline,
@@ -647,6 +747,17 @@ fn preview_with_mapset(
             Some((project.mapset_dir.join(&entry.file), entry.len))
         })
     };
+    // D-202, as export: a muted end plays a default-filled hitnormal only when a
+    // non-muted edge already makes that file exist.
+    let muted = plan.muted_edges();
+    let ridden: HashSet<(u32, String)> = sounds
+        .iter()
+        .enumerate()
+        .filter(|(edge, _)| !muted.contains(edge))
+        .flat_map(|(_, playing)| playing)
+        .filter(|p| p.index != 0)
+        .filter_map(|p| Some((p.index, sample_file_stem(p.set, p.sound, 1)?)))
+        .collect();
     let mut preview: Vec<_> = plan
         .timeline
         .edges
@@ -654,13 +765,20 @@ fn preview_with_mapset(
         .zip(sounds)
         .enumerate()
         .filter(|(i, _)| !silenced.contains(&(false, *i)))
-        .map(|(_, (edge, playing))| PreviewHit {
+        .map(|(i, (edge, playing))| PreviewHit {
             time: edge.time,
             sounds: playing
                 .iter()
                 .map(|p| {
-                    let mut content =
-                        sound_content_lookup(p, |idx| schema_by_index.get(&idx).copied());
+                    let unfilled_only = muted.contains(&i)
+                        && !sample_file_stem(p.set, p.sound, 1)
+                            .is_some_and(|slot| ridden.contains(&(p.index, slot)));
+                    let lookup = if unfilled_only {
+                        &unfilled_by_index
+                    } else {
+                        &schema_by_index
+                    };
+                    let mut content = sound_content_lookup(p, |idx| lookup.get(&idx).copied());
                     let generated = sample_file_stem(p.set, p.sound, 1)
                         .is_some_and(|slot| CustomIndex::needs_file(&slot, &content));
                     if p.index != 0
@@ -668,7 +786,7 @@ fn preview_with_mapset(
                         && let Some((path, _)) =
                             sample_file_stem(p.set, p.sound, p.index).and_then(|s| file(&s))
                     {
-                        content = single(Source::File { path });
+                        content = single(Source::File { path, fx: None });
                     }
                     PreviewSound {
                         content,
@@ -710,7 +828,7 @@ fn preview_with_mapset(
                     ..
                 }) => ResolvedSliderSample::Silent { from },
                 Some(SourceMix {
-                    source: Source::File { path },
+                    source: Source::File { path, .. },
                     gain_pct,
                 }) => ResolvedSliderSample::File {
                     path: path.clone(),
@@ -736,7 +854,7 @@ fn preview_with_mapset(
                     from: SliderSampleOrigin::Mapset,
                 }
             };
-            (single(Source::File { path }), false, resolved)
+            (single(Source::File { path, fx: None }), false, resolved)
         } else if p.index != 0 {
             match project.export.slider_samples.resolve(p.sound, p.set) {
                 SliderSample::SkinDefault => (
@@ -924,7 +1042,10 @@ mod tests {
 
     fn file(path: &str) -> SourceMix {
         SourceMix {
-            source: Source::File { path: path.into() },
+            source: Source::File {
+                path: path.into(),
+                fx: None,
+            },
             gain_pct: 100,
         }
     }
@@ -1047,6 +1168,7 @@ mod tests {
         let snare_half = SourceMix {
             source: Source::File {
                 path: "samples/snare.wav".into(),
+                fx: None,
             },
             gain_pct: 50,
         };
@@ -1138,6 +1260,7 @@ mod tests {
         let snare_half = SourceMix {
             source: Source::File {
                 path: "samples/snare.wav".into(),
+                fx: None,
             },
             gain_pct: 50,
         };
@@ -1176,7 +1299,8 @@ mod tests {
         // D-78: the snare alone at 3000 ms gets the project's soft-hitnormal, not the
         // drum-hitnormal of its own set, and the snare keeps its drum slot.
         let mut p = project();
-        p.export.addition_only_normal = hs_core::project::AdditionOnlyNormal::SkinSoft;
+        p.export.default_hitnormal =
+            hs_core::DefaultHitnormal::new(hs_core::DefaultHitnormalSource::SkinSoft);
         let hits = preview(&p, None).unwrap();
         assert_eq!(
             hits[2].sounds[0].content,
@@ -1336,7 +1460,7 @@ SampleSet: Normal
         let hits = plan.written_hits(Some(&profile), &indices);
         let mut objects = doc.hit_objects().unwrap();
         let mut points = doc.timing_points().unwrap();
-        apply_hits(
+        crate::apply::apply_hits(
             &timeline,
             &mut objects,
             &mut points,
@@ -1415,7 +1539,7 @@ SampleSet: Normal
         );
 
         // With a fallback channel it plays the fallback's soft-hitnormal instead.
-        profile.fallback = Some(fb);
+        profile.fallback = hs_core::FallbackTarget::Channel(fb);
         let hits = view(&profile);
         assert_eq!(
             hits[1].sounds,
