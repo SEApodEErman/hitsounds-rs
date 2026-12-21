@@ -45,6 +45,14 @@ panic = "unwind"
 debug = "line-tables-only"
 strip = "none"
 
+# Line tables keep file/line info in dev panic backtraces while cutting PDB and
+# incremental cache size (and link time) dramatically; dependencies need no debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 # Decoding and resampling a whole song is unusably slow unoptimised, so the audio
 # dependencies are optimised in dev builds too.
 [profile.dev.package.symphonia-core]
