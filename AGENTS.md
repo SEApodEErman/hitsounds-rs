@@ -22,9 +22,10 @@ unless they ask. This section does not apply to work on hitsounds-rs itself.
 - Run: `cargo run -p hitsounds-rs`. On a fresh checkout, run
   `tools/fetch-onnxruntime.ps1` (Windows) or `tools/fetch-onnxruntime.sh` (macOS, Linux)
   once, so drum separation has its runtime (D-74, D-168).
+- Format: `cargo fmt --all` (`cargo fmt --all -- --check` in CI)
 - Test: `cargo test --workspace`
 - Lint: `cargo clippy --workspace --all-targets`
-- A change is finished when tests and clippy pass.
+- A change is finished when formatting, tests and clippy pass.
 
 ## Where to look before changing things
 
@@ -92,10 +93,6 @@ The UI bar is flagship polish (D-55).
 - Files use LF line endings. A script that rewrites a file on Windows must write LF
   (in Python, `open(p, 'w', encoding='utf-8', newline='\n')`). Check for `\r\n` after
   any scripted rewrite.
-- The tree is not rustfmt-clean. Don't run `cargo fmt` on a crate; format only the files
-  you changed with `rustfmt --edition 2024 <files>`. rustfmt also formats the modules a
-  `mod.rs` declares, so after formatting one, check `git status` and restore submodules
-  you didn't touch.
 - The QA hook files named by `HITSOUNDS_RS_QA_CAPTURE` and `HITSOUNDS_RS_QA_INPUT` must
   have no trailing newline (write them with `printf '%s'`, not `echo`). A newline in the
   capture path panics the app.
