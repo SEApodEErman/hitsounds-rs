@@ -558,7 +558,13 @@ impl Session {
         Ok(())
     }
 
+    fn clear_library(&mut self) {
+        self.library.clear();
+        self.waves.clear();
+    }
+
     fn load_mapset(&mut self, mapset: Mapset) {
+        self.stop_pattern_loop();
         self.pending_export = None;
         self.mapset = mapset;
         self.mapset.update_profiles(&mut self.project);
@@ -569,7 +575,7 @@ impl Session {
         {
             self.active = None;
         }
-        self.library.clear();
+        self.clear_library();
         self.playback.clear_samples();
         self.keysounds.forget();
         self.sync_playback();
@@ -839,6 +845,7 @@ impl Session {
     /// that the user may save or discard. The mapset folder stays the one this session
     /// opened; undo starts afresh.
     pub fn restore(&mut self, mut project: Project) {
+        self.stop_pattern_loop();
         project.mapset_dir = self.project.mapset_dir.clone();
         project
             .diffs
@@ -857,7 +864,7 @@ impl Session {
         self.pending_export = None;
         self.import = None;
         if self.hs_import.take().is_some() {
-            self.library.clear();
+            self.clear_library();
         }
         self.shown = None;
         self.link_warnings.clear();
@@ -1238,36 +1245,36 @@ impl Session {
         path: &Path,
         fx: &hs_core::SampleFx,
     ) -> Option<crate::ProcessStats> {
-        self.sample_wave(path)?;
+        let wave = self.sample_wave(path)?;
         match fx.to_key() {
             Some(key) => self.library.load_shaped(path, &key).ok().map(|(_, s)| s),
-            None => {
-                let raw = self
-                    .library
-                    .load(&Source::File {
-                        path: path.to_path_buf(),
-                        fx: None,
-                    })
-                    .ok()?;
-                Some(hs_audio::fx::process(&raw, &hs_audio::fx::FxParams::default()).1)
-            }
+            None => Some(wave.raw_stats),
         }
     }
 
-    /// What a channel's sample shaping costs (D-188, D-203): the custom indices the
-    /// shown project needs, and how many it would need unshaped. `None` for a channel
-    /// whose shaping changes nothing.
+    /// D-188, D-203: count the shown project once, then undo each shaped file in turn.
+    pub fn fx_file_costs(&self) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
+        self.shaping_costs(None)
+    }
+
+    /// The cost of a single channel's shaping, if it changes the rendered file.
     pub fn fx_file_cost(&self, channel: hs_core::ChannelId) -> Option<(usize, usize)> {
+        self.shaping_costs(Some(channel)).get(&channel).copied()
+    }
+
+    fn shaping_costs(
+        &self,
+        only: Option<hs_core::ChannelId>,
+    ) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
         self.costs(
             |c| {
-                c.id == channel
+                only.is_none_or(|id| id == c.id)
+                    && !c.is_instrument()
                     && matches!(c.sample, SampleSource::File { .. })
-                    && !c.sample_fx.is_default()
+                    && c.sample_fx.to_key().is_some()
             },
             |c| c.sample_fx = hs_core::SampleFx::default(),
         )
-        .get(&channel)
-        .copied()
     }
 
     /// Plays the project's default hitnormal once (D-202): its custom file at its
@@ -1308,6 +1315,7 @@ impl Session {
         }
         self.library.forget_file(&rel);
         self.waves.remove(&rel);
+        self.playback.forget_failures();
         self.edit(&Edit::Batch { edits })?;
         Ok(rel)
     }
@@ -1819,7 +1827,7 @@ impl Session {
             trust.allows(p)
         })?;
         if self.hs_import.is_some() {
-            self.library.clear();
+            self.clear_library();
         }
         self.hs_import = Some(pending);
         self.import_colour = colour;
@@ -1923,7 +1931,7 @@ impl Session {
             .ok_or("Nothing to import: every sound is skipped or already there.")?;
         let held = self.hs_import.take();
         self.shown = None;
-        self.library.clear();
+        self.clear_library();
         if let Err(e) = self.edit(&edit) {
             self.hs_import = held;
             self.sync_playback();
@@ -1935,7 +1943,7 @@ impl Session {
     pub fn cancel_hitsound_import(&mut self) {
         if self.hs_import.take().is_some() {
             self.shown = None;
-            self.library.clear();
+            self.clear_library();
             self.sync_playback();
         }
     }
@@ -2686,7 +2694,7 @@ impl Session {
     }
 
     pub fn plan_export(&mut self) -> &ExportPlan {
-        self.library.clear();
+        self.clear_library();
         self.playback.clear_samples();
         let root = self.root().to_path_buf();
         let plan = hs_export::export::plan(&self.project, &root, &mut self.library);
@@ -3846,6 +3854,7 @@ Bookmarks: {bookmarks}
             .sample_fx_stats(&copy, &hs_core::SampleFx::default())
             .unwrap();
         assert!(!plain.clipped && (plain.pre_clip_peak - 0.5).abs() < 1e-3);
+        assert_eq!(plain, wave.raw_stats);
         let loud = hs_core::SampleFx {
             gain: 3.0,
             end_ms: Some(50),
@@ -3870,13 +3879,21 @@ Bookmarks: {bookmarks}
 
         // D-188: the file cost of shaping, only for a shaped channel.
         let id = session.project.channels[0].id;
-        assert_eq!(session.fx_file_cost(id), None);
+        assert_eq!(session.fx_file_costs().get(&id), None);
         let mut props = hs_core::ChannelProps::from(&session.project.channels[0]);
         props.sample_fx = loud;
         session.edit(&Edit::SetChannel { id, props }).unwrap();
         assert_eq!(session.project.channels[0].sample_fx, loud.normalized());
-        let (with, without) = session.fx_file_cost(id).unwrap();
+        let (with, without) = session.fx_file_costs()[&id];
+        assert_eq!(session.fx_file_cost(id), Some((with, without)));
         assert_eq!(with, without, "one shaped kick still needs one index");
+        session.playback.fake_loop(4000.0, 1000.0);
+        session.refresh().unwrap();
+        assert!(session.playback.loop_length_ms().is_none());
+        assert!(!Arc::ptr_eq(&again, &session.sample_wave(&copy).unwrap()));
+        session.playback.fake_loop(4000.0, 1000.0);
+        session.restore(session.project.clone());
+        assert!(session.playback.loop_length_ms().is_none());
     }
 
     /// D-202: a chosen file becomes the default hitnormal, and empty objects play it

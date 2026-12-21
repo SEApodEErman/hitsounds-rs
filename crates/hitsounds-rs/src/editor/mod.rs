@@ -175,6 +175,10 @@ pub enum Act {
     MakePattern,
     /// A new empty pattern with a clip at the playhead, opened in the editor (D-183).
     NewPattern,
+    /// Copies of the selected clips right after them (D-206).
+    DuplicateClip,
+    /// Loop the active pattern in preview, or stop the loop playing (D-206).
+    LoopPattern,
     /// Collapse (`true`) or expand every channel group (D-177, D-185).
     FoldGroups(bool),
     /// Put every row back to the default height (D-176, D-184).
@@ -202,6 +206,10 @@ pub struct Status {
     pub editing_notes: bool,
     /// Patterns always use timeline hits (D-183).
     pub selected_hits: usize,
+    /// Clips selected on the Clips strip (D-206).
+    pub selected_clips: usize,
+    /// A pattern loops in preview (D-206).
+    pub looping: bool,
     /// Notes selected in the piano roll.
     pub notes: usize,
     /// Hits or notes available to paste on the active surface (D-88).
@@ -213,6 +221,8 @@ impl Status {
     pub fn selected(&self) -> usize {
         if self.editing_notes {
             self.notes
+        } else if self.selected_clips > 0 {
+            self.selected_clips
         } else {
             self.selected_hits
         }
@@ -466,6 +476,17 @@ impl Editor {
         self.difficulty = false;
     }
 
+    /// The pattern looping in preview and its beat, from the session each frame
+    /// (D-206).
+    pub fn set_pattern_loop(&mut self, looping: Option<(hs_core::PatternId, f64)>) {
+        self.timeline.clips.looping = looping;
+    }
+
+    /// Whether a pattern loops in preview, so Space stops it (D-206).
+    pub fn pattern_looping(&self) -> bool {
+        self.timeline.clips.looping.is_some()
+    }
+
     /// A new view arrived: drop selections of things that are gone.
     pub fn adopt(&mut self, view: &ProjectView) {
         self.timeline.adopt(view);
@@ -586,8 +607,14 @@ impl Editor {
             piano: self.piano_open,
             editing_notes,
             selected_hits: self.timeline.selection.len(),
+            selected_clips: self.timeline.clips.selection.len(),
+            looping: self.timeline.clips.looping.is_some(),
             notes: self.piano.selection.len(),
             copied: match (editing_notes, view.layer.file.is_some()) {
+                // D-206: clips copied on the strip used last paste as clips.
+                (false, _) if self.timeline.clips.owns_paste() => {
+                    self.timeline.clips.clipboard_len()
+                }
                 (false, _) => self.timeline.clipboard_len(),
                 (true, false) => self.piano.clipboard_len(),
                 (true, true) => 0, // A difficulty only allows removing moments (§12.13).
@@ -609,6 +636,10 @@ impl Editor {
         if let Some(channel) = piano_channel {
             self.piano.switch_channel(channel.id);
         }
+        // D-206: while a clip is edited in place, lane edits become pattern steps.
+        let in_place = self.timeline.clips.in_place;
+        let guarded = &mut |intent| clips::guard(view, in_place, intent, emit);
+        let emit: Emit<'_> = guarded;
         match act {
             Act::Tool(tool) => self.timeline.tool = tool,
             // D-159: the song's editor bookmarks, wrapping round at its ends.
@@ -635,23 +666,28 @@ impl Editor {
             },
             Act::Deselect => {
                 self.piano.selection.clear();
+                self.timeline.clips.deselect();
                 self.timeline.reset_layer();
             }
             Act::DeleteSelection => match piano_channel {
                 Some(ch) => self.piano.delete_selection(view, ch, emit),
+                None if self.timeline.clips.has_selection() => {
+                    self.timeline.clips.delete_selected(emit)
+                }
                 None => self.timeline.delete_selection(view, emit),
             },
+            // D-206: clips when the Clips strip owns the selection.
             Act::Copy => match piano_channel {
                 Some(ch) => self.piano.copy_selection(ch),
-                None => self.timeline.copy_selection(view),
+                None => self.timeline.copy_any(view),
             },
             Act::Cut => match piano_channel {
                 Some(ch) => self.piano.cut_selection(view, ch, emit),
-                None => self.timeline.cut_selection(view, emit),
+                None => self.timeline.cut_any(view, emit),
             },
             Act::Paste => match piano_channel {
                 Some(ch) => self.piano.paste(view, ch, clock, &self.timeline, emit),
-                None => self.timeline.paste(view, clock, emit),
+                None => self.timeline.paste_any(view, clock, emit),
             },
             Act::PlaceAtPlayhead => match piano_channel {
                 Some(ch) => self
@@ -671,6 +707,8 @@ impl Editor {
                     Some(change) => {
                         canvas::edit(emit, change);
                         self.timeline.selection.clear();
+                        // D-206: the new pattern is the brush.
+                        self.timeline.clips.active = Some(view.project.next_pattern_id.max(1));
                         // The new clip must be seen (D-191).
                         self.timeline.show_clips = true;
                     }
@@ -681,9 +719,17 @@ impl Editor {
                 Some((change, id)) => {
                     canvas::edit(emit, change);
                     self.timeline.clips.opening = Some(id);
+                    // D-206: a new pattern is the brush.
+                    self.timeline.clips.active = Some(id);
                     self.timeline.show_clips = true;
                 }
                 None => emit(Intent::Notice(i18n::t("notice-pattern-needs-base"))),
+            },
+            Act::DuplicateClip => self.timeline.clips.duplicate(view, emit),
+            Act::LoopPattern => match (self.timeline.clips.looping, self.timeline.clips.active) {
+                (Some(_), _) => emit(Intent::Job(Job::StopPatternLoop)),
+                (None, Some(id)) => emit(Intent::Job(Job::StartPatternLoop(id, clock.position_ms))),
+                (None, None) => emit(Intent::Notice(i18n::t("notice-pick-a-pattern"))),
             },
             Act::FoldGroups(folded) => {
                 let edits: Vec<hs_core::Edit> = view
@@ -897,11 +943,26 @@ impl Editor {
                 if collapse {
                     self.library.collapse_all();
                 }
-                let target = self
-                    .timeline
-                    .channel
-                    .and_then(|id| view.project.channel(id));
-                self.library.show(ui, state, target, ready, emit);
+                // D-206: Samples | Patterns.
+                match self.library.tabs(ui) {
+                    library::BrowserTab::Samples => {
+                        let target = self
+                            .timeline
+                            .channel
+                            .and_then(|id| view.project.channel(id));
+                        self.library.show(ui, state, target, ready, emit);
+                    }
+                    library::BrowserTab::Patterns => {
+                        self.library.patterns(
+                            ui,
+                            view,
+                            &mut self.timeline.clips,
+                            clock.position_ms,
+                            ready,
+                            emit,
+                        );
+                    }
+                }
             },
         );
         if close_browser {

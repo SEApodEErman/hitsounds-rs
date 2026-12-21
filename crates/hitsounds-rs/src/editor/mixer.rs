@@ -169,10 +169,58 @@ pub fn show(
                                         keys::t("help-sheet-wheel-shift-wheel"),
                                         i18n::t("rail-do-change"),
                                     )
-                                    .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
+                                    .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
+                                    .key(i18n::t("key-click-percent"), i18n::t("mixer-do-type")),
                                 );
                             }
-                            if ready && let Some(volume) = commit {
+                            // D-205: the readout takes a typed value, as the listening
+                            // levels' do (D-87), for exact 1 % volumes.
+                            let typed = if ready {
+                                let (readout, typed) = widgets::percent_entry(
+                                    ui,
+                                    Rect::from_center_size(
+                                        pos2(rect.center().x, foot + 9.0),
+                                        vec2((rect.width() - 12.0).min(44.0), 16.0),
+                                    ),
+                                    Id::new(("mixer-value", channel.id)),
+                                    shown,
+                                    t::MUTED,
+                                );
+                                readout.widget_info(|| {
+                                    WidgetInfo::labeled(
+                                        WidgetType::TextEdit,
+                                        ready,
+                                        i18n::tf(
+                                            "mixer-channel-value",
+                                            &[("channel", channel.name.as_str().into())],
+                                        ),
+                                    )
+                                });
+                                if readout.contains_pointer() {
+                                    widgets::hint(
+                                        ui.ctx(),
+                                        Hint::new(i18n::tf(
+                                            "mixer-channel-volume",
+                                            &[
+                                                ("channel", channel.name.as_str().into()),
+                                                ("volume", (shown * 100.0).round().into()),
+                                            ],
+                                        ))
+                                        .key(i18n::t("key-click"), i18n::t("mixer-do-type")),
+                                    );
+                                }
+                                typed.filter(|v| (v - channel.volume).abs() > 0.0005)
+                            } else {
+                                p.text(
+                                    pos2(rect.center().x, foot + 3.0),
+                                    Align2::CENTER_TOP,
+                                    format!("{:.0}%", shown * 100.0),
+                                    FontId::monospace(t::META_SIZE),
+                                    t::MUTED,
+                                );
+                                None
+                            };
+                            if ready && let Some(volume) = commit.or(typed) {
                                 let mut props = ChannelProps::from(channel);
                                 props.volume = volume;
                                 edit(
@@ -183,13 +231,6 @@ pub fn show(
                                     },
                                 );
                             }
-                            p.text(
-                                pos2(rect.center().x, foot + 3.0),
-                                Align2::CENTER_TOP,
-                                format!("{:.0}%", shown * 100.0),
-                                FontId::monospace(t::META_SIZE),
-                                t::MUTED,
-                            );
                             // The tag, not the drawn letter, keys the id (D-151).
                             for (i, (tag, label, on, colour, hint)) in [
                                 (

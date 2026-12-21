@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/timeline-qol.md](../decisions/timeline-qol.md) · Checklist: [roadmap/v1-5-0.md](../roadmap/v1-5-0.md)
 
-Status: planned (v1.5.0).
+Status: built (v1.5.0).
 
 ## 27.1 Edge auto-scrolling (D-204)
 

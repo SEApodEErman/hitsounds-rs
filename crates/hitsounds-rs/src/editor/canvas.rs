@@ -38,7 +38,8 @@ const LEAD: f64 = 18.0;
 const PLAYHEAD_ANCHOR: f64 = 0.35;
 /// How far the song overview's track sits in from each end of the bar, in points (D-172).
 const OVERVIEW_INSET: f32 = 3.0;
-/// While scrubbing the playhead, the view scrolls once the pointer is this close to an edge.
+/// While a drag is held, the view scrolls once the pointer is this close to an edge
+/// (D-204).
 const EDGE_ZONE: f32 = 32.0;
 /// Edge scroll speed in points per second for each point the pointer is into the zone.
 const EDGE_SPEED: f32 = 40.0;
@@ -53,6 +54,9 @@ const WHEEL_CHAIN_MS: f64 = 350.0;
 /// A second click on the same volume point this soon after the first is a double-click
 /// (D-93). It matches egui's own double-click time.
 const DOUBLE_CLICK_SECONDS: f64 = 0.3;
+/// How much of the pointer's height a Shift+drag on a volume point turns into volume
+/// (D-205): 1 % in about 2 pt on the Hit volume lane.
+const FINE_DRAG: f64 = 0.25;
 
 /// The pointer tools of the timeline, as in FL Studio's playlist (D-62), in the order
 /// and on the number keys testers asked for (D-86). Right-click deletes a hit with every
@@ -196,6 +200,8 @@ pub struct Timeline {
     pub level: Option<ChannelId>,
     /// The Clips strip and the pattern editor (D-181).
     pub(crate) clips: super::clips::Clips,
+    /// The pass a piano roll drag was last held in: Follow waits while one is (D-204).
+    roll_held: Option<u64>,
 }
 
 /// A ramp/step switch waiting out the double-click time (D-93).
@@ -280,6 +286,7 @@ impl Default for Timeline {
             volume_entry: None,
             level: None,
             clips: Default::default(),
+            roll_held: None,
         }
     }
 }
@@ -316,8 +323,17 @@ struct Zoom {
 
 pub(crate) enum Gesture {
     Box {
+        /// D-204: the press's song time and its y in the lanes' content, so the box's
+        /// first corner stays on its beat and channel while the view scrolls.
+        start_time: f64,
+        start_content_y: f32,
+        /// Where the press was on screen: the drag threshold and edge arming count from it.
+        start_screen: Pos2,
+        /// The first corner on screen this frame, placed from the anchors above.
         start: Pos2,
         end: Pos2,
+        /// The pointer went [`t::DRAG_THRESHOLD`] from the press: a box, not a click.
+        dragged: bool,
         channel: ChannelId,
         time: Ms,
         additive: bool,
@@ -329,13 +345,21 @@ pub(crate) enum Gesture {
         row: usize,
         times: BTreeSet<Ms>,
         last: f64,
+        /// Where the press was on screen, for edge arming (D-204).
+        press: Pos2,
     },
     Erase {
         hits: BTreeSet<Hit>,
-        last: Pos2,
+        /// The song time the last frame scanned to, so a scrolling view misses no hit
+        /// and scans none twice (D-204).
+        last_time: f64,
+        press: Pos2,
     },
     Move {
-        start: Pos2,
+        start_screen: Pos2,
+        /// The press's song time less the grabbed hit's (D-204): the hits glide with
+        /// the pointer while the view scrolls under it.
+        grab_offset_ms: f64,
         anchor: Hit,
         delta: Ms,
         rows: i32,
@@ -348,11 +372,21 @@ pub(crate) enum Gesture {
         /// A plain click on an existing point: released without a drag, it switches
         /// the point's segment between ramp and step (D-89).
         toggle: bool,
+        /// The pointer went [`t::DRAG_THRESHOLD`] from the press.
+        dragged: bool,
+        /// While Shift is held (D-205): the pointer's y and the point's volume when it
+        /// was pressed, which the fine drag counts from.
+        fine: Option<(f32, u32)>,
     },
     /// Box selection across the Objects lane to multi-select slider bodies (D-147).
     ObjectBox {
+        /// As on [`Gesture::Box`] (D-204); the Objects lane doesn't scroll up and down.
+        start_time: f64,
+        start_y: f32,
+        start_screen: Pos2,
         start: Pos2,
         end: Pos2,
+        dragged: bool,
         additive: bool,
     },
     /// Scrubbing the playhead. Playback pauses while the button is held, so the audio
@@ -436,7 +470,7 @@ impl<'a> Geometry<'a> {
     pub fn new(
         body: Rect,
         objects_strip: bool,
-        clips_strip: bool,
+        clips_height: f32,
         wave: bool,
         layout: &'a Rows,
     ) -> Self {
@@ -470,10 +504,7 @@ impl<'a> Geometry<'a> {
                 0.0
             },
         );
-        let clips = strip(
-            objects.bottom(),
-            if clips_strip { t::CLIPS_HEIGHT } else { 0.0 },
-        );
+        let clips = strip(objects.bottom(), clips_height);
         let foot = (plot.bottom() - t::OVERVIEW_HEIGHT).max(clips.bottom());
         let lanes = Rect::from_min_max(pos2(plot.left(), clips.bottom()), pos2(plot.right(), foot));
         let hscroll = Rect::from_min_max(pos2(plot.left(), foot), plot.max);
@@ -572,6 +603,42 @@ impl<'a> Geometry<'a> {
         let percent = (1.0 - (y - plot.top()) / plot.height().max(1.0)) * 100.0;
         ((percent.clamp(5.0, 100.0) / 5.0).round() * 5.0) as u32
     }
+
+    /// The volume a Shift+drag that began at `from_y` on `volume` has reached at `y`
+    /// (D-205): [`FINE_DRAG`] of the lane's sensitivity, in whole percent from 5 to 100.
+    fn fine_volume(self, from_y: f32, volume: u32, y: f32) -> u32 {
+        let plot = self.volume.shrink(6.0);
+        let by = f64::from((from_y - y) / plot.height().max(1.0)) * 100.0 * FINE_DRAG;
+        (f64::from(volume) + by).round().clamp(5.0, 100.0) as u32
+    }
+}
+
+/// How far `at` is into the edge zone at either end of `lo..hi` (D-204): below 0 at
+/// `lo`'s end, above 0 at `hi`'s, more the further in or past it, and 0 between them.
+fn edge_depth(lo: f32, hi: f32, at: f32) -> f32 {
+    let zone = EDGE_ZONE.min((hi - lo).max(0.0) / 4.0);
+    if at < lo + zone {
+        at - (lo + zone)
+    } else if at > hi - zone {
+        at - (hi - zone)
+    } else {
+        0.0
+    }
+}
+
+/// Whether a drag pressed at `press` and now at `at` may scroll toward the edge of
+/// `lo..hi` it is near (D-204): only once it has gone [`t::DRAG_THRESHOLD`] that way, so
+/// a box begun in an edge zone, or one dragged away from the edge, never jumps the view.
+pub(super) fn edge_armed(lo: f32, hi: f32, press: f32, at: f32) -> bool {
+    let depth = edge_depth(lo, hi, at);
+    let toward = if depth > 0.0 {
+        at - press
+    } else if depth < 0.0 {
+        press - at
+    } else {
+        return false;
+    };
+    toward >= t::DRAG_THRESHOLD
 }
 
 /// How wide the channel rack is in a timeline `width` wide. The piano roll's keyboard
@@ -1088,10 +1155,14 @@ impl Timeline {
     }
 
     pub fn keys(&mut self, ctx: &egui::Context, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
+        // D-206: while a clip is edited in place, lane edits become pattern steps.
+        let in_place = self.clips.in_place;
+        let guarded = &mut |intent| super::clips::guard(view, in_place, intent, emit);
+        let emit: Emit<'_> = guarded;
         match take_clipboard(ctx) {
-            Some(Clip::Copy) => self.copy_selection(view),
-            Some(Clip::Cut) => self.cut_selection(view, emit),
-            Some(Clip::Paste) => self.paste(view, clock, emit),
+            Some(Clip::Copy) => self.copy_any(view),
+            Some(Clip::Cut) => self.cut_any(view, emit),
+            Some(Clip::Paste) => self.paste_any(view, clock, emit),
             None => {}
         }
         let focused = ctx.memory(|memory| memory.has_focus(surface_id()));
@@ -1102,15 +1173,30 @@ impl Timeline {
             if !focused {
                 return None;
             }
-            [Action::SelectAll, Action::DeleteSelection, Action::PlaceHit]
-                .into_iter()
-                .find(|&action| keys::pressed(input, action))
-                .map(Some)
+            // D-206: Backspace also deletes clips unless assigned to another action.
+            if self.clips.has_selection()
+                && !keys::with(|map| map.uses(Key::Backspace))
+                && input.consume_key(Modifiers::NONE, Key::Backspace)
+            {
+                return Some(Some(Action::DeleteSelection));
+            }
+            [
+                Action::SelectAll,
+                Action::DeleteSelection,
+                Action::PlaceHit,
+                Action::DuplicateClip,
+            ]
+            .into_iter()
+            .find(|&action| keys::pressed(input, action))
+            .map(Some)
         });
         match pressed {
+            // D-206: Escape leaves Edit in place first.
+            Some(None) if self.clips.in_place.is_some() => self.clips.in_place = None,
             // D-183: Escape closes the pattern editor first, then lets go of the clip.
             Some(None) if self.clips.editing.is_some() => self.clips.editing = None,
-            Some(None) if self.clips.selected.is_some() => self.clips.selected = None,
+            Some(None) if self.clips.has_selection() => self.clips.deselect(),
+            Some(Some(Action::DuplicateClip)) => self.clips.duplicate(view, emit),
             Some(None) => {
                 self.reset_layer();
                 // Escape also leaves a channel's volume curve for the hit volume (D-179).
@@ -1119,15 +1205,8 @@ impl Timeline {
             Some(Some(Action::SelectAll)) => self.select_all(view),
             // D-183: a selected clip goes before any selected hits; a press on the lanes
             // lets go of it, so it is selected only when the strip was clicked last.
-            Some(Some(Action::DeleteSelection)) if let Some(id) = self.clips.selected => {
-                edit(
-                    emit,
-                    Edit::RemoveClip {
-                        id,
-                        keep_hits: false,
-                    },
-                );
-                self.clips.selected = None;
+            Some(Some(Action::DeleteSelection)) if self.clips.has_selection() => {
+                self.clips.delete_selected(emit);
             }
             Some(Some(Action::DeleteSelection)) => self.delete_selection(view, emit),
             Some(Some(Action::PlaceHit)) => self.place_at_playhead(view, clock, emit),
@@ -1138,6 +1217,7 @@ impl Timeline {
     /// Selects every hit that shows: a folded group's hits stay out, as in a box
     /// select, so Delete or a drag never changes hits that can't be seen (D-177).
     pub fn select_all(&mut self, view: &ProjectView) {
+        self.clips.release();
         self.editing_notes = false;
         let project = &view.project;
         self.selection = project
@@ -1202,6 +1282,39 @@ impl Timeline {
     pub fn cut_selection(&mut self, view: &ProjectView, emit: Emit<'_>) {
         self.copy_selection(view);
         self.delete_selection(view, emit);
+    }
+
+    /// Copies the selected clips while the Clips strip owns the selection, else the
+    /// selected hits (D-206).
+    pub fn copy_any(&mut self, view: &ProjectView) {
+        if self.clips.owns_copy(view) {
+            if let Some(text) = self.clips.copy(view) {
+                self.clipboard_text = Some(text);
+            }
+        } else {
+            self.copy_selection(view);
+        }
+    }
+
+    /// [`Timeline::copy_any`], then deletes what it copied.
+    pub fn cut_any(&mut self, view: &ProjectView, emit: Emit<'_>) {
+        if self.clips.owns_copy(view) {
+            self.copy_any(view);
+            self.clips.delete_selected(emit);
+        } else {
+            self.cut_selection(view, emit);
+        }
+    }
+
+    /// Pastes clips at the snapped playhead when they were copied on the strip used
+    /// last, else hits (D-206).
+    pub fn paste_any(&mut self, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
+        if self.clips.owns_paste() {
+            let at = self.snap(view, clock.position_ms);
+            self.clips.paste(view, at, emit);
+        } else {
+            self.paste(view, clock, emit);
+        }
     }
 
     /// How many hits a paste would place.
@@ -1274,10 +1387,11 @@ impl Timeline {
                 .into_iter()
                 .map(|(channel, notes)| Edit::AddNotes { channel, notes }),
         );
-        if !edits.is_empty() {
-            edit(emit, Edit::Batch { edits });
+        if edits.is_empty()
+            || super::clips::guard_edit(view, self.clips.in_place, Edit::Batch { edits }, emit)
+        {
+            self.selection = pasted;
         }
-        self.selection = pasted;
     }
 
     pub fn place_at_playhead(&mut self, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
@@ -1302,6 +1416,30 @@ impl Timeline {
         f64::from(half) / self.viewport.scale
     }
 
+    /// D-206: keep the banner above the ruler, clear of all editable surfaces.
+    pub(super) fn geometry<'a>(
+        &self,
+        mut body: Rect,
+        view: &ProjectView,
+        layout: &'a Rows,
+    ) -> Geometry<'a> {
+        if self.clips.in_place.is_some() {
+            body.min.y = (body.top() + 34.0).min(body.bottom());
+        }
+        let clips_height = if super::clips::strip_shown(view) && self.show_clips {
+            super::clips::strip_height(view)
+        } else {
+            0.0
+        };
+        Geometry::new(
+            body,
+            objects_strip(view),
+            clips_height,
+            self.show_wave,
+            layout,
+        )
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -1314,15 +1452,24 @@ impl Timeline {
         if let Some(text) = self.clipboard_text.take() {
             ui.ctx().copy_text(text);
         }
+        // D-206: while a clip is edited in place, lane edits become pattern steps.
+        let in_place = self.clips.in_place;
+        let guarded = &mut |intent| super::clips::guard(view, in_place, intent, emit);
+        let emit: Emit<'_> = guarded;
+        if let Some(time) = self.clips.reveal.take() {
+            self.tween = None;
+            self.anchor_view(view, f64::from(time), 0.15);
+        }
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let layout = Rows::new(&view.project, self.rail.resizing());
-        let geometry = Geometry::new(
-            rect,
-            objects_strip(view),
-            super::clips::strip_shown(view) && self.show_clips,
-            self.show_wave,
-            &layout,
-        );
+        let geometry = self.geometry(rect, view, &layout);
+        if self.clips.in_place.is_some() {
+            self.clips.banner(
+                ui,
+                view,
+                Rect::from_min_max(rect.min, pos2(rect.right(), geometry.body.top())),
+            );
+        }
         let canvas = Canvas {
             view,
             clock,
@@ -1340,24 +1487,42 @@ impl Timeline {
         let max_scroll = geometry.max_scroll();
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let now = ui.input(|input| input.time);
+        let strip = self
+            .clips
+            .begin(ui, &canvas, self.viewport, (self.divisor, self.tool));
         self.advance(ui.ctx(), view, clock, reduced);
+        // D-204, D-206: the strip owns its drag, but uses the timeline's edge rule.
+        if self.clips.held
+            && self.clips.scrolls_at_edge()
+            && let Some((press, point, dt)) = ui.input(|i| {
+                Some((
+                    i.pointer.press_origin()?,
+                    i.pointer.interact_pos()?,
+                    i.stable_dt.min(0.1),
+                ))
+            })
+            && self.edge_scroll_armed(view, geometry.plot, press.x, point.x, dt)
+        {
+            ui.ctx().request_repaint();
+        }
         let previous_hover = std::mem::take(&mut self.hover);
         self.handle_slider_drop(ui, &canvas, emit);
         let hover = self.input(ui, &response, &canvas, now, emit);
-        // A press on the lanes lets go of a selected clip (D-183).
-        if response.is_pointer_button_down_on() {
-            self.clips.selected = None;
-        }
         if self.hover != previous_hover {
             ui.ctx().request_repaint();
         }
         self.settle_toggle(ui.ctx(), view, now, emit);
         super::paint::timeline(ui, self, &canvas, hover);
+        self.type_caption(ui.ctx(), &canvas, hover);
         // D-181: over the timeline's surface, so the strip takes the pointer there.
-        if self
-            .clips
-            .show(ui, &canvas, self.viewport, self.divisor, emit)
-        {
+        if self.clips.show(
+            ui,
+            &canvas,
+            strip,
+            self.viewport,
+            (self.divisor, self.tool),
+            emit,
+        ) {
             self.editing_notes = false;
         }
         self.volume_entry(ui.ctx(), &canvas, emit);
@@ -1378,6 +1543,8 @@ impl Timeline {
         if let Some(pick) = self.rail.show(ui, &canvas, &rack, emit) {
             self.guide_diff = pick;
         }
+        // D-206: the active-pattern pill sits on the rack's Clips row.
+        self.clips.rail_pill(ui, &canvas);
         if max_scroll > 0.0 {
             self.scrollbar(ui, geometry, max_scroll);
         }
@@ -1416,7 +1583,18 @@ impl Timeline {
         }
         let moved = clock.playing || (clock.position_ms - self.last_position).abs() > 0.5;
         self.last_position = clock.position_ms;
-        if self.follow && moved && self.tween.is_none() && self.gesture.is_none() {
+        // D-204: Follow waits while a drag is held here or in the piano roll, so
+        // playback never pulls the view from under the pointer.
+        let pass = ctx.cumulative_pass_nr();
+        let roll_held = self.roll_held.is_some_and(|at| at + 1 >= pass);
+        if self.follow
+            && moved
+            && self.tween.is_none()
+            && self.gesture.is_none()
+            && !self.clips.held
+            && !self.clips.dragging()
+            && !roll_held
+        {
             // D-122: playing, the lanes scroll under a still playhead. Reduced motion
             // and a paused seek turn the page instead, so the view never slides.
             if self.keep_playhead && clock.playing && !reduced {
@@ -1609,6 +1787,10 @@ impl Timeline {
                 || g.ruler.contains(origin)
                 || g.wave.contains(origin)
                 || (g.objects.contains(origin) && view.layer.file.is_none());
+            // D-183, D-206: seeking keeps the clip clipboard as the paste target.
+            if !seeking {
+                self.clips.release();
+            }
             if seeking && self.editing_notes {
                 ui.memory_mut(|m| m.request_focus(super::piano_roll::surface_id()));
             } else {
@@ -1618,19 +1800,13 @@ impl Timeline {
             self.begin(canvas, origin, pointer.4, now, emit);
         }
         if let Some(position) = pointer.3 {
-            if matches!(
-                self.gesture,
-                Some(Gesture::Seek {
-                    overview: false,
-                    ..
-                })
-            ) {
-                let dt = ui.input(|input| input.stable_dt).min(0.1);
-                if self.edge_scroll(canvas, position.x, dt) {
-                    ui.ctx().request_repaint();
-                }
+            // D-204: the view moves first, so the drag below reads this frame's view and
+            // the box or the hits keep up with the pointer.
+            let dt = ui.input(|input| input.stable_dt).min(0.1);
+            if self.edge_scroll(canvas, position, dt) {
+                ui.ctx().request_repaint();
             }
-            self.drag(canvas, position, emit);
+            self.drag(canvas, position, pointer.4.shift, emit);
         }
         let mut opened_piano = false;
         if pointer.1 {
@@ -1676,7 +1852,7 @@ impl Timeline {
                     }
                     // D-181: the selected hits become a pattern with a clip where they are.
                     let selected: Vec<Hit> = self.selection.iter().copied().collect();
-                    if let Some(change) = super::clips::from_selection(view, &selected)
+                    if super::clips::from_selection(view, &selected).is_some()
                         && widgets::describe(
                             ui.button(i18n::t("canvas-make-pattern")),
                             &i18n::t("canvas-make-pattern-hint"),
@@ -1684,8 +1860,7 @@ impl Timeline {
                         )
                         .clicked()
                     {
-                        edit(emit, change);
-                        self.selection.clear();
+                        emit(Intent::Editor(super::Act::MakePattern));
                         ui.close();
                     }
                 }
@@ -1704,7 +1879,31 @@ impl Timeline {
         }
         if let Some(point) = hovered {
             self.hover = self.readout(canvas, point);
-            let on_hit = g.lanes.contains(point) && self.hit_at(canvas, point).is_some();
+            let lane_hit = g
+                .lanes
+                .contains(point)
+                .then(|| self.hit_at(canvas, point))
+                .flatten();
+            let on_hit = lane_hit.is_some();
+            // D-206: prefer the owner of a hit, then the band under empty lane space.
+            if self.show_clips
+                && view.layer.file.is_none()
+                && g.lanes.contains(point)
+                && let Some(pattern) =
+                    lane_hit
+                        .and_then(|hit| super::clips::owner(view, hit))
+                        .or_else(|| {
+                            let time = self.viewport.time(g.plot, point.x);
+                            let clip =
+                                view.project.clips.iter().rev().find(|c| {
+                                    (f64::from(c.start)..f64::from(c.end)).contains(&time)
+                                })?;
+                            Some(view.project.pattern(clip.pattern)?.name.as_str())
+                        })
+            {
+                let from = i18n::tf("canvas-from-pattern", &[("pattern", pattern.into())]);
+                self.hover = format!("{} · {from}", self.hover);
+            }
             let cursor = match (&self.gesture, self.tool) {
                 (Some(Gesture::Move { .. }), _) => CursorIcon::Grabbing,
                 (Some(Gesture::Seek { .. } | Gesture::Browse { .. }), _) => {
@@ -1900,6 +2099,14 @@ impl Timeline {
     }
 
     pub(crate) fn snap(&self, view: &ProjectView, time: f64) -> Ms {
+        // D-206: preview a pattern step on the 1/48-beat grid, ignoring object magnets.
+        if self.clips.in_place.is_some() && view.layer.file.is_none() {
+            let grid = &view.layer.grid;
+            return grid.snap(
+                grid.nearest_tick(time, self.divisor),
+                hs_core::pattern::TICKS_PER_BEAT,
+            );
+        }
         self.target_at(
             view,
             time,
@@ -1986,11 +2193,12 @@ impl Timeline {
     /// Active Objects-lane box-selection rectangle (D-147).
     pub(crate) fn object_box(&self) -> Option<Rect> {
         match self.gesture {
-            Some(Gesture::ObjectBox { start, end, .. })
-                if start.distance(end) >= t::DRAG_THRESHOLD =>
-            {
-                Some(Rect::from_two_pos(start, end))
-            }
+            Some(Gesture::ObjectBox {
+                start,
+                end,
+                dragged: true,
+                ..
+            }) => Some(Rect::from_two_pos(start, end)),
             _ => None,
         }
     }
@@ -2259,6 +2467,7 @@ impl Timeline {
                         row,
                         times: BTreeSet::from([first]),
                         last: time,
+                        press: point,
                     });
                     return;
                 }
@@ -2266,7 +2475,8 @@ impl Timeline {
                     self.selection.clear();
                     self.gesture = Some(Gesture::Erase {
                         hits: hit.into_iter().collect(),
-                        last: point,
+                        last_time: time,
+                        press: point,
                     });
                     return;
                 }
@@ -2285,15 +2495,20 @@ impl Timeline {
                     self.selection = BTreeSet::from([hit]);
                 }
                 self.gesture = Some(Gesture::Move {
-                    start: point,
+                    start_screen: point,
+                    grab_offset_ms: time - f64::from(hit.1),
                     anchor: hit,
                     delta: 0,
                     rows: 0,
                 });
             } else {
                 self.gesture = Some(Gesture::Box {
+                    start_time: time,
+                    start_content_y: point.y - g.lanes.top() + self.scroll,
+                    start_screen: point,
                     start: point,
                     end: point,
+                    dragged: false,
                     channel,
                     time: self.snap(view, time),
                     additive: mods.shift || ctrl,
@@ -2359,8 +2574,12 @@ impl Timeline {
             } else {
                 // Drag across empty Objects lane space to multi-select slider bodies (D-147).
                 self.gesture = Some(Gesture::ObjectBox {
+                    start_time: time,
+                    start_y: point.y,
+                    start_screen: point,
                     start: point,
                     end: point,
+                    dragged: false,
                     additive: mods.shift || ctrl,
                 });
             }
@@ -2405,6 +2624,8 @@ impl Timeline {
                 index,
                 changed: false,
                 toggle: true,
+                dragged: false,
+                fine: None,
             });
             return;
         }
@@ -2441,6 +2662,8 @@ impl Timeline {
             index,
             changed,
             toggle: false,
+            dragged: false,
+            fine: None,
         });
     }
 
@@ -2480,16 +2703,53 @@ impl Timeline {
         self.volume_segment(canvas.geometry, envelope, hover?)
     }
 
-    fn drag(&mut self, canvas: &Canvas<'_>, point: Pos2, emit: Emit<'_>) {
+    fn drag(&mut self, canvas: &Canvas<'_>, point: Pos2, shift: bool, emit: Emit<'_>) {
         let Some(mut gesture) = self.gesture.take() else {
             return;
         };
         let g = canvas.geometry;
         let view = canvas.view;
+        // A box, a paint stroke and the playhead stop at an edge while the view scrolls
+        // past it (D-204).
+        let x = point.x.clamp(g.plot.left(), g.plot.right());
         match &mut gesture {
-            Gesture::Box { end, .. } | Gesture::ObjectBox { end, .. } => *end = point,
+            Gesture::Box {
+                start_time,
+                start_content_y,
+                start_screen,
+                start,
+                end,
+                dragged,
+                ..
+            } => {
+                // D-204: the first corner is placed from its song time and channel row
+                // every frame, so it stays put in the song while the view scrolls.
+                *start = pos2(
+                    self.viewport.x(g.plot, *start_time),
+                    g.lanes.top() + *start_content_y - self.scroll,
+                );
+                *end = pos2(
+                    x,
+                    point
+                        .y
+                        .clamp(g.lanes.top(), g.lanes.bottom().max(g.lanes.top())),
+                );
+                *dragged |= point.distance(*start_screen) >= t::DRAG_THRESHOLD;
+            }
+            Gesture::ObjectBox {
+                start_time,
+                start_y,
+                start_screen,
+                start,
+                end,
+                dragged,
+                ..
+            } => {
+                *start = pos2(self.viewport.x(g.plot, *start_time), *start_y);
+                *end = pos2(x, point.y);
+                *dragged |= point.distance(*start_screen) >= t::DRAG_THRESHOLD;
+            }
             Gesture::Paint { times, last, .. } => {
-                let x = point.x.clamp(g.plot.left(), g.plot.right());
                 let time = self.viewport.time(g.plot, x).clamp(0.0, view.length_ms);
                 // Fill every snap step the pointer crossed, so a fast drag leaves no gaps.
                 let until = last.max(time);
@@ -2505,12 +2765,17 @@ impl Timeline {
                 times.insert(self.snap(view, time));
                 *last = time;
             }
-            Gesture::Erase { hits, last } => {
+            Gesture::Erase {
+                hits, last_time, ..
+            } => {
+                // Song times, not screen x: a view that scrolled since the last frame
+                // still has every hit between the two scanned once (D-204).
+                let time = self.viewport.time(g.plot, point.x);
                 if let Some(row) = g.row_at(point.y, self.scroll)
                     && let Some(channel) = view.project.channels.get(row)
                 {
-                    let from = self.viewport.time(g.plot, last.x.min(point.x));
-                    let until = self.viewport.time(g.plot, last.x.max(point.x));
+                    let from = last_time.min(time);
+                    let until = last_time.max(time);
                     let reach = self.reach(view, from);
                     let lane = &view.layer.lanes[row].hits;
                     hits.extend(
@@ -2519,27 +2784,35 @@ impl Timeline {
                             .map(|&time| (channel.id, time)),
                     );
                 }
-                *last = point;
+                *last_time = time;
             }
             Gesture::Move {
-                start,
+                grab_offset_ms,
                 anchor,
                 delta,
                 rows,
+                ..
             } => {
-                let by = point - *start;
                 // The rows are of their own heights (D-176): the move is to the channel
                 // under the pointer, counted from the one the drag began on.
                 let from = view.layer.rows.get(&anchor.0).copied().unwrap_or(0) as i32;
                 // Past the lanes, the move is to the first or last channel shown, never
-                // into a folded group (D-177).
+                // into a folded group (D-177). While the rack can still scroll that way,
+                // it is to the row at the lanes' edge, which the rack brings in (D-204).
                 let (top, bottom) = g.shown_ends().unwrap_or((0, 0));
-                let moved = match g.slot_at(point.y, self.scroll).map(|row| row.slot) {
+                let y = if point.y < g.lanes.top() && self.scroll > 0.0 {
+                    g.lanes.top()
+                } else if point.y >= g.lanes.bottom() && self.scroll < g.max_scroll() {
+                    g.lanes.bottom() - 0.5
+                } else {
+                    point.y
+                };
+                let moved = match g.slot_at(y, self.scroll).map(|row| row.slot) {
                     Some(Slot::Channel(index)) => index as i32 - from,
                     // A group's header keeps the last channel the pointer was over.
                     Some(Slot::Group(_)) => *rows,
                     Some(Slot::Add) => bottom as i32 - from,
-                    None if point.y < g.lanes.top() => top as i32 - from,
+                    None if y < g.lanes.top() => top as i32 - from,
                     None => bottom as i32 - from,
                 };
                 let mut earliest = Ms::MAX;
@@ -2564,8 +2837,11 @@ impl Timeline {
                 if *rows != 0 && self.selection.iter().any(crosses) {
                     *rows = 0;
                 }
-                *delta = if by.x.abs() >= t::DRAG_THRESHOLD {
-                    let time = f64::from(anchor.1) + f64::from(by.x) / self.viewport.scale;
+                // D-204: where the grabbed hit is under the pointer in the song, so a
+                // view scrolling under a still pointer moves the hits on.
+                let time = self.viewport.time(g.plot, point.x) - *grab_offset_ms;
+                let by = (time - f64::from(anchor.1)) * self.viewport.scale;
+                *delta = if by.abs() >= f64::from(t::DRAG_THRESHOLD) {
                     self.snap(view, time)
                         .saturating_sub(anchor.1)
                         .max(earliest.saturating_neg())
@@ -2579,8 +2855,20 @@ impl Timeline {
                 index,
                 changed,
                 toggle,
+                dragged,
+                fine,
             } => {
-                if point.distance(*start) >= t::DRAG_THRESHOLD {
+                // D-205: Shift turns the drag fine from wherever it is held, at the
+                // press if the point hasn't moved yet, and letting go goes back to the
+                // pointer's own height.
+                if !shift {
+                    *fine = None;
+                } else if fine.is_none() {
+                    let y = if *dragged { point.y } else { start.y };
+                    *fine = Some((y, draft.points[*index].volume));
+                }
+                *dragged |= point.distance(*start) >= t::DRAG_THRESHOLD;
+                if *dragged {
                     *toggle = false;
                     let time = self.viewport.time(g.plot, point.x);
                     let before = index
@@ -2596,7 +2884,10 @@ impl Timeline {
                         .grid
                         .snap(time, self.divisor)
                         .clamp(before.min(after), after);
-                    value.volume = g.volume_at(point.y);
+                    value.volume = match *fine {
+                        Some((y, volume)) => g.fine_volume(y, volume, point.y),
+                        None => g.volume_at(point.y),
+                    };
                     *changed = true;
                 }
             }
@@ -2631,7 +2922,6 @@ impl Timeline {
             }
             Gesture::Seek { last, .. } => {
                 // Past an edge the playhead stays pinned to it while the view scrolls.
-                let x = point.x.clamp(g.plot.left(), g.plot.right());
                 let time = self.viewport.time(g.plot, x).clamp(0.0, view.length_ms);
                 if (time - *last).abs() >= 1.0 {
                     *last = time;
@@ -2642,24 +2932,96 @@ impl Timeline {
         self.gesture = Some(gesture);
     }
 
-    /// Scrolls the view while the playhead is dragged into an edge of the plot, faster the
-    /// further the pointer goes. Returns whether it scrolled, so the caller keeps repainting.
-    fn edge_scroll(&mut self, canvas: &Canvas<'_>, x: f32, dt: f32) -> bool {
-        let plot = canvas.geometry.plot;
-        let zone = EDGE_ZONE.min(plot.width() / 4.0);
-        let depth = if x < plot.left() + zone {
-            x - (plot.left() + zone)
-        } else if x > plot.right() - zone {
-            x - (plot.right() - zone)
-        } else {
-            return false;
+    /// Scrolls the view while a drag is held into an edge (D-204): sideways for every
+    /// drag on the plot, and up and down the rack for a box or a move. Returns whether
+    /// anything scrolled, so the caller keeps repainting.
+    fn edge_scroll(&mut self, canvas: &Canvas<'_>, point: Pos2, dt: f32) -> bool {
+        let g = canvas.geometry;
+        let (press, vertical) = match &self.gesture {
+            // Scrubbing the playhead scrolls at once: the press itself seeks.
+            Some(Gesture::Seek {
+                overview: false, ..
+            }) => return self.edge_scroll_at(canvas.view, g.plot, point.x, dt),
+            Some(Gesture::Box { start_screen, .. } | Gesture::Move { start_screen, .. }) => {
+                (*start_screen, true)
+            }
+            Some(
+                Gesture::ObjectBox { start_screen, .. }
+                | Gesture::Paint {
+                    press: start_screen,
+                    ..
+                }
+                | Gesture::Erase {
+                    press: start_screen,
+                    ..
+                }
+                | Gesture::Volume {
+                    start: start_screen,
+                    ..
+                },
+            ) => (*start_screen, false),
+            _ => return false,
         };
+        let sideways = self.edge_scroll_armed(canvas.view, g.plot, press.x, point.x, dt);
+        let down = vertical
+            && edge_armed(g.lanes.top(), g.lanes.bottom(), press.y, point.y)
+            && self.edge_scroll_rack(g, point.y, dt);
+        sideways || down
+    }
+
+    /// Scrolls the view while `x` is in an edge zone of `plot`, faster the further in
+    /// it goes (D-204). The piano roll and the Clips strip share it, on this view.
+    /// Returns whether the view moved.
+    pub(super) fn edge_scroll_at(
+        &mut self,
+        view: &ProjectView,
+        plot: Rect,
+        x: f32,
+        dt: f32,
+    ) -> bool {
+        let depth = edge_depth(plot.left(), plot.right(), x);
+        if depth == 0.0 {
+            return false;
+        }
         let speed = (depth * EDGE_SPEED).clamp(-EDGE_MAX_SPEED, EDGE_MAX_SPEED);
         let before = self.viewport.left;
         self.tween = None;
         self.viewport.left += f64::from(speed * dt);
-        self.viewport = self.viewport.bounded(canvas.view.length_ms, self.width);
+        self.viewport = self.viewport.bounded(view.length_ms, self.width);
         self.viewport.left != before
+    }
+
+    /// [`Self::edge_scroll_at`] for an edit drag pressed at `press`: only once it has
+    /// gone [`t::DRAG_THRESHOLD`] toward the edge, so a drag begun in an edge zone doesn't
+    /// jump the view (D-204).
+    pub(super) fn edge_scroll_armed(
+        &mut self,
+        view: &ProjectView,
+        plot: Rect,
+        press: f32,
+        x: f32,
+        dt: f32,
+    ) -> bool {
+        edge_armed(plot.left(), plot.right(), press, x) && self.edge_scroll_at(view, plot, x, dt)
+    }
+
+    /// Scrolls the rack while `y` is in the top or bottom edge zone of the lanes
+    /// (D-204), when it has rows out of view.
+    fn edge_scroll_rack(&mut self, g: Geometry<'_>, y: f32, dt: f32) -> bool {
+        let max = g.max_scroll();
+        let depth = edge_depth(g.lanes.top(), g.lanes.bottom(), y);
+        if max <= 0.0 || depth == 0.0 {
+            return false;
+        }
+        let speed = (depth * EDGE_SPEED).clamp(-EDGE_MAX_SPEED, EDGE_MAX_SPEED);
+        let before = self.scroll;
+        self.scroll = (self.scroll + speed * dt).clamp(0.0, max);
+        self.scroll != before
+    }
+
+    /// The piano roll holds a drag this pass: Follow waits until it lets go (D-204).
+    pub(super) fn hold_for_roll(&mut self, ctx: &egui::Context) {
+        self.roll_held = Some(ctx.cumulative_pass_nr());
     }
 
     fn finish(&mut self, canvas: &Canvas<'_>, now: f64, emit: Emit<'_>) -> bool {
@@ -2670,15 +3032,17 @@ impl Timeline {
         let view = canvas.view;
         match gesture {
             Gesture::Box {
-                start,
+                start_time,
+                start_content_y,
                 end,
+                dragged,
                 channel,
                 time,
                 additive,
                 place,
+                ..
             } => {
-                let rect = Rect::from_two_pos(start, end);
-                if start.distance(end) < t::DRAG_THRESHOLD {
+                if !dragged {
                     let instrument = view
                         .project
                         .channel(channel)
@@ -2699,10 +3063,18 @@ impl Timeline {
                 if !additive {
                     self.selection.clear();
                 }
-                let from = self.viewport.time(g.plot, rect.left());
-                let until = self.viewport.time(g.plot, rect.right());
-                for row in g.rows(self.scroll) {
-                    if !g.row(row, self.scroll).intersects(rect) {
+                // D-204: the box spans song time and the rack's content, so the parts
+                // of it scrolled out of view select too.
+                let end_time = self.viewport.time(g.plot, end.x);
+                let (from, until) = (start_time.min(end_time), start_time.max(end_time));
+                let end_y = end.y - g.lanes.top() + self.scroll;
+                let (high, low) = (start_content_y.min(end_y), start_content_y.max(end_y));
+                for row in 0..g.layout.channels().min(view.layer.lanes.len()) {
+                    // A folded group's channels aren't shown, so they aren't boxed.
+                    let Some(place) = g.layout.channel(row) else {
+                        continue;
+                    };
+                    if place.top > low || place.bottom() < high {
                         continue;
                     }
                     let hits = &view.layer.lanes[row].hits;
@@ -2716,17 +3088,19 @@ impl Timeline {
             }
             Gesture::Move { delta, rows, .. } if delta != 0 || rows != 0 => {
                 let events: Vec<_> = self.selection.iter().copied().collect();
-                let destinations = self.moved(view, delta, rows).collect();
-                edit(
-                    emit,
+                if super::clips::guard_edit(
+                    view,
+                    self.clips.in_place,
                     Edit::MoveEvents {
                         diff: view.layer.file.clone(),
                         events,
                         delta,
                         rows,
                     },
-                );
-                self.selection = destinations;
+                    emit,
+                ) {
+                    self.selection = self.moved(view, delta, rows).collect();
+                }
             }
             Gesture::Volume {
                 draft,
@@ -2786,24 +3160,22 @@ impl Timeline {
                 );
             }
             Gesture::ObjectBox {
-                start,
+                start_time,
                 end,
+                dragged,
                 additive,
+                ..
             } => {
-                if start.distance(end) < t::DRAG_THRESHOLD {
+                if !dragged {
                     if !additive {
                         self.object = None;
                         self.slider_bodies.clear();
                     }
-                    let time = self
-                        .viewport
-                        .time(g.plot, start.x)
-                        .clamp(0.0, view.length_ms);
-                    seek(emit, time);
+                    seek(emit, start_time.clamp(0.0, view.length_ms));
                 } else {
-                    let rect = Rect::from_two_pos(start, end);
-                    let from = self.viewport.time(g.plot, rect.left());
-                    let until = self.viewport.time(g.plot, rect.right());
+                    // D-204: from the press's song time, wherever the view has scrolled.
+                    let end_time = self.viewport.time(g.plot, end.x);
+                    let (from, until) = (start_time.min(end_time), start_time.max(end_time));
                     if !additive {
                         self.slider_bodies.clear();
                     }
@@ -2971,6 +3343,8 @@ impl Timeline {
                 line.key(i18n::t("key-click"), i18n::t("canvas-do-ramp-or-step"))
                     .key(i18n::t("key-double-click"), i18n::t("canvas-do-type-value"))
                     .key(i18n::t("key-drag"), i18n::t("canvas-do-move-point"))
+                    // D-205: 1 % steps, apart from Shift+wheel's bigger ones (D-200).
+                    .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
                     .key(
                         i18n::t("key-right-click"),
                         i18n::t("canvas-do-delete-point"),
@@ -3391,6 +3765,81 @@ impl Timeline {
         })
     }
 
+    /// D-205: a tab on a hovered point's value bubble (D-93) saying a double-click types
+    /// the value, flush with the bubble on its side away from the point.
+    fn type_caption(&self, ctx: &egui::Context, canvas: &Canvas<'_>, hover: Option<Pos2>) {
+        let Some(bubble) = self
+            .volume_bubble(canvas, hover)
+            .filter(|bubble| bubble.point && self.gesture.is_none())
+        else {
+            return;
+        };
+        let g = canvas.geometry;
+        let p = ctx
+            .layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                Id::new("timeline-volume-bubble"),
+            ))
+            .with_clip_rect(g.plot);
+        // The value bubble as the timeline's painter lays it out.
+        let value = p.layout_no_wrap(
+            format!("{:.0}%", bubble.volume),
+            egui::FontId::monospace(t::META_SIZE + 1.0),
+            t::TEXT,
+        );
+        let time = p.layout_no_wrap(
+            grid::timecode(bubble.time),
+            egui::FontId::monospace(t::META_SIZE - 1.0),
+            t::DIM,
+        );
+        let pad = vec2(6.0, 3.0);
+        let above = vec2(
+            value.size().x + 6.0 + time.size().x,
+            value.size().y.max(time.size().y),
+        ) + pad * 2.0;
+        let caption = p.layout_no_wrap(
+            i18n::t("canvas-bubble-type"),
+            egui::FontId::proportional(t::META_SIZE - 1.0),
+            t::DIM,
+        );
+        let size = vec2(
+            (caption.size().x + pad.x * 2.0).max(above.x),
+            caption.size().y + pad.y * 2.0,
+        );
+        let (pivot, anchor) = bubble_place(g, bubble.at, above.y);
+        let top = if pivot == egui::Align2::CENTER_BOTTOM {
+            let top = anchor.y - above.y - size.y + 1.0;
+            if top >= g.plot.top() {
+                top
+            } else {
+                // No room over the bubble: under the point instead.
+                bubble.at.y + t::BUBBLE_OFFSET
+            }
+        } else {
+            anchor.y + above.y - 1.0
+        };
+        let mut rect = Rect::from_min_size(pos2(bubble.at.x - size.x / 2.0, top), size);
+        // Kept whole at the plot's edges, as the bubble is.
+        let shift = (g.plot.left() + 2.0 - rect.left()).max(0.0)
+            + (g.plot.right() - 2.0 - rect.right()).min(0.0);
+        rect = rect.translate(vec2(shift, 0.0));
+        p.rect(
+            rect,
+            t::SMALL,
+            t::SURFACE,
+            t::stroke(t::EDGE),
+            egui::StrokeKind::Inside,
+        );
+        p.galley(
+            pos2(
+                rect.center().x - caption.size().x / 2.0,
+                rect.center().y - caption.size().y / 2.0,
+            ),
+            caption,
+            t::DIM,
+        );
+    }
+
     /// Whether a volume point's value is being typed (D-93).
     #[cfg(test)]
     pub(super) fn typing_volume(&self) -> bool {
@@ -3482,9 +3931,12 @@ impl Timeline {
 
     pub(crate) fn marquee(&self) -> Option<Rect> {
         match self.gesture {
-            Some(Gesture::Box { start, end, .. }) if start.distance(end) >= t::DRAG_THRESHOLD => {
-                Some(Rect::from_two_pos(start, end))
-            }
+            Some(Gesture::Box {
+                start,
+                end,
+                dragged: true,
+                ..
+            }) => Some(Rect::from_two_pos(start, end)),
             _ => None,
         }
     }
@@ -3515,9 +3967,16 @@ impl Timeline {
             return None;
         }
         let time = self.viewport.time(geo.plot, point.x);
+        let snapped = self.snap(view, time);
+        if let Some(clip) = self.clips.in_place.and_then(|id| view.project.clip(id)) {
+            let (first, end) = super::clips::in_place_span(view, clip)?;
+            if !(first.floor()..end.floor()).contains(&f64::from(snapped)) {
+                return None;
+            }
+        }
         grid::nearest(&lane.hits, time, |t| *t, self.reach(view, time))
             .is_none()
-            .then(|| (row, self.snap(view, time)))
+            .then_some((row, snapped))
     }
 }
 

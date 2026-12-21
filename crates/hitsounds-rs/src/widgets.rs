@@ -563,6 +563,12 @@ pub fn open_percent_entry(ctx: &Context, id: Id, shown: f32) {
     ctx.request_repaint();
 }
 
+/// Discard an unfinished value if the control becomes disabled.
+pub fn cancel_percent_entry(ctx: &Context, id: Id) {
+    ctx.data_mut(|data| data.remove::<Typing>(id));
+    ctx.memory_mut(|memory| memory.surrender_focus(id.with("field")));
+}
+
 /// Whether the percent entry `id` is still being typed into.
 pub fn percent_entry_open(ctx: &Context, id: Id) -> bool {
     ctx.data(|data| data.get_temp::<Typing>(id).is_some())
@@ -600,7 +606,9 @@ pub fn percent_entry(
             ui.data_mut(|data| data.insert_temp(id, typing));
             return (response, None);
         }
-        let escape = ui.input(|i| i.key_pressed(Key::Escape));
+        // egui unfocuses on Esc, so the editor's keys may have consumed its press by
+        // now: it still shows as held this frame.
+        let escape = ui.input(|i| i.key_pressed(Key::Escape) || i.key_down(Key::Escape));
         if escape || !response.has_focus() {
             ui.data_mut(|data| data.remove::<Typing>(id));
             let typed = typing

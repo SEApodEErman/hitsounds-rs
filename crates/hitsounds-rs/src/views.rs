@@ -19,7 +19,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icons;
 use hs_core::{
     Edit,
-    project::{AdditionOnlyNormal, DefaultHitnormal, ExportSettings, Monitor},
+    project::{AdditionOnlyNormal, ExportSettings, Monitor},
 };
 use hs_session::Transport;
 use std::path::Path;
@@ -440,6 +440,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ui.separator();
         let base = editing && project.is_some_and(|p| p.layer.file.is_none());
         let selected = editor.is_some_and(|status| status.selected() > 0);
+        let clips = editor.is_some_and(|s| !s.editing_notes && s.selected_clips > 0);
         let editing_notes = editor.is_some_and(|status| status.editing_notes);
         let label = |hits, notes| i18n::t(if editing_notes { notes } else { hits });
         if item(
@@ -453,7 +454,9 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(ui, &i18n::t("menu-deselect"), "Esc", selected) {
             emit(Intent::Editor(Act::Deselect));
         }
-        let delete_label = if editing_notes && !base {
+        let delete_label = if clips {
+            i18n::t("menu-delete-clips")
+        } else if editing_notes && !base {
             i18n::t("piano-remove-moments")
         } else {
             label("menu-delete-selected-hits", "piano-delete-selected")
@@ -469,7 +472,11 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ui.separator();
         if item(
             ui,
-            &label("menu-cut-selected-hits", "piano-cut-selected"),
+            &if clips {
+                i18n::t("menu-cut-clips")
+            } else {
+                label("menu-cut-selected-hits", "piano-cut-selected")
+            },
             keys::cut_label(),
             selected,
         ) {
@@ -477,7 +484,11 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         if item(
             ui,
-            &label("menu-copy-selected-hits", "piano-copy-selected"),
+            &if clips {
+                i18n::t("menu-copy-clips")
+            } else {
+                label("menu-copy-selected-hits", "piano-copy-selected")
+            },
             keys::copy_label(),
             selected,
         ) {
@@ -522,6 +533,28 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         }
         if item(ui, &i18n::t("menu-new-pattern"), "", base) {
             emit(Intent::Editor(Act::NewPattern));
+        }
+        // D-206
+        if item(
+            ui,
+            &i18n::t("menu-duplicate-clip"),
+            keys::label(Action::DuplicateClip),
+            base && clips,
+        ) {
+            emit(Intent::Editor(Act::DuplicateClip));
+        }
+        let looping = editor.is_some_and(|s| s.looping);
+        if item(
+            ui,
+            &i18n::t(if looping {
+                "palette-stop-pattern-loop"
+            } else {
+                "palette-loop-pattern"
+            }),
+            "",
+            editing && (looping || project.is_some_and(|p| !p.project.patterns.is_empty())),
+        ) {
+            emit(Intent::Editor(Act::LoopPattern));
         }
         ui.separator();
         if item(ui, &i18n::t("menu-add-channel"), "", editing) {
@@ -1981,66 +2014,221 @@ fn project_settings(
         widgets::section(ui, &i18n::t("project-drum-stem"), |ui| {
             drum_stem(ui, state, project, separating, emit);
         });
-        widgets::section(ui, &i18n::t("project-fallback-channel"), |ui| {
-            let mut fallback = project.project.fallback;
-            let current = crate::export_view::fallback_label(&project.project, fallback, || {
-                i18n::t("project-none")
-            });
-            egui::ComboBox::from_id_salt("default-fallback")
-                .selected_text(current)
-                .width(220.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut fallback,
-                        hs_core::FallbackTarget::None,
-                        i18n::t("project-none"),
-                    );
-                    for channel in &project.project.channels {
-                        ui.selectable_value(
-                            &mut fallback,
-                            hs_core::FallbackTarget::Channel(channel.id),
-                            &channel.name,
-                        );
-                    }
-                });
-            if fallback != project.project.fallback {
-                emit(Intent::Job(Job::Fallback(fallback)));
-            }
-            widgets::help(ui, &i18n::t("project-plays-on-every-object-that"));
+        widgets::section(ui, &i18n::t("project-fallback"), |ui| {
+            fallback_section(ui, &project.project, emit);
         });
-        widgets::section(
-            ui,
-            &i18n::t("project-hitnormal-under-lone-additions"),
-            |ui| {
-                let export = &project.project.export;
-                let mut choice = export.default_hitnormal.source.clone();
-                egui::ComboBox::from_id_salt("addition-only-normal")
-                    .selected_text(addition_only_label(&choice))
-                    .width(220.0)
-                    .show_ui(ui, |ui| {
-                        for option in AdditionOnlyNormal::ALL.map(Into::into) {
-                            let label = addition_only_label(&option);
-                            ui.selectable_value(&mut choice, option, label);
-                        }
-                    });
-                if choice != export.default_hitnormal.source {
-                    emit(Intent::Job(Job::Edit(Edit::SetExport {
-                        export: ExportSettings {
-                            default_hitnormal: DefaultHitnormal {
-                                source: choice,
-                                ..export.default_hitnormal.clone()
-                            },
-                            ..export.clone()
-                        },
-                    })));
-                }
-                widgets::help(ui, &i18n::t("project-osu-always-plays-a-hitnormal"));
-            },
-        );
+        widgets::section(ui, &i18n::t("project-default-hitnormal"), |ui| {
+            default_hitnormal_section(ui, &project.project.export, emit);
+        });
         widgets::section(ui, &i18n::t("project-slider-sounds"), |ui| {
             slider_defaults_section(ui, &project.project.export, emit);
         });
     });
+}
+
+/// *Fallback* (D-18, D-202): what objects no hit lands on play. A difficulty can pick
+/// its own in the Difficulty panel.
+fn fallback_section(ui: &mut Ui, project: &hs_core::Project, emit: Emit<'_>) {
+    use hs_core::FallbackTarget;
+    let mut fallback = project.fallback;
+    let current = crate::export_view::fallback_label(project, fallback, || i18n::t("project-none"));
+    egui::ComboBox::from_id_salt("default-fallback")
+        .selected_text(current)
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut fallback, FallbackTarget::None, i18n::t("project-none"));
+            ui.selectable_value(
+                &mut fallback,
+                FallbackTarget::DefaultHitnormal,
+                i18n::t("project-default-hitnormal"),
+            );
+            // D-202: a fallback plays a sample channel's sound; an instrument has no
+            // one sound to play.
+            let mut samples = project.channels.iter().filter(|c| !c.is_instrument());
+            if let Some(first) = samples.next() {
+                ui.separator();
+                for channel in std::iter::once(first).chain(samples) {
+                    ui.selectable_value(
+                        &mut fallback,
+                        FallbackTarget::Channel(channel.id),
+                        &channel.name,
+                    );
+                }
+            }
+        });
+    if fallback != project.fallback {
+        emit(Intent::Job(Job::Fallback(fallback)));
+    }
+    widgets::help(ui, &i18n::t("project-plays-on-every-object-that"));
+}
+
+/// *Default hitnormal* (D-202): what plays under lone additions, on empty objects when
+/// it is the fallback and, when asked, under other hitnormals. A custom file brings its
+/// own sample set and volume.
+fn default_hitnormal_section(ui: &mut Ui, export: &ExportSettings, emit: Emit<'_>) {
+    use hs_core::project::DefaultHitnormalSource;
+    use osu_format::SampleSet;
+    let current = &export.default_hitnormal;
+    let mut next = current.clone();
+    let mut choose = false;
+    widgets::field(ui, &i18n::t("project-dh-sound"), |ui| {
+        let custom = current.file().is_some();
+        egui::ComboBox::from_id_salt("addition-only-normal")
+            .selected_text(addition_only_label(&current.source))
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for option in AdditionOnlyNormal::ALL.map(DefaultHitnormalSource::from) {
+                    let selected = option == current.source;
+                    let label = addition_only_label(&option);
+                    if ui.add(Button::selectable(selected, label)).clicked() && !selected {
+                        next.source = option;
+                    }
+                }
+                ui.separator();
+                let label = i18n::t("project-dh-custom");
+                if ui.add(Button::selectable(custom, label)).clicked() && !custom {
+                    choose = true;
+                }
+            });
+    });
+    if let Some(path) = current.file() {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let indent = widgets::field_column(ui) + ui.spacing().item_spacing.x;
+        ui.horizontal(|ui| {
+            ui.add_space(indent);
+            let play = t::icon_button(ui, icons::PLAY, &i18n::t("project-dh-preview"));
+            if play.clicked() {
+                emit(Intent::Job(Job::AuditionDefaultHitnormal));
+            }
+            if ui.button(i18n::t("project-choose")).clicked() {
+                choose = true;
+            }
+            ui.add(egui::Label::new(t::meta(&name, t::TEXT)).truncate())
+                .on_hover_text(path.display().to_string());
+        });
+        widgets::field(ui, &i18n::t("project-dh-set"), |ui| {
+            let words = [
+                ("Auto".to_owned(), i18n::t("project-dh-set-auto-hint")),
+                (i18n::t("project-normal"), i18n::t("project-normal")),
+                (i18n::t("project-soft"), i18n::t("project-soft")),
+                (i18n::t("project-drum"), i18n::t("project-drum")),
+            ];
+            let segments: Vec<widgets::Segment<'_, SampleSet>> = [
+                SampleSet::Auto,
+                SampleSet::Normal,
+                SampleSet::Soft,
+                SampleSet::Drum,
+            ]
+            .into_iter()
+            .zip(&words)
+            .map(|(set, (label, hint))| widgets::Segment {
+                value: set,
+                icon: "",
+                label,
+                hint,
+                shortcut: "",
+                enabled: true,
+            })
+            .collect();
+            if let Some(set) = widgets::segmented(ui, current.sample_set, &segments, true) {
+                next.sample_set = set;
+            }
+        });
+        widgets::field(ui, &i18n::t("project-dh-volume"), |ui| {
+            let words = [
+                (
+                    i18n::t("project-dh-volume-match"),
+                    i18n::t("project-dh-volume-match-hint"),
+                ),
+                (
+                    i18n::t("project-dh-volume-fixed"),
+                    i18n::t("project-dh-volume-fixed-hint"),
+                ),
+            ];
+            let fixed = current.volume.is_some();
+            let segments = [false, true].map(|value| {
+                let (label, hint) = &words[usize::from(value)];
+                widgets::Segment {
+                    value,
+                    icon: "",
+                    label,
+                    hint,
+                    shortcut: "",
+                    enabled: true,
+                }
+            });
+            if let Some(fixed) = widgets::segmented(ui, fixed, &segments, true) {
+                next.volume = fixed.then_some(1.0);
+            }
+            if let Some(volume) = current.volume {
+                let pct = (volume * 100.0).round().clamp(5.0, 100.0) as u32;
+                if let Some(value) = released(ui, "dh-volume", pct, |ui, value| {
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .range(5..=100)
+                            .suffix("%")
+                            .update_while_editing(false),
+                    )
+                }) {
+                    next.volume = Some(value as f32 / 100.0);
+                }
+            }
+        });
+    }
+    if !current.is_silent() {
+        ui.checkbox(&mut next.merge_with_hitnormals, i18n::t("project-dh-layer"))
+            .on_hover_text(i18n::t("project-dh-layer-hint"));
+    }
+    widgets::help(ui, &i18n::t("project-dh-help"));
+    if choose {
+        emit(Intent::Job(Job::ImportDefaultHitnormal(None)));
+    } else if next != *current {
+        emit(Intent::Job(Job::Edit(Edit::SetExport {
+            export: ExportSettings {
+                default_hitnormal: next,
+                ..export.clone()
+            },
+        })));
+    }
+}
+
+/// Runs a value control and gives its value once the user lets go, so one drag is one
+/// undo step (D-47), as Channel settings' fields do. The value is held until the
+/// worker's edit comes back.
+fn released<T: Copy + PartialEq + Send + Sync + 'static>(
+    ui: &mut Ui,
+    salt: &str,
+    original: T,
+    control: impl FnOnce(&mut Ui, &mut T) -> Response,
+) -> Option<T> {
+    let id = ui.id().with(("released", salt));
+    let now = ui.input(|input| input.time);
+    let held = ui
+        .data(|data| data.get_temp::<(T, f64)>(id))
+        .filter(|&(value, until)| !(until.is_finite() && (value == original || now > until)));
+    let mut value = held.map_or(original, |held| held.0);
+    let before = value;
+    let response = control(ui, &mut value);
+    let (held, commit) = if response.dragged() {
+        (Some((value, f64::INFINITY)), None)
+    } else if (response.drag_stopped() || value != before) && value != original {
+        (Some((value, now + 0.5)), Some(value))
+    } else if response.drag_stopped() || value != before {
+        (None, None)
+    } else {
+        (held, None)
+    };
+    if held.is_some_and(|held| held.1.is_finite()) {
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|data| match held {
+        Some(held) => data.insert_temp(id, held),
+        None => data.remove::<(T, f64)>(id),
+    });
+    commit
 }
 
 /// Default slide, whistle and tick sounds at custom indices (D-142, D-143).
@@ -3448,6 +3636,14 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 // D-200
                 (
+                    i18n::t("rail-set-volume"),
+                    text(i18n::t("help-sheet-volume-entry")),
+                ),
+                (
+                    i18n::t("help-sheet-volume-steps"),
+                    text(keys::t("help-sheet-fine-volume")),
+                ),
+                (
                     i18n::t("help-sheet-nudge-a-mixer-level"),
                     text(keys::t("help-sheet-wheel-over-a-fader")),
                 ),
@@ -3502,8 +3698,61 @@ fn shortcut_sheet(ui: &mut Ui) {
         ),
         // D-181, D-183
         (
+            i18n::t("channel-sample"),
+            vec![
+                (
+                    i18n::t("channel-fx-wave"),
+                    text(i18n::t("channel-fx-wave-hint")),
+                ),
+                (
+                    i18n::t("channel-fx-expand"),
+                    text(i18n::t("help-sheet-expand-wave")),
+                ),
+                (i18n::t("channel-fx-gain"), text(i18n::t("help-sheet-gain"))),
+                (
+                    i18n::t("channel-fx-normalize"),
+                    text(i18n::t("channel-fx-normalize-hint")),
+                ),
+                (
+                    i18n::t("channel-fx-trim-speed"),
+                    text(i18n::t("help-sheet-trim-speed")),
+                ),
+            ],
+        ),
+        (
             i18n::t("help-sheet-patterns"),
             vec![
+                (
+                    i18n::t("help-sheet-pattern-picker"),
+                    text(i18n::t("help-sheet-picker-location")),
+                ),
+                (
+                    i18n::t("clips-do-box"),
+                    text(keys::t("help-sheet-clip-select")),
+                ),
+                (
+                    i18n::t("help-sheet-clip-clipboard"),
+                    keycap(&format!(
+                        "{} / {} / {}",
+                        keys::copy_label(),
+                        keys::cut_label(),
+                        keys::paste_label()
+                    )),
+                ),
+                (i18n::t("menu-delete-clips"), k(Action::DeleteSelection)),
+                (i18n::t("pattern-loop"), text(i18n::t("pattern-loop-hint"))),
+                (
+                    i18n::t("clips-edit-in-place"),
+                    text(i18n::t("help-sheet-in-place")),
+                ),
+                (
+                    i18n::t("pattern-double"),
+                    text(i18n::t("pattern-double-hint")),
+                ),
+                (
+                    i18n::t("pattern-clear"),
+                    text(i18n::t("pattern-clear-hint")),
+                ),
                 (
                     i18n::t("help-sheet-make-pattern"),
                     text(i18n::t("help-sheet-select-then-right-click")),
@@ -3524,6 +3773,20 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-place-pattern"),
                     text(i18n::t("help-sheet-right-click-the-clips-strip")),
                 ),
+                // D-206
+                (
+                    i18n::t("help-sheet-stamp-pattern"),
+                    text(i18n::t("help-sheet-click-or-paint-the-clips-strip")),
+                ),
+                (i18n::t("help-sheet-clone-clip"), gesture("key-shift-drag")),
+                (
+                    i18n::t("help-sheet-duplicate-clip"),
+                    k(Action::DuplicateClip),
+                ),
+                (
+                    i18n::t("help-sheet-trim-clip"),
+                    text(i18n::t("help-sheet-drag-its-left-edge")),
+                ),
             ],
         ),
         (
@@ -3533,6 +3796,11 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-add-a-point"),
                     gesture("help-sheet-ctrl-click"),
                 ),
+                (
+                    i18n::t("canvas-do-type-value"),
+                    text(i18n::t("key-double-click")),
+                ),
+                (i18n::t("rail-do-fine"), gesture("key-shift-drag")),
                 (
                     i18n::t("help-sheet-move-a-point"),
                     text(i18n::t("help-sheet-drag-it")),

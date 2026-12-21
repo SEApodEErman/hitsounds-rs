@@ -459,6 +459,28 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             icons::REPEAT,
             Intent::Editor(Act::NewPattern),
         ));
+        // D-206: FL-style clip and pattern commands.
+        if cx.editor.is_some_and(|status| status.selected_clips > 0) {
+            list.push(Command::text(
+                "palette-duplicate-clip",
+                keys::label(Action::DuplicateClip),
+                icons::COPY,
+                Intent::Editor(Act::DuplicateClip),
+            ));
+        }
+    }
+    if !project.project.patterns.is_empty() {
+        let looping = cx.editor.is_some_and(|status| status.looping);
+        list.push(Command::text(
+            if looping {
+                "palette-stop-pattern-loop"
+            } else {
+                "palette-loop-pattern"
+            },
+            "",
+            if looping { icons::STOP } else { icons::PLAY },
+            Intent::Editor(Act::LoopPattern),
+        ));
     }
     // D-185: layout for every row at once.
     let groups = &project.project.groups;
@@ -562,6 +584,13 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             "piano-copy-selected",
             "piano-cut-selected",
             "piano-paste-at-playhead",
+        )
+    } else if cx.editor.is_some_and(|s| s.selected_clips > 0) {
+        (
+            "palette-select-all",
+            "menu-copy-clips",
+            "menu-cut-clips",
+            "menu-paste-at-the-playhead",
         )
     } else {
         (

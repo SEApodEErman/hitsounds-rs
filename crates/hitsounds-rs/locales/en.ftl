@@ -214,12 +214,9 @@ project-change-mapset = Change mapset…
 project-point-this-project-at-another = Point this project at another folder, such as the real mapset after working from a copy. Channels and hits stay; undo switches back.
 project-refresh-now = Refresh now
 project-drum-stem = Drum stem
-project-fallback-channel = Fallback channel
 # No fallback channel.
 project-none = None
 project-plays-on-every-object-that = Plays on every object that no hit lands on. Each difficulty can choose its own in the Difficulty panel.
-project-hitnormal-under-lone-additions = Hitnormal under lone additions
-project-osu-always-plays-a-hitnormal = osu! always plays a hitnormal. When a whistle, finish or clap has no hitnormal channel under it, this one plays, in preview and export. The difficulty's set is the one its greenlines give the object, so a lone drum clap on a soft map plays over soft-hitnormal. The base layer borrows the first difficulty's greenlines.
 project-slider-sounds = Slider sounds
 project-applies-wherever-a-slider-plays = Applies wherever a slider plays on a custom index (sliders on index 0 keep the skin's sound). Custom ticks from Difficulty review, Slider ticks override this.
 project-slider-slide = Slider slide
@@ -462,6 +459,7 @@ help-sheet-channels = Channels
 help-sheet-mute-solo = Mute / solo
 help-sheet-click-right-click-the-light = Click / right-click the light
 help-sheet-volume = Volume
+help-sheet-volume-steps = Volume steps
 help-sheet-drag-the-knob = Drag the knob
 help-sheet-nudge-a-mixer-level = Nudge a mixer level
 help-sheet-wheel-over-a-fader = Wheel / { $shift }+wheel over a fader
@@ -932,9 +930,6 @@ export-mixing = Mixing
 # Followed by a time in ms.
 export-group-within = Group within
 export-group-help = Hits closer together than this are mixed into one sample.
-# Whistle, finish or clap with no hitnormal under it.
-export-lone-additions = Lone additions
-export-lone-additions-help = The hitnormal osu! plays under a whistle, finish or clap with no hitnormal channel.
 export-lone-difficulty-set = Skin hitnormal of the difficulty's set
 export-lone-additions-set = Skin hitnormal of the additions' set
 export-lone-skin-soft = Skin soft-hitnormal
@@ -971,7 +966,6 @@ export-summary-start-index = start index { $index }
 export-summary-ticks-from = ticks from { $index }
 export-summary-no-new-indices = no new indices
 export-summary-group-within = group within { $ms } ms
-export-summary-lone-additions = lone additions changed
 export-summary-slider-sounds = custom slider sounds
 export-summary-auto-fix-off = auto-fix off
 export-summary-keeps-greenlines = keeps redundant greenlines
@@ -2789,3 +2783,146 @@ project-song-audio = Song audio
 project-song-audio-help = This mapset uses more than one song audio file. Choose which song and base timing the Base layer uses; switching to another difficulty still plays its own audio.
 project-stem-inactive-on-diff = Not active on this difficulty (stem is for { $ref }; this difficulty plays { $diff }).
 rail-stem-other-audio-hint = Drum stem is for { $ref }; this difficulty plays { $diff }
+
+# --- v1.5.0 Default hitnormal & Sample shaping ---
+# Project settings: what objects no hit lands on play.
+project-fallback = Fallback
+project-default-hitnormal = Default hitnormal
+project-dh-sound = Sound
+project-dh-custom = Custom sample…
+project-dh-preview = Play the default hitnormal
+project-dh-set = Sample set
+project-dh-set-auto-hint = Play in the set the difficulty gives the object
+project-dh-volume = Volume
+# The default hitnormal is as loud as the hit it plays under.
+project-dh-volume-match = Match hit
+project-dh-volume-match-hint = As loud as the hit it plays under
+project-dh-volume-fixed = Fixed
+project-dh-volume-fixed-hint = Always this loud
+project-dh-layer = Also layer under other hitnormals
+project-dh-layer-hint = Mix it in under hits that already have a hitnormal channel too
+project-dh-help = osu! always plays a hitnormal. This one plays under whistles, finishes and claps with no hitnormal channel, and on empty objects when it is the fallback.
+export-default-hitnormal = Default hitnormal
+export-default-hitnormal-help = Plays under additions with no hitnormal channel, and on empty objects when it is the fallback.
+export-dh-match-hit = matches the hit
+export-dh-layered = also under hitnormals
+export-summary-default-hitnormal = default hitnormal changed
+worker-dialog-default-hitnormal = Choose a default hitnormal
+channel-fx-file-only = Gain, trim and speed work on custom sample files.
+channel-fx-wave = Shaped sample
+channel-fx-wave-hint = Click to play. Drag the edges to trim, the top corner to fade out.
+channel-fx-start-handle = Trim start
+channel-fx-end-handle = Trim end
+channel-fx-fade-handle = Fade-out length
+channel-fx-expand = Open a wider waveform
+channel-fx-window = Sample waveform · { $name }
+channel-fx-peak = Peak { $db } dB
+# Gain pushes the sample past 0 dB; it is cut flat.
+channel-fx-clip = CLIP +{ $db } dB
+# Gain pushes the sample past 0 dB; it is rounded off.
+channel-fx-soft = SOFT +{ $db } dB
+channel-fx-length = { $ms } ms
+channel-fx-late-peak = Late peak (> 5 ms)
+channel-fx-late-peak-hint = The impact comes more than 5 ms in, which the ranking criteria flag. Trim the start.
+channel-fx-short = < 25 ms
+channel-fx-short-hint = Shorter than 25 ms, which the ranking criteria flag. Auto-fix pads it with silence on export.
+channel-fx-gain = Gain
+channel-fx-normalize = Normalize
+channel-fx-normalize-hint = Set the gain so the trimmed sample peaks at 0 dB
+channel-fx-soft-clip = Soft clip
+channel-fx-soft-clip-hint = Round off peaks past 0 dB instead of cutting them flat
+channel-fx-reset = Reset
+channel-fx-reset-hint = Undo all shaping on this sample
+channel-fx-trim-speed = Trim & speed
+channel-fx-start = Start
+channel-fx-end = End
+channel-fx-fade = Fade out
+channel-fx-anti-click = 2 ms fade-in
+channel-fx-anti-click-hint = A tiny fade at the start, against clicks
+channel-fx-speed = Speed
+# Pitch shift in semitones.
+channel-fx-semitones = { $st } st
+channel-fx-keep-pitch = Keep pitch
+channel-fx-keep-pitch-hint = Change the length, not the pitch. The attack stays as it is.
+channel-fx-rendered = Shaped, so the export renders this sample instead of copying the file as it is.
+
+# --- v1.5.0 Edge auto-scroll & Precise volume ---
+key-click-percent = Click %
+mixer-channel-value = { $channel } volume value
+canvas-bubble-type = Double-click: type
+rail-set-volume = Set volume…
+rail-volume-value-of = Volume value of { $channel }
+
+# --- v1.5.0 FL-style patterns ---
+notice-in-place-locked = Only the spotlighted span is editable. Press Esc to finish editing in place
+notice-pick-a-pattern = Pick a pattern first, in the Browser's Patterns list
+notice-clips-paste-base = Clips live on the Base layer. Switch to Base to paste them
+canvas-from-pattern = From pattern “{ $pattern }”
+clips-do-toggle = Add to or take out of the selection
+clips-do-clone = Copy it there
+clips-do-stamp = Place the active pattern
+clips-do-paint = Paint the active pattern
+clips-do-box = Select clips
+clips-copied =
+    { $count ->
+        [one] hitsounds-rs: 1 clip copied
+       *[other] hitsounds-rs: { $count } clips copied
+    }
+clips-active-pattern = Active pattern: { $pattern }
+clips-active-pattern-hint = The pattern a click or paint on the Clips strip places
+clips-in-place-banner =
+    { $count ->
+        [one] Editing “{ $pattern }” (used by 1 clip)
+       *[other] Editing “{ $pattern }” (used by { $count } clips)
+    }
+clips-in-place-grid = Step grid
+clips-in-place-done = Done ({ $key })
+clips-edit-in-place = Edit in place
+clips-paste-here = Paste clips here
+pattern-switch = Pattern
+pattern-loop = Loop
+pattern-stop-loop = Stop
+pattern-loop-hint = Play the pattern in a loop at the tempo at the playhead. Space stops it
+pattern-in-place-hint = Edit a clip of this pattern on the timeline lanes
+pattern-double = ×2
+pattern-double-hint = Double the length; the steps repeat in the new half
+pattern-clear = Clear
+pattern-clear-hint = Remove every step
+pattern-mute = Mute { $channel }
+pattern-solo = Solo { $channel }
+browser-tab-samples = Samples
+browser-tab-patterns = Patterns
+browser-tab-samples-hint = The sample library
+browser-tab-patterns-hint = The project's patterns
+browser-new-pattern = New pattern
+browser-patterns-base-only = Patterns are placed on the Base layer.
+browser-no-patterns = No patterns yet.
+browser-loop = Loop { $pattern }
+browser-stop-loop = Stop looping { $pattern }
+browser-rename-pattern = Rename
+browser-duplicate-pattern = Duplicate pattern
+keys-action-duplicate-clip = Duplicate the selected clips
+palette-duplicate-clip = Duplicate selected clips
+palette-loop-pattern = Loop the active pattern
+palette-stop-pattern-loop = Stop the pattern loop
+menu-duplicate-clip = Duplicate clips
+help-sheet-stamp-pattern = Place the active pattern
+help-sheet-click-or-paint-the-clips-strip = Click or paint the Clips strip
+help-sheet-clone-clip = Copy a clip
+help-sheet-duplicate-clip = Duplicate clips right after
+help-sheet-trim-clip = Trim a clip's start
+help-sheet-drag-its-left-edge = Drag its left edge
+
+menu-delete-clips = Delete selected clips
+menu-copy-clips = Copy selected clips
+menu-cut-clips = Cut selected clips
+help-sheet-volume-entry = Click % under a fader or right-click a rack knob
+help-sheet-fine-volume = { $shift }+drag: fine · { $shift }+wheel: bigger steps
+help-sheet-expand-wave = Click the arrow in the corner
+help-sheet-gain = Drag or type 10–400%
+help-sheet-trim-speed = Expand to enter times and speed or keep pitch
+help-sheet-pattern-picker = Pick a pattern
+help-sheet-picker-location = Browser › Patterns or the Clips dropdown
+help-sheet-clip-select = { $ctrl }+click to toggle, or drag a box with Select
+help-sheet-clip-clipboard = Copy / cut / paste clips on Base
+help-sheet-in-place = Right-click a clip, then edit the lit span. Esc to finish

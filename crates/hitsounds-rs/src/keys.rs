@@ -37,6 +37,8 @@ pub enum Action {
     PlaceHit,
     SelectAll,
     DeleteSelection,
+    /// Copies of the selected clips right after them (D-206).
+    DuplicateClip,
     Undo,
     Redo,
     NextIssue,
@@ -67,7 +69,7 @@ pub enum Action {
 
 impl Action {
     /// In the order App settings lists them.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::PlayPause,
         Self::GoToStart,
         Self::ToggleMonitor,
@@ -84,6 +86,7 @@ impl Action {
         Self::PlaceHit,
         Self::SelectAll,
         Self::DeleteSelection,
+        Self::DuplicateClip,
         Self::Undo,
         Self::Redo,
         Self::NextIssue,
@@ -130,6 +133,7 @@ impl Action {
             Self::PlaceHit => "place_hit",
             Self::SelectAll => "select_all",
             Self::DeleteSelection => "delete_selection",
+            Self::DuplicateClip => "duplicate_clip",
             Self::Undo => "undo",
             Self::Redo => "redo",
             Self::NextIssue => "next_issue",
@@ -193,6 +197,7 @@ impl Action {
             Self::PlaceHit
             | Self::SelectAll
             | Self::DeleteSelection
+            | Self::DuplicateClip
             | Self::Undo
             | Self::Redo
             | Self::NextIssue
@@ -268,6 +273,8 @@ impl Action {
                     vec![plain(Key::Delete)]
                 }
             }
+            // D-206: FL Studio's playlist duplicates with Ctrl+B.
+            Self::DuplicateClip => vec![ctrl(Key::B)],
             Self::Undo => vec![ctrl(Key::Z)],
             Self::Redo => vec![ctrl(Key::Z).with_shift(), ctrl(Key::Y)],
             Self::NextIssue => vec![plain(Key::N)],

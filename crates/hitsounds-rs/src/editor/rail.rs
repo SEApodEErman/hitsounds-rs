@@ -1304,15 +1304,16 @@ impl Rail {
                 widgets::describe(response, &i18n::t(label), "");
             }
         }
-        // D-181: the Clips strip's label.
+        // D-181: the Clips strip's label, on its first row beside the active-pattern
+        // pill the timeline draws (D-206).
         if g.clips.height() > 0.0 {
             fitted(
-                pos2(left, g.clips.center().y),
+                pos2(left, g.clips.top() + t::CLIPS_HEIGHT / 2.0),
                 Align2::LEFT_CENTER,
                 &i18n::t("rail-clips"),
                 FontId::proportional(12.0),
                 t::MUTED,
-                right,
+                right - super::clips::PILL_WIDTH - t::GAP,
             );
         }
         for y in [
@@ -1500,6 +1501,23 @@ impl Rail {
                 ),
             )
         });
+        // D-205: a right-click types an exact value; a double-click still resets.
+        let entry = Id::new(("rail-volume-entry", channel.id));
+        knob.context_menu(|ui| {
+            if ui.button(i18n::t("rail-set-volume")).clicked() {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(entry.with("fresh"), true));
+                ui.close();
+            }
+        });
+        let typed = if ui.is_enabled() {
+            volume_entry(ui.ctx(), entry, knob.rect, channel, shown)
+        } else {
+            ui.data_mut(|data| data.remove::<bool>(entry.with("fresh")));
+            widgets::cancel_percent_entry(ui.ctx(), entry);
+            None
+        };
+        let typing = widgets::percent_entry_open(ui.ctx(), entry);
         if knob.contains_pointer() || knob.dragged() {
             widgets::hint(
                 ui.ctx(),
@@ -1509,10 +1527,14 @@ impl Rail {
                 ))
                 .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
                 .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
-                .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),
+                .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
+                .key(i18n::t("key-right-click"), i18n::t("mixer-do-type")),
             );
+            if !typing {
+                knob_readout(ui.ctx(), entry, knob.rect, shown);
+            }
         }
-        if let Some(volume) = commit {
+        if let Some(volume) = commit.or(typed) {
             let mut props = ChannelProps::from(channel);
             props.volume = volume;
             edit(
@@ -2329,6 +2351,7 @@ fn sample_items(ui: &mut Ui, channel: &Channel, emit: Emit<'_>) {
     {
         let mut props = ChannelProps::from(channel);
         props.sample = SampleSource::SkinDefault;
+        props.sample_fx = crate::worker::replaced_sample_fx(props.sample_fx);
         edit(
             emit,
             Edit::SetChannel {
@@ -2828,4 +2851,83 @@ fn load_dropped(emit: Emit<'_>, channel: Option<&Channel>, files: Vec<PathBuf>) 
         })),
         None => emit(Intent::Job(Job::NewChannels(samples))),
     }
+}
+
+/// The live value over a rack knob while it is hovered or turned (D-205), where the
+/// eye already is rather than only in the hint bar.
+fn knob_readout(ctx: &egui::Context, id: Id, knob: Rect, shown: f32) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, id.with("readout")));
+    let galley = p.layout_no_wrap(
+        format!("{:.0}%", shown * 100.0),
+        FontId::monospace(t::META_SIZE),
+        t::TEXT,
+    );
+    let size = galley.size() + vec2(10.0, 4.0);
+    let rect = Align2::CENTER_BOTTOM.anchor_size(pos2(knob.center().x, knob.top() - 3.0), size);
+    p.rect(
+        rect,
+        t::SMALL,
+        t::RAISED,
+        t::stroke(t::EDGE_STRONG),
+        StrokeKind::Inside,
+    );
+    p.galley(rect.center() - galley.size() / 2.0, galley, t::TEXT);
+}
+
+/// The field *Set volume…* opens beside a rack knob (D-205): Enter or clicking away
+/// sets the typed value, Esc keeps the old one, as on the Mixer (D-87). Returns a
+/// typed value that differs from the channel's.
+fn volume_entry(
+    ctx: &egui::Context,
+    id: Id,
+    knob: Rect,
+    channel: &Channel,
+    shown: f32,
+) -> Option<f32> {
+    let fresh = id.with("fresh");
+    if ctx.data(|data| data.get_temp::<bool>(fresh).is_some()) {
+        // Opened from the menu while its click is still in flight, the field would take
+        // that click for one elsewhere and close at once.
+        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            ctx.request_repaint();
+            return None;
+        }
+        ctx.data_mut(|data| data.remove::<bool>(fresh));
+        widgets::open_percent_entry(ctx, id, shown);
+    }
+    if !widgets::percent_entry_open(ctx, id) {
+        return None;
+    }
+    let mut typed = None;
+    egui::Area::new(id.with("area"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::LEFT_CENTER)
+        .fixed_pos(pos2(knob.right() + 2.0, knob.center().y))
+        .show(ctx, |ui| {
+            t::bubble().show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(34.0, 18.0), Sense::hover());
+                    let (field, value) = widgets::percent_entry(ui, rect, id, shown, t::TEXT);
+                    field.widget_info(|| {
+                        WidgetInfo::labeled(
+                            WidgetType::TextEdit,
+                            true,
+                            i18n::tf(
+                                "rail-volume-value-of",
+                                &[("channel", channel.name.as_str().into())],
+                            ),
+                        )
+                    });
+                    typed = value;
+                    ui.label(
+                        egui::RichText::new("%")
+                            .monospace()
+                            .size(t::META_SIZE)
+                            .color(t::DIM),
+                    );
+                });
+            });
+        });
+    typed.filter(|v| (v - channel.volume).abs() > 0.0005)
 }

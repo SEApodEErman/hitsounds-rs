@@ -32,6 +32,8 @@ use hs_core::{
 };
 use osu_format::SampleSet;
 
+mod shaping;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
     #[default]
@@ -774,7 +776,7 @@ fn channel_settings(
         if channel.is_instrument() {
             instrument_sound(ui, view, soundfonts, library, channel, &mut props, emit);
         } else {
-            sample_section(ui, channel, &mut props, emit);
+            sample_section(ui, view, channel, &mut props, emit);
         }
 
         widgets::section(ui, &i18n::t("channel-hitsound-in-osu"), |ui| {
@@ -1018,7 +1020,13 @@ fn stacked_section(ui: &mut Ui, view: &ProjectView, channel: &Channel, props: &m
     });
 }
 
-fn sample_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps, emit: Emit<'_>) {
+fn sample_section(
+    ui: &mut Ui,
+    view: &ProjectView,
+    channel: &Channel,
+    props: &mut ChannelProps,
+    emit: Emit<'_>,
+) {
     widgets::section(ui, &i18n::t("channel-sample"), |ui| {
         widgets::field(ui, &i18n::t("channel-plays"), |ui| {
             ui.add(Label::new(sample_name(&channel.sample)).truncate())
@@ -1043,9 +1051,15 @@ fn sample_section(ui: &mut Ui, channel: &Channel, props: &mut ChannelProps, emit
                 let skin = ui.button(i18n::t("channel-use-skin"));
                 if widgets::describe(skin, &i18n::t("channel-use-skin-hint"), "").clicked() {
                     props.sample = SampleSource::SkinDefault;
+                    // D-203: the old file's trims go with it.
+                    props.sample_fx = crate::worker::replaced_sample_fx(props.sample_fx);
                 }
             }
         });
+        match &channel.sample {
+            SampleSource::File { .. } => shaping::sample_shaping(ui, view, channel, props, emit),
+            SampleSource::SkinDefault => shaping::file_only_note(ui),
+        }
     });
 }
 
@@ -1097,6 +1111,8 @@ fn instrument_sound(
                 emit,
             );
         });
+        // D-203: shaping works on one sample file, which an instrument doesn't have.
+        shaping::file_only_note(ui);
     });
 }
 
@@ -1380,12 +1396,22 @@ fn diff_settings(ui: &mut Ui, view: &ProjectView, profile: &DiffProfile, emit: E
                         hs_core::FallbackTarget::None,
                         i18n::t("rules-project-fallback"),
                     );
-                    for channel in &view.project.channels {
-                        ui.selectable_value(
-                            &mut props.fallback,
-                            hs_core::FallbackTarget::Channel(channel.id),
-                            &channel.name,
-                        );
+                    // D-202: the per-difficulty choice mirrors Project settings.
+                    ui.selectable_value(
+                        &mut props.fallback,
+                        hs_core::FallbackTarget::DefaultHitnormal,
+                        i18n::t("project-default-hitnormal"),
+                    );
+                    let mut samples = view.project.channels.iter().filter(|c| !c.is_instrument());
+                    if let Some(first) = samples.next() {
+                        ui.separator();
+                        for channel in std::iter::once(first).chain(samples) {
+                            ui.selectable_value(
+                                &mut props.fallback,
+                                hs_core::FallbackTarget::Channel(channel.id),
+                                &channel.name,
+                            );
+                        }
                     }
                 });
         });

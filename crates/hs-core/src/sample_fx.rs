@@ -85,7 +85,10 @@ impl SampleFx {
     /// The exact identity of the shaping for packing and caching (D-203), `None` when
     /// it changes nothing so the plain file keeps its identity.
     pub fn to_key(&self) -> Option<SampleFxKey> {
-        let fx = self.normalized();
+        let mut fx = self.normalized();
+        let speed_pct = (fx.speed * 100.0).round() as u16;
+        // D-203: keep the user's preference, but at unity speed it has no sound.
+        fx.keep_pitch &= speed_pct != 100;
         if fx == Self::default() {
             return None;
         }
@@ -96,7 +99,7 @@ impl SampleFx {
             end_ms: fx.end_ms,
             fade_out_ms: fx.fade_out_ms,
             anti_click_in: fx.anti_click_in,
-            speed_pct: (fx.speed * 100.0).round() as u16,
+            speed_pct,
             keep_pitch: fx.keep_pitch,
         })
     }
@@ -161,6 +164,26 @@ mod tests {
             ..SampleFx::default()
         };
         assert_eq!(near.to_key(), None);
+    }
+
+    #[test]
+    fn keep_pitch_at_unity_does_not_split_file_identity() {
+        let mut fx = SampleFx {
+            keep_pitch: true,
+            ..Default::default()
+        };
+        assert_eq!(fx.to_key(), None);
+        fx.gain = 1.2;
+        assert_eq!(
+            fx.to_key(),
+            SampleFx {
+                keep_pitch: false,
+                ..fx
+            }
+            .to_key()
+        );
+        fx.speed = 1.01;
+        assert!(fx.to_key().unwrap().keep_pitch);
     }
 
     #[test]

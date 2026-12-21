@@ -1122,7 +1122,10 @@ impl Studio {
                     .active()
                     .map(|view| (view.project.export.clone(), Included::list(view)))
                 {
-                    if self.clock.playing {
+                    if self.editor.pattern_looping() {
+                        self.editor.set_pattern_loop(None);
+                        self.start(Job::StopPatternLoop, now);
+                    } else if self.clock.playing {
                         self.transport(Transport::Pause, ctx, now);
                     }
                     self.export = Some(ExportPage::new(options, included));
@@ -1194,6 +1197,11 @@ impl Studio {
                 }
                 _ => self.start(job, now),
             },
+            // D-206: Space stops a pattern loop rather than playing the song over it.
+            Intent::TogglePlayback if self.ready() && self.editor.pattern_looping() => {
+                self.editor.set_pattern_loop(None);
+                self.start(Job::StopPatternLoop, now);
+            }
             Intent::TogglePlayback if self.ready() && self.clock.length_ms > 0.0 => {
                 let action = if self.clock.playing {
                     Transport::Pause
@@ -1600,7 +1608,20 @@ impl eframe::App for Studio {
         }
         if self.active().is_some() {
             if let Some(clock) = self.worker.clock() {
-                self.clock = clock;
+                // D-206: a pattern loop's clock runs inside the loop, so the song's
+                // playhead holds still meanwhile.
+                match self.worker.pattern_loop() {
+                    Ok(Some(looping)) => {
+                        self.editor.set_pattern_loop(Some(looping));
+                        self.clock.playing = false;
+                        ctx.request_repaint();
+                    }
+                    Ok(None) => {
+                        self.editor.set_pattern_loop(None);
+                        self.clock = clock;
+                    }
+                    Err(()) => self.clock = clock,
+                }
             } else {
                 if self.clock.playing {
                     self.clock.position_ms = (self.clock.position_ms

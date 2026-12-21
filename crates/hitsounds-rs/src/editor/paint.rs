@@ -68,6 +68,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     }
     let steps = ruler(&painter, g, state, view, from, until);
     pads(&lanes, g, state, view, &steps, &rows);
+    clip_bands(&lanes, g, state, view);
     if state.show_wave {
         waveform(&painter, g, state.viewport, view, from, until);
     } else {
@@ -127,6 +128,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         }
     }
     let width = |time: Ms| state.pad_width(view, f64::from(time)).unwrap_or(MARK_WIDTH);
+    in_place(&lanes, g, state, view, &width);
     if let Some(point) = hover
         && let Some((row, time)) = state.ghost(view, g, point)
     {
@@ -207,6 +209,85 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
             accent,
             Stroke::NONE,
         ));
+    }
+}
+
+/// D-206: a faint band in each clip's pattern colour behind the Base lanes it lays, so
+/// the hits it owns read as one block, under the hit glyphs and their marks.
+fn clip_bands(painter: &Painter, g: Geometry, state: &Timeline, view: &ProjectView) {
+    if view.layer.file.is_some() || !state.show_clips {
+        return;
+    }
+    for clip in &view.project.clips {
+        let left = state.viewport.x(g.plot, f64::from(clip.start));
+        let right = state.viewport.x(g.plot, f64::from(clip.end));
+        if right < g.plot.left() || left > g.plot.right() {
+            continue;
+        }
+        let band = Rect::from_min_max(pos2(left, g.lanes.top()), pos2(right, g.lanes.bottom()));
+        let colour = super::clips::pattern_color(clip.pattern);
+        painter.rect_filled(band, 0, colour.gamma_multiply(0.05));
+        painter.vline(
+            left,
+            g.lanes.y_range(),
+            Stroke::new(1.0_f32, colour.gamma_multiply(0.22)),
+        );
+    }
+}
+
+/// D-206: Edit in place spotlights a clip's first repeat on the Base lanes: the rest is
+/// dimmed, the span is framed in the pattern's colour, and steps past the clip's end,
+/// which it never lays, show as ghosts.
+fn in_place(
+    painter: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    view: &ProjectView,
+    width: &dyn Fn(Ms) -> f32,
+) {
+    let Some(clip) = state.clips.in_place.and_then(|id| view.project.clip(id)) else {
+        return;
+    };
+    let Some((from, until)) = super::clips::in_place_span(view, clip) else {
+        return;
+    };
+    let left = state.viewport.x(g.plot, from);
+    let right = state.viewport.x(g.plot, until);
+    let shade = t::INSET.gamma_multiply(0.6);
+    for (a, b) in [(g.lanes.left(), left), (right, g.lanes.right())] {
+        if b > a {
+            painter.rect_filled(
+                Rect::from_min_max(pos2(a, g.lanes.top()), pos2(b, g.lanes.bottom())),
+                0,
+                shade,
+            );
+        }
+    }
+    let colour = super::clips::pattern_color(clip.pattern);
+    painter.rect_stroke(
+        Rect::from_min_max(pos2(left, g.lanes.top()), pos2(right, g.lanes.bottom())).shrink(1.0),
+        2,
+        Stroke::new(2.0_f32, colour),
+        StrokeKind::Inside,
+    );
+    for (channel, time) in super::clips::ghost_steps(view, clip) {
+        let Some(&row) = view.layer.rows.get(&channel) else {
+            continue;
+        };
+        let area = g.row(row, state.scroll);
+        let x = state.viewport.x(g.plot, time);
+        if !area.intersects(g.lanes) || !g.plot.x_range().contains(x) {
+            continue;
+        }
+        let at = time.max(0.0).floor() as Ms;
+        hit(
+            painter,
+            pos2(x, area.center().y),
+            vec2(width(at), pad_height(area)),
+            colour.gamma_multiply(0.45),
+            Look::Outline,
+            0.0,
+        );
     }
 }
 

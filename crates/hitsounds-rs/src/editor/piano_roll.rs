@@ -163,13 +163,24 @@ struct VelocityEntry {
 enum Gesture {
     /// Drag on empty space: box select. A click without a drag places a note (Draw).
     Box {
+        /// D-204: the press's song time on the shared view, so the box's first corner
+        /// stays on its beat while the view scrolls.
+        start_time: f64,
+        /// Where the press was on screen: the drag threshold and edge arming count from it.
+        start_screen: Pos2,
+        /// The first corner on screen this frame, placed from `start_time`.
         start: Pos2,
         end: Pos2,
+        /// The pointer went [`t::DRAG_THRESHOLD`] from the press: a box, not a click.
+        dragged: bool,
         additive: bool,
         place: Option<(Ms, u8)>,
     },
     Move {
         start: Pos2,
+        /// The press's song time less the grabbed note's (D-204), so the notes glide
+        /// with the pointer while the view scrolls under it.
+        grab_offset_ms: f64,
         anchor: NoteKey,
         /// Snapshot of the key rows at drag start so folded-mode extra keys don't shift indices mid-drag.
         base_keys: Vec<u8>,
@@ -179,15 +190,22 @@ enum Gesture {
     Resize {
         anchor: NoteKey,
         delta: Ms,
+        /// Where the press was on screen, for edge arming (D-204).
+        press: Pos2,
     },
     Paint {
         key: u8,
         times: BTreeSet<Ms>,
         last: f64,
+        press: Pos2,
     },
     Erase {
         notes: BTreeSet<NoteKey>,
-        last: Pos2,
+        /// Where the last frame's scan ended: its song time and its height, so a
+        /// scrolling view misses no note (D-204).
+        last_time: f64,
+        last_y: f32,
+        press: Pos2,
     },
     Velocity {
         start: Pos2,
@@ -196,9 +214,7 @@ enum Gesture {
         moved: bool,
     },
     /// The pitch scrollbar, grabbed this far below its handle's top.
-    Scroll {
-        grab: f32,
-    },
+    Scroll { grab: f32 },
 }
 
 /// Where the parts of the panel are this frame.
@@ -1053,7 +1069,18 @@ impl PianoRoll {
             response.request_focus();
             self.begin(timeline, frame, origin, pointer.4);
         }
+        if self.gesture.is_some() {
+            timeline.hold_for_roll(ui.ctx());
+        }
         if let Some(point) = pointer.3 {
+            // D-204: the shared view scrolls first, on the timeline's rule, so this
+            // frame's drag reads where the view went.
+            if let Some(press) = self.edge_press() {
+                let dt = ui.input(|i| i.stable_dt).min(0.1);
+                if timeline.edge_scroll_armed(frame.view, layout.notes, press.x, point.x, dt) {
+                    ui.ctx().request_repaint();
+                }
+            }
             self.drag(timeline, frame, point);
         }
         if pointer.1 {
@@ -1229,7 +1256,9 @@ impl PianoRoll {
             if timeline.tool == Tool::Delete && !ctrl && !mods.shift {
                 self.gesture = Some(Gesture::Erase {
                     notes: note.iter().map(Note::id).collect(),
-                    last: point,
+                    last_time: time,
+                    last_y: point.y,
+                    press: point,
                 });
                 return;
             }
@@ -1242,8 +1271,11 @@ impl PianoRoll {
                 return;
             }
             self.gesture = Some(Gesture::Box {
+                start_time: time,
+                start_screen: point,
                 start: point,
                 end: point,
+                dragged: false,
                 additive: mods.shift || ctrl,
                 place: None,
             });
@@ -1261,6 +1293,7 @@ impl PianoRoll {
                     key,
                     times: BTreeSet::from([first]),
                     last: time,
+                    press: point,
                 });
                 return;
             }
@@ -1268,7 +1301,9 @@ impl PianoRoll {
                 self.selection.clear();
                 self.gesture = Some(Gesture::Erase {
                     notes: note.iter().map(Note::id).collect(),
-                    last: point,
+                    last_time: time,
+                    last_y: point.y,
+                    press: point,
                 });
                 return;
             }
@@ -1292,10 +1327,12 @@ impl PianoRoll {
                 Gesture::Resize {
                     anchor: note.id(),
                     delta: 0,
+                    press: point,
                 }
             } else {
                 Gesture::Move {
                     start: point,
+                    grab_offset_ms: time - f64::from(note.time),
                     anchor: note.id(),
                     base_keys: frame.rows.keys.clone(),
                     delta: 0,
@@ -1309,11 +1346,32 @@ impl PianoRoll {
             .flatten()
             .map(|key| (timeline.snap(view, time), key));
         self.gesture = Some(Gesture::Box {
+            start_time: time,
+            start_screen: point,
             start: point,
             end: point,
+            dragged: false,
             additive: mods.shift || ctrl,
             place,
         });
+    }
+
+    /// Where the held drag was pressed, for one that scrolls the view at an edge
+    /// (D-204): a box, a move, a resize, a paint or an erase stroke.
+    fn edge_press(&self) -> Option<Pos2> {
+        match &self.gesture {
+            Some(
+                Gesture::Box {
+                    start_screen: press,
+                    ..
+                }
+                | Gesture::Move { start: press, .. }
+                | Gesture::Resize { press, .. }
+                | Gesture::Paint { press, .. }
+                | Gesture::Erase { press, .. },
+            ) => Some(*press),
+            _ => None,
+        }
     }
 
     /// The length a placed note gets: the last used one, or one beat to start with (§12.5).
@@ -1331,11 +1389,27 @@ impl PianoRoll {
         };
         let layout = frame.layout;
         let view = frame.view;
+        // A box and a paint stroke stop at an edge while the view scrolls past it (D-204).
+        let x = point.x.clamp(layout.notes.left(), layout.notes.right());
         match &mut gesture {
-            Gesture::Box { end, .. } => *end = point,
+            Gesture::Box {
+                start_time,
+                start_screen,
+                start,
+                end,
+                dragged,
+                ..
+            } => {
+                // D-204: the first corner follows its song time as the view scrolls.
+                *start = pos2(
+                    timeline.viewport.x(layout.notes, *start_time),
+                    start_screen.y,
+                );
+                *end = pos2(x, point.y);
+                *dragged |= point.distance(*start_screen) >= t::DRAG_THRESHOLD;
+            }
             Gesture::Scroll { .. } => {}
             Gesture::Paint { times, last, .. } => {
-                let x = point.x.clamp(layout.notes.left(), layout.notes.right());
                 let time = timeline
                     .viewport
                     .time(layout.notes, x)
@@ -1353,20 +1427,34 @@ impl PianoRoll {
                 times.insert(timeline.snap(view, time));
                 *last = time;
             }
-            Gesture::Erase { notes, last } => {
+            Gesture::Erase {
+                notes,
+                last_time,
+                last_y,
+                ..
+            } => {
                 // Every note the pointer crossed since the last frame, so a fast stroke
-                // leaves none behind.
-                let steps = (last.distance(point) / 2.0).ceil().max(1.0) as usize;
+                // leaves none behind. The last frame's end is placed again by its song
+                // time, since the view may have scrolled since (D-204).
+                // D-204: keep the stroke on the edge as new notes scroll under it.
+                let point = pos2(
+                    point.x.clamp(layout.notes.left(), layout.notes.right()),
+                    point.y,
+                );
+                let last = pos2(timeline.viewport.x(layout.notes, *last_time), *last_y);
+                let steps = (last.distance(point) / 2.0).ceil().clamp(1.0, 4096.0) as usize;
                 for i in 0..=steps {
                     let at = last.lerp(point, i as f32 / steps as f32);
                     if let Some(note) = self.note_at(timeline, frame, at) {
                         notes.insert(note.id());
                     }
                 }
-                *last = point;
+                *last_time = timeline.viewport.time(layout.notes, point.x);
+                *last_y = point.y;
             }
             Gesture::Move {
                 start,
+                grab_offset_ms,
                 anchor,
                 base_keys,
                 delta,
@@ -1379,8 +1467,11 @@ impl PianoRoll {
                     .map(|&(time, _)| time)
                     .min()
                     .unwrap_or(0);
-                *delta = if by.x.abs() >= t::DRAG_THRESHOLD {
-                    let time = f64::from(anchor.0) + f64::from(by.x) / timeline.viewport.scale;
+                // D-204: where the grabbed note is under the pointer in the song, so a
+                // view scrolling under a still pointer moves the notes on.
+                let time = timeline.viewport.time(layout.notes, point.x) - *grab_offset_ms;
+                let along = (time - f64::from(anchor.0)) * timeline.viewport.scale;
+                *delta = if along.abs() >= f64::from(t::DRAG_THRESHOLD) {
                     timeline
                         .snap(view, time)
                         .saturating_sub(anchor.0)
@@ -1417,7 +1508,7 @@ impl PianoRoll {
                     }
                 }
             }
-            Gesture::Resize { anchor, delta } => {
+            Gesture::Resize { anchor, delta, .. } => {
                 if let Some(note) = frame.channel.note(*anchor) {
                     let time = timeline.viewport.time(layout.notes, point.x);
                     let end = timeline.snap(view, time);
@@ -1491,11 +1582,13 @@ impl PianoRoll {
             Gesture::Box {
                 start,
                 end,
+                dragged,
                 additive,
                 place,
+                ..
             } => {
                 let rect = Rect::from_two_pos(start, end);
-                if start.distance(end) < t::DRAG_THRESHOLD {
+                if !dragged {
                     if let Some((time, key)) = place
                         && !additive
                     {
@@ -1560,7 +1653,7 @@ impl PianoRoll {
                     self.last_key = key;
                 }
             }
-            Gesture::Resize { anchor, delta } if delta != 0 => {
+            Gesture::Resize { anchor, delta, .. } if delta != 0 => {
                 let notes: Vec<(NoteKey, Ms)> = self
                     .selection
                     .iter()
@@ -2581,8 +2674,12 @@ fn paint(
             }
         }
     }
-    if let Some(Gesture::Box { start, end, .. }) = roll.gesture
-        && start.distance(end) >= t::DRAG_THRESHOLD
+    if let Some(Gesture::Box {
+        start,
+        end,
+        dragged: true,
+        ..
+    }) = roll.gesture
     {
         notes_p.rect(
             Rect::from_two_pos(start, end),

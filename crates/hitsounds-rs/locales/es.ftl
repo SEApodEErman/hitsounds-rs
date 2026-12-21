@@ -238,12 +238,9 @@ project-change-mapset = Cambiar mapset…
 project-point-this-project-at-another = Apunta este proyecto a otra carpeta, como el mapset real tras trabajar con una copia. Los canales y golpes se conservan; deshacer vuelve atrás.
 project-refresh-now = Actualizar ahora
 project-drum-stem = Stem de batería
-project-fallback-channel = Canal alternativo
 # Sin canal alternativo.
 project-none = Ninguno
 project-plays-on-every-object-that = Suena en cada objeto donde no cae ningún golpe. Cada dificultad puede elegir el suyo en el panel Dificultad.
-project-hitnormal-under-lone-additions = hitnormal bajo adiciones sueltas
-project-osu-always-plays-a-hitnormal = osu! siempre reproduce un hitnormal. Cuando un whistle, finish o clap no tiene un canal hitnormal debajo, suena este, al escuchar y al exportar. El sample set de la dificultad es el que sus líneas verdes asignan al objeto, así que un drum clap suelto en un mapa soft suena sobre soft-hitnormal. La capa base toma las líneas verdes de la primera dificultad.
 project-slider-sounds = Sonidos de slider
 project-applies-wherever-a-slider-plays = Se aplica donde un slider suena en un índice personalizado (los sliders en índice 0 conservan el sonido de la skin). Los ticks personalizados en Revisión de dificultad › Ticks de slider anulan esto.
 project-slider-slide = Slider slide
@@ -490,6 +487,7 @@ help-sheet-channels = Canales
 help-sheet-mute-solo = Silenciar / solo
 help-sheet-click-right-click-the-light = Clic / clic derecho en la luz
 help-sheet-volume = Volumen
+help-sheet-volume-steps = Pasos de volumen
 help-sheet-drag-the-knob = Arrastrar la perilla
 help-sheet-nudge-a-mixer-level = Ajustar un nivel del mezclador
 help-sheet-wheel-over-a-fader = Rueda / { $shift }+rueda sobre un fader
@@ -963,9 +961,6 @@ export-mixing = Mezcla
 # Seguido de un tiempo en ms.
 export-group-within = Agrupar en
 export-group-help = Los golpes más cercanos que este margen se mezclan en un solo sample.
-# Whistle, finish o clap sin hitnormal debajo.
-export-lone-additions = Adiciones sueltas
-export-lone-additions-help = El hitnormal que osu! reproduce bajo un whistle, finish o clap sin canal hitnormal.
 export-lone-difficulty-set = hitnormal de skin del set de la dificultad
 export-lone-additions-set = hitnormal de skin del set de las adiciones
 export-lone-skin-soft = soft-hitnormal de skin
@@ -1002,7 +997,6 @@ export-summary-start-index = índice inicial { $index }
 export-summary-ticks-from = ticks desde { $index }
 export-summary-no-new-indices = sin nuevos índices
 export-summary-group-within = agrupar en { $ms } ms
-export-summary-lone-additions = adiciones sueltas cambiadas
 export-summary-slider-sounds = sonidos de slider personalizados
 export-summary-auto-fix-off = autocorrección desactivada
 export-summary-keeps-greenlines = conserva líneas verdes redundantes
@@ -2857,3 +2851,141 @@ project-song-audio = Audio de la canción
 project-song-audio-help = Este mapset usa más de un archivo de audio de canción. Elige qué canción y timing base usa la capa base; al cambiar a otra dificultad se reproduce su propio audio.
 project-stem-inactive-on-diff = Inactivo en esta dificultad (el stem es de { $ref }; esta dificultad usa { $diff }).
 rail-stem-other-audio-hint = El stem de batería es de { $ref }; esta dificultad usa { $diff }
+
+# --- v1.5.0 Default hitnormal & Sample shaping ---
+project-fallback = Alternativo
+project-default-hitnormal = Hitnormal por defecto
+project-dh-sound = Sonido
+project-dh-custom = Sample propio…
+project-dh-preview = Reproducir el hitnormal por defecto
+project-dh-set = Sample set
+project-dh-set-auto-hint = Sonar en el set que la dificultad da al objeto
+project-dh-volume = Volumen
+project-dh-volume-match = Igual al golpe
+project-dh-volume-match-hint = Tan fuerte como el golpe bajo el que suena
+project-dh-volume-fixed = Fijo
+project-dh-volume-fixed-hint = Siempre a este volumen
+project-dh-layer = Mezclar también bajo otros hitnormals
+project-dh-layer-hint = Mezclarlo también bajo golpes que ya tienen un canal hitnormal
+project-dh-help = osu! siempre reproduce un hitnormal. Este suena bajo whistles, finishes y claps sin canal hitnormal, y en objetos vacíos cuando es el alternativo.
+export-default-hitnormal = Hitnormal por defecto
+export-default-hitnormal-help = Suena bajo adiciones sin canal hitnormal, y en objetos vacíos cuando es el alternativo.
+export-dh-match-hit = igual al golpe
+export-dh-layered = también bajo hitnormals
+export-summary-default-hitnormal = hitnormal por defecto cambiado
+worker-dialog-default-hitnormal = Elige un hitnormal por defecto
+channel-fx-file-only = La ganancia, el recorte y la velocidad funcionan con archivos de sample propios.
+channel-fx-wave = Sample procesado
+channel-fx-wave-hint = Haz clic para escucharlo. Arrastra los bordes para recortar y la esquina superior para el fundido.
+channel-fx-start-handle = Inicio del recorte
+channel-fx-end-handle = Fin del recorte
+channel-fx-fade-handle = Duración del fundido de salida
+channel-fx-expand = Abrir una forma de onda más ancha
+channel-fx-window = Forma de onda del sample · { $name }
+channel-fx-peak = Pico { $db } dB
+channel-fx-clip = SATURA +{ $db } dB
+channel-fx-soft = SUAVE +{ $db } dB
+channel-fx-length = { $ms } ms
+channel-fx-late-peak = Pico tardío (> 5 ms)
+channel-fx-late-peak-hint = El impacto llega después de 5 ms, y los criterios de ranking lo marcan. Recorta el inicio.
+channel-fx-short = < 25 ms
+channel-fx-short-hint = Dura menos de 25 ms, y los criterios de ranking lo marcan. La corrección automática lo rellena con silencio al exportar.
+channel-fx-gain = Ganancia
+channel-fx-normalize = Normalizar
+channel-fx-normalize-hint = Ajustar la ganancia para que el sample recortado llegue a 0 dB
+channel-fx-soft-clip = Recorte suave
+channel-fx-soft-clip-hint = Redondear los picos que pasan de 0 dB en vez de cortarlos en seco
+channel-fx-reset = Restablecer
+channel-fx-reset-hint = Quitar todo el procesado de este sample
+channel-fx-trim-speed = Recorte y velocidad
+channel-fx-start = Inicio
+channel-fx-end = Fin
+channel-fx-fade = Fundido de salida
+channel-fx-anti-click = Entrada de 2 ms
+channel-fx-anti-click-hint = Un fundido mínimo al inicio, contra los clics
+channel-fx-speed = Velocidad
+channel-fx-semitones = { $st } st
+channel-fx-keep-pitch = Mantener tono
+channel-fx-keep-pitch-hint = Cambia la duración, no el tono. El ataque queda igual.
+channel-fx-rendered = Procesado, así que la exportación genera este sample en vez de copiar el archivo tal cual.
+
+# --- v1.5.0 Edge auto-scroll & Precise volume ---
+key-click-percent = Clic en %
+mixer-channel-value = Valor de volumen de { $channel }
+canvas-bubble-type = Doble clic: escribir
+rail-set-volume = Fijar volumen…
+rail-volume-value-of = Valor de volumen de { $channel }
+
+# --- v1.5.0 FL-style patterns ---
+notice-in-place-locked = Solo se puede editar el tramo resaltado. Pulsa Esc para terminar de editar en el sitio
+notice-pick-a-pattern = Elige antes un patrón en la lista Patrones del Explorador
+notice-clips-paste-base = Los clips viven en la capa Base. Cambia a Base para pegarlos
+canvas-from-pattern = Del patrón «{ $pattern }»
+clips-do-toggle = Añadir a la selección o quitar de ella
+clips-do-clone = Copiarlo ahí
+clips-do-stamp = Colocar el patrón activo
+clips-do-paint = Pintar el patrón activo
+clips-do-box = Seleccionar clips
+clips-copied =
+    { $count ->
+        [one] hitsounds-rs: 1 clip copiado
+       *[other] hitsounds-rs: { $count } clips copiados
+    }
+clips-active-pattern = Patrón activo: { $pattern }
+clips-active-pattern-hint = El patrón que coloca un clic o un trazo en la franja Clips
+clips-in-place-banner =
+    { $count ->
+        [one] Editando «{ $pattern }» (lo usa 1 clip)
+       *[other] Editando «{ $pattern }» (lo usan { $count } clips)
+    }
+clips-in-place-grid = Cuadrícula de pasos
+clips-in-place-done = Listo ({ $key })
+clips-edit-in-place = Editar en el sitio
+clips-paste-here = Pegar clips aquí
+pattern-switch = Patrón
+pattern-loop = Bucle
+pattern-stop-loop = Detener
+pattern-loop-hint = Reproduce el patrón en bucle al tempo del cursor. Espacio lo detiene
+pattern-in-place-hint = Edita un clip de este patrón en los carriles de la línea de tiempo
+pattern-double = ×2
+pattern-double-hint = Duplica la duración; los pasos se repiten en la nueva mitad
+pattern-clear = Vaciar
+pattern-clear-hint = Quitar todos los pasos
+pattern-mute = Silenciar { $channel }
+pattern-solo = Solo { $channel }
+browser-tab-samples = Muestras
+browser-tab-patterns = Patrones
+browser-tab-samples-hint = La biblioteca de muestras
+browser-tab-patterns-hint = Los patrones del proyecto
+browser-new-pattern = Nuevo patrón
+browser-patterns-base-only = Los patrones se colocan en la capa Base.
+browser-no-patterns = Aún no hay patrones.
+browser-loop = Bucle de { $pattern }
+browser-stop-loop = Detener el bucle de { $pattern }
+browser-rename-pattern = Renombrar
+browser-duplicate-pattern = Duplicar patrón
+keys-action-duplicate-clip = Duplicar los clips seleccionados
+palette-duplicate-clip = Duplicar los clips seleccionados
+palette-loop-pattern = Reproducir en bucle el patrón activo
+palette-stop-pattern-loop = Detener el bucle del patrón
+menu-duplicate-clip = Duplicar clips
+help-sheet-stamp-pattern = Colocar el patrón activo
+help-sheet-click-or-paint-the-clips-strip = Clic o trazo en la franja Clips
+help-sheet-clone-clip = Copiar un clip
+help-sheet-duplicate-clip = Duplicar clips justo después
+help-sheet-trim-clip = Recortar el inicio de un clip
+help-sheet-drag-its-left-edge = Arrastra su borde izquierdo
+
+menu-delete-clips = Eliminar los clips seleccionados
+menu-copy-clips = Copiar los clips seleccionados
+menu-cut-clips = Cortar los clips seleccionados
+help-sheet-volume-entry = Haz clic en el % bajo el fader o clic derecho en la perilla
+help-sheet-fine-volume = { $shift }+arrastrar: ajuste fino · { $shift }+rueda: saltos mayores
+help-sheet-expand-wave = Haz clic en la flecha de la esquina
+help-sheet-gain = Arrastra o escribe un valor del 10 al 400 %
+help-sheet-trim-speed = Despliega para ajustar tiempos, velocidad y tono
+help-sheet-pattern-picker = Elegir un patrón
+help-sheet-picker-location = Explorador › Patrones o el menú de Clips
+help-sheet-clip-select = { $ctrl }+clic para añadir o quitar, o arrastra un marco con Seleccionar
+help-sheet-clip-clipboard = Copiar / cortar / pegar clips en Base
+help-sheet-in-place = Clic derecho en un clip y edita la zona iluminada. Esc para salir

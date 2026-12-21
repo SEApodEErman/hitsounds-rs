@@ -184,7 +184,7 @@ impl ExportPage {
         }
     }
 
-    /// Takes the project's *Lone additions* and *Slider sounds* when Project settings
+    /// Takes the project's *Default hitnormal* and *Slider sounds* when Project settings
     /// changed them while this page is open, and rebuilds the preview (D-158).
     pub fn sync_project_options(&mut self, export: &ExportSettings) {
         if self.options.default_hitnormal == export.default_hitnormal
@@ -680,11 +680,11 @@ fn options(
                     // D-158: the value is a project setting, so one click opens its dialog.
                     configure_row(
                         ui,
-                        &i18n::t("export-lone-additions"),
-                        &addition_only_label(&options.default_hitnormal.source),
+                        &i18n::t("export-default-hitnormal"),
+                        &default_hitnormal_summary(&options.default_hitnormal),
                         emit,
                     );
-                    widgets::help(ui, &i18n::t("export-lone-additions-help"));
+                    widgets::help(ui, &i18n::t("export-default-hitnormal-help"));
                 });
                 widgets::section(ui, &i18n::t("export-checks"), |ui| {
                     ui.checkbox(&mut options.auto_fix, i18n::t("export-auto-fix"));
@@ -753,7 +753,7 @@ fn advanced_summary(options: &ExportSettings) -> String {
         ));
     }
     if options.default_hitnormal != defaults.default_hitnormal {
-        parts.push(i18n::t("export-summary-lone-additions"));
+        parts.push(i18n::t("export-summary-default-hitnormal"));
     }
     if options.slider_samples != defaults.slider_samples {
         parts.push(i18n::t("export-summary-slider-sounds"));
@@ -895,10 +895,35 @@ pub(crate) fn fallback_label(
         hs_core::FallbackTarget::Channel(id) => project
             .channel(id)
             .map_or_else(none, |channel| channel.name.clone()),
-        hs_core::FallbackTarget::DefaultHitnormal => {
-            addition_only_label(&project.export.default_hitnormal.source)
-        }
+        hs_core::FallbackTarget::DefaultHitnormal => i18n::t("project-default-hitnormal"),
     }
+}
+
+/// The project's default hitnormal in one line for the Export page (D-202): its sound,
+/// and for a custom file its set and volume, then whether it layers under other
+/// hitnormals. `soft-hn.wav · Soft · 60% · also under hitnormals`.
+pub fn default_hitnormal_summary(default: &hs_core::DefaultHitnormal) -> String {
+    let mut parts = vec![addition_only_label(&default.source)];
+    if default.file().is_some() {
+        if default.sample_set != osu_format::SampleSet::Auto {
+            parts.push(
+                match default.sample_set {
+                    osu_format::SampleSet::Normal => "Normal",
+                    osu_format::SampleSet::Soft => "Soft",
+                    _ => "Drum",
+                }
+                .to_owned(),
+            );
+        }
+        parts.push(match default.volume {
+            Some(v) => format!("{:.0}%", v * 100.0),
+            None => i18n::t("export-dh-match-hit"),
+        });
+    }
+    if default.merge_with_hitnormals && !default.is_silent() {
+        parts.push(i18n::t("export-dh-layered"));
+    }
+    parts.join(" · ")
 }
 
 fn format_label(format: SampleFormat) -> String {
@@ -1399,7 +1424,7 @@ mod tests {
         };
         assert_eq!(
             advanced_summary(&changed),
-            "OGG Vorbis · start index 2 · ticks from 200 · no new indices · group within 20 ms · lone additions changed · auto-fix off · keeps redundant greenlines · replaces mapset samples"
+            "OGG Vorbis · start index 2 · ticks from 200 · no new indices · group within 20 ms · default hitnormal changed · auto-fix off · keeps redundant greenlines · replaces mapset samples"
         );
     }
 

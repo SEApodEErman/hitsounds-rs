@@ -261,7 +261,7 @@ impl Mixer {
     pub fn handle(&mut self, command: Command) {
         match command {
             Command::Play => {
-                if self.pos >= self.frame_of(self.length_ms()) {
+                if self.looping.is_none() && self.pos >= self.frame_of(self.length_ms()) {
                     self.pos = 0.0;
                     self.stretcher.reset();
                     self.reset_cursor();
@@ -411,7 +411,7 @@ impl Mixer {
                     if self.pos >= stop {
                         // D-206: wrap to the start; hits from there on play again and
                         // ringing voices finish.
-                        self.pos = start + (self.pos - stop).min(stop - start);
+                        self.pos = start + (self.pos - stop).rem_euclid(stop - start);
                         self.cursor = self
                             .schedule
                             .partition_point(|s| s.time_ms * per_ms < start);
@@ -635,6 +635,23 @@ mod tests {
         let out = render(&mut m, 10);
         assert_eq!(out[0], 0.5);
         assert!(out[1..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn a_short_loop_beyond_the_song_stays_in_range_at_double_speed() {
+        let mut m = Mixer::new(RATE);
+        m.handle(Command::SetLoop(Some(LoopRegion {
+            start_ms: 10.0,
+            end_ms: 11.25,
+            music: false,
+        })));
+        m.handle(Command::SetRate(2.0));
+        m.handle(Command::Play);
+        assert_eq!(m.position_ms(), 10.0);
+        for _ in 0..10 {
+            render(&mut m, 1);
+            assert!((10.0..11.25).contains(&m.position_ms()));
+        }
     }
 
     #[test]

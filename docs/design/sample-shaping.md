@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/sample-shaping.md](../decisions/sample-shaping.md) · Checklist: [roadmap/v1-5-0.md](../roadmap/v1-5-0.md)
 
-Status: planned (v1.5.0, project format 5).
+Status: built (v1.5.0, project format 5).
 
 ## 26.1 Why
 

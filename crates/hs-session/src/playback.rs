@@ -318,7 +318,10 @@ impl Playback {
             Ok(hits) => hits,
             Err(e) => {
                 self.preview_warnings.insert(e.to_string());
-                if let Ok(engine) = &self.engine {
+                self.song_schedule.clear();
+                if self.loop_state().is_none()
+                    && let Ok(engine) = &self.engine
+                {
                     engine.send(Command::SetSchedule(Vec::new()));
                 }
                 return;

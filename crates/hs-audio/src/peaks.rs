@@ -36,10 +36,11 @@ pub fn float_peaks(buf: &AudioBuffer, buckets: usize) -> Vec<(f32, f32)> {
     if frames == 0 || buckets == 0 {
         return Vec::new();
     }
+    let boundary = |b: usize| (b as u64 * frames as u64 / buckets as u64) as usize;
     (0..buckets)
         .map(|b| {
-            let start = (b * frames / buckets).min(frames - 1);
-            let end = ((b + 1) * frames / buckets).clamp(start + 1, frames);
+            let start = boundary(b).min(frames - 1);
+            let end = boundary(b + 1).clamp(start + 1, frames);
             buf.samples[start * channels..end * channels]
                 .iter()
                 .filter(|s| s.is_finite())

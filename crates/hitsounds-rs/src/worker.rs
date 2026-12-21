@@ -304,6 +304,16 @@ pub enum Job {
     /// Play a kit folder from the Browser: a few notes around middle C (D-114).
     AuditionKit(PathBuf),
     AuditionChannel(ChannelId),
+    /// Make a sample file the project's default hitnormal, as one undo step (D-202).
+    /// `None` asks for the file.
+    ImportDefaultHitnormal(Option<PathBuf>),
+    /// Play the project's default hitnormal once (D-202).
+    AuditionDefaultHitnormal,
+    /// Loop a pattern in preview at the tempo of the red line at this song time
+    /// (D-206).
+    StartPatternLoop(hs_core::PatternId, f64),
+    /// End a pattern loop and put the song back (D-206).
+    StopPatternLoop,
     /// Play one key of an instrument channel once (D-97).
     AuditionNote {
         channel: ChannelId,
@@ -410,6 +420,7 @@ impl Job {
             | Self::UseSliderDefaultSample {
                 path: Some(path), ..
             }
+            | Self::ImportDefaultHitnormal(Some(path))
             | Self::UseSliderBodySample {
                 path: Some(path), ..
             }
@@ -507,10 +518,14 @@ impl Job {
             Self::UseSample { .. }
             | Self::UseSampleWhole(_)
             | Self::UseSliderDefaultSample { .. }
+            | Self::ImportDefaultHitnormal(_)
             | Self::UseSliderBodySample { .. } => Busy::LoadingSample,
             Self::AuditionFile(_)
             | Self::AuditionKit(_)
             | Self::AuditionChannel(_)
+            | Self::AuditionDefaultHitnormal
+            | Self::StartPatternLoop(..)
+            | Self::StopPatternLoop
             | Self::AuditionNote { .. }
             | Self::AuditionSliderSample { .. } => Busy::Auditioning,
             Self::UseKit { .. } => Busy::LoadingKit,
@@ -559,6 +574,9 @@ impl Job {
                 | Self::AuditionFile(_)
                 | Self::AuditionKit(_)
                 | Self::AuditionChannel(_)
+                | Self::AuditionDefaultHitnormal
+                | Self::StartPatternLoop(..)
+                | Self::StopPatternLoop
                 | Self::AuditionNote { .. }
                 | Self::AuditionSliderSample { .. }
                 | Self::HsAudition(_)
@@ -762,6 +780,70 @@ pub struct ProjectView {
     pub audio_choices: Vec<hs_session::AudioChoice>,
     /// The reference difficulty `.osu` filename currently supplying Base audio & timing.
     pub reference_diff: Option<String>,
+    /// Each sample channel's file and what its shaping does to it (D-203), for the
+    /// channels whose file could be read.
+    pub samples: BTreeMap<ChannelId, SampleShape>,
+}
+
+/// What Channel settings shows about a sample channel's file (D-203): its waveform,
+/// what the channel's shaping makes of it, and what that shaping costs (D-188). The
+/// worker reads these so the UI never decodes audio (D-48).
+#[derive(Debug, Clone)]
+pub struct SampleShape {
+    pub wave: Arc<hs_session::SampleWave>,
+    /// The shaped sample's peak, clipping, impact time and length; `None` when it
+    /// couldn't be rendered.
+    pub stats: Option<hs_session::ProcessStats>,
+    /// Custom indices with the shaping and without it; only for a shaped channel.
+    pub fx_file_cost: Option<(usize, usize)>,
+}
+
+/// Every sample channel's [`SampleShape`] in the shown project (D-203). Waves and
+/// shaped renders are cached by the session, so this reads files only once.
+fn sample_shapes(session: &mut Session) -> BTreeMap<ChannelId, SampleShape> {
+    let costs = session.fx_file_costs();
+    let files: Vec<(ChannelId, PathBuf, hs_core::SampleFx)> = session
+        .shown()
+        .channels
+        .iter()
+        .filter(|c| !c.is_instrument())
+        .filter_map(|c| match &c.sample {
+            SampleSource::File { path } => Some((c.id, path.clone(), c.sample_fx)),
+            SampleSource::SkinDefault => None,
+        })
+        .collect();
+    files
+        .into_iter()
+        .filter_map(|(id, path, fx)| {
+            let wave = session.sample_wave(&path)?;
+            let stats = if fx.to_key().is_none() {
+                Some(wave.raw_stats)
+            } else {
+                session.sample_fx_stats(&path, &fx)
+            };
+            let fx_file_cost = costs.get(&id).copied();
+            Some((
+                id,
+                SampleShape {
+                    wave,
+                    stats,
+                    fx_file_cost,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// A channel's shaping once its sample is replaced (D-203): gain, clipping and speed
+/// suit the channel and stay; trims and fades belonged to the old file and go.
+pub fn replaced_sample_fx(fx: hs_core::SampleFx) -> hs_core::SampleFx {
+    hs_core::SampleFx {
+        start_ms: 0,
+        end_ms: None,
+        fade_out_ms: 0,
+        anti_click_in: false,
+        ..fx
+    }
 }
 
 /// What the MIDI import tab shows (design.md §12.9).
@@ -1150,6 +1232,7 @@ impl ProjectView {
         guide_objects: Arc<BTreeMap<String, Objects>>,
         backups: Arc<Vec<hs_export::BackupEntry>>,
         diff_badges: &mut Option<BTreeMap<String, usize>>,
+        samples: BTreeMap<ChannelId, SampleShape>,
     ) -> Self {
         let view = session.workspace();
         let layer = Layer::from_session(session, &view, set_clashes, diff_badges);
@@ -1205,6 +1288,7 @@ impl ProjectView {
             stacked_costs: session.stacked_costs(),
             audio_choices: session.audio_choices(),
             reference_diff: session.reference_file().map(str::to_owned),
+            samples,
         }
     }
 }
@@ -1328,7 +1412,7 @@ impl Worker {
             .spawn(move || {
                 let mut state = State::new(ctx, opener, settings_path, recovery_dir);
                 let offer = state.recovery_offer();
-                if !state.reply(&replies, &None, Ok(offer)) {
+                if !state.reply(&replies, &mut None, Ok(offer)) {
                     return;
                 }
                 loop {
@@ -1369,7 +1453,7 @@ impl Worker {
                     let picked = state.picked.take();
                     state.trust(picked, &mut session);
                     state.autosave(&session, false);
-                    if !state.reply(&replies, &session, result) {
+                    if !state.reply(&replies, &mut session, result) {
                         break;
                     }
                 }
@@ -1414,6 +1498,13 @@ impl Worker {
 
     pub fn clock(&self) -> Option<Clock> {
         Some(self.session.try_lock().ok()?.as_ref()?.playback.clock())
+    }
+
+    /// The pattern looping in preview and the beat it is on (D-206). `Err` while the
+    /// worker holds the session.
+    pub fn pattern_loop(&self) -> Result<Option<(hs_core::PatternId, f64)>, ()> {
+        let session = self.session.try_lock().map_err(|_| ())?;
+        Ok(session.as_ref().and_then(hs_session::Session::pattern_loop))
     }
 
     /// `Err(action)` when the worker thread currently holds the session lock.
@@ -1903,12 +1994,14 @@ impl State {
     fn reply(
         &mut self,
         replies: &Sender<Reply>,
-        session: &Option<Session>,
+        session: &mut Option<Session>,
         result: Result<Option<Outcome>, String>,
     ) -> bool {
         if let Some(session) = session
             && self.project_view.is_none()
         {
+            // D-203: read first, while the session can still fill its caches.
+            let samples = sample_shapes(session);
             let version = session.playback.waveform_version;
             let monitor = session.project.audio.monitor;
             if !self
@@ -1956,6 +2049,7 @@ impl State {
                 guide_objects,
                 backups,
                 &mut self.diff_badges,
+                samples,
             )));
         }
         let settings = self.settings.value.clone();
@@ -2835,6 +2929,7 @@ impl State {
                 let sample = SampleSource::File { path };
                 let id = if let Some((id, mut props)) = target {
                     props.sample = sample;
+                    props.sample_fx = replaced_sample_fx(props.sample_fx); // D-203
                     session.edit(&Edit::SetChannel { id, props })?;
                     id
                 } else {
@@ -2878,6 +2973,7 @@ impl State {
                 let path = session.import_audio_whole(&file)?;
                 self.settings.touch_library_recent(&file);
                 props.sample = SampleSource::File { path };
+                props.sample_fx = replaced_sample_fx(props.sample_fx); // D-203
                 session.edit(&Edit::SetChannel { id, props })?;
                 return Ok(Some(Outcome::SelectChannel(id)));
             }
@@ -2892,6 +2988,45 @@ impl State {
             }
             Job::AuditionChannel(id) => {
                 active(slot)?.audition(id)?;
+                return Ok(None);
+            }
+            Job::ImportDefaultHitnormal(path) => {
+                let file = match path {
+                    Some(path) => path,
+                    None => {
+                        let Some(path) = self
+                            .dialog(&i18n::t("worker-dialog-default-hitnormal"))
+                            .add_filter(
+                                i18n::t("worker-filter-audio"),
+                                &["wav", "ogg", "mp3", "flac"],
+                            )
+                            .pick_file()
+                        else {
+                            return Ok(None);
+                        };
+                        self.trust([&path], slot);
+                        path
+                    }
+                };
+                // D-202: copied and trimmed, and with no fallback set, empty objects
+                // play it too, as one undo step.
+                let session = active(slot)?;
+                session.import_default_hitnormal(&file)?;
+                let trimmed = session.take_trimmed();
+                self.settings.touch_library_recent(&file);
+                return Ok(trimmed.map(|t| Outcome::Notice(trimmed_notice(&t))));
+            }
+            Job::AuditionDefaultHitnormal => {
+                active(slot)?.audition_default_hitnormal()?;
+                return Ok(None);
+            }
+            // D-206: through the export's packing, as the song's preview is (D-26).
+            Job::StartPatternLoop(pattern, at) => {
+                active(slot)?.start_pattern_loop(pattern, at)?;
+                return Ok(None);
+            }
+            Job::StopPatternLoop => {
+                active(slot)?.stop_pattern_loop();
                 return Ok(None);
             }
             Job::AuditionNote {
@@ -4270,5 +4405,146 @@ mod tests {
             copy.is_file(),
             "unapproved exit with an open dialog must preserve the recovery copy"
         );
+    }
+
+    // --- v1.5.0 Default hitnormal & Sample shaping ---
+
+    /// A 16-bit mono 44.1 kHz WAV of `ms` milliseconds at `amp`, starting loud so the
+    /// load keeps it whole.
+    fn tone(ms: usize, amp: i16) -> Vec<u8> {
+        let frames: Vec<i16> = (0..ms * 441 / 10)
+            .map(|i| if i % 4 < 2 { amp } else { -amp })
+            .collect();
+        let data: Vec<u8> = frames.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16_u32.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(44_100_u32.to_le_bytes());
+        wav.extend((44_100_u32 * 2).to_le_bytes());
+        wav.extend(2_u16.to_le_bytes());
+        wav.extend(16_u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(&data);
+        wav
+    }
+
+    fn send(worker: &Worker, job: Job) -> Reply {
+        worker.jobs.send(job).unwrap();
+        let reply = worker
+            .replies
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap();
+        if let Err(e) = &reply.result {
+            panic!("{e}");
+        }
+        reply
+    }
+
+    /// D-203: the view carries each sample channel's waveform, what its shaping makes
+    /// of it and what that costs; replacing the sample keeps gain, clipping and speed
+    /// and drops the old file's trims and fades.
+    #[test]
+    fn a_replaced_sample_keeps_gain_and_speed_and_drops_its_trims() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, _) = start_dirty_worker(root.path());
+        let kick = root.path().join("kick.wav");
+        std::fs::write(&kick, tone(100, 12_000)).unwrap();
+        let reply = send(
+            &worker,
+            Job::UseSample {
+                channel: None,
+                path: Some(kick),
+            },
+        );
+        let view = reply.snapshot.active.unwrap();
+        let channel = view.project.channels.last().unwrap().clone();
+        let shape = &view.samples[&channel.id];
+        assert!((shape.wave.duration_ms - 100.0).abs() < 0.5);
+        assert!(shape.stats.is_some_and(|s| !s.clipped));
+        assert_eq!(shape.fx_file_cost, None, "an unshaped sample costs nothing");
+
+        let shaped = hs_core::SampleFx {
+            gain: 3.0,
+            soft_clip: true,
+            start_ms: 5,
+            end_ms: Some(60),
+            fade_out_ms: 10,
+            anti_click_in: true,
+            speed: 1.5,
+            keep_pitch: true,
+        };
+        let mut props = ChannelProps::from(&channel);
+        props.sample_fx = shaped;
+        let reply = send(
+            &worker,
+            Job::Edit(Edit::SetChannel {
+                id: channel.id,
+                props,
+            }),
+        );
+        let view = reply.snapshot.active.unwrap();
+        let shape = &view.samples[&channel.id];
+        let stats = shape.stats.unwrap();
+        assert!(stats.clipped && stats.pre_clip_peak > 1.0, "{stats:?}");
+        // Keep pitch stretches by whole grains, so the length is near, not exact.
+        assert!((stats.duration_ms - 55.0 / 1.5).abs() < 5.0, "{stats:?}");
+        assert!(
+            shape.fx_file_cost.is_some(),
+            "a shaped sample shows its cost"
+        );
+
+        let snare = root.path().join("snare.wav");
+        std::fs::write(&snare, tone(80, 12_000)).unwrap();
+        let reply = send(
+            &worker,
+            Job::UseSample {
+                channel: Some(channel.id),
+                path: Some(snare),
+            },
+        );
+        let view = reply.snapshot.active.unwrap();
+        let fx = view.project.channel(channel.id).unwrap().sample_fx;
+        assert_eq!(
+            fx,
+            hs_core::SampleFx {
+                gain: 3.0,
+                soft_clip: true,
+                speed: 1.5,
+                keep_pitch: true,
+                ..hs_core::SampleFx::default()
+            }
+        );
+        assert!((view.samples[&channel.id].wave.duration_ms - 80.0).abs() < 0.5);
+    }
+
+    /// D-202: a chosen file becomes the default hitnormal, with the fallback following
+    /// it when none was set, in one undo step.
+    #[test]
+    fn a_default_hitnormal_file_is_imported_as_one_step() {
+        let root = tempfile::tempdir().unwrap();
+        let (worker, _, _) = start_dirty_worker(root.path());
+        let file = root.path().join("soft-hn.wav");
+        std::fs::write(&file, tone(60, 6_000)).unwrap();
+        let reply = send(&worker, Job::ImportDefaultHitnormal(Some(file)));
+        let view = reply.snapshot.active.unwrap();
+        let default = &view.project.export.default_hitnormal;
+        assert!(
+            default
+                .file()
+                .is_some_and(|p| p.file_name().unwrap() == "soft-hn.wav")
+        );
+        assert_eq!(
+            view.project.fallback,
+            hs_core::FallbackTarget::DefaultHitnormal
+        );
+        let reply = send(&worker, Job::History { redo: false });
+        let view = reply.snapshot.active.unwrap();
+        assert_eq!(view.project.export.default_hitnormal.file(), None);
+        assert_eq!(view.project.fallback, hs_core::FallbackTarget::None);
     }
 }
