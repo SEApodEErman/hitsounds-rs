@@ -12,8 +12,8 @@
 //! The module stays pure: the caller supplies `exists`, which says whether a file with a
 //! given name is in the mapset folder and returns its name as found there.
 
-use crate::volume::{Curve, VolumeEnvelope, VolumePoint};
 use crate::Ms;
+use crate::volume::{Curve, VolumeEnvelope, VolumePoint};
 use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point};
 use osu_format::{HitObject, Hitsound, OsuDocument, SampleSet, TimingPoint};
 use std::collections::BTreeMap;
@@ -64,7 +64,11 @@ pub enum ImportError {
 /// `[General] SampleSet` as a set. `None`/unknown maps to Normal (**unverified** in
 /// stable; v14 timing points always carry a set, so it rarely decides anything).
 pub fn general_sample_set(doc: &OsuDocument) -> SampleSet {
-    match doc.value("General", "SampleSet").map(str::to_ascii_lowercase).as_deref() {
+    match doc
+        .value("General", "SampleSet")
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("soft") => SampleSet::Soft,
         Some("drum") => SampleSet::Drum,
         _ => SampleSet::Normal,
@@ -80,24 +84,36 @@ pub fn is_mania(doc: &OsuDocument) -> bool {
 /// as `.wav`, `.ogg` and `.mp3`.
 pub fn find_named_sample(name: &str, exists: &impl Fn(&str) -> Option<String>) -> Option<String> {
     // Stable treats the name as extensionless unless its first dot comes after a character.
-    let dot = name.find('.').filter(|&first| first > 0).and(name.rfind('.'));
+    let dot = name
+        .find('.')
+        .filter(|&first| first > 0)
+        .and(name.rfind('.'));
     if dot.is_some()
         && let Some(found) = exists(name)
     {
         return Some(found);
     }
     let stem = dot.map_or(name, |i| &name[..i]);
-    ["wav", "ogg", "mp3"].into_iter().find_map(|ext| exists(&format!("{stem}.{ext}")))
+    ["wav", "ogg", "mp3"]
+        .into_iter()
+        .find_map(|ext| exists(&format!("{stem}.{ext}")))
 }
 
 /// The mapset file a custom index plays for one slot, or `None` when the skin plays.
 /// Index 0 never reads the mapset (findings 2).
-fn find_index_sample(set: SampleSet, sound: Hitsound, index: u32, exists: &impl Fn(&str) -> Option<String>) -> Option<String> {
+fn find_index_sample(
+    set: SampleSet,
+    sound: Hitsound,
+    index: u32,
+    exists: &impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     if index == 0 {
         return None;
     }
     let stem = osu_format::sample::sample_file_stem(set, sound, index)?;
-    ["wav", "mp3", "ogg"].into_iter().find_map(|ext| exists(&format!("{stem}.{ext}")))
+    ["wav", "mp3", "ogg"]
+        .into_iter()
+        .find_map(|ext| exists(&format!("{stem}.{ext}")))
 }
 
 /// What one mania note plays, as stable plays it (findings 10), and its own volume
@@ -109,10 +125,25 @@ pub fn note_sounds(
     exists: &impl Fn(&str) -> Option<String>,
 ) -> (Vec<(SampleSet, Hitsound, LayerSample)>, u32) {
     let point = active_point(points, f64::from(o.time) + HITSOUND_LOOKAHEAD_MS);
-    let point_set = point.map(|p| p.sample_set).filter(|s| *s != SampleSet::Auto).unwrap_or(general);
-    let normal = if o.hit_sample.normal_set == SampleSet::Auto { point_set } else { o.hit_sample.normal_set };
-    let addition = if o.hit_sample.addition_set == SampleSet::Auto { normal } else { o.hit_sample.addition_set };
-    let index = if o.hit_sample.index != 0 { o.hit_sample.index } else { point.map_or(0, |p| p.sample_index) };
+    let point_set = point
+        .map(|p| p.sample_set)
+        .filter(|s| *s != SampleSet::Auto)
+        .unwrap_or(general);
+    let normal = if o.hit_sample.normal_set == SampleSet::Auto {
+        point_set
+    } else {
+        o.hit_sample.normal_set
+    };
+    let addition = if o.hit_sample.addition_set == SampleSet::Auto {
+        normal
+    } else {
+        o.hit_sample.addition_set
+    };
+    let index = if o.hit_sample.index != 0 {
+        o.hit_sample.index
+    } else {
+        point.map_or(0, |p| p.sample_index)
+    };
     let additions: Vec<Hitsound> = o.hitsound.additions().collect();
     // Mania has no LayeredHitSounds: the hitnormal plays only for its own bit or
     // when no bit is set (findings 10).
@@ -124,7 +155,11 @@ pub fn note_sounds(
     let sounds: Vec<(SampleSet, Hitsound, LayerSample)> = if let Some(file) = named {
         // A filename that loads plays alone (findings 10). Its slot
         // comes from the bits, which the Preview Helper writes per lane.
-        let (set, sound) = if plays_normal { (normal, Hitsound::Normal) } else { (addition, additions[0]) };
+        let (set, sound) = if plays_normal {
+            (normal, Hitsound::Normal)
+        } else {
+            (addition, additions[0])
+        };
         vec![(set, sound, LayerSample::File(file))]
     } else {
         let mut sounds = Vec::new();
@@ -135,7 +170,8 @@ pub fn note_sounds(
         sounds
             .into_iter()
             .map(|(set, sound)| {
-                let sample = find_index_sample(set, sound, index, exists).map_or(LayerSample::Skin, LayerSample::File);
+                let sample = find_index_sample(set, sound, index, exists)
+                    .map_or(LayerSample::Skin, LayerSample::File);
                 (set, sound, sample)
             })
             .collect()
@@ -167,14 +203,16 @@ pub fn import_hitsound_diff(
     for o in &objects {
         let (sounds, volume) = note_sounds(o, &points, general, &exists);
         for (set, sound, sample) in sounds {
-            let layer = layers.entry((set, sound, sample.clone(), volume)).or_insert_with(|| ImportedLayer {
-                sample_set: set,
-                hitsound: sound,
-                sample,
-                volume: volume as f32 / 100.0,
-                column_x: o.x,
-                events: Vec::new(),
-            });
+            let layer = layers
+                .entry((set, sound, sample.clone(), volume))
+                .or_insert_with(|| ImportedLayer {
+                    sample_set: set,
+                    hitsound: sound,
+                    sample,
+                    volume: volume as f32 / 100.0,
+                    column_x: o.x,
+                    events: Vec::new(),
+                });
             layer.column_x = layer.column_x.min(o.x);
             layer.events.push(o.time);
         }
@@ -186,7 +224,10 @@ pub fn import_hitsound_diff(
     }
     out.sort_by_key(|l| (l.column_x, l.events.first().copied().unwrap_or(0)));
 
-    Ok(ImportedDiff { layers: out, volume: volume_envelope(&points) })
+    Ok(ImportedDiff {
+        layers: out,
+        volume: volume_envelope(&points),
+    })
 }
 
 /// Turns timing point volume into step points of the master envelope (D-44).
@@ -224,7 +265,11 @@ pub(crate) fn volume_envelope(points: &[TimingPoint]) -> VolumeEnvelope {
             previous.volume = volume;
             continue;
         }
-        out.push(VolumePoint { time: at, volume, curve: Curve::Step });
+        out.push(VolumePoint {
+            time: at,
+            volume,
+            curve: Curve::Step,
+        });
     }
     VolumeEnvelope::new(out)
 }
@@ -232,7 +277,9 @@ pub(crate) fn volume_envelope(points: &[TimingPoint]) -> VolumeEnvelope {
 /// Channel names for imported layers: the file name without its extension, or the
 /// skin slot. Names that would repeat get the slot and volume appended.
 pub fn layer_names(layers: &[ImportedLayer]) -> Vec<String> {
-    let slot = |l: &ImportedLayer| osu_format::sample::sample_file_stem(l.sample_set, l.hitsound, 1).unwrap_or_default();
+    let slot = |l: &ImportedLayer| {
+        osu_format::sample::sample_file_stem(l.sample_set, l.hitsound, 1).unwrap_or_default()
+    };
     let base: Vec<String> = layers
         .iter()
         .map(|l| match &l.sample {
@@ -248,7 +295,9 @@ pub fn layer_names(layers: &[ImportedLayer]) -> Vec<String> {
         let clashes: Vec<usize> = (0..layers.len()).filter(|&j| base[j] == base[i]).collect();
         let mut name = base[i].clone();
         if clashes.len() > 1 {
-            if clashes.iter().any(|&j| slot(&layers[j]) != slot(layer)) && matches!(layer.sample, LayerSample::File(_)) {
+            if clashes.iter().any(|&j| slot(&layers[j]) != slot(layer))
+                && matches!(layer.sample, LayerSample::File(_))
+            {
                 name = format!("{name} ({})", slot(layer));
             }
             if clashes.iter().any(|&j| layers[j].volume != layer.volume) {
@@ -285,20 +334,64 @@ mod tests {
         let summary: Vec<_> = import
             .layers
             .iter()
-            .map(|l| (l.sample_set, l.hitsound, l.sample.clone(), l.volume, l.events.clone()))
+            .map(|l| {
+                (
+                    l.sample_set,
+                    l.hitsound,
+                    l.sample.clone(),
+                    l.volume,
+                    l.events.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             summary,
             vec![
                 // Index 2 from the greenline at 3000 finds soft-hitclap2.wav; the note at
                 // 3500 names a missing file, so its bits play the same sound.
-                (SampleSet::Soft, Hitsound::Clap, file("soft-hitclap2.wav"), 1.0, vec![3000, 3500]),
-                (SampleSet::Normal, Hitsound::Normal, file("kick.wav"), 1.0, vec![1000, 2000]),
-                (SampleSet::Soft, Hitsound::Clap, file("snare.ogg"), 1.0, vec![1500]),
-                (SampleSet::Soft, Hitsound::Finish, file("crash.wav"), 0.7, vec![1000]),
-                (SampleSet::Soft, Hitsound::Finish, file("crash.wav"), 1.0, vec![2500]),
+                (
+                    SampleSet::Soft,
+                    Hitsound::Clap,
+                    file("soft-hitclap2.wav"),
+                    1.0,
+                    vec![3000, 3500]
+                ),
+                (
+                    SampleSet::Normal,
+                    Hitsound::Normal,
+                    file("kick.wav"),
+                    1.0,
+                    vec![1000, 2000]
+                ),
+                (
+                    SampleSet::Soft,
+                    Hitsound::Clap,
+                    file("snare.ogg"),
+                    1.0,
+                    vec![1500]
+                ),
+                (
+                    SampleSet::Soft,
+                    Hitsound::Finish,
+                    file("crash.wav"),
+                    0.7,
+                    vec![1000]
+                ),
+                (
+                    SampleSet::Soft,
+                    Hitsound::Finish,
+                    file("crash.wav"),
+                    1.0,
+                    vec![2500]
+                ),
                 // Auto sets resolve through the timing point (soft); index 0 = skin.
-                (SampleSet::Soft, Hitsound::Whistle, LayerSample::Skin, 1.0, vec![1000]),
+                (
+                    SampleSet::Soft,
+                    Hitsound::Whistle,
+                    LayerSample::Skin,
+                    1.0,
+                    vec![1000]
+                ),
             ]
         );
     }
@@ -309,14 +402,29 @@ mod tests {
             "osu file format v14\n\n[General]\nMode: 3\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n64,192,100,1,3,0:0:0:0:\n64,192,200,1,2,0:0:0:0:\n",
         );
         let import = import_hitsound_diff(&doc, |_| None).unwrap();
-        let summary: Vec<_> = import.layers.iter().map(|l| (l.hitsound, l.events.clone())).collect();
-        assert_eq!(summary, vec![(Hitsound::Normal, vec![100]), (Hitsound::Whistle, vec![100, 200])]);
+        let summary: Vec<_> = import
+            .layers
+            .iter()
+            .map(|l| (l.hitsound, l.events.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (Hitsound::Normal, vec![100]),
+                (Hitsound::Whistle, vec![100, 200])
+            ]
+        );
     }
 
     #[test]
     fn greenline_volume_becomes_step_points_heard_by_every_note() {
         let import = import_hitsound_diff(&OsuDocument::parse(LAYERS), mapset).unwrap();
-        let points: Vec<_> = import.volume.points.iter().map(|p| (p.time, p.volume, p.curve)).collect();
+        let points: Vec<_> = import
+            .volume
+            .points
+            .iter()
+            .map(|p| (p.time, p.volume, p.curve))
+            .collect();
         // The redline and greenline at 0 collapse to the later one (80). The greenline at
         // 2002 stays at 2002: hits read the envelope at +5 ms as osu! reads the line, so
         // the note at 2000 still hears it (D-171). The one at 3000 only changes the
@@ -331,23 +439,45 @@ mod tests {
         let doc = OsuDocument::parse(
             "osu file format v14\n\n[General]\nMode: 3\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n1000,-100,4,1,0,100,0,0\n\n[HitObjects]\n64,192,100,1,0,0:0:0:0:\n",
         );
-        assert!(import_hitsound_diff(&doc, |_| None).unwrap().volume.is_empty());
+        assert!(
+            import_hitsound_diff(&doc, |_| None)
+                .unwrap()
+                .volume
+                .is_empty()
+        );
     }
 
     #[test]
     fn named_samples_follow_stables_extension_lookup() {
         let exists = |name: &str| mapset(name);
-        assert_eq!(find_named_sample("kick", &exists).as_deref(), Some("kick.wav"));
-        assert_eq!(find_named_sample("snare", &exists).as_deref(), Some("snare.ogg"));
-        assert_eq!(find_named_sample("snare.wav", &exists).as_deref(), Some("snare.ogg"));
-        assert_eq!(find_named_sample("KICK.WAV", &exists).as_deref(), Some("kick.wav"));
+        assert_eq!(
+            find_named_sample("kick", &exists).as_deref(),
+            Some("kick.wav")
+        );
+        assert_eq!(
+            find_named_sample("snare", &exists).as_deref(),
+            Some("snare.ogg")
+        );
+        assert_eq!(
+            find_named_sample("snare.wav", &exists).as_deref(),
+            Some("snare.ogg")
+        );
+        assert_eq!(
+            find_named_sample("KICK.WAV", &exists).as_deref(),
+            Some("kick.wav")
+        );
         assert_eq!(find_named_sample("missing", &exists), None);
     }
 
     #[test]
     fn standard_maps_are_refused() {
-        let doc = OsuDocument::parse("osu file format v14\n\n[General]\nMode: 0\n\n[HitObjects]\n64,192,100,1,0,0:0:0:0:\n");
-        assert!(matches!(import_hitsound_diff(&doc, |_| None), Err(ImportError::NotMania)));
+        let doc = OsuDocument::parse(
+            "osu file format v14\n\n[General]\nMode: 0\n\n[HitObjects]\n64,192,100,1,0,0:0:0:0:\n",
+        );
+        assert!(matches!(
+            import_hitsound_diff(&doc, |_| None),
+            Err(ImportError::NotMania)
+        ));
     }
 
     #[test]
@@ -355,7 +485,14 @@ mod tests {
         let import = import_hitsound_diff(&OsuDocument::parse(LAYERS), mapset).unwrap();
         assert_eq!(
             layer_names(&import.layers),
-            vec!["soft-hitclap2", "kick", "snare", "crash 70%", "crash 100%", "soft-hitwhistle (skin)"]
+            vec![
+                "soft-hitclap2",
+                "kick",
+                "snare",
+                "crash 70%",
+                "crash 100%",
+                "soft-hitwhistle (skin)"
+            ]
         );
     }
 

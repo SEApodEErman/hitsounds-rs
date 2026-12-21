@@ -21,7 +21,11 @@ pub fn mix(inputs: &[(&AudioBuffer, f32)]) -> Result<AudioBuffer, MixError> {
     {
         return Err(MixError::FormatMismatch);
     }
-    let len = inputs.iter().map(|(b, _)| b.samples.len()).max().unwrap_or(0);
+    let len = inputs
+        .iter()
+        .map(|(b, _)| b.samples.len())
+        .max()
+        .unwrap_or(0);
     let mut out = AudioBuffer {
         sample_rate: first.sample_rate,
         channels: first.channels,
@@ -57,15 +61,27 @@ mod tests {
 
     #[test]
     fn mixes_with_gain_and_extends_to_longest() {
-        let a = AudioBuffer { sample_rate: 44_100, channels: 1, samples: vec![0.5, 0.5] };
-        let b = AudioBuffer { sample_rate: 44_100, channels: 1, samples: vec![0.25, 0.25, 0.25] };
+        let a = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.5, 0.5],
+        };
+        let b = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.25, 0.25, 0.25],
+        };
         let m = mix(&[(&a, 1.0), (&b, 0.5)]).unwrap();
         assert_eq!(m.samples, vec![0.625, 0.625, 0.125]);
     }
 
     #[test]
     fn normalises_only_when_clipping() {
-        let a = AudioBuffer { sample_rate: 44_100, channels: 1, samples: vec![0.75] };
+        let a = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.75],
+        };
         let m = mix(&[(&a, 1.0), (&a, 1.0)]).unwrap();
         assert!((m.peak() - 1.0).abs() < 1e-6);
     }

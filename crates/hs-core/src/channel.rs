@@ -17,21 +17,50 @@ pub struct StarterChannel {
 /// The four starter channels of a new project, in rack order (D-155).
 pub fn starter_drum_kit() -> [StarterChannel; 4] {
     [
-        StarterChannel { name: "Kick", sample_set: SampleSet::Drum, hitsound: Hitsound::Normal },
-        StarterChannel { name: "Snare", sample_set: SampleSet::Normal, hitsound: Hitsound::Clap },
-        StarterChannel { name: "Hat", sample_set: SampleSet::Soft, hitsound: Hitsound::Whistle },
-        StarterChannel { name: "Finish", sample_set: SampleSet::Soft, hitsound: Hitsound::Finish },
+        StarterChannel {
+            name: "Kick",
+            sample_set: SampleSet::Drum,
+            hitsound: Hitsound::Normal,
+        },
+        StarterChannel {
+            name: "Snare",
+            sample_set: SampleSet::Normal,
+            hitsound: Hitsound::Clap,
+        },
+        StarterChannel {
+            name: "Hat",
+            sample_set: SampleSet::Soft,
+            hitsound: Hitsound::Whistle,
+        },
+        StarterChannel {
+            name: "Finish",
+            sample_set: SampleSet::Soft,
+            hitsound: Hitsound::Finish,
+        },
     ]
 }
 
 const KICK_WORDS: &[&str] = &["kick", "bd", "bassdrum", "subkick"];
 const SNARE_WORDS: &[&str] = &["snare", "sd", "clap", "rim", "rimshot", "sidestick", "snap"];
 const HAT_WORDS: &[&str] = &[
-    "hat", "hihat", "hh", "oh", "ch", "ride", "shaker", "tamb", "tambourine", "bell", "triangle", "cowbell", "tick",
+    "hat",
+    "hihat",
+    "hh",
+    "oh",
+    "ch",
+    "ride",
+    "shaker",
+    "tamb",
+    "tambourine",
+    "bell",
+    "triangle",
+    "cowbell",
+    "tick",
     "woodblock",
 ];
-const FINISH_WORDS: &[&str] =
-    &["crash", "cymbal", "cym", "finish", "fin", "splash", "china", "rev", "reverse", "gong", "swell"];
+const FINISH_WORDS: &[&str] = &[
+    "crash", "cymbal", "cym", "finish", "fin", "splash", "china", "rev", "reverse", "gong", "swell",
+];
 
 /// Splits a name into lowercase ASCII tokens on non-alphanumeric characters, camelCase
 /// humps (`HiHat` -> `hi`, `hat`; `HHClosed` -> `hh`, `closed`) and letter/digit
@@ -75,8 +104,16 @@ fn is_word(token: &str, word: &str) -> bool {
 /// The slot of the first category (kick, snare, hat, finish) whose words appear among
 /// the tokens or among two neighbouring tokens joined (`bass drum` -> `bassdrum`).
 fn slot_from_tokens(tokens: &[String]) -> Option<(SampleSet, Hitsound)> {
-    let joined: Vec<String> = tokens.windows(2).map(|w| format!("{}{}", w[0], w[1])).collect();
-    let has = |words: &[&str]| tokens.iter().chain(&joined).any(|t| words.iter().any(|w| is_word(t, w)));
+    let joined: Vec<String> = tokens
+        .windows(2)
+        .map(|w| format!("{}{}", w[0], w[1]))
+        .collect();
+    let has = |words: &[&str]| {
+        tokens
+            .iter()
+            .chain(&joined)
+            .any(|t| words.iter().any(|w| is_word(t, w)))
+    };
     if has(KICK_WORDS) {
         Some((SampleSet::Drum, Hitsound::Normal))
     } else if has(SNARE_WORDS) {
@@ -94,7 +131,10 @@ fn slot_from_tokens(tokens: &[String]) -> Option<(SampleSet, Hitsound)> {
 /// stem's tokens first, then the immediate parent folder's, case-insensitively. Anything
 /// unrecognised is `Normal` / `Normal`. Pure: it reads the path text and never the disk.
 pub fn infer_slot(path: &Path) -> (SampleSet, Hitsound) {
-    let tokens_of = |s: Option<&std::ffi::OsStr>| s.map(|s| name_tokens(&s.to_string_lossy())).unwrap_or_default();
+    let tokens_of = |s: Option<&std::ffi::OsStr>| {
+        s.map(|s| name_tokens(&s.to_string_lossy()))
+            .unwrap_or_default()
+    };
     slot_from_tokens(&tokens_of(path.file_stem()))
         .or_else(|| slot_from_tokens(&tokens_of(path.parent().and_then(Path::file_name))))
         .unwrap_or((SampleSet::Normal, Hitsound::Normal))
@@ -192,7 +232,12 @@ pub struct Channel {
 }
 
 impl Channel {
-    pub fn new(id: ChannelId, name: impl Into<String>, sample_set: SampleSet, hitsound: Hitsound) -> Self {
+    pub fn new(
+        id: ChannelId,
+        name: impl Into<String>,
+        sample_set: SampleSet,
+        hitsound: Hitsound,
+    ) -> Self {
         Self {
             id,
             name: name.into(),
@@ -215,7 +260,11 @@ impl Channel {
     }
 
     /// A new instrument channel starts on Soft hitwhistle (OQ-13, D-96).
-    pub fn instrument(id: ChannelId, name: impl Into<String>, source: Option<InstrumentSource>) -> Self {
+    pub fn instrument(
+        id: ChannelId,
+        name: impl Into<String>,
+        source: Option<InstrumentSource>,
+    ) -> Self {
         Self {
             kind: ChannelKind::Instrument,
             instrument: source,
@@ -256,7 +305,9 @@ impl Channel {
     /// Removes the notes with these identities and returns them, in note order.
     pub fn take_notes(&mut self, ids: &[NoteKey]) -> Vec<Note> {
         let ids: std::collections::BTreeSet<NoteKey> = ids.iter().copied().collect();
-        let (taken, kept) = std::mem::take(&mut self.notes).into_iter().partition(|n| ids.contains(&n.id()));
+        let (taken, kept) = std::mem::take(&mut self.notes)
+            .into_iter()
+            .partition(|n| ids.contains(&n.id()));
         self.notes = kept;
         self.sync_moments();
         taken
@@ -264,12 +315,20 @@ impl Channel {
 
     /// Removes every note starting at one of `times` and returns them.
     pub fn take_moments(&mut self, times: &[Ms]) -> Vec<Note> {
-        let ids: Vec<NoteKey> = self.notes.iter().filter(|n| times.contains(&n.time)).map(Note::id).collect();
+        let ids: Vec<NoteKey> = self
+            .notes
+            .iter()
+            .filter(|n| times.contains(&n.time))
+            .map(Note::id)
+            .collect();
         self.take_notes(&ids)
     }
 
     pub fn note(&self, id: NoteKey) -> Option<&Note> {
-        self.notes.binary_search_by_key(&id, Note::id).ok().map(|i| &self.notes[i])
+        self.notes
+            .binary_search_by_key(&id, Note::id)
+            .ok()
+            .map(|i| &self.notes[i])
     }
 
     /// The notes of one moment.
@@ -334,7 +393,8 @@ impl Channel {
 
     /// `soft-hitclap`-style label for UI and diagnostics.
     pub fn slot_label(&self) -> String {
-        osu_format::sample::sample_file_stem(self.sample_set, self.hitsound, 1).unwrap_or_else(|| "auto".into())
+        osu_format::sample::sample_file_stem(self.sample_set, self.hitsound, 1)
+            .unwrap_or_else(|| "auto".into())
     }
 }
 
@@ -355,7 +415,10 @@ mod tests {
     #[test]
     fn starter_kit_has_four_distinct_slots() {
         let kit = starter_drum_kit();
-        let slots: Vec<_> = kit.iter().map(|c| (c.name, c.sample_set, c.hitsound)).collect();
+        let slots: Vec<_> = kit
+            .iter()
+            .map(|c| (c.name, c.sample_set, c.hitsound))
+            .collect();
         assert_eq!(
             slots,
             vec![
@@ -369,21 +432,56 @@ mod tests {
 
     #[test]
     fn infers_each_category_from_the_stem() {
-        for name in ["kick.wav", "BD.wav", "bassdrum.wav", "SubKick.wav", "Bass Drum.wav"] {
+        for name in [
+            "kick.wav",
+            "BD.wav",
+            "bassdrum.wav",
+            "SubKick.wav",
+            "Bass Drum.wav",
+        ] {
             assert_eq!(slot(name), KICK, "{name}");
         }
-        for name in ["snare.wav", "SD.wav", "clap.wav", "rim.wav", "rimshot.wav", "sidestick.wav", "snap.wav"] {
+        for name in [
+            "snare.wav",
+            "SD.wav",
+            "clap.wav",
+            "rim.wav",
+            "rimshot.wav",
+            "sidestick.wav",
+            "snap.wav",
+        ] {
             assert_eq!(slot(name), SNARE, "{name}");
         }
         for name in [
-            "hat.wav", "hihat.wav", "hh.wav", "oh.wav", "ch.wav", "ride.wav", "shaker.wav", "tamb.wav",
-            "tambourine.wav", "bell.wav", "triangle.wav", "cowbell.wav", "tick.wav", "woodblock.wav",
+            "hat.wav",
+            "hihat.wav",
+            "hh.wav",
+            "oh.wav",
+            "ch.wav",
+            "ride.wav",
+            "shaker.wav",
+            "tamb.wav",
+            "tambourine.wav",
+            "bell.wav",
+            "triangle.wav",
+            "cowbell.wav",
+            "tick.wav",
+            "woodblock.wav",
         ] {
             assert_eq!(slot(name), HAT, "{name}");
         }
         for name in [
-            "crash.wav", "cymbal.wav", "cym.wav", "finish.wav", "fin.wav", "splash.wav", "china.wav", "rev.wav",
-            "reverse.wav", "gong.wav", "swell.wav",
+            "crash.wav",
+            "cymbal.wav",
+            "cym.wav",
+            "finish.wav",
+            "fin.wav",
+            "splash.wav",
+            "china.wav",
+            "rev.wav",
+            "reverse.wav",
+            "gong.wav",
+            "swell.wav",
         ] {
             assert_eq!(slot(name), FINISH, "{name}");
         }

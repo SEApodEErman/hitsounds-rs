@@ -13,8 +13,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use realfft::num_complex::Complex32;
+use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
 pub const NFFT: usize = 4096;
 pub const HOP: usize = NFFT / 4;
@@ -184,7 +184,10 @@ pub fn demucs_ispec(z: &DemucsSpec, length: usize) -> Vec<f32> {
 /// `HTDemucs._magnitude` with `cac`: two channels' spectra as four real planes, in the
 /// order re0, im0, re1, im1, each `BINS × frames`.
 pub fn to_cac(left: &DemucsSpec, right: &DemucsSpec) -> Vec<f32> {
-    assert_eq!(left.frames, right.frames, "left and right spectra differ in frame count");
+    assert_eq!(
+        left.frames, right.frames,
+        "left and right spectra differ in frame count"
+    );
     let plane = left.data.len();
     let mut out = vec![0.0f32; 4 * plane];
     for (c, spec) in [left, right].into_iter().enumerate() {

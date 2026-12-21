@@ -2127,7 +2127,9 @@ fn a_kit_in_recent_loads_on_double_click_and_opens_nothing() {
         intents: Vec<Intent>,
     }
     let root = PathBuf::from("Library");
-    let notes = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let notes = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
     let files = notes
         .iter()
         .map(|n| format!("Keys/Grand/Piano_{n}5.wav"))
@@ -3614,8 +3616,7 @@ fn picking_an_instrument_in_the_roll_focuses_it_for_editing() {
     h.run_steps(2);
     assert!(h.state().timeline.editing_notes);
     assert!(
-        h.ctx
-            .memory(|m| m.has_focus(piano_roll::surface_id())),
+        h.ctx.memory(|m| m.has_focus(piano_roll::surface_id())),
         "picking an instrument inside the roll should focus it"
     );
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);

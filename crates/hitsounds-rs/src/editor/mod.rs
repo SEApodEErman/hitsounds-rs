@@ -29,7 +29,6 @@ use crate::{
     worker::{Job, ProjectView, Snapshot},
 };
 pub use canvas::Tool;
-pub use mixer::flush_listening;
 use canvas::{Timeline, seek};
 use eframe::egui::{
     self, Align, Button, Context, Frame, Label, Layout, Margin, RichText, ScrollArea, StrokeKind,
@@ -39,6 +38,7 @@ use egui_phosphor::regular as icons;
 use hs_core::{ChannelId, EdgeKind};
 use hs_session::{Clock, Transport};
 pub use inspector::Tab;
+pub use mixer::flush_listening;
 
 /// The dockable parts of the workspace, each with an FL-style function key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -461,7 +461,12 @@ fn an_unlistable_library_folder_keeps_its_saved_listing() {
     let old = scan(&root);
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
     // Forced, so the library folder itself is read again and fails.
-    let checked = check_later(&old, settled(&old), std::slice::from_ref(&root), &Control::none());
+    let checked = check_later(
+        &old,
+        settled(&old),
+        std::slice::from_ref(&root),
+        &Control::none(),
+    );
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
     if std::fs::read_dir(&root).is_ok() && checked.listing.error.is_none() {
         // Running as root: the folder stayed readable, nothing to check.

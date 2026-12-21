@@ -130,7 +130,8 @@ impl Font {
         /// Cap rendered note length so a hostile MIDI or hand-edited project cannot
         /// request gigabytes of PCM (D-130).
         const MAX_NOTE_MS: u32 = 60_000;
-        let held = (u64::from(length_ms.clamp(1, MAX_NOTE_MS)) * u64::from(RENDER_RATE) / 1000) as usize;
+        let held =
+            (u64::from(length_ms.clamp(1, MAX_NOTE_MS)) * u64::from(RENDER_RATE) / 1000) as usize;
         let tail_max = (MAX_TAIL_MS as usize) * (RENDER_RATE as usize) / 1000;
         let mut samples = Vec::with_capacity((held + tail_max / 4) * 2);
         let (mut left, mut right) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
@@ -429,7 +430,8 @@ mod tests {
         ));
         // A spoofed 12-byte `ifil` hiding a 4 GiB `INAM` header must be rejected before
         // `rustysynth` reads it (D-130 parser differential).
-        let mut crafted = b"RIFF\x20\x00\x00\x00sfbkLIST\x18\x00\x00\x00INFOifil\x0c\x00\x00\x00".to_vec();
+        let mut crafted =
+            b"RIFF\x20\x00\x00\x00sfbkLIST\x18\x00\x00\x00INFOifil\x0c\x00\x00\x00".to_vec();
         crafted.extend_from_slice(&[2, 0, 1, 0]);
         crafted.extend_from_slice(b"INAM\xff\xff\xff\xff");
         assert!(matches!(Font::read(&crafted), Err(SoundFontError::Read(_))));

@@ -9,8 +9,8 @@ mod link;
 mod timing;
 
 pub use import::{
-    Dest, ImportItem, ImportOutcome, ImportSettings, Mapping, Snap, Summary, Target,
-    first_note_ms, import,
+    Dest, ImportItem, ImportOutcome, ImportSettings, Mapping, Snap, Summary, Target, first_note_ms,
+    import,
 };
 pub use link::{MidiLink, Produced, ReloadPlan, reload};
 pub use timing::{Anchor, Timing, TimingMode};
@@ -289,7 +289,9 @@ impl Midi {
                     .partition_point(|&(change, _, _)| change <= tick)
                     .saturating_sub(1);
                 match self.tempo_ms.get(idx) {
-                    Some(&(at, ms, us)) => ms + (tick.saturating_sub(at)) as f64 * us / ppq / 1000.0,
+                    Some(&(at, ms, us)) => {
+                        ms + (tick.saturating_sub(at)) as f64 * us / ppq / 1000.0
+                    }
                     None => tick as f64 * f64::from(DEFAULT_TEMPO) / ppq / 1000.0,
                 }
             }

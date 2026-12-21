@@ -385,7 +385,9 @@ impl Tables {
     /// Adds a folder under `parent` ([`NONE`] for the root); `None` when its name
     /// doesn't fit.
     pub(crate) fn push_folder(&mut self, parent: u32, name: &str) -> Option<u32> {
-        let index = u32::try_from(self.folders.len()).ok().filter(|&i| i != NONE)?;
+        let index = u32::try_from(self.folders.len())
+            .ok()
+            .filter(|&i| i != NONE)?;
         let (name, name_len, lower, lower_len) = self.intern(name)?;
         self.folders.push(Folder {
             parent,
@@ -428,7 +430,12 @@ impl Tables {
 
     /// Links siblings, counts files and closes subtrees. Folders must be depth first
     /// with each parent before its children, and files grouped by folder in that order.
-    pub(crate) fn finish(mut self, root: &Path, error: Option<String>, stopped: bool) -> LibraryFolder {
+    pub(crate) fn finish(
+        mut self,
+        root: &Path,
+        error: Option<String>,
+        stopped: bool,
+    ) -> LibraryFolder {
         let count = self.folders.len();
         let mut own = vec![0u32; count];
         for file in &self.files {
@@ -586,7 +593,12 @@ fn build(root: &Path, old: Option<Old<'_>>, control: &Control<'_>) -> (LibraryFo
             return (LibraryFolder::failed(root, error), false);
         }
         // The index stays on disk, so a drive plugged back in opens at once (D-196).
-        Err(e) => return (LibraryFolder::failed(root, format!("{}: {e}", root.display())), false),
+        Err(e) => {
+            return (
+                LibraryFolder::failed(root, format!("{}: {e}", root.display())),
+                false,
+            );
+        }
     };
     let mut walk = Walk {
         tables: Tables::default(),
@@ -646,11 +658,15 @@ impl Walk<'_, '_> {
             let sub = path.join(name);
             // Read before its entries, so a file added meanwhile leaves a newer time.
             // Swapped for a link since it was listed: left out.
-            let Ok(meta) = std::fs::symlink_metadata(&sub) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&sub) else {
+                continue;
+            };
             if !meta.is_dir() {
                 continue;
             }
-            let Some(child) = self.tables.push_folder(folder, name) else { continue };
+            let Some(child) = self.tables.push_folder(folder, name) else {
+                continue;
+            };
             self.tables.set_modified(child, modified(&meta));
             // An unreadable subfolder is listed empty rather than failing the library.
             let _ = self.read_folder(&sub, child);
@@ -688,11 +704,15 @@ impl Walk<'_, '_> {
                 let name = listing.folder_name(old_child);
                 let sub = path.join(name);
                 // Gone, or now a link: it drops out.
-                let Ok(meta) = std::fs::symlink_metadata(&sub) else { continue };
+                let Ok(meta) = std::fs::symlink_metadata(&sub) else {
+                    continue;
+                };
                 if !meta.is_dir() {
                     continue;
                 }
-                let Some(child) = self.tables.push_folder(folder, name) else { continue };
+                let Some(child) = self.tables.push_folder(folder, name) else {
+                    continue;
+                };
                 self.tables.set_modified(child, modified(&meta));
                 self.check_folder(&sub, child, old_child);
             }
@@ -732,11 +752,15 @@ impl Walk<'_, '_> {
                 return;
             }
             let sub = path.join(name);
-            let Ok(meta) = std::fs::symlink_metadata(&sub) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&sub) else {
+                continue;
+            };
             if !meta.is_dir() {
                 continue;
             }
-            let Some(child) = self.tables.push_folder(folder, name) else { continue };
+            let Some(child) = self.tables.push_folder(folder, name) else {
+                continue;
+            };
             self.tables.set_modified(child, modified(&meta));
             match known.get(name.as_str()) {
                 Some(&old_child) => self.check_folder(&sub, child, old_child),
@@ -773,8 +797,12 @@ fn read_entries(dir: &Path, control: &Control<'_>) -> std::io::Result<Option<Ent
         }
         let Ok(entry) = entry else { continue };
         // `file_type` doesn't follow links, so linked folders can't loop the walk.
-        let Ok(kind) = entry.file_type() else { continue };
-        let Ok(name) = entry.file_name().into_string() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
         if kind.is_dir() {
             if !name.starts_with('.') && !hidden_system(&entry) {
                 dirs.push(name);
@@ -823,9 +851,17 @@ pub fn add_files(folder: &Path, files: &[PathBuf]) -> Result<Added, String> {
             added.skipped += 1;
             continue;
         }
-        let name = file.file_name().ok_or_else(|| format!("{}: no file name", file.display()))?;
-        let stem = Path::new(name).file_stem().unwrap_or(name).to_string_lossy().into_owned();
-        let extension = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned());
+        let name = file
+            .file_name()
+            .ok_or_else(|| format!("{}: no file name", file.display()))?;
+        let stem = Path::new(name)
+            .file_stem()
+            .unwrap_or(name)
+            .to_string_lossy()
+            .into_owned();
+        let extension = Path::new(name)
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned());
         let mut source = std::fs::File::open(file).map_err(io(file))?;
         let mut tmp: Option<tempfile::NamedTempFile> = None;
         for number in 1.. {
@@ -861,7 +897,9 @@ pub fn add_files(folder: &Path, files: &[PathBuf]) -> Result<Added, String> {
                 }
                 Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
                     tmp = Some(e.file);
-                    if candidate.is_file() && same_bytes(file, &candidate).map_err(io(&candidate))? {
+                    if candidate.is_file()
+                        && same_bytes(file, &candidate).map_err(io(&candidate))?
+                    {
                         added.present.push(candidate);
                         break;
                     }
@@ -929,7 +967,9 @@ pub(crate) fn natural_key(path: &str) -> Vec<Vec<Chunk>> {
             let mut rest = segment;
             while let Some(c) = rest.chars().next() {
                 let digit = c.is_ascii_digit();
-                let end = rest.find(|ch: char| ch.is_ascii_digit() != digit).unwrap_or(rest.len());
+                let end = rest
+                    .find(|ch: char| ch.is_ascii_digit() != digit)
+                    .unwrap_or(rest.len());
                 let (run, tail) = rest.split_at(end);
                 chunks.push(if digit {
                     let value = run.trim_start_matches('0');

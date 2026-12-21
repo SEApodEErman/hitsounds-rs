@@ -227,7 +227,9 @@ pub fn import(
         for &i in &members {
             let r = &raw[i];
             // A moved note keeps its end time (§12.11), shifted with its group's snap.
-            let end = (r.end + shift).round().clamp(f64::from(Ms::MIN), f64::from(Ms::MAX)) as Ms;
+            let end = (r.end + shift)
+                .round()
+                .clamp(f64::from(Ms::MIN), f64::from(Ms::MAX)) as Ms;
             let item = ImportItem {
                 dest: r.dest,
                 time: at,
@@ -295,7 +297,9 @@ pub fn first_note_ms(
         })
         .map(|n| time_of(n.start))
         .filter(|t| t.is_finite())
-        .fold(None, |acc: Option<f64>, t| Some(acc.map_or(t, |m| m.min(t))));
+        .fold(None, |acc: Option<f64>, t| {
+            Some(acc.map_or(t, |m| m.min(t)))
+        });
     Ok(earliest)
 }
 
@@ -308,7 +312,11 @@ fn zip(raw: &[Raw], leniency: f64) -> Vec<(f64, Vec<usize>)> {
         let mut by_bits: BTreeMap<u64, usize> = BTreeMap::new();
         let mut moments: Vec<(f64, Vec<usize>)> = Vec::new();
         for (i, r) in raw.iter().enumerate() {
-            let bits = if r.start == 0.0 { 0.0f64.to_bits() } else { r.start.to_bits() };
+            let bits = if r.start == 0.0 {
+                0.0f64.to_bits()
+            } else {
+                r.start.to_bits()
+            };
             match by_bits.get(&bits).copied() {
                 Some(m) => moments[m].1.push(i),
                 None => {

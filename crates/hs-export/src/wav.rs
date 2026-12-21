@@ -92,7 +92,10 @@ pub fn wav_encoding(bytes: &[u8]) -> Option<(u16, u16)> {
             }
             return Some((tag, bits));
         }
-        at = at.checked_add(8)?.checked_add(size)?.checked_add(size & 1)?;
+        at = at
+            .checked_add(8)?
+            .checked_add(size)?
+            .checked_add(size & 1)?;
     }
     None
 }
@@ -108,12 +111,19 @@ mod tests {
 
     #[test]
     fn float_wav_round_trips_through_the_decoder() {
-        let buf = AudioBuffer { sample_rate: 48_000, channels: 2, samples: vec![0.25, -0.5, 0.75, 1.5] };
+        let buf = AudioBuffer {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: vec![0.25, -0.5, 0.75, 1.5],
+        };
         let bytes = encode_float32(&buf);
         assert_eq!(wav_encoding(&bytes), Some((3, 32)));
         let back = hs_audio::decode_bytes(bytes, "wav").unwrap();
         assert_eq!((back.sample_rate, back.channels), (48_000, 2));
-        assert_eq!(back.samples, buf.samples, "float keeps values above full scale");
+        assert_eq!(
+            back.samples, buf.samples,
+            "float keeps values above full scale"
+        );
         assert_eq!(wav_encoding(&encode_pcm16(&buf)), Some((1, 16)));
     }
 }

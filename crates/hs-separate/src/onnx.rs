@@ -77,7 +77,10 @@ impl DrumsModel {
     /// [`load_runtime`] first.
     pub fn load(path: &Path) -> Result<Self, SeparateError> {
         let shown = path.display().to_string();
-        if !matches!(*RUNTIME.lock().unwrap_or_else(|e| e.into_inner()), RuntimeState::Loaded) {
+        if !matches!(
+            *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()),
+            RuntimeState::Loaded
+        ) {
             return Err(SeparateError::Runtime {
                 path: shown,
                 message: "ONNX Runtime is not loaded".into(),
@@ -155,9 +158,9 @@ impl SegmentModel for DrumsModel {
             .run(ort::inputs!["mix" => mix, "spec" => spec])
             .map_err(fail)?;
         let take = |name: &str| -> Result<Vec<f32>, SeparateError> {
-            let value = outputs
-                .get(name)
-                .ok_or_else(|| SeparateError::Inference(format!("model returned no `{name}` output")))?;
+            let value = outputs.get(name).ok_or_else(|| {
+                SeparateError::Inference(format!("model returned no `{name}` output"))
+            })?;
             let (_, data) = value.try_extract_tensor::<f32>().map_err(fail)?;
             Ok(data.to_vec())
         };
@@ -176,8 +179,14 @@ mod tests {
     fn failed_runtime_load_does_not_poison_future_attempts() {
         let a = Path::new("no-such-dir-a/onnxruntime.dll");
         let b = Path::new("no-such-dir-b/onnxruntime.dll");
-        assert!(matches!(load_runtime(a), Err(SeparateError::Runtime { .. })));
-        assert!(matches!(load_runtime(b), Err(SeparateError::Runtime { .. })));
+        assert!(matches!(
+            load_runtime(a),
+            Err(SeparateError::Runtime { .. })
+        ));
+        assert!(matches!(
+            load_runtime(b),
+            Err(SeparateError::Runtime { .. })
+        ));
         assert!(matches!(
             DrumsModel::load(Path::new("model.onnx")),
             Err(SeparateError::Runtime { .. })

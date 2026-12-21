@@ -72,7 +72,11 @@ pub fn group_notes(notes: &[Note], leniency: Ms) -> (Vec<Note>, usize) {
     let mut out: std::collections::BTreeMap<NoteKey, Note> = std::collections::BTreeMap::new();
     for note in sorted {
         let time = moved.get(&note.time).copied().unwrap_or(note.time);
-        let grouped = Note { time, length: note.end().saturating_sub(time).max(1), ..note };
+        let grouped = Note {
+            time,
+            length: note.end().saturating_sub(time).max(1),
+            ..note
+        };
         out.entry(grouped.id())
             .and_modify(|existing| existing.merge(&grouped))
             .or_insert(grouped);
@@ -228,11 +232,16 @@ impl Kit {
     /// `samples/rendered/kits/<kit>/<variant>/<stem>-<length>ms.wav`. Like a SoundFont
     /// render, the name is the cache key (D-106 (3)).
     pub fn cut_path(&self, variant: &KitVariant, file: &str, length: Ms) -> PathBuf {
-        let mut path = Path::new("samples").join("rendered").join("kits").join(&self.name);
+        let mut path = Path::new("samples")
+            .join("rendered")
+            .join("kits")
+            .join(&self.name);
         if !variant.name.is_empty() {
             path.push(&variant.name);
         }
-        let stem = Path::new(file).file_stem().map_or_else(|| file.into(), |s| s.to_string_lossy());
+        let stem = Path::new(file)
+            .file_stem()
+            .map_or_else(|| file.into(), |s| s.to_string_lossy());
         path.join(format!("{stem}-{length}ms.wav"))
     }
 
@@ -254,7 +263,9 @@ impl Kit {
     /// octaves between the two, so `C5.wav` is MIDI 72 under C4 and 60 under C5. Files
     /// pushed past MIDI 0–127 drop out. Kits named by MIDI number are unchanged.
     pub fn with_middle_c(&self, middle_c: MiddleC) -> Self {
-        let Some(old) = self.middle_c else { return self.clone() };
+        let Some(old) = self.middle_c else {
+            return self.clone();
+        };
         let shift = 12 * (old.octave() - middle_c.octave());
         let variants = self
             .variants
@@ -263,12 +274,23 @@ impl Kit {
                 keys: v
                     .keys
                     .iter()
-                    .filter_map(|(&k, f)| Some((u8::try_from(i32::from(k) + shift).ok().filter(|k| *k <= 127)?, f.clone())))
+                    .filter_map(|(&k, f)| {
+                        Some((
+                            u8::try_from(i32::from(k) + shift)
+                                .ok()
+                                .filter(|k| *k <= 127)?,
+                            f.clone(),
+                        ))
+                    })
                     .collect(),
                 ..v.clone()
             })
             .collect();
-        Self { middle_c: Some(middle_c), variants, ..self.clone() }
+        Self {
+            middle_c: Some(middle_c),
+            variants,
+            ..self.clone()
+        }
     }
 }
 
@@ -342,21 +364,28 @@ impl InstrumentSource {
         match self {
             Self::Kit(kit) => {
                 if !is_plain_name(&kit.name) {
-                    return Some(format!("a kit folder name that isn't a plain name ({:?})", kit.name));
+                    return Some(format!(
+                        "a kit folder name that isn't a plain name ({:?})",
+                        kit.name
+                    ));
                 }
                 for variant in &kit.variants {
                     if !variant.name.is_empty() && !is_plain_name(&variant.name) {
-                        return Some(format!("a kit variant name that isn't a plain name ({:?})", variant.name));
+                        return Some(format!(
+                            "a kit variant name that isn't a plain name ({:?})",
+                            variant.name
+                        ));
                     }
                     if let Some(file) = variant.keys.values().find(|f| !is_plain_name(f)) {
-                        return Some(format!("a key file name that isn't a plain name ({file:?})"));
+                        return Some(format!(
+                            "a key file name that isn't a plain name ({file:?})"
+                        ));
                     }
                 }
                 None
             }
-            Self::SoundFont(sf) => {
-                (!is_sha256(&sf.sha256)).then(|| format!("a SoundFont digest that isn't SHA-256 ({:?})", sf.sha256))
-            }
+            Self::SoundFont(sf) => (!is_sha256(&sf.sha256))
+                .then(|| format!("a SoundFont digest that isn't SHA-256 ({:?})", sf.sha256)),
         }
     }
 
@@ -486,16 +515,52 @@ mod tests {
 
     #[test]
     fn grouping_pulls_a_rolled_chord_onto_its_first_note() {
-        let n = |time, key, length| Note { time, key, length, volume: 0.5 };
+        let n = |time, key, length| Note {
+            time,
+            key,
+            length,
+            volume: 0.5,
+        };
         // A 12 ms roll, then a note 20 ms after the next one.
-        let (grouped, moments) = group_notes(&[n(1012, 67, 488), n(1000, 60, 500), n(1006, 64, 494), n(2000, 60, 100), n(2020, 62, 100)], 15);
+        let (grouped, moments) = group_notes(
+            &[
+                n(1012, 67, 488),
+                n(1000, 60, 500),
+                n(1006, 64, 494),
+                n(2000, 60, 100),
+                n(2020, 62, 100),
+            ],
+            15,
+        );
         assert_eq!(moments, 3);
         let ids: Vec<_> = grouped.iter().map(|n| (n.time, n.key, n.length)).collect();
-        assert_eq!(ids, vec![(1000, 60, 500), (1000, 64, 500), (1000, 67, 500), (2000, 60, 100), (2020, 62, 100)], "end times kept");
+        assert_eq!(
+            ids,
+            vec![
+                (1000, 60, 500),
+                (1000, 64, 500),
+                (1000, 67, 500),
+                (2000, 60, 100),
+                (2020, 62, 100)
+            ],
+            "end times kept"
+        );
         // A flam on one key merges, keeping the louder and longer note.
-        let (flam, _) = group_notes(&[n(1000, 60, 50), Note { volume: 0.9, ..n(1005, 60, 50) }], 15);
+        let (flam, _) = group_notes(
+            &[
+                n(1000, 60, 50),
+                Note {
+                    volume: 0.9,
+                    ..n(1005, 60, 50)
+                },
+            ],
+            15,
+        );
         assert_eq!(flam.len(), 1);
-        assert_eq!((flam[0].time, flam[0].length, flam[0].volume), (1000, 55, 0.9));
+        assert_eq!(
+            (flam[0].time, flam[0].length, flam[0].volume),
+            (1000, 55, 0.9)
+        );
         // Leniency 0 leaves everything where it is.
         let (same, moments) = group_notes(&[n(1000, 60, 10), n(1003, 64, 10)], 0);
         assert_eq!((same.len(), moments), (2, 2));
@@ -503,16 +568,38 @@ mod tests {
 
     #[test]
     fn changing_middle_c_moves_every_key_by_octaves() {
-        let k = kit(vec![variant("", 0, &[(72, "C5.wav"), (127, "G9.wav")])], VariantRule::ByLength);
-        let k = Kit { middle_c: Some(MiddleC::C4), ..k };
+        let k = kit(
+            vec![variant("", 0, &[(72, "C5.wav"), (127, "G9.wav")])],
+            VariantRule::ByLength,
+        );
+        let k = Kit {
+            middle_c: Some(MiddleC::C4),
+            ..k
+        };
         let fl = k.with_middle_c(MiddleC::C5);
         assert_eq!(fl.middle_c, Some(MiddleC::C5));
-        assert_eq!(fl.variants[0].keys.get(&60).map(String::as_str), Some("C5.wav"));
-        assert_eq!(fl.variants[0].keys.get(&115).map(String::as_str), Some("G9.wav"));
+        assert_eq!(
+            fl.variants[0].keys.get(&60).map(String::as_str),
+            Some("C5.wav")
+        );
+        assert_eq!(
+            fl.variants[0].keys.get(&115).map(String::as_str),
+            Some("G9.wav")
+        );
         let yamaha = k.with_middle_c(MiddleC::C3);
-        assert_eq!(yamaha.variants[0].keys.get(&84).map(String::as_str), Some("C5.wav"));
-        assert_eq!(yamaha.variants[0].keys.len(), 1, "G9 is past MIDI 127 under C3");
-        let numbered = Kit { middle_c: None, ..k.clone() };
+        assert_eq!(
+            yamaha.variants[0].keys.get(&84).map(String::as_str),
+            Some("C5.wav")
+        );
+        assert_eq!(
+            yamaha.variants[0].keys.len(),
+            1,
+            "G9 is past MIDI 127 under C3"
+        );
+        let numbered = Kit {
+            middle_c: None,
+            ..k.clone()
+        };
         assert_eq!(numbered.with_middle_c(MiddleC::C5), numbered);
     }
 
@@ -599,14 +686,29 @@ mod tests {
         long.cut_at_note_end = true;
         let source = InstrumentSource::Kit(long.clone());
         let cut = |length| source.note_file(&note(0, 60, length));
-        let rendered = Path::new("samples").join("rendered").join("kits").join("Piano").join("Long");
+        let rendered = Path::new("samples")
+            .join("rendered")
+            .join("kits")
+            .join("Piano")
+            .join("Long");
         assert_eq!(cut(200), Some(rendered.join("C5-250ms.wav")));
         assert_eq!(cut(1000), Some(rendered.join("C5-1000ms.wav")));
         let whole = Some(long.copy_path(&long.variants[0], "C5.wav"));
-        assert_eq!(cut(1200), whole, "a 2000 ms step isn't shorter than the 1500 ms files");
-        assert_eq!(cut(5000), whole, "past the last step the sample plays whole");
+        assert_eq!(
+            cut(1200),
+            whole,
+            "a 2000 ms step isn't shorter than the 1500 ms files"
+        );
+        assert_eq!(
+            cut(5000),
+            whole,
+            "past the last step the sample plays whole"
+        );
         long.cut_at_note_end = false;
-        assert_eq!(InstrumentSource::Kit(long.clone()).note_file(&note(0, 60, 200)), whole);
+        assert_eq!(
+            InstrumentSource::Kit(long.clone()).note_file(&note(0, 60, 200)),
+            whole
+        );
         // Kits saved before the switch existed cut their notes.
         let mut json = serde_json::to_value(InstrumentSource::Kit(long)).unwrap();
         json.as_object_mut().unwrap().remove("cut_at_note_end");

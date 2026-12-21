@@ -12,11 +12,11 @@ use crate::{
     views::Emit,
     worker::{Job, ProjectView},
 };
-use fluent_bundle::FluentValue;
 use eframe::egui::{
     self, Align2, Button, Context, Id, Key, Modifiers, RichText, ScrollArea, TextEdit, vec2,
 };
 use egui_phosphor::regular as icons;
+use fluent_bundle::FluentValue;
 use hs_core::project::Monitor;
 use hs_session::Transport;
 
@@ -103,7 +103,11 @@ fn languages(list: &mut Vec<Command>) {
     let english = |name: String| i18n::tf_en("palette-language", &[("language", name.into())]);
     let system = i18n::system_locale();
     let following = |english_name: bool| {
-        let name = if english_name { system.english_name() } else { system.native_name() };
+        let name = if english_name {
+            system.english_name()
+        } else {
+            system.native_name()
+        };
         let args = [("language", name.into())];
         if english_name {
             english(i18n::tf_en("language-system-default", &args))
@@ -112,8 +116,13 @@ fn languages(list: &mut Vec<Command>) {
         }
     };
     list.push(
-        Command::new(following(false), "", icons::GLOBE, Intent::Job(Job::Language(None)))
-            .english(following(true)),
+        Command::new(
+            following(false),
+            "",
+            icons::GLOBE,
+            Intent::Job(Job::Language(None)),
+        )
+        .english(following(true)),
     );
     for locale in Locale::ALL {
         list.push(
@@ -564,7 +573,11 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     };
     for (key, icon, act) in [
         ("palette-zoom-in", icons::MAGNIFYING_GLASS_PLUS, Act::ZoomIn),
-        ("palette-zoom-out", icons::MAGNIFYING_GLASS_MINUS, Act::ZoomOut),
+        (
+            "palette-zoom-out",
+            icons::MAGNIFYING_GLASS_MINUS,
+            Act::ZoomOut,
+        ),
         ("palette-fit", icons::ARROWS_OUT_LINE_HORIZONTAL, Act::Fit),
         ("palette-follow", icons::ARROW_LINE_RIGHT, Act::Follow),
         ("palette-keep-playhead", icons::PUSH_PIN, Act::KeepPlayhead),
@@ -900,9 +913,9 @@ mod tests {
         let list = commands(&cx);
         let tagged = |tag: Option<&str>| {
             list.iter()
-                .position(|c| {
-                    matches!(&c.intent, Intent::Job(Job::Language(t)) if t.as_deref() == tag)
-                })
+                .position(
+                    |c| matches!(&c.intent, Intent::Job(Job::Language(t)) if t.as_deref() == tag),
+                )
                 .unwrap_or_else(|| panic!("no command for {tag:?}"))
         };
         let japanese = tagged(Some("ja"));
@@ -913,7 +926,10 @@ mod tests {
         let searched: Vec<String> = list.iter().map(Command::search_text).collect();
         let labels: Vec<&str> = searched.iter().map(String::as_str).collect();
         let found = |query: &str| -> Vec<usize> {
-            rank(&labels, query).into_iter().filter(|&i| i != system).collect()
+            rank(&labels, query)
+                .into_iter()
+                .filter(|&i| i != system)
+                .collect()
         };
         assert_eq!(found("japanese"), vec![japanese]);
         assert_eq!(found("日本"), vec![japanese]);
@@ -960,9 +976,11 @@ mod tests {
         assert_eq!(list[skin].label, "Choose skin folder");
         assert!(list[skin].english.is_none());
         // Back in English, nothing carries a second line.
-        assert!(commands(&cx).iter().all(|c| {
-            c.english.is_none() || matches!(c.intent, Intent::Job(Job::Language(_)))
-        }));
+        assert!(
+            commands(&cx).iter().all(|c| {
+                c.english.is_none() || matches!(c.intent, Intent::Job(Job::Language(_)))
+            })
+        );
     }
 
     /// D-153: tools and panels have translated names inside a translated message, and

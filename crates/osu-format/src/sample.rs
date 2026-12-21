@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 /// osu! sample set. `Auto` (0) means "inherit": from the timing point for a normal
 /// set, and from the normal set for an addition set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum SampleSet {
     #[default]
@@ -197,16 +199,28 @@ mod tests {
 
     #[test]
     fn file_stems_follow_osu_naming() {
-        assert_eq!(sample_file_stem(SampleSet::Soft, Hitsound::Normal, 1).unwrap(), "soft-hitnormal");
-        assert_eq!(sample_file_stem(SampleSet::Drum, Hitsound::Clap, 4).unwrap(), "drum-hitclap4");
+        assert_eq!(
+            sample_file_stem(SampleSet::Soft, Hitsound::Normal, 1).unwrap(),
+            "soft-hitnormal"
+        );
+        assert_eq!(
+            sample_file_stem(SampleSet::Drum, Hitsound::Clap, 4).unwrap(),
+            "drum-hitclap4"
+        );
         assert!(sample_file_stem(SampleSet::Auto, Hitsound::Clap, 4).is_none());
-        assert_eq!(slider_file_stem(SampleSet::Normal, "slidertick", 100).unwrap(), "normal-slidertick100");
+        assert_eq!(
+            slider_file_stem(SampleSet::Normal, "slidertick", 100).unwrap(),
+            "normal-slidertick100"
+        );
     }
 
     #[test]
     fn flags() {
         let f = HitsoundFlags(2 | 8);
         assert!(f.has(Hitsound::Whistle) && f.has(Hitsound::Clap) && !f.has(Hitsound::Finish));
-        assert_eq!(f.additions().collect::<Vec<_>>(), vec![Hitsound::Whistle, Hitsound::Clap]);
+        assert_eq!(
+            f.additions().collect::<Vec<_>>(),
+            vec![Hitsound::Whistle, Hitsound::Clap]
+        );
     }
 }

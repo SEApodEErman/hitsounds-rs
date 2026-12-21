@@ -110,7 +110,11 @@ mod tests {
     use super::*;
 
     fn pt(time: Ms, volume: u32, curve: Curve) -> VolumePoint {
-        VolumePoint { time, volume, curve }
+        VolumePoint {
+            time,
+            volume,
+            curve,
+        }
     }
 
     #[test]
@@ -158,7 +162,13 @@ mod tests {
             pt(1000, 0, Curve::Linear),
             pt(2000, 70, Curve::Step),
         ]);
-        assert_eq!(e.points, vec![pt(1000, MIN_VOLUME, Curve::Linear), pt(2000, 70, Curve::Step)]);
+        assert_eq!(
+            e.points,
+            vec![
+                pt(1000, MIN_VOLUME, Curve::Linear),
+                pt(2000, 70, Curve::Step)
+            ]
+        );
     }
 
     #[test]

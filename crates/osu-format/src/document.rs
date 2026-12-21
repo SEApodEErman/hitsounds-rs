@@ -1,8 +1,8 @@
 //! Line-preserving `.osu` document.
 
+use crate::Result;
 use crate::hitobject::HitObject;
 use crate::timing::TimingPoint;
-use crate::Result;
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
@@ -40,7 +40,12 @@ impl OsuDocument {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let line_ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let trailing_newline = text.ends_with('\n');
-        let mut sections = vec![Section { name: None, lines: Vec::new(), header: None, endings: Vec::new() }];
+        let mut sections = vec![Section {
+            name: None,
+            lines: Vec::new(),
+            header: None,
+            endings: Vec::new(),
+        }];
         for raw in text.split_inclusive('\n') {
             let (line, ending) = if let Some(line) = raw.strip_suffix("\r\n") {
                 (line, "\r\n")
@@ -76,14 +81,23 @@ impl OsuDocument {
         for section in &self.sections {
             if let Some(name) = &section.name {
                 lines.push(match &section.header {
-                    Some((text, ending)) if text.trim().strip_prefix('[').and_then(|s| s.strip_suffix(']')) == Some(name) => {
+                    Some((text, ending))
+                        if text
+                            .trim()
+                            .strip_prefix('[')
+                            .and_then(|s| s.strip_suffix(']'))
+                            == Some(name) =>
+                    {
                         (Cow::Borrowed(text.as_str()), *ending)
                     }
                     _ => (Cow::Owned(format!("[{name}]")), self.line_ending),
                 });
             }
             lines.extend(section.lines.iter().enumerate().map(|(i, text)| {
-                (Cow::Borrowed(text.as_str()), section.endings.get(i).copied().unwrap_or(self.line_ending))
+                (
+                    Cow::Borrowed(text.as_str()),
+                    section.endings.get(i).copied().unwrap_or(self.line_ending),
+                )
             }));
         }
         let mut out = String::new();
@@ -94,24 +108,34 @@ impl OsuDocument {
         for (i, (text, ending)) in lines.into_iter().enumerate() {
             out.push_str(&text);
             if i + 1 < len || self.trailing_newline {
-                out.push_str(if ending.is_empty() { self.line_ending } else { ending });
+                out.push_str(if ending.is_empty() {
+                    self.line_ending
+                } else {
+                    ending
+                });
             }
         }
         out
     }
 
     pub fn section(&self, name: &str) -> Option<&Section> {
-        self.sections.iter().find(|s| s.name.as_deref() == Some(name))
+        self.sections
+            .iter()
+            .find(|s| s.name.as_deref() == Some(name))
     }
 
     pub fn section_mut(&mut self, name: &str) -> Option<&mut Section> {
-        self.sections.iter_mut().find(|s| s.name.as_deref() == Some(name))
+        self.sections
+            .iter_mut()
+            .find(|s| s.name.as_deref() == Some(name))
     }
 
     pub fn format_version(&self) -> Option<u32> {
-        self.sections.first()?.lines.iter().find_map(|line| {
-            line.trim().strip_prefix("osu file format v")?.parse().ok()
-        })
+        self.sections
+            .first()?
+            .lines
+            .iter()
+            .find_map(|line| line.trim().strip_prefix("osu file format v")?.parse().ok())
     }
 
     /// `Key: Value` lookup in a key-value section such as `[General]` or `[Metadata]`.
@@ -199,29 +223,47 @@ impl OsuDocument {
         let mut originals: HashMap<String, VecDeque<(usize, String)>> = HashMap::new();
         for (i, line) in section.lines.iter().enumerate().filter(|(_, l)| is_data(l)) {
             if let Some(text) = canonical(line) {
-                originals.entry(identity(&text)).or_default().push_back((i, text));
+                originals
+                    .entry(identity(&text))
+                    .or_default()
+                    .push_back((i, text));
             }
         }
         let ending = |i| section.endings.get(i).copied().unwrap_or(default_ending);
-        let mut cursor = section.lines.iter().position(|l| is_data(l)).unwrap_or_else(|| {
-            section.lines.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1)
-        });
+        let mut cursor = section
+            .lines
+            .iter()
+            .position(|l| is_data(l))
+            .unwrap_or_else(|| {
+                section
+                    .lines
+                    .iter()
+                    .rposition(|l| !l.trim().is_empty())
+                    .map_or(0, |i| i + 1)
+            });
         let mut lines = section.lines[..cursor].to_vec();
         let mut endings: Vec<_> = (0..cursor).map(ending).collect();
-        let copy_gaps = |range: std::ops::Range<usize>, lines: &mut Vec<String>, endings: &mut Vec<_>| {
-            for i in range {
-                if !is_data(&section.lines[i]) {
-                    lines.push(section.lines[i].clone());
-                    endings.push(ending(i));
+        let copy_gaps =
+            |range: std::ops::Range<usize>, lines: &mut Vec<String>, endings: &mut Vec<_>| {
+                for i in range {
+                    if !is_data(&section.lines[i]) {
+                        lines.push(section.lines[i].clone());
+                        endings.push(ending(i));
+                    }
                 }
-            }
-        };
+            };
         for new in new_lines {
-            let original = originals.get_mut(&identity(&new)).and_then(VecDeque::pop_front);
+            let original = originals
+                .get_mut(&identity(&new))
+                .and_then(VecDeque::pop_front);
             if let Some((i, text)) = original {
                 copy_gaps(cursor..i, &mut lines, &mut endings);
                 cursor = cursor.max(i + 1);
-                lines.push(if text == new { section.lines[i].clone() } else { new });
+                lines.push(if text == new {
+                    section.lines[i].clone()
+                } else {
+                    new
+                });
                 endings.push(ending(i));
             } else {
                 lines.push(new);
@@ -317,7 +359,10 @@ mod tests {
         let mut points = doc.timing_points().unwrap();
         points.insert(1, TimingPoint::parse("500,-100,4,3,2,40,0,0", 0).unwrap());
         doc.set_timing_points(&points);
-        let expected = SAMPLE.replace("0,500,4,2,0,70,1,0\r\n", "0,500,4,2,0,70,1,0\r\n500,-100,4,3,2,40,0,0\r\n");
+        let expected = SAMPLE.replace(
+            "0,500,4,2,0,70,1,0\r\n",
+            "0,500,4,2,0,70,1,0\r\n500,-100,4,3,2,40,0,0\r\n",
+        );
         assert_eq!(doc.serialize(), expected);
     }
 
@@ -325,6 +370,9 @@ mod tests {
     fn filling_an_empty_section_keeps_the_gap_after_it() {
         let mut doc = OsuDocument::parse("osu file format v14\n\n[TimingPoints]\n\n[HitObjects]\n");
         doc.set_timing_points(&[TimingPoint::parse("0,500,4,2,0,70,1,0", 0).unwrap()]);
-        assert_eq!(doc.serialize(), "osu file format v14\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n");
+        assert_eq!(
+            doc.serialize(),
+            "osu file format v14\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n"
+        );
     }
 }

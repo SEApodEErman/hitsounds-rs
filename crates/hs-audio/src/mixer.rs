@@ -242,7 +242,11 @@ impl Mixer {
             }
             Command::Pause => self.playing = false,
             Command::Seek(ms) => {
-                let ms = if ms.is_finite() { ms.clamp(0.0, self.length_ms().max(0.0)) } else { 0.0 };
+                let ms = if ms.is_finite() {
+                    ms.clamp(0.0, self.length_ms().max(0.0))
+                } else {
+                    0.0
+                };
                 self.pos = self.frame_of(ms);
                 self.voices.clear();
                 self.stretcher.reset();
@@ -267,7 +271,11 @@ impl Mixer {
                 self.retire_schedule(old);
                 self.reset_cursor();
             }
-            Command::SetVolumes { music, hitsounds, auditions } => {
+            Command::SetVolumes {
+                music,
+                hitsounds,
+                auditions,
+            } => {
                 if music.is_finite() {
                     self.music_volume = music.clamp(0.0, 2.0);
                 }
@@ -287,7 +295,13 @@ impl Mixer {
             Command::OneShot { buffer, gain } => {
                 if is_stereo(&buffer) && gain.is_finite() {
                     self.voices.push(Voice {
-                        buffer, pos: 0, gain, hit: false, start: 0, stop: None, end_frame: None,
+                        buffer,
+                        pos: 0,
+                        gain,
+                        hit: false,
+                        start: 0,
+                        stop: None,
+                        end_frame: None,
                     });
                 } else {
                     self.retire_buffer(Some(buffer));
@@ -320,15 +334,22 @@ impl Mixer {
             let per_ms = f64::from(self.sample_rate) / 1000.0;
             let end = self.frame_of(self.length_ms());
             for i in 0..frames {
-                while self.cursor < self.schedule.len() && self.schedule[self.cursor].time_ms * per_ms <= self.pos {
+                while self.cursor < self.schedule.len()
+                    && self.schedule[self.cursor].time_ms * per_ms <= self.pos
+                {
                     let s = &self.schedule[self.cursor];
                     if is_stereo(&s.buffer) && s.gain.is_finite() {
                         if s.max_voices > 0 && s.end_ms.is_none() {
                             take_over_oldest(&mut self.voices, &s.buffer, s.max_voices, i);
                         }
                         self.voices.push(Voice {
-                            buffer: s.buffer.clone(), pos: 0, gain: s.gain, hit: true, start: i,
-                            stop: None, end_frame: s.end_ms.map(|t| t * per_ms),
+                            buffer: s.buffer.clone(),
+                            pos: 0,
+                            gain: s.gain,
+                            hit: true,
+                            start: i,
+                            stop: None,
+                            end_frame: s.end_ms.map(|t| t * per_ms),
                         });
                     }
                     self.cursor += 1;
@@ -356,15 +377,23 @@ impl Mixer {
                 continue;
             }
             let total = v.buffer.frames();
-            let gain = v.gain * if v.hit { self.hitsound_volume } else { self.audition_volume };
+            let gain = v.gain
+                * if v.hit {
+                    self.hitsound_volume
+                } else {
+                    self.audition_volume
+                };
             if let Some(end) = v.end_frame {
                 if was_playing && total != 0 {
-                    let stop = (((end - block_start) / self.rate).ceil().max(0.0) as usize).min(played_frames);
+                    let stop = (((end - block_start) / self.rate).ceil().max(0.0) as usize)
+                        .min(played_frames);
                     for i in v.start..stop {
                         self.scratch[i * 2] += v.buffer.samples[v.pos * 2] * gain;
                         self.scratch[i * 2 + 1] += v.buffer.samples[v.pos * 2 + 1] * gain;
                         v.pos += 1;
-                        if v.pos == total { v.pos = 0; }
+                        if v.pos == total {
+                            v.pos = 0;
+                        }
                     }
                 }
                 v.start = 0;
@@ -383,15 +412,26 @@ impl Mixer {
         let pos = self.pos;
         let retire = &self.retire;
         self.voices.retain(|v| {
-            let keep = v.stop.is_none() && v.end_frame.map_or(v.pos < v.buffer.frames(), |end| pos < end);
+            let keep = v.stop.is_none()
+                && v.end_frame
+                    .map_or(v.pos < v.buffer.frames(), |end| pos < end);
             if !keep && let Some(tx) = retire {
                 let _ = tx.send(Retired::Buffer(v.buffer.clone()));
             }
             keep
         });
 
-        for (frame, lr) in out.chunks_exact_mut(channels).zip(self.scratch.as_chunks::<2>().0) {
-            let clean = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+        for (frame, lr) in out
+            .chunks_exact_mut(channels)
+            .zip(self.scratch.as_chunks::<2>().0)
+        {
+            let clean = |v: f32| {
+                if v.is_finite() {
+                    v.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
             let (l, r) = (clean(lr[0]), clean(lr[1]));
             match frame {
                 [mono] => *mono = (l + r) * 0.5,
@@ -457,7 +497,10 @@ fn take_over_oldest(voices: &mut [Voice], buffer: &Arc<AudioBuffer>, limit: u8, 
             && v.played_at(at) < v.buffer.frames()
     }) {
         count += 1;
-        if oldest.as_ref().is_none_or(|o| v.played_at(at) > o.played_at(at)) {
+        if oldest
+            .as_ref()
+            .is_none_or(|o| v.played_at(at) > o.played_at(at))
+        {
             oldest = Some(v);
         }
     }
@@ -475,7 +518,11 @@ mod tests {
     const RATE: u32 = 1000; // 1 frame = 1 ms keeps the arithmetic readable
 
     fn click(frames: usize, value: f32) -> Arc<AudioBuffer> {
-        Arc::new(AudioBuffer { sample_rate: RATE, channels: 2, samples: vec![value; frames * 2] })
+        Arc::new(AudioBuffer {
+            sample_rate: RATE,
+            channels: 2,
+            samples: vec![value; frames * 2],
+        })
     }
 
     fn render(mixer: &mut Mixer, frames: usize) -> Vec<f32> {
@@ -487,8 +534,17 @@ mod tests {
     #[test]
     fn scheduled_voice_starts_on_its_frame_across_blocks() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 150.0, end_ms: None, buffer: click(3, 0.5), gain: 1.0, max_voices: 0 }]));
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.0)),
+            stem: None,
+        });
+        m.handle(Command::SetSchedule(vec![Scheduled {
+            time_ms: 150.0,
+            end_ms: None,
+            buffer: click(3, 0.5),
+            gain: 1.0,
+            max_voices: 0,
+        }]));
         m.handle(Command::Play);
         let mut out = render(&mut m, 100);
         out.extend(render(&mut m, 100));
@@ -500,10 +556,25 @@ mod tests {
     #[test]
     fn seek_skips_past_events_and_plays_the_one_under_the_playhead() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.0)),
+            stem: None,
+        });
         m.handle(Command::SetSchedule(vec![
-            Scheduled { time_ms: 100.0, end_ms: None, buffer: click(1, 0.25), gain: 1.0, max_voices: 0 },
-            Scheduled { time_ms: 200.0, end_ms: None, buffer: click(1, 0.5), gain: 1.0, max_voices: 0 },
+            Scheduled {
+                time_ms: 100.0,
+                end_ms: None,
+                buffer: click(1, 0.25),
+                gain: 1.0,
+                max_voices: 0,
+            },
+            Scheduled {
+                time_ms: 200.0,
+                end_ms: None,
+                buffer: click(1, 0.5),
+                gain: 1.0,
+                max_voices: 0,
+            },
         ]));
         m.handle(Command::Seek(200.0));
         m.handle(Command::Play);
@@ -515,8 +586,15 @@ mod tests {
     #[test]
     fn monitor_toggle_keeps_position() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(1000, 0.2)), stem: Some(click(1000, -0.2)) });
-        m.handle(Command::SetVolumes { music: 1.0, hitsounds: 1.0, auditions: 1.0 });
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.2)),
+            stem: Some(click(1000, -0.2)),
+        });
+        m.handle(Command::SetVolumes {
+            music: 1.0,
+            hitsounds: 1.0,
+            auditions: 1.0,
+        });
         m.handle(Command::Play);
         assert_eq!(render(&mut m, 50)[10], 0.2);
         m.handle(Command::SetMonitor(MonitorSource::Stems));
@@ -527,8 +605,17 @@ mod tests {
     #[test]
     fn half_rate_plays_song_at_half_speed_but_hitsounds_at_full_speed() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 50.0, end_ms: None, buffer: click(4, 0.5), gain: 1.0, max_voices: 0 }]));
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.0)),
+            stem: None,
+        });
+        m.handle(Command::SetSchedule(vec![Scheduled {
+            time_ms: 50.0,
+            end_ms: None,
+            buffer: click(4, 0.5),
+            gain: 1.0,
+            max_voices: 0,
+        }]));
         m.handle(Command::SetRate(0.5));
         m.handle(Command::Play);
         let out = render(&mut m, 200);
@@ -548,17 +635,30 @@ mod tests {
                 [s, s]
             })
             .collect();
-        let song = Arc::new(AudioBuffer { sample_rate: HZ, channels: 2, samples });
+        let song = Arc::new(AudioBuffer {
+            sample_rate: HZ,
+            channels: 2,
+            samples,
+        });
         let crossings = |keep: bool| {
             let mut m = Mixer::new(HZ);
-            m.handle(Command::SetMusic { original: Some(song.clone()), stem: None });
-            m.handle(Command::SetVolumes { music: 1.0, hitsounds: 1.0, auditions: 1.0 });
+            m.handle(Command::SetMusic {
+                original: Some(song.clone()),
+                stem: None,
+            });
+            m.handle(Command::SetVolumes {
+                music: 1.0,
+                hitsounds: 1.0,
+                auditions: 1.0,
+            });
             m.handle(Command::SetRate(0.5));
             m.handle(Command::SetKeepPitch(keep));
             m.handle(Command::Play);
             let out = render(&mut m, HZ as usize);
             assert_eq!(m.position_ms(), 500.0);
-            out.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as i64
+            out.windows(2)
+                .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+                .count() as i64
         };
         assert!((crossings(true) - 882).abs() <= 8);
         assert!((crossings(false) - 441).abs() <= 2);
@@ -567,22 +667,34 @@ mod tests {
     #[test]
     fn stops_at_the_end_and_one_shots_play_while_paused() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(20, 0.0)), stem: None });
+        m.handle(Command::SetMusic {
+            original: Some(click(20, 0.0)),
+            stem: None,
+        });
         m.handle(Command::Play);
         render(&mut m, 50);
         assert!(!m.playing());
-        m.handle(Command::OneShot { buffer: click(2, 0.3), gain: 1.0 });
+        m.handle(Command::OneShot {
+            buffer: click(2, 0.3),
+            gain: 1.0,
+        });
         assert_eq!(&render(&mut m, 4), &[0.3, 0.3, 0.0, 0.0]);
     }
 
     #[test]
     fn mono_and_surround_outputs() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::OneShot { buffer: click(1, 0.4), gain: 1.0 });
+        m.handle(Command::OneShot {
+            buffer: click(1, 0.4),
+            gain: 1.0,
+        });
         let mut mono = vec![0.0; 2];
         m.render(&mut mono, 1);
         assert_eq!(mono, vec![0.4, 0.0]);
-        m.handle(Command::OneShot { buffer: click(1, 0.4), gain: 1.0 });
+        m.handle(Command::OneShot {
+            buffer: click(1, 0.4),
+            gain: 1.0,
+        });
         let mut six = vec![9.0; 6];
         m.render(&mut six, 6);
         assert_eq!(six, vec![0.4, 0.4, 0.0, 0.0, 0.0, 0.0]);
@@ -591,26 +703,57 @@ mod tests {
     #[test]
     fn levels_scale_sounding_voices_and_muting_hits_keeps_auditions() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(1000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(vec![Scheduled { time_ms: 0.0, end_ms: None, buffer: click(10, 0.5), gain: 1.0, max_voices: 0 }]));
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.0)),
+            stem: None,
+        });
+        m.handle(Command::SetSchedule(vec![Scheduled {
+            time_ms: 0.0,
+            end_ms: None,
+            buffer: click(10, 0.5),
+            gain: 1.0,
+            max_voices: 0,
+        }]));
         m.handle(Command::Play);
         assert_eq!(render(&mut m, 2), vec![0.5, 0.5]);
         // D-77: a level change reaches a hit that is already ringing.
-        m.handle(Command::SetVolumes { music: 1.0, hitsounds: 0.5, auditions: 1.0 });
+        m.handle(Command::SetVolumes {
+            music: 1.0,
+            hitsounds: 0.5,
+            auditions: 1.0,
+        });
         assert_eq!(render(&mut m, 2), vec![0.25, 0.25]);
-        m.handle(Command::SetVolumes { music: 1.0, hitsounds: 0.0, auditions: 0.5 });
-        m.handle(Command::OneShot { buffer: click(1, 0.4), gain: 1.0 });
+        m.handle(Command::SetVolumes {
+            music: 1.0,
+            hitsounds: 0.0,
+            auditions: 0.5,
+        });
+        m.handle(Command::OneShot {
+            buffer: click(1, 0.4),
+            gain: 1.0,
+        });
         assert_eq!(render(&mut m, 2), vec![0.2, 0.0]);
     }
 
     #[test]
     fn music_level_scales_the_song() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(1000, 0.5)), stem: None });
-        m.handle(Command::SetVolumes { music: 0.5, hitsounds: 1.0, auditions: 1.0 });
+        m.handle(Command::SetMusic {
+            original: Some(click(1000, 0.5)),
+            stem: None,
+        });
+        m.handle(Command::SetVolumes {
+            music: 0.5,
+            hitsounds: 1.0,
+            auditions: 1.0,
+        });
         m.handle(Command::Play);
         assert_eq!(render(&mut m, 1), vec![0.25]);
-        m.handle(Command::SetVolumes { music: 0.0, hitsounds: 1.0, auditions: 1.0 });
+        m.handle(Command::SetVolumes {
+            music: 0.0,
+            hitsounds: 1.0,
+            auditions: 1.0,
+        });
         assert_eq!(render(&mut m, 1), vec![0.0]);
     }
 
@@ -618,7 +761,11 @@ mod tests {
     fn looped_slider_sample_resumes_after_seek_and_stops_at_its_tail() {
         let mut mixer = Mixer::new(RATE);
         mixer.handle(Command::SetSchedule(vec![Scheduled {
-            time_ms: 10.0, end_ms: Some(20.0), buffer: click(2, 0.5), gain: 1.0, max_voices: 0,
+            time_ms: 10.0,
+            end_ms: Some(20.0),
+            buffer: click(2, 0.5),
+            gain: 1.0,
+            max_voices: 0,
         }]));
         mixer.handle(Command::Seek(17.0));
         mixer.handle(Command::Play);
@@ -628,7 +775,11 @@ mod tests {
     fn every_200_ms(buffer: &Arc<AudioBuffer>, count: usize, max_voices: u8) -> Vec<Scheduled> {
         (0..count)
             .map(|i| Scheduled {
-                time_ms: i as f64 * 200.0, end_ms: None, buffer: buffer.clone(), gain: 1.0, max_voices,
+                time_ms: i as f64 * 200.0,
+                end_ms: None,
+                buffer: buffer.clone(),
+                gain: 1.0,
+                max_voices,
             })
             .collect()
     }
@@ -641,7 +792,10 @@ mod tests {
     fn cut_short_finds_the_playbacks_that_take_over_a_ringing_one() {
         let long = click(2000, 0.01);
         // A 2 s sample every 200 ms: the 9th (1600 ms) and 10th (1800 ms) take over.
-        assert_eq!(cut_short(&every_200_ms(&long, 10, FILE_VOICES)), [1600.0, 1800.0]);
+        assert_eq!(
+            cut_short(&every_200_ms(&long, 10, FILE_VOICES)),
+            [1600.0, 1800.0]
+        );
         // A skin default allows 5: the 6th onwards.
         assert_eq!(
             cut_short(&every_200_ms(&long, 7, SKIN_DEFAULT_VOICES)),
@@ -662,15 +816,26 @@ mod tests {
         // OQ-11: a 2 s sample every 200 ms keeps 8 playbacks; the 9th, at 1600 ms,
         // stops the one from 0 ms.
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(4000, 0.0)), stem: None });
-        m.handle(Command::SetSchedule(every_200_ms(&click(2000, 0.01), 10, FILE_VOICES)));
+        m.handle(Command::SetMusic {
+            original: Some(click(4000, 0.0)),
+            stem: None,
+        });
+        m.handle(Command::SetSchedule(every_200_ms(
+            &click(2000, 0.01),
+            10,
+            FILE_VOICES,
+        )));
         m.handle(Command::Play);
         let mut out = Vec::new();
         for _ in 0..30 {
             out.extend(render(&mut m, 100));
         }
         assert_eq!(voices(&out, 1500, 0.01), 8);
-        assert_eq!(voices(&out, 1650, 0.01), 8, "the oldest stopped when the 9th started");
+        assert_eq!(
+            voices(&out, 1650, 0.01),
+            8,
+            "the oldest stopped when the 9th started"
+        );
         assert_eq!(voices(&out, 1900, 0.01), 8);
         // The 200 ms playback was cut at 1800 ms; the rest end on their own.
         assert_eq!(voices(&out, 2100, 0.01), 8);
@@ -680,7 +845,10 @@ mod tests {
     #[test]
     fn built_in_defaults_keep_five_and_different_files_dont_limit_each_other() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(4000, 0.0)), stem: None });
+        m.handle(Command::SetMusic {
+            original: Some(click(4000, 0.0)),
+            stem: None,
+        });
         let mut schedule = every_200_ms(&click(2000, 0.01), 10, SKIN_DEFAULT_VOICES);
         schedule.extend(every_200_ms(&click(2000, 0.1), 10, FILE_VOICES));
         schedule.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
@@ -688,14 +856,21 @@ mod tests {
         m.handle(Command::Play);
         let out = render(&mut m, 1700);
         // 5 of the skin default and 8 of the file at 1650 ms, mixed together.
-        assert!((out[1650] - (5.0 * 0.01 + 8.0 * 0.1)).abs() < 1e-4, "{}", out[1650]);
+        assert!(
+            (out[1650] - (5.0 * 0.01 + 8.0 * 0.1)).abs() < 1e-4,
+            "{}",
+            out[1650]
+        );
         assert!((out[900] - 5.0 * (0.01 + 0.1)).abs() < 1e-4, "{}", out[900]);
     }
 
     #[test]
     fn unlimited_voices_and_auditions_are_never_taken_over() {
         let mut m = Mixer::new(RATE);
-        m.handle(Command::SetMusic { original: Some(click(4000, 0.0)), stem: None });
+        m.handle(Command::SetMusic {
+            original: Some(click(4000, 0.0)),
+            stem: None,
+        });
         let buffer = click(2000, 0.01);
         m.handle(Command::SetSchedule(every_200_ms(&buffer, 10, 0)));
         m.handle(Command::OneShot { buffer, gain: 1.0 });

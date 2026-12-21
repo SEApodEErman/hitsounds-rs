@@ -29,15 +29,17 @@ pub mod volume;
 
 pub use channel::{Channel, ChannelId, SampleSource, Stacked};
 pub use diff::{DiffProfile, Override, TickPolicy, TimeRange};
-pub use group::{ChannelGroup, GroupId};
-pub use pattern::{Clip, ClipId, Pattern, PatternId, Step};
 pub use edit::{ChannelProps, DiffProps, Edit, EditError, History};
+pub use group::{ChannelGroup, GroupId};
 pub use instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
-pub use project::{Project, ProjectError, StemOrigin};
 pub use mute::SliderEndMute;
+pub use pattern::{Clip, ClipId, Pattern, PatternId, Step};
+pub use project::{Project, ProjectError, StemOrigin};
+pub use projection::{
+    DiffTimeline, Edge, EdgeKind, HitKind, ProjectedHit, Projection, Target, Warning,
+};
 pub use slider::{PerSet, SliderDefaults, SliderSample};
 pub use volume::{Curve, VolumeEnvelope, VolumePoint};
-pub use projection::{DiffTimeline, Edge, EdgeKind, HitKind, ProjectedHit, Projection, Target, Warning};
 
 /// Milliseconds, matching osu!'s integer object times.
 pub type Ms = i32;

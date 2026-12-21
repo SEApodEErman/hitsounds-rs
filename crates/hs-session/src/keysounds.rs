@@ -556,9 +556,7 @@ impl Keysounds {
                     {
                         status.errors.push(untrusted_message(&kit.library_path));
                     }
-                    let entry = needed
-                        .entry(file)
-                        .or_insert_with(|| (Vec::new(), need));
+                    let entry = needed.entry(file).or_insert_with(|| (Vec::new(), need));
                     if !entry.0.contains(&channel.id) {
                         entry.0.push(channel.id);
                     }
@@ -571,7 +569,10 @@ impl Keysounds {
             // D-126: a project that loaded is already checked; this keeps any other
             // way in from writing outside the project folder.
             if !hs_core::paths::is_inside(&file) {
-                status.errors.push(format!("{}: not a file inside the project folder", file.display()));
+                status.errors.push(format!(
+                    "{}: not a file inside the project folder",
+                    file.display()
+                ));
                 continue;
             }
             let target = root.join(&file);
@@ -613,22 +614,42 @@ impl Keysounds {
 
     /// The project-relative file one key plays at `length` ms, copied or rendered now if
     /// needed: for an audition from the piano roll's keyboard, which has no note yet.
-    pub fn file_for(&mut self, root: &Path, source: &InstrumentSource, key: u8, length: hs_core::Ms) -> Result<PathBuf, String> {
-        let note = hs_core::Note { time: 0, key, length, volume: 1.0 };
-        let file = source.note_file(&note).filter(|_| source.has_key(key)).ok_or("This key has no sample in the kit.")?;
+    pub fn file_for(
+        &mut self,
+        root: &Path,
+        source: &InstrumentSource,
+        key: u8,
+        length: hs_core::Ms,
+    ) -> Result<PathBuf, String> {
+        let note = hs_core::Note {
+            time: 0,
+            key,
+            length,
+            volume: 1.0,
+        };
+        let file = source
+            .note_file(&note)
+            .filter(|_| source.has_key(key))
+            .ok_or("This key has no sample in the kit.")?;
         if !hs_core::paths::is_inside(&file) {
-            return Err(format!("{}: not a file inside the project folder", file.display()));
+            return Err(format!(
+                "{}: not a file inside the project folder",
+                file.display()
+            ));
         }
         let target = root.join(&file);
         if !self.present.contains(&file) && !target.is_file() {
             match source {
                 InstrumentSource::Kit(kit) => {
                     let variant = kit.variant_for(length).ok_or("The kit has no variants.")?;
-                    let name = variant.keys.get(&key).ok_or("This key has no sample in the kit.")?;
+                    let name = variant
+                        .keys
+                        .get(&key)
+                        .ok_or("This key has no sample in the kit.")?;
                     let need = kit_need(kit, variant, name, length);
-                    let from = need.kit_file(root, &self.trust).ok_or(
-                        "The kit folder no longer has this key. Choose the kit again.",
-                    )?;
+                    let from = need
+                        .kit_file(root, &self.trust)
+                        .ok_or("The kit folder no longer has this key. Choose the kit again.")?;
                     make_kit_file(&need, &from, &target)?;
                 }
                 InstrumentSource::SoundFont(sf) => {
@@ -735,7 +756,10 @@ fn make_kit_file(need: &Need, from: &Path, to: &Path) -> Result<(), String> {
             let audio = hs_audio::decode_file(from).map_err(|e| e.to_string())?;
             let audio = audio.without_silence().unwrap_or(audio);
             let fade = u32::try_from(hs_core::instrument::CUT_FADE_MS).unwrap_or(60);
-            write_new(to, &hs_export::wav::encode_float32(&audio.cut(*length, fade)))
+            write_new(
+                to,
+                &hs_export::wav::encode_float32(&audio.cut(*length, fade)),
+            )
         }
         _ => {
             // A key that can't be read is copied as it is, and reported where it plays.
@@ -1035,14 +1059,21 @@ mod tests {
         );
         let mut keys = Keysounds::default();
         let status = keys.prepare(&root, &project);
-        assert!(status.errors.is_empty() && status.unavailable.is_empty(), "{status:?}");
+        assert!(
+            status.errors.is_empty() && status.unavailable.is_empty(),
+            "{status:?}"
+        );
         let length = |file: &str| {
             hs_audio::decode_file(&root.join(file))
                 .unwrap()
                 .duration_ms()
                 .round()
         };
-        assert_eq!(length("samples/rendered/kits/Piano/C4-250ms.wav"), 310.0, "250 ms and the fade");
+        assert_eq!(
+            length("samples/rendered/kits/Piano/C4-250ms.wav"),
+            310.0,
+            "250 ms and the fade"
+        );
         assert_eq!(length("samples/kits/Piano/C4.wav"), 1000.0);
 
         // Without the library, a new length is cut from the project's own copy.
@@ -1054,7 +1085,10 @@ mod tests {
             })
             .unwrap();
         let status = keys.prepare(&root, &project);
-        assert!(status.errors.is_empty() && status.unavailable.is_empty(), "{status:?}");
+        assert!(
+            status.errors.is_empty() && status.unavailable.is_empty(),
+            "{status:?}"
+        );
         assert_eq!(length("samples/rendered/kits/Piano/C4-500ms.wav"), 560.0);
     }
 
@@ -1104,7 +1138,8 @@ mod tests {
         let project = project_with(InstrumentSource::Kit(scan.kit), &[note(0, 62, 100)]);
         let status = Keysounds::default().prepare(&root, &project);
         assert!(status.errors.is_empty(), "{status:?}");
-        let cut = hs_audio::decode_file(&root.join("samples/rendered/kits/Piano/D4-125ms.wav")).unwrap();
+        let cut =
+            hs_audio::decode_file(&root.join("samples/rendered/kits/Piano/D4-125ms.wav")).unwrap();
         assert!(cut.samples[0] > 0.2, "the cut starts on the sound");
         // The library is never written to.
         assert_eq!(
@@ -1248,7 +1283,13 @@ mod tests {
             "piano (2)"
         );
         assert_eq!(unique_kit_name(&project, "a:b?", Path::new("c")), "a_b_");
-        assert_eq!(unique_kit_name(&project, "Piano . ", Path::new("c")), "Piano (2)");
-        assert_eq!(unique_kit_name(&project, "My Kit .", Path::new("c")), "My Kit");
+        assert_eq!(
+            unique_kit_name(&project, "Piano . ", Path::new("c")),
+            "Piano (2)"
+        );
+        assert_eq!(
+            unique_kit_name(&project, "My Kit .", Path::new("c")),
+            "My Kit"
+        );
     }
 }

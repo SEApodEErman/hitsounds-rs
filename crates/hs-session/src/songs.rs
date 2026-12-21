@@ -69,7 +69,12 @@ impl MapsetEntry {
             (false, false) => format!("{} - {}", self.artist, self.title),
             (true, false) => self.title.clone(),
             (false, true) => self.artist.clone(),
-            (true, true) => self.folder.rsplit('/').next().unwrap_or(&self.folder).to_owned(),
+            (true, true) => self
+                .folder
+                .rsplit('/')
+                .next()
+                .unwrap_or(&self.folder)
+                .to_owned(),
         }
     }
 
@@ -130,7 +135,10 @@ impl SongIndex {
     }
 
     pub fn path_of(&self, entry: &MapsetEntry) -> PathBuf {
-        entry.folder.split('/').fold(self.root.clone(), |path, part| path.join(part))
+        entry
+            .folder
+            .split('/')
+            .fold(self.root.clone(), |path, part| path.join(part))
     }
 
     /// Where a project's mapset is now, when `old` no longer exists: the folder with
@@ -139,7 +147,11 @@ impl SongIndex {
     pub fn relocate(&self, old: &Path, diff_files: &[String]) -> Option<PathBuf> {
         let name = old.file_name()?.to_string_lossy().to_lowercase();
         let same_name = self.mapsets.iter().find(|m| {
-            m.editable() && m.folder.rsplit('/').next().is_some_and(|f| f.to_lowercase() == name)
+            m.editable()
+                && m.folder
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|f| f.to_lowercase() == name)
         });
         let best = same_name.or_else(|| {
             self.mapsets
@@ -209,7 +221,9 @@ pub fn scan(
     let results: Vec<Mutex<Vec<MapsetEntry>>> = folders.iter().map(|_| Mutex::default()).collect();
     let unreadable = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 16);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(4, 16);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
@@ -271,7 +285,12 @@ fn subfolders(name: &str, path: &Path) -> Vec<(String, PathBuf)> {
     let mut inner: Vec<(String, PathBuf)> = children
         .filter_map(Result::ok)
         .filter(crate::mapset::is_dir_entry)
-        .map(|e| (format!("{name}/{}", e.file_name().to_string_lossy()), e.path()))
+        .map(|e| {
+            (
+                format!("{name}/{}", e.file_name().to_string_lossy()),
+                e.path(),
+            )
+        })
         .collect();
     inner.sort_by_key(|(name, _)| name.to_lowercase());
     inner
@@ -289,7 +308,11 @@ fn add(
         return;
     }
     let fingerprint = fingerprint(osu);
-    if let Some(entry) = source.cached.get(folder.as_str()).filter(|m| m.fingerprint == fingerprint) {
+    if let Some(entry) = source
+        .cached
+        .get(folder.as_str())
+        .filter(|m| m.fingerprint == fingerprint)
+    {
         found.push((*entry).clone());
         return;
     }
@@ -307,7 +330,11 @@ fn add(
 /// The headers of every `.osu` file in `osu` from `osu!.db`, or `None` when it
 /// misses one of them (a difficulty osu! hasn't imported yet) or the file on disk is
 /// newer than the database entry.
-fn from_db(folder: &str, osu: &[(String, u64, u64)], source: &Source<'_>) -> Option<Vec<(String, Header)>> {
+fn from_db(
+    folder: &str,
+    osu: &[(String, u64, u64)],
+    source: &Source<'_>,
+) -> Option<Vec<(String, Header)>> {
     let maps = (source.db)()?.get(&folder.replace('/', "\\").to_lowercase())?;
     osu.iter()
         .map(|(name, _, disk_ms)| {
@@ -404,7 +431,11 @@ fn mapset_entry(
     let pick = |field: fn(&Header) -> &str| {
         let value = field(&first.1);
         if value.is_empty() {
-            headers.iter().map(|(_, h)| field(h)).find(|v| !v.is_empty()).unwrap_or("")
+            headers
+                .iter()
+                .map(|(_, h)| field(h))
+                .find(|v| !v.is_empty())
+                .unwrap_or("")
         } else {
             value
         }
@@ -427,7 +458,11 @@ fn mapset_entry(
             mode: h.mode,
         })
         .collect();
-    diffs.sort_by(|a, b| a.mode.cmp(&b.mode).then_with(|| a.version.to_lowercase().cmp(&b.version.to_lowercase())));
+    diffs.sort_by(|a, b| {
+        a.mode
+            .cmp(&b.mode)
+            .then_with(|| a.version.to_lowercase().cmp(&b.version.to_lowercase()))
+    });
     Some(MapsetEntry {
         set_id: headers.iter().find_map(|(_, h)| h.set_id),
         artist: pick(|h| &h.artist),
@@ -469,14 +504,20 @@ fn parse_header(mut reader: impl BufRead) -> Option<Header> {
         return None;
     }
     let first = String::from_utf8_lossy(&raw);
-    if !first.trim_start_matches('\u{feff}').trim_start().starts_with("osu file format") {
+    if !first
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with("osu file format")
+    {
         return None;
     }
     let mut header = Header::default();
     let mut section = String::new();
     loop {
         raw.clear();
-        let Ok(n) = reader.read_until(b'\n', &mut raw) else { break };
+        let Ok(n) = reader.read_until(b'\n', &mut raw) else {
+            break;
+        };
         if n == 0 {
             break;
         }
@@ -485,7 +526,10 @@ fn parse_header(mut reader: impl BufRead) -> Option<Header> {
         if line.starts_with('[') && line.ends_with(']') {
             section = line[1..line.len() - 1].to_owned();
             // Everything needed comes before these.
-            if matches!(section.as_str(), "Difficulty" | "Events" | "TimingPoints" | "HitObjects") {
+            if matches!(
+                section.as_str(),
+                "Difficulty" | "Events" | "TimingPoints" | "HitObjects"
+            ) {
                 break;
             }
             continue;
@@ -599,7 +643,11 @@ impl Scan {
             *result.lock().expect("scan result lock") =
                 Some(Err(format!("The mapset scan could not start: {e}")));
         }
-        Self { progress, result, root }
+        Self {
+            progress,
+            result,
+            root,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -648,7 +696,11 @@ mod tests {
         let set = dir.path().join("100 Artist - Song");
         std::fs::create_dir(&set).unwrap();
         std::fs::write(set.join("a.osu"), osu(0, "Artist", "Song", "Hard", 100)).unwrap();
-        std::fs::write(set.join("b.osu"), osu(3, "Artist", "Song", "Hitsounds", 100)).unwrap();
+        std::fs::write(
+            set.join("b.osu"),
+            osu(3, "Artist", "Song", "Hitsounds", 100),
+        )
+        .unwrap();
         let mania = dir.path().join("200 Other - Keys");
         std::fs::create_dir(&mania).unwrap();
         std::fs::write(mania.join("k.osu"), osu(3, "Other", "Keys", "4K", -1)).unwrap();
@@ -702,7 +754,11 @@ mod tests {
     fn scan_reads_headers_modes_and_packs() {
         let dir = songs();
         let index = scan(dir.path(), None, &ScanProgress::default()).unwrap();
-        let names: Vec<_> = index.mapsets.iter().map(|m| (m.folder.as_str(), m.display_name(), m.editable())).collect();
+        let names: Vec<_> = index
+            .mapsets
+            .iter()
+            .map(|m| (m.folder.as_str(), m.display_name(), m.editable()))
+            .collect();
         assert_eq!(
             names,
             [
@@ -716,10 +772,17 @@ mod tests {
         assert_eq!(index.mapsets[1].set_id, None);
         assert_eq!(first.creator, "Mapper");
         assert_eq!(
-            first.diffs.iter().map(|d| (d.version.as_str(), d.mode)).collect::<Vec<_>>(),
+            first
+                .diffs
+                .iter()
+                .map(|d| (d.version.as_str(), d.mode))
+                .collect::<Vec<_>>(),
             [("Hard", 0), ("Hitsounds", 3)]
         );
-        assert_eq!(index.path_of(&index.mapsets[2]), dir.path().join("Pack").join("300 Packed - Map"));
+        assert_eq!(
+            index.path_of(&index.mapsets[2]),
+            dir.path().join("Pack").join("300 Packed - Map")
+        );
     }
 
     #[test]
@@ -728,7 +791,12 @@ mod tests {
         let index = scan(dir.path(), None, &ScanProgress::default()).unwrap();
         let hits = |q: &str| {
             let terms = search_terms(q);
-            index.mapsets.iter().filter(|m| m.matches(&terms)).map(|m| m.folder.clone()).collect::<Vec<_>>()
+            index
+                .mapsets
+                .iter()
+                .filter(|m| m.matches(&terms))
+                .map(|m| m.folder.clone())
+                .collect::<Vec<_>>()
         };
         assert_eq!(hits("artist hard"), ["100 Artist - Song"]);
         assert_eq!(hits("SONG (U)"), ["100 Artist - Song"]);
@@ -747,7 +815,11 @@ mod tests {
         let again = scan(dir.path(), Some(&cached), &ScanProgress::default()).unwrap();
         assert_eq!(again.mapsets[0].title, "From cache");
         // A new difficulty changes the fingerprint, so the folder is read again.
-        std::fs::write(dir.path().join("100 Artist - Song").join("c.osu"), osu(0, "Artist", "Song", "Easy", 100)).unwrap();
+        std::fs::write(
+            dir.path().join("100 Artist - Song").join("c.osu"),
+            osu(0, "Artist", "Song", "Easy", 100),
+        )
+        .unwrap();
         let changed = scan(dir.path(), Some(&cached), &ScanProgress::default()).unwrap();
         assert_eq!(changed.mapsets[0].title, "Song");
         assert_eq!(changed.mapsets[0].diffs.len(), 3);
@@ -760,22 +832,40 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         for (folder, file) in [("1 A - B", "a.osu"), ("2 New", "n.osu")] {
             std::fs::create_dir(root.join(folder)).unwrap();
-            std::fs::write(root.join(folder).join(file), osu(0, "Header", "Header", "Hard", 9)).unwrap();
+            std::fs::write(
+                root.join(folder).join(file),
+                osu(0, "Header", "Header", "Hard", 9),
+            )
+            .unwrap();
         }
         // osu! knows the first folder (under another title, to tell the sources
         // apart), not the second.
         let db = crate::osudb::tests::synthetic(20_250_107, &[("1 A - B", "a.osu", 0, "From db")]);
         std::fs::write(install.path().join("osu!.db"), db).unwrap();
         let index = scan(&root, None, &ScanProgress::default()).unwrap();
-        let titles: Vec<_> = index.mapsets.iter().map(|m| (m.folder.as_str(), m.title.as_str())).collect();
+        let titles: Vec<_> = index
+            .mapsets
+            .iter()
+            .map(|m| (m.folder.as_str(), m.title.as_str()))
+            .collect();
         assert_eq!(titles, [("1 A - B", "From db"), ("2 New", "Header")]);
         // A difficulty added since osu! last looked sends the folder to the headers.
-        std::fs::write(root.join("1 A - B").join("b.osu"), osu(0, "Header", "Header", "Easy", 9)).unwrap();
+        std::fs::write(
+            root.join("1 A - B").join("b.osu"),
+            osu(0, "Header", "Header", "Easy", 9),
+        )
+        .unwrap();
         let index = scan(&root, None, &ScanProgress::default()).unwrap();
         assert_eq!(index.mapsets[0].title, "Header");
         // A broken osu!.db is only a slower scan.
         std::fs::write(install.path().join("osu!.db"), b"garbage").unwrap();
-        assert_eq!(scan(&root, None, &ScanProgress::default()).unwrap().mapsets.len(), 2);
+        assert_eq!(
+            scan(&root, None, &ScanProgress::default())
+                .unwrap()
+                .mapsets
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -785,7 +875,11 @@ mod tests {
         let cache = dir.path().join("cache").join("songs.json");
         index.save(&cache).unwrap();
         assert_eq!(SongIndex::load(&cache), Some(index.clone()));
-        let old = serde_json::to_string(&SongIndex { version: 0, ..index }).unwrap();
+        let old = serde_json::to_string(&SongIndex {
+            version: 0,
+            ..index
+        })
+        .unwrap();
         std::fs::write(&cache, old).unwrap();
         assert_eq!(SongIndex::load(&cache), None);
     }
@@ -795,11 +889,20 @@ mod tests {
         let dir = songs();
         let index = scan(dir.path(), None, &ScanProgress::default()).unwrap();
         let gone = Path::new("D:/old/Songs/100 Artist - Song");
-        assert_eq!(index.relocate(gone, &[]), Some(dir.path().join("100 Artist - Song")));
+        assert_eq!(
+            index.relocate(gone, &[]),
+            Some(dir.path().join("100 Artist - Song"))
+        );
         let renamed = Path::new("D:/old/Songs/Renamed");
-        assert_eq!(index.relocate(renamed, &["P.osu".into()]), Some(dir.path().join("Pack").join("300 Packed - Map")));
+        assert_eq!(
+            index.relocate(renamed, &["P.osu".into()]),
+            Some(dir.path().join("Pack").join("300 Packed - Map"))
+        );
         // A mania-only set can't hold a project, and nothing shared means no match.
-        assert_eq!(index.relocate(Path::new("x/200 Other - Keys"), &["k.osu".into()]), None);
+        assert_eq!(
+            index.relocate(Path::new("x/200 Other - Keys"), &["k.osu".into()]),
+            None
+        );
         assert_eq!(index.relocate(renamed, &["missing.osu".into()]), None);
     }
 
@@ -807,7 +910,10 @@ mod tests {
     fn header_parsing_stops_at_difficulty_and_rejects_non_osu_files() {
         let text = "\u{feff}osu file format v7\n[General]\nMode: 2\n[Metadata]\nTitle: T\nBeatmapSetID: 0\n[Difficulty]\n[Metadata]\nTitle: Late\n";
         let header = parse_header(text.as_bytes()).unwrap();
-        assert_eq!((header.mode, header.title.as_str(), header.set_id), (2, "T", None));
+        assert_eq!(
+            (header.mode, header.title.as_str(), header.set_id),
+            (2, "T", None)
+        );
         assert_eq!(parse_header("[General]\nMode: 0\n".as_bytes()), None);
     }
 
@@ -820,7 +926,11 @@ mod tests {
         let moved = dir.path().join("Elsewhere");
         std::fs::create_dir(&moved).unwrap();
         std::fs::write(dir.path().join("osu!.cfg"), "BeatmapDirectory = Wrong\n").unwrap();
-        std::fs::write(dir.path().join("osu!.player.cfg"), format!("Volume = 80\nBeatmapDirectory = {}\n", moved.display())).unwrap();
+        std::fs::write(
+            dir.path().join("osu!.player.cfg"),
+            format!("Volume = 80\nBeatmapDirectory = {}\n", moved.display()),
+        )
+        .unwrap();
         assert_eq!(songs_dir_of(dir.path()), Some(moved));
     }
 
@@ -870,7 +980,12 @@ mod tests {
             let from_files = mapset_entry(m.folder.clone(), &osu, m.fingerprint, &headers);
             checked += 1;
             // The set ID may differ: osu!.db keeps the online one, and old files have none.
-            let same = from_files.as_ref().is_some_and(|f| MapsetEntry { set_id: m.set_id, ..f.clone() } == *m);
+            let same = from_files.as_ref().is_some_and(|f| {
+                MapsetEntry {
+                    set_id: m.set_id,
+                    ..f.clone()
+                } == *m
+            });
             if !same {
                 differ.push((m.clone(), from_files));
             }
@@ -878,7 +993,10 @@ mod tests {
         for (db, files) in differ.iter().take(3) {
             println!("differs:\n  index {db:?}\n  files {files:?}");
         }
-        println!("{} of {checked} sampled mapsets differ from their .osu headers beyond the set ID", differ.len());
+        println!(
+            "{} of {checked} sampled mapsets differ from their .osu headers beyond the set ID",
+            differ.len()
+        );
 
         let diffs: usize = first.mapsets.iter().map(|m| m.diffs.len()).sum();
         let editable = first.mapsets.iter().filter(|m| m.editable()).count();
@@ -905,9 +1023,14 @@ mod tests {
         let dir = songs();
         let cache = dir.path().join("songs.json");
         let (tx, rx) = std::sync::mpsc::channel();
-        let job = Scan::start(dir.path().to_path_buf(), Some(cache.clone()), None, move || {
-            let _ = tx.send(());
-        });
+        let job = Scan::start(
+            dir.path().to_path_buf(),
+            Some(cache.clone()),
+            None,
+            move || {
+                let _ = tx.send(());
+            },
+        );
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         let index = job.take().unwrap().unwrap();
         assert_eq!(index.mapsets.len(), 3);

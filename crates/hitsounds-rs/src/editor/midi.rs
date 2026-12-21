@@ -290,23 +290,26 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
             let anchor = timing.anchor;
             let moved = widgets::field(ui, &i18n::t("midi-anchor"), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let drag_u32 = |ui: &mut Ui, id: Id, value: u32, range: std::ops::RangeInclusive<u32>| {
-                    let mut draft = ui.data(|d| d.get_temp::<u32>(id)).unwrap_or(value);
-                    let r = ui.add(DragValue::new(&mut draft).range(range));
-                    if r.dragged() || r.has_focus() {
-                        ui.data_mut(|d| d.insert_temp(id, draft));
-                        (draft, false)
-                    } else {
-                        ui.data_mut(|d| d.remove::<u32>(id));
-                        let commit = draft != value
-                            && (r.drag_stopped() || r.lost_focus() || r.changed());
-                        (draft, commit)
-                    }
-                };
+                let drag_u32 =
+                    |ui: &mut Ui, id: Id, value: u32, range: std::ops::RangeInclusive<u32>| {
+                        let mut draft = ui.data(|d| d.get_temp::<u32>(id)).unwrap_or(value);
+                        let r = ui.add(DragValue::new(&mut draft).range(range));
+                        if r.dragged() || r.has_focus() {
+                            ui.data_mut(|d| d.insert_temp(id, draft));
+                            (draft, false)
+                        } else {
+                            ui.data_mut(|d| d.remove::<u32>(id));
+                            let commit = draft != value
+                                && (r.drag_stopped() || r.lost_focus() || r.changed());
+                            (draft, commit)
+                        }
+                    };
                 ui.label(t::muted(i18n::t("midi-bar")));
-                let (bar, a_commit) = drag_u32(ui, Id::new("midi-anchor-bar"), anchor.bar, 1..=9999);
+                let (bar, a_commit) =
+                    drag_u32(ui, Id::new("midi-anchor-bar"), anchor.bar, 1..=9999);
                 ui.label(t::muted(i18n::t("midi-beat")));
-                let (beat, b_commit) = drag_u32(ui, Id::new("midi-anchor-beat"), anchor.beat, 1..=32);
+                let (beat, b_commit) =
+                    drag_u32(ui, Id::new("midi-anchor-beat"), anchor.beat, 1..=32);
                 (a_commit || b_commit).then_some((bar, beat))
             });
             if let Some((bar, beat)) = moved {
@@ -541,7 +544,8 @@ fn mapping_row(
                             .show_ui(ui, |ui| {
                                 for set in SETS {
                                     for sound in Hitsound::ALL {
-                                        let label = format!("{} {}", set_name(set), sound_name(sound));
+                                        let label =
+                                            format!("{} {}", set_name(set), sound_name(sound));
                                         let on = (set, sound) == (*sample_set, *hitsound);
                                         if ui.selectable_label(on, label).clicked() && !on {
                                             change(
@@ -562,9 +566,10 @@ fn mapping_row(
                             });
                         let plays = match sample {
                             SampleSource::SkinDefault => i18n::t("rail-skin-sample"),
-                            SampleSource::File { path } => path
-                                .file_name()
-                                .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
+                            SampleSource::File { path } => path.file_name().map_or_else(
+                                || path.display().to_string(),
+                                |n| n.to_string_lossy().into_owned(),
+                            ),
                         };
                         ui.add(egui::Label::new(t::meta(plays, t::MUTED)).truncate());
                     });
@@ -589,7 +594,11 @@ fn mapping_row(
                         ui.add(
                             egui::Label::new(t::meta(
                                 plays,
-                                if sound.is_some() { t::MUTED } else { t::WARNING },
+                                if sound.is_some() {
+                                    t::MUTED
+                                } else {
+                                    t::WARNING
+                                },
                             ))
                             .truncate(),
                         );
@@ -628,7 +637,13 @@ fn mapping_row(
                         )
                         .clicked()
                     {
-                        change(emit, ImportChange::DrumTrack { track, drums: false });
+                        change(
+                            emit,
+                            ImportChange::DrumTrack {
+                                track,
+                                drums: false,
+                            },
+                        );
                     }
                 }
                 SourceKey::Drum { .. } => {}

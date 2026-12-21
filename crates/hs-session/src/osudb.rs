@@ -144,7 +144,10 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8], String> {
-        let end = self.at.checked_add(n).filter(|&end| end <= self.bytes.len());
+        let end = self
+            .at
+            .checked_add(n)
+            .filter(|&end| end <= self.bytes.len());
         let end = end.ok_or_else(|| format!("osu!.db ends early at byte {}", self.at))?;
         let slice = &self.bytes[self.at..end];
         self.at = end;
@@ -199,7 +202,10 @@ impl Reader<'_> {
                 }
                 Err("string length too long".into())
             }
-            other => Err(format!("unknown string marker {other:#x} at byte {}", self.at - 1)),
+            other => Err(format!(
+                "unknown string marker {other:#x} at byte {}",
+                self.at - 1
+            )),
         }
     }
 }
@@ -237,7 +243,17 @@ pub(crate) mod tests {
         b.extend((maps.len() as i32).to_le_bytes());
         for (i, (folder, file, mode, title)) in maps.iter().enumerate() {
             let mut m = Vec::new();
-            for s in ["Artist", "", title, "", "Mapper", &format!("Diff {i}"), "audio.mp3", "md5", file] {
+            for s in [
+                "Artist",
+                "",
+                title,
+                "",
+                "Mapper",
+                &format!("Diff {i}"),
+                "audio.mp3",
+                "md5",
+                file,
+            ] {
                 string(&mut m, s);
             }
             m.extend([4, 1, 0, 2, 0, 0, 0]);
@@ -294,12 +310,25 @@ pub(crate) mod tests {
     #[test]
     fn reads_current_and_older_layouts() {
         for version in [20_250_107, 20_191_105, 20_140_608] {
-            let bytes = synthetic(version, &[("1 A - B", "a.osu", 0, "B"), ("1 A - B", "b.osu", 3, "B"), ("Pack\\2 C", "c.osu", 2, "D")]);
+            let bytes = synthetic(
+                version,
+                &[
+                    ("1 A - B", "a.osu", 0, "B"),
+                    ("1 A - B", "b.osu", 3, "B"),
+                    ("Pack\\2 C", "c.osu", 2, "D"),
+                ],
+            );
             let maps = read(&bytes).unwrap_or_else(|e| panic!("{version}: {e}"));
             let set = &maps["1 a - b"];
             assert_eq!(set.len(), 2);
-            assert_eq!((set[0].file.as_str(), set[0].mode, set[0].set_id), ("a.osu", 0, Some(500)));
-            assert_eq!((set[1].version.as_str(), set[1].tags.as_str()), ("Diff 1", "tag words"));
+            assert_eq!(
+                (set[0].file.as_str(), set[0].mode, set[0].set_id),
+                ("a.osu", 0, Some(500))
+            );
+            assert_eq!(
+                (set[1].version.as_str(), set[1].tags.as_str()),
+                ("Diff 1", "tag words")
+            );
             assert_eq!(maps["pack\\2 c"][0].title, "D");
         }
     }

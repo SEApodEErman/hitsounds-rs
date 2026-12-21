@@ -38,11 +38,23 @@ pub fn decode_file(path: &Path) -> Result<AudioBuffer, DecodeError> {
 
 /// Also returns the MP3 trim so playback can recognise a stem generated from the
 /// older, untrimmed MP3 decode (D-73).
-pub fn decode_file_with_mp3_trim(path: &Path) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
+pub fn decode_file_with_mp3_trim(
+    path: &Path,
+) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
     let shown = path.display().to_string();
-    let file = File::open(path).map_err(|source| DecodeError::Open { path: shown.clone(), source })?;
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    decode(MediaSourceStream::new(Box::new(file), Default::default()), ext, shown)
+    let file = File::open(path).map_err(|source| DecodeError::Open {
+        path: shown.clone(),
+        source,
+    })?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    decode(
+        MediaSourceStream::new(Box::new(file), Default::default()),
+        ext,
+        shown,
+    )
 }
 
 /// The length of an audio file in whole ms, from its header when it gives the frame
@@ -51,21 +63,36 @@ pub fn decode_file_with_mp3_trim(path: &Path) -> Result<(AudioBuffer, Option<Mp3
 pub fn duration_ms(path: &Path) -> Result<u32, DecodeError> {
     let shown = path.display().to_string();
     // D-130: the probe reads the header with third-party code too.
-    crate::guard::catch(&shown, || duration_ms_unguarded(path))
-        .map_err(|message| DecodeError::Decode { path: shown, message })?
+    crate::guard::catch(&shown, || duration_ms_unguarded(path)).map_err(|message| {
+        DecodeError::Decode {
+            path: shown,
+            message,
+        }
+    })?
 }
 
 fn duration_ms_unguarded(path: &Path) -> Result<u32, DecodeError> {
     let shown = path.display().to_string();
-    let file = File::open(path).map_err(|source| DecodeError::Open { path: shown.clone(), source })?;
+    let file = File::open(path).map_err(|source| DecodeError::Open {
+        path: shown.clone(),
+        source,
+    })?;
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let format = symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|e| DecodeError::Decode { path: shown.clone(), message: e.to_string() })?;
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| DecodeError::Decode {
+            path: shown.clone(),
+            message: e.to_string(),
+        })?;
     let from_header = format.default_track(TrackType::Audio).and_then(|track| {
         let rate = track.codec_params.as_ref()?.audio()?.sample_rate?;
         let frames = track.num_frames?;
@@ -107,8 +134,12 @@ fn decode(
     shown: String,
 ) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
     let name = shown.clone();
-    crate::guard::catch(&shown, || decode_unguarded(mss, ext, name, MAX_SAMPLES))
-        .map_err(|message| DecodeError::Decode { path: shown, message })?
+    crate::guard::catch(&shown, || decode_unguarded(mss, ext, name, MAX_SAMPLES)).map_err(
+        |message| DecodeError::Decode {
+            path: shown,
+            message,
+        },
+    )?
 }
 
 fn decode_unguarded(
@@ -117,15 +148,25 @@ fn decode_unguarded(
     shown: String,
     max_samples: usize,
 ) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
-    let fail = |message: String| DecodeError::Decode { path: shown.clone(), message };
+    let fail = |message: String| DecodeError::Decode {
+        path: shown.clone(),
+        message,
+    };
     let mut hint = Hint::new();
     if let Some(ext) = &ext {
         hint.with_extension(ext);
     }
     let mut format = symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .map_err(|e| fail(e.to_string()))?;
-    let track = format.default_track(TrackType::Audio).ok_or_else(|| fail("no audio track".into()))?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or_else(|| fail("no audio track".into()))?;
     let track_id = track.id;
     let params = track
         .codec_params
@@ -150,7 +191,11 @@ fn decode_unguarded(
         .make_audio_decoder(params, &options)
         .map_err(|e| fail(e.to_string()))?;
 
-    let mut out = AudioBuffer { sample_rate: 0, channels: 0, samples: Vec::new() };
+    let mut out = AudioBuffer {
+        sample_rate: 0,
+        channels: 0,
+        samples: Vec::new(),
+    };
     let mut chunk: Vec<f32> = Vec::new();
     let mut decode_errors = 0usize;
     loop {
@@ -170,10 +215,16 @@ fn decode_unguarded(
                 let channels = buf.spec().channels().count();
                 if out.sample_rate == 0 {
                     if channels == 0 || channels > MAX_CHANNELS {
-                        return Err(fail(format!("{channels} channels is more than an audio file for osu! has")));
+                        return Err(fail(format!(
+                            "{channels} channels is more than an audio file for osu! has"
+                        )));
                     }
-                    if !(crate::resample::MIN_SAMPLE_RATE..=crate::resample::MAX_SAMPLE_RATE).contains(&rate) {
-                        return Err(fail(format!("{rate} Hz is outside the supported sample-rate range")));
+                    if !(crate::resample::MIN_SAMPLE_RATE..=crate::resample::MAX_SAMPLE_RATE)
+                        .contains(&rate)
+                    {
+                        return Err(fail(format!(
+                            "{rate} Hz is outside the supported sample-rate range"
+                        )));
                     }
                     out.sample_rate = rate;
                     out.channels = channels as u16;
@@ -210,7 +261,8 @@ fn decode_unguarded(
     if vorbis {
         // The first packet's output (the delay) and the last page's padding.
         let keep = out.frames().saturating_sub(start + end);
-        out.samples.truncate((start + keep) * usize::from(out.channels));
+        out.samples
+            .truncate((start + keep) * usize::from(out.channels));
         out.trim_start(start);
     }
     Ok((out, mp3_trim))
@@ -252,9 +304,15 @@ mod tests {
 
     #[test]
     fn decodes_pcm_wav() {
-        let path = temp_file("stereo.wav", &wav_bytes(22_050, 2, &[0, 16_384, -16_384, 32_767]));
+        let path = temp_file(
+            "stereo.wav",
+            &wav_bytes(22_050, 2, &[0, 16_384, -16_384, 32_767]),
+        );
         let buf = decode_file(&path).unwrap();
-        assert_eq!((buf.sample_rate, buf.channels, buf.frames()), (22_050, 2, 2));
+        assert_eq!(
+            (buf.sample_rate, buf.channels, buf.frames()),
+            (22_050, 2, 2)
+        );
         assert!((buf.samples[1] - 0.5).abs() < 1e-3 && (buf.samples[2] + 0.5).abs() < 1e-3);
     }
 
@@ -262,9 +320,16 @@ mod tests {
     fn audio_past_the_sample_limit_is_an_error() {
         // D-130, with a small limit standing in for MAX_SAMPLES.
         let samples = vec![1000_i16; 20_000];
-        let stream = |bytes: Vec<u8>| MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+        let stream = |bytes: Vec<u8>| {
+            MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default())
+        };
         let wav = wav_bytes(44_100, 2, &samples);
-        let fits = decode_unguarded(stream(wav.clone()), Some("wav".into()), "a.wav".into(), 20_000);
+        let fits = decode_unguarded(
+            stream(wav.clone()),
+            Some("wav".into()),
+            "a.wav".into(),
+            20_000,
+        );
         assert_eq!(fits.unwrap().0.samples.len(), 20_000);
         let over = decode_unguarded(stream(wav), Some("wav".into()), "a.wav".into(), 19_999);
         assert!(over.is_err_and(|e| e.to_string().contains("longer than an hour")));
@@ -283,7 +348,13 @@ mod tests {
         let tagged = include_bytes!("../tests/fixtures/gapless-sine.mp3");
         let path = temp_file("tagged.mp3", tagged);
         let (audio, trim) = decode_file_with_mp3_trim(&path).unwrap();
-        assert_eq!(trim, Some(Mp3Trim { start: 1105, end: 587 }));
+        assert_eq!(
+            trim,
+            Some(Mp3Trim {
+                start: 1105,
+                end: 587
+            })
+        );
         assert_eq!(
             (audio.sample_rate, audio.channels, audio.frames()),
             (44_100, 1, 1764)
@@ -300,9 +371,10 @@ mod tests {
     fn vorbis_noise(frames: usize) -> Vec<u8> {
         let rate = std::num::NonZeroU32::new(44_100).unwrap();
         let channels = std::num::NonZeroU8::new(2).unwrap();
-        let mut encoder = vorbis_rs::VorbisEncoderBuilder::new_with_serial(rate, channels, Vec::new(), 1)
-            .build()
-            .unwrap();
+        let mut encoder =
+            vorbis_rs::VorbisEncoderBuilder::new_with_serial(rate, channels, Vec::new(), 1)
+                .build()
+                .unwrap();
         let mut seed = 0x1234_5678u32;
         let mut noise = || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -311,7 +383,9 @@ mod tests {
         let planes: [Vec<f32>; 2] = std::array::from_fn(|_| (0..frames).map(|_| noise()).collect());
         for block in 0..frames.div_ceil(4096) {
             let range = block * 4096..((block + 1) * 4096).min(frames);
-            encoder.encode_audio_block([&planes[0][range.clone()], &planes[1][range]]).unwrap();
+            encoder
+                .encode_audio_block([&planes[0][range.clone()], &planes[1][range]])
+                .unwrap();
         }
         encoder.finish().unwrap()
     }
@@ -323,7 +397,10 @@ mod tests {
         while at + 27 <= bytes.len() {
             assert_eq!(&bytes[at..at + 4], b"OggS");
             let segments = usize::from(bytes[at + 26]);
-            let body: usize = bytes[at + 27..at + 27 + segments].iter().map(|&s| usize::from(s)).sum();
+            let body: usize = bytes[at + 27..at + 27 + segments]
+                .iter()
+                .map(|&s| usize::from(s))
+                .sum();
             pages.push(at..at + 27 + segments + body);
             at += 27 + segments + body;
         }
@@ -335,7 +412,11 @@ mod tests {
         page.iter().fold(0u32, |mut crc, &byte| {
             crc ^= u32::from(byte) << 24;
             for _ in 0..8 {
-                crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04C1_1DB7 } else { crc << 1 };
+                crc = if crc & 0x8000_0000 != 0 {
+                    (crc << 1) ^ 0x04C1_1DB7
+                } else {
+                    crc << 1
+                };
             }
             crc
         })
@@ -351,14 +432,18 @@ mod tests {
         assert!(pages.len() > 6, "only {} pages", pages.len());
         let page = pages[pages.len() / 2].clone();
         let mut broken = clean.clone();
-        let granule = u64::from_le_bytes(broken[page.start + 6..page.start + 14].try_into().unwrap());
+        let granule =
+            u64::from_le_bytes(broken[page.start + 6..page.start + 14].try_into().unwrap());
         broken[page.start + 6..page.start + 14].copy_from_slice(&(granule - 412).to_le_bytes());
         broken[page.start + 22..page.start + 26].fill(0);
         let crc = ogg_crc(&broken[page.clone()]);
         broken[page.start + 22..page.start + 26].copy_from_slice(&crc.to_le_bytes());
 
         let want = decode_bytes(clean, "ogg").unwrap();
-        assert_eq!((want.sample_rate, want.channels, want.frames()), (44_100, 2, frames));
+        assert_eq!(
+            (want.sample_rate, want.channels, want.frames()),
+            (44_100, 2, frames)
+        );
         let got = decode_bytes(broken, "ogg").unwrap();
         assert_eq!(got.frames(), frames);
         assert_eq!(got.samples, want.samples);
@@ -391,12 +476,17 @@ mod tests {
             fmt.extend_from_slice(&3u32.to_le_bytes()); // front left and right
             // The sub-format GUID: the format tag, then the fixed KSDATAFORMAT suffix.
             fmt.extend_from_slice(&u32::from(format).to_le_bytes());
-            fmt.extend_from_slice(&[0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71]);
+            fmt.extend_from_slice(&[
+                0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+            ]);
         } else if format == 3 {
             fmt.extend_from_slice(&0u16.to_le_bytes());
         }
         let mut body = b"WAVE".to_vec();
-        body.extend(chunk(b"PEAK", &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        body.extend(chunk(
+            b"PEAK",
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ));
         body.extend(chunk(b"fmt ", &fmt));
         body.extend(chunk(b"acid", &[0; 24]));
         body.extend(chunk(b"smpl", &[0; 36]));
@@ -411,8 +501,14 @@ mod tests {
 
     #[test]
     fn decodes_32_bit_float_and_integer_kit_wavs_with_extra_chunks() {
-        let floats: Vec<u8> = [0.5f32, -0.5, 0.25, 1.0].iter().flat_map(|s| s.to_le_bytes()).collect();
-        let ints: Vec<u8> = [i32::MAX / 2, i32::MIN / 2, i32::MAX / 4, i32::MAX].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let floats: Vec<u8> = [0.5f32, -0.5, 0.25, 1.0]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let ints: Vec<u8> = [i32::MAX / 2, i32::MIN / 2, i32::MAX / 4, i32::MAX]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
         let cases = [
             ("float.wav", kit_wav(3, 48_000, 2, &floats, false)),
             ("float-ext.wav", kit_wav(3, 48_000, 2, &floats, true)),
@@ -422,11 +518,19 @@ mod tests {
         for (name, bytes) in cases {
             let path = temp_file(name, &bytes);
             let buf = decode_file(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!((buf.sample_rate, buf.channels, buf.frames()), (48_000, 2, 2), "{name}");
+            assert_eq!(
+                (buf.sample_rate, buf.channels, buf.frames()),
+                (48_000, 2, 2),
+                "{name}"
+            );
             for (got, want) in buf.samples.iter().zip([0.5, -0.5, 0.25, 1.0]) {
                 assert!((got - want).abs() < 1e-4, "{name}: {got} vs {want}");
             }
-            assert_eq!(duration_ms(&path).unwrap(), 0, "{name}: 2 frames round down");
+            assert_eq!(
+                duration_ms(&path).unwrap(),
+                0,
+                "{name}: 2 frames round down"
+            );
         }
     }
 

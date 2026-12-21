@@ -13,7 +13,9 @@ pub fn peaks(buf: &AudioBuffer, bucket_ms: f64) -> Vec<i8> {
     let mut out = Vec::with_capacity(buckets * 2);
     for b in 0..buckets {
         let start = ((b as f64 * per_bucket) as usize).min(frames);
-        let end = (((b + 1) as f64 * per_bucket) as usize).max(start + 1).min(frames);
+        let end = (((b + 1) as f64 * per_bucket) as usize)
+            .max(start + 1)
+            .min(frames);
         let (mut lo, mut hi) = (0.0f32, 0.0f32);
         for s in &buf.samples[start * channels..end * channels] {
             lo = lo.min(*s);
@@ -31,7 +33,11 @@ mod tests {
 
     #[test]
     fn one_min_max_pair_per_bucket() {
-        let buf = AudioBuffer { sample_rate: 1000, channels: 1, samples: vec![0.5, -1.0, 0.0, 0.25, 1.0] };
+        let buf = AudioBuffer {
+            sample_rate: 1000,
+            channels: 1,
+            samples: vec![0.5, -1.0, 0.0, 0.25, 1.0],
+        };
         assert_eq!(peaks(&buf, 2.0), vec![-127, 64, 0, 32, 0, 127]);
     }
 }

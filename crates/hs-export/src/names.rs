@@ -20,7 +20,15 @@ impl SampleName {
     }
 }
 
-const KINDS: [&str; 7] = ["hitnormal", "hitwhistle", "hitfinish", "hitclap", "sliderslide", "sliderwhistle", "slidertick"];
+const KINDS: [&str; 7] = [
+    "hitnormal",
+    "hitwhistle",
+    "hitfinish",
+    "hitclap",
+    "sliderslide",
+    "sliderwhistle",
+    "slidertick",
+];
 
 /// Parses a file name; `None` if it is not a gameplay sample.
 pub fn parse_sample_name(file_name: &str) -> Option<SampleName> {
@@ -48,7 +56,11 @@ pub fn parse_sample_name(file_name: &str) -> Option<SampleName> {
     } else {
         return None;
     };
-    Some(SampleName { stem: stem.to_owned(), kind, index })
+    Some(SampleName {
+        stem: stem.to_owned(),
+        kind,
+        index,
+    })
 }
 
 #[cfg(test)]
@@ -58,15 +70,29 @@ mod tests {
     #[test]
     fn recognises_gameplay_samples() {
         let n = parse_sample_name("Soft-HitClap3.OGG").unwrap();
-        assert_eq!((n.stem.as_str(), n.kind, n.index, n.is_hit()), ("soft-hitclap3", "hitclap", 3, true));
+        assert_eq!(
+            (n.stem.as_str(), n.kind, n.index, n.is_hit()),
+            ("soft-hitclap3", "hitclap", 3, true)
+        );
         let n = parse_sample_name("drum-sliderslide.wav").unwrap();
         assert_eq!((n.kind, n.index, n.is_hit()), ("sliderslide", 1, false));
-        assert!(parse_sample_name("soft-hitclap1.wav").is_none(), "index 1 has no numeric suffix");
+        assert!(
+            parse_sample_name("soft-hitclap1.wav").is_none(),
+            "index 1 has no numeric suffix"
+        );
     }
 
     #[test]
     fn ignores_everything_else() {
-        for name in ["audio.mp3", "kick.wav", "soft-hitclap3.txt", "taiko-normal-hitclap.wav", "soft-hitclapx.wav", "soft-hitclap03.wav", "soft-hit.wav"] {
+        for name in [
+            "audio.mp3",
+            "kick.wav",
+            "soft-hitclap3.txt",
+            "taiko-normal-hitclap.wav",
+            "soft-hitclapx.wav",
+            "soft-hitclap03.wav",
+            "soft-hit.wav",
+        ] {
             assert_eq!(parse_sample_name(name), None, "{name}");
         }
     }

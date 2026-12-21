@@ -264,12 +264,7 @@ pub fn show(
 /// Mixer closed, Export opened or the project closed mid-turn): commits it while ready,
 /// else puts the audio engine back at the saved level so what you hear never drifts
 /// from `levels` (D-77, D-200).
-pub fn flush_listening(
-    ctx: &eframe::egui::Context,
-    levels: &Levels,
-    ready: bool,
-    emit: Emit<'_>,
-) {
+pub fn flush_listening(ctx: &eframe::egui::Context, levels: &Levels, ready: bool, emit: Emit<'_>) {
     let mut next = *levels;
     let mut any = false;
     let mut dirty = false;

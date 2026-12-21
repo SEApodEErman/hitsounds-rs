@@ -119,7 +119,10 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 
 /// Lowercase hex SHA-256 of bytes already in memory.
 pub fn sha256_bytes(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
@@ -156,7 +159,10 @@ impl Request {
         // exists. D-111: only at the song's length (or the untrimmed MP3 length that
         // playback trims), since a stem made from an older decode with frames missing
         // drifts against the song.
-        let lengths = [song.frames(), song.frames() + mp3_trim.map_or(0, |t| t.start + t.end)];
+        let lengths = [
+            song.frames(),
+            song.frames() + mp3_trim.map_or(0, |t| t.start + t.end),
+        ];
         if let Some((path, _)) = self.known.iter().find(|(p, o)| {
             *o == origin
                 && decode_file(&hs_core::paths::join_stored(&self.root, p)).is_ok_and(|stem| {
@@ -496,7 +502,10 @@ mod tests {
                 ("stems/drums.ogg".into(), origin.clone()),
             ],
         };
-        let stem = request.clone().run(&AtomicBool::new(false), &mut |_| {}).unwrap();
+        let stem = request
+            .clone()
+            .run(&AtomicBool::new(false), &mut |_| {})
+            .unwrap();
         assert!(stem.reused);
         assert_eq!(stem.path, Path::new("stems/drums.ogg"));
         assert_eq!(stem.origin, origin);

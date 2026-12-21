@@ -88,14 +88,20 @@ impl Stretcher {
                 return direct(buf, at);
             }
             // Start from where the plain read is, so the first grain fades in from it.
-            self.state = State::Boundary { cont: at.round() as isize };
+            self.state = State::Boundary {
+                cont: at.round() as isize,
+            };
         }
         if let State::Boundary { cont } = self.state {
             self.state = if wanted {
                 // Centre the grain on the clock: over a grain the source runs at 1x
                 // while the clock runs at `rate`, so start it half that gap early.
                 let target = at - (1.0 - rate) * self.hop as f64 / 2.0;
-                State::Grain { start: self.search(buf, cont, target, rate), cont, j: 0 }
+                State::Grain {
+                    start: self.search(buf, cont, target, rate),
+                    cont,
+                    j: 0,
+                }
             } else {
                 State::Handoff { cont, j: 0 }
             };
@@ -109,9 +115,15 @@ impl Stretcher {
                     new
                 };
                 self.state = if j + 1 == self.hop {
-                    State::Boundary { cont: start + self.hop as isize }
+                    State::Boundary {
+                        cont: start + self.hop as isize,
+                    }
                 } else {
-                    State::Grain { start, cont, j: j + 1 }
+                    State::Grain {
+                        start,
+                        cont,
+                        j: j + 1,
+                    }
                 };
                 out
             }
@@ -179,7 +191,10 @@ impl Stretcher {
         for i in 0..seek + 1 + overlap {
             self.region.extend(read(buf, lo + i as isize));
         }
-        let mut energy: f64 = self.region[..overlap * 2].iter().map(|s| f64::from(s * s)).sum();
+        let mut energy: f64 = self.region[..overlap * 2]
+            .iter()
+            .map(|s| f64::from(s * s))
+            .sum();
         let mut best = (nearest, f64::NEG_INFINITY);
         for k in 0..=seek {
             let pos = lo + k as isize;
@@ -223,7 +238,10 @@ fn read(buf: &AudioBuffer, frame: isize) -> [f32; 2] {
         Ok(i) if i * 2 + 1 < buf.samples.len() => {
             let l = buf.samples[i * 2];
             let r = buf.samples[i * 2 + 1];
-            [if l.is_finite() { l } else { 0.0 }, if r.is_finite() { r } else { 0.0 }]
+            [
+                if l.is_finite() { l } else { 0.0 },
+                if r.is_finite() { r } else { 0.0 },
+            ]
         }
         _ => [0.0; 2],
     }
@@ -256,7 +274,10 @@ fn direct(buf: &AudioBuffer, at: f64) -> [f32; 2] {
 }
 
 fn crossfade(from: [f32; 2], to: [f32; 2], w: f32) -> [f32; 2] {
-    [from[0] + (to[0] - from[0]) * w, from[1] + (to[1] - from[1]) * w]
+    [
+        from[0] + (to[0] - from[0]) * w,
+        from[1] + (to[1] - from[1]) * w,
+    ]
 }
 
 #[cfg(test)]
@@ -273,20 +294,37 @@ mod tests {
                 [s, s]
             })
             .collect();
-        AudioBuffer { sample_rate: RATE, channels: 2, samples }
+        AudioBuffer {
+            sample_rate: RATE,
+            channels: 2,
+            samples,
+        }
     }
 
     /// Plays `buf` from 0 with the clock at `rate` per output frame; left channel.
-    fn play(s: &mut Stretcher, buf: &AudioBuffer, from: f64, rate: f64, stretch: bool, frames: usize) -> Vec<f32> {
-        (0..frames).map(|i| s.frame(buf, from + i as f64 * rate, rate, stretch)[0]).collect()
+    fn play(
+        s: &mut Stretcher,
+        buf: &AudioBuffer,
+        from: f64,
+        rate: f64,
+        stretch: bool,
+        frames: usize,
+    ) -> Vec<f32> {
+        (0..frames)
+            .map(|i| s.frame(buf, from + i as f64 * rate, rate, stretch)[0])
+            .collect()
     }
 
     fn crossings(out: &[f32]) -> usize {
-        out.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count()
+        out.windows(2)
+            .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+            .count()
     }
 
     fn max_step(out: &[f32]) -> f32 {
-        out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+        out.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
     }
 
     #[test]
@@ -341,6 +379,9 @@ mod tests {
         let out = play(&mut s, &buf, 0.0, 0.5, true, 2 * RATE as usize);
         let onset = out.iter().position(|v| v.abs() > 0.01).unwrap();
         let ms = onset as f64 * 1000.0 / f64::from(RATE);
-        assert!((ms - 1000.0).abs() < 20.0, "tone starts at {ms} ms of output");
+        assert!(
+            (ms - 1000.0).abs() < 20.0,
+            "tone starts at {ms} ms of output"
+        );
     }
 }

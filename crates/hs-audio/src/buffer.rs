@@ -45,7 +45,9 @@ impl AudioBuffer {
     /// The loudest channel of frame `i`, as an absolute value.
     pub fn frame_level(&self, i: usize) -> f32 {
         let ch = self.channels.max(1) as usize;
-        self.samples[i * ch..(i + 1) * ch].iter().fold(0.0, |m, s| m.max(s.abs()))
+        self.samples[i * ch..(i + 1) * ch]
+            .iter()
+            .fold(0.0, |m, s| m.max(s.abs()))
     }
 
     /// First frame whose level reaches `threshold`, if any.
@@ -58,7 +60,10 @@ impl AudioBuffer {
         let from = self.channels.max(1) as usize;
         let to = channels.max(1) as usize;
         if from == to {
-            return AudioBuffer { channels: to as u16, ..self.clone() };
+            return AudioBuffer {
+                channels: to as u16,
+                ..self.clone()
+            };
         }
         let mut samples = Vec::with_capacity(self.frames().saturating_mul(to));
         for frame in self.samples.chunks_exact(from) {
@@ -68,7 +73,11 @@ impl AudioBuffer {
                 _ => samples.extend((0..to).map(|c| frame.get(c).copied().unwrap_or(0.0))),
             }
         }
-        AudioBuffer { sample_rate: self.sample_rate, channels: to as u16, samples }
+        AudioBuffer {
+            sample_rate: self.sample_rate,
+            channels: to as u16,
+            samples,
+        }
     }
 
     /// The sound without its leading and trailing silence (D-180), or `None` when there
@@ -95,7 +104,9 @@ impl AudioBuffer {
         }
         let threshold = peak * SILENCE_SHARE;
         let first = self.first_frame_above(threshold)?;
-        let last = (0..self.frames()).rev().find(|&i| self.frame_level(i) >= threshold)?;
+        let last = (0..self.frames())
+            .rev()
+            .find(|&i| self.frame_level(i) >= threshold)?;
         if first == 0 && last + 1 == self.frames() {
             return None;
         }
@@ -104,7 +115,9 @@ impl AudioBuffer {
 
     /// Drops the first `frames` frames.
     pub fn trim_start(&mut self, frames: usize) {
-        let n = frames.saturating_mul(self.channels.max(1) as usize).min(self.samples.len());
+        let n = frames
+            .saturating_mul(self.channels.max(1) as usize)
+            .min(self.samples.len());
         self.samples.drain(..n);
     }
 
@@ -117,7 +130,8 @@ impl AudioBuffer {
         if keep >= self.frames() {
             return self.clone();
         }
-        let fade = ((f64::from(fade_ms) * rate / 1000.0).round() as usize).min(self.frames() - keep);
+        let fade =
+            ((f64::from(fade_ms) * rate / 1000.0).round() as usize).min(self.frames() - keep);
         let ch = self.channels.max(1) as usize;
         let mut samples = self.samples[..(keep + fade) * ch].to_vec();
         for i in 0..fade {
@@ -126,7 +140,11 @@ impl AudioBuffer {
                 *s *= gain;
             }
         }
-        AudioBuffer { sample_rate: self.sample_rate, channels: self.channels, samples }
+        AudioBuffer {
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+            samples,
+        }
     }
 
     /// Appends silence until the buffer is at least `frames` long.
@@ -146,20 +164,38 @@ mod tests {
     fn silence_is_cut_from_both_ends_relative_to_the_peak() {
         // D-180: 2 frames of digital silence, a frame at -66 dB, the sound, a -54 dB
         // tail (kept: it is above -60 dB), then silence.
-        let samples = vec![0.0, 0.0, 0.0, 0.0, 0.0005, -0.0005, 1.0, -1.0, 0.5, 0.4, 0.002, 0.002, 0.0, 0.0];
-        let buf = AudioBuffer { sample_rate: 1000, channels: 2, samples };
+        let samples = vec![
+            0.0, 0.0, 0.0, 0.0, 0.0005, -0.0005, 1.0, -1.0, 0.5, 0.4, 0.002, 0.002, 0.0, 0.0,
+        ];
+        let buf = AudioBuffer {
+            sample_rate: 1000,
+            channels: 2,
+            samples,
+        };
         let trimmed = buf.without_silence().unwrap();
         assert_eq!(trimmed.samples, vec![1.0, -1.0, 0.5, 0.4, 0.002, 0.002]);
-        assert_eq!(trimmed.without_silence(), None, "trimming twice changes nothing");
+        assert_eq!(
+            trimmed.without_silence(),
+            None,
+            "trimming twice changes nothing"
+        );
         // A quiet sound is judged against its own peak, not full scale.
-        let quiet = AudioBuffer { sample_rate: 1000, channels: 1, samples: vec![0.0, 0.01, 0.005, 0.0] };
+        let quiet = AudioBuffer {
+            sample_rate: 1000,
+            channels: 1,
+            samples: vec![0.0, 0.01, 0.005, 0.0],
+        };
         assert_eq!(quiet.without_silence().unwrap().samples, vec![0.01, 0.005]);
         assert_eq!(AudioBuffer::silent(1000, 1, 10).without_silence(), None);
     }
 
     #[test]
     fn channel_conversion() {
-        let mono = AudioBuffer { sample_rate: 8, channels: 1, samples: vec![0.5, -0.5] };
+        let mono = AudioBuffer {
+            sample_rate: 8,
+            channels: 1,
+            samples: vec![0.5, -0.5],
+        };
         let stereo = mono.with_channels(2);
         assert_eq!(stereo.samples, vec![0.5, 0.5, -0.5, -0.5]);
         assert_eq!(stereo.with_channels(1), mono);
@@ -168,20 +204,39 @@ mod tests {
     #[test]
     fn a_cut_keeps_the_start_and_fades_out_but_never_lengthens() {
         // 1 kHz stereo, 1 s of full level.
-        let b = AudioBuffer { sample_rate: 1000, channels: 2, samples: vec![1.0; 2000] };
+        let b = AudioBuffer {
+            sample_rate: 1000,
+            channels: 2,
+            samples: vec![1.0; 2000],
+        };
         let cut = b.cut(250, 60);
         assert_eq!(cut.frames(), 310);
-        assert!(cut.samples[..500].iter().all(|&s| s == 1.0), "kept part untouched");
+        assert!(
+            cut.samples[..500].iter().all(|&s| s == 1.0),
+            "kept part untouched"
+        );
         let fade: Vec<f32> = cut.samples[500..].chunks(2).map(|f| f[0]).collect();
         assert!(fade.windows(2).all(|w| w[1] < w[0]), "the fade falls");
         assert_eq!(*fade.last().unwrap(), 0.0, "ends silent");
-        assert_eq!(b.cut(1000, 60), b, "a sound no longer than the cut is unchanged");
-        assert_eq!(b.cut(980, 60).frames(), 1000, "the fade stops at the sound's end");
+        assert_eq!(
+            b.cut(1000, 60),
+            b,
+            "a sound no longer than the cut is unchanged"
+        );
+        assert_eq!(
+            b.cut(980, 60).frames(),
+            1000,
+            "the fade stops at the sound's end"
+        );
     }
 
     #[test]
     fn trim_and_pad() {
-        let mut b = AudioBuffer { sample_rate: 8, channels: 2, samples: vec![0.0, 0.0, 0.1, 0.2, 0.3, 0.4] };
+        let mut b = AudioBuffer {
+            sample_rate: 8,
+            channels: 2,
+            samples: vec![0.0, 0.0, 0.1, 0.2, 0.3, 0.4],
+        };
         assert_eq!(b.first_frame_above(0.05), Some(1));
         b.trim_start(1);
         assert_eq!(b.samples, vec![0.1, 0.2, 0.3, 0.4]);

@@ -223,8 +223,16 @@ impl Engine {
                 .spawn(move || run_output(rx, clock, stop, ready_tx))
                 .map_err(|e| EngineError::Device(e.to_string()))?
         };
-        let sample_rate = ready_rx.recv().map_err(|_| EngineError::Device("audio thread exited".into()))??;
-        Ok(Self { tx, clock, sample_rate, stop, thread: Some(thread) })
+        let sample_rate = ready_rx
+            .recv()
+            .map_err(|_| EngineError::Device("audio thread exited".into()))??;
+        Ok(Self {
+            tx,
+            clock,
+            sample_rate,
+            stop,
+            thread: Some(thread),
+        })
     }
 
     /// The mixer rate. Buffers sent to the engine must be stereo at this rate.
@@ -283,7 +291,9 @@ impl Drop for Engine {
 /// The default output device and the config to open it with. `rate` is the mixer's
 /// rate once it has one; `None` on the first open, which takes the device's own.
 fn default_output(rate: Option<u32>) -> Result<(cpal::Device, SupportedStreamConfig), EngineError> {
-    let device = cpal::default_host().default_output_device().ok_or(EngineError::NoDevice)?;
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or(EngineError::NoDevice)?;
     let default = device.default_output_config();
     if cfg!(windows)
         && let (Some(rate), Ok(default)) = (rate, &default)
@@ -407,9 +417,7 @@ fn choose_config(
         .collect();
     candidates.sort_by_key(|r| rank(r));
     if let Some(rate) = rate
-        && let Some(config) = candidates
-            .iter()
-            .find_map(|r| r.try_with_sample_rate(rate))
+        && let Some(config) = candidates.iter().find_map(|r| r.try_with_sample_rate(rate))
     {
         return Ok(config);
     }
@@ -552,7 +560,9 @@ fn run_output(
             // pile up in the channel waiting for a device to return.
             {
                 let mut state = output.render.lock().unwrap_or_else(|e| e.into_inner());
-                let RenderState { rx, mixer, seeks, .. } = &mut *state;
+                let RenderState {
+                    rx, mixer, seeks, ..
+                } = &mut *state;
                 while let Ok(command) = rx.try_recv() {
                     if matches!(command, Command::Seek(_)) {
                         *seeks += 1;
@@ -608,7 +618,9 @@ fn open_stream(
         // DSD, or a format a later cpal adds.
         other => return Err(EngineError::Format(other.to_string())),
     }?;
-    stream.play().map_err(|e| EngineError::Device(e.to_string()))?;
+    stream
+        .play()
+        .map_err(|e| EngineError::Device(e.to_string()))?;
     Ok(Live { stream, failed })
 }
 
@@ -640,7 +652,12 @@ where
                     data.fill(T::EQUILIBRIUM);
                     return;
                 };
-                let RenderState { rx, mixer, block, seeks } = &mut *state;
+                let RenderState {
+                    rx,
+                    mixer,
+                    block,
+                    seeks,
+                } = &mut *state;
                 while let Ok(command) = rx.try_recv() {
                     if matches!(command, Command::Seek(_)) {
                         *seeks += 1;
@@ -648,7 +665,10 @@ where
                     mixer.handle(command);
                 }
                 let stamp = info.timestamp();
-                let latency = stamp.playback.duration_since(stamp.callback).min(MAX_LATENCY);
+                let latency = stamp
+                    .playback
+                    .duration_since(stamp.callback)
+                    .min(MAX_LATENCY);
                 let heard_at = Instant::now() + latency;
                 let position_ms = mixer.position_ms();
 

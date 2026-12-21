@@ -94,12 +94,22 @@ impl HitObject {
                         .map_err(|_| invalid(line_no, "slider has an invalid length"))?,
                     None => 0.0,
                 };
-                if obj.slides == 0 || obj.slides > 100_000 || !obj.length.is_finite() || obj.length < 0.0 {
-                    return Err(invalid(line_no, "slider has an invalid length or repeat count"));
+                if obj.slides == 0
+                    || obj.slides > 100_000
+                    || !obj.length.is_finite()
+                    || obj.length < 0.0
+                {
+                    return Err(invalid(
+                        line_no,
+                        "slider has an invalid length or repeat count",
+                    ));
                 }
                 let edges = obj.slides as usize + 1;
                 obj.edge_sounds = match obj.field(8) {
-                    Some(s) => s.split('|').map(|v| HitsoundFlags(v.trim().parse().unwrap_or(0))).collect(),
+                    Some(s) => s
+                        .split('|')
+                        .map(|v| HitsoundFlags(v.trim().parse().unwrap_or(0)))
+                        .collect(),
                     None => vec![obj.hitsound; edges],
                 };
                 obj.edge_sets = match obj.field(9) {
@@ -138,7 +148,10 @@ impl HitObject {
             HitObjectKind::Hold => self.field(5)?.split(':').next()?,
             _ => return None,
         };
-        raw.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v as i32)
+        raw.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|v| v as i32)
     }
 
     fn field(&self, i: usize) -> Option<&str> {
@@ -159,7 +172,12 @@ impl HitObject {
             HitObjectKind::Circle => set_field(&mut out, 5, self.hit_sample.serialize()),
             HitObjectKind::Spinner => set_field(&mut out, 6, self.hit_sample.serialize()),
             HitObjectKind::Slider => {
-                let sounds = self.edge_sounds.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join("|");
+                let sounds = self
+                    .edge_sounds
+                    .iter()
+                    .map(|f| f.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join("|");
                 let sets = self
                     .edge_sets
                     .iter()
@@ -171,8 +189,16 @@ impl HitObject {
                 set_field(&mut out, 10, self.hit_sample.serialize());
             }
             HitObjectKind::Hold => {
-                let end = out.get(5).and_then(|s| s.split(':').next()).unwrap_or("0").to_owned();
-                set_field(&mut out, 5, format!("{end}:{}", self.hit_sample.serialize()));
+                let end = out
+                    .get(5)
+                    .and_then(|s| s.split(':').next())
+                    .unwrap_or("0")
+                    .to_owned();
+                set_field(
+                    &mut out,
+                    5,
+                    format!("{end}:{}", self.hit_sample.serialize()),
+                );
             }
         }
         out.join(",")
@@ -180,7 +206,9 @@ impl HitObject {
 }
 
 fn parse_edge_set(s: &str) -> (SampleSet, SampleSet) {
-    let mut it = s.split(':').map(|v| v.trim().parse::<u32>().ok().and_then(SampleSet::from_index));
+    let mut it = s
+        .split(':')
+        .map(|v| v.trim().parse::<u32>().ok().and_then(SampleSet::from_index));
     let normal = it.next().flatten().unwrap_or_default();
     let addition = it.next().flatten().unwrap_or_default();
     (normal, addition)
@@ -228,17 +256,26 @@ mod tests {
     fn spinner_hold_and_spaced_edge_sounds_round_trip() {
         let spinner = "256,192,1000,8,4,3000,2:0:0:0:";
         let s = HitObject::parse(spinner, 0).unwrap();
-        assert_eq!((s.kind, s.explicit_end_time()), (HitObjectKind::Spinner, Some(3000)));
+        assert_eq!(
+            (s.kind, s.explicit_end_time()),
+            (HitObjectKind::Spinner, Some(3000))
+        );
         assert_eq!(s.serialize(), spinner);
 
         let hold = "64,192,1500,128,0,2500:0:0:0:0:";
         let h = HitObject::parse(hold, 0).unwrap();
-        assert_eq!((h.kind, h.explicit_end_time()), (HitObjectKind::Hold, Some(2500)));
+        assert_eq!(
+            (h.kind, h.explicit_end_time()),
+            (HitObjectKind::Hold, Some(2500))
+        );
         assert_eq!(h.serialize(), hold);
 
         let spaced = "100,100,2000,2,0,B|200:200,1,140, 2 | 8 ,0:0|0:0,0:0:0:0:";
         let sl = HitObject::parse(spaced, 0).unwrap();
         assert_eq!(sl.edge_sounds, vec![HitsoundFlags(2), HitsoundFlags(8)]);
-        assert_eq!(crate::OsuDocument::parse(&format!("[HitObjects]\n{spaced}\n")).serialize(), format!("[HitObjects]\n{spaced}\n"));
+        assert_eq!(
+            crate::OsuDocument::parse(&format!("[HitObjects]\n{spaced}\n")).serialize(),
+            format!("[HitObjects]\n{spaced}\n")
+        );
     }
 }

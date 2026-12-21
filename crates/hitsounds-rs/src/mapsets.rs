@@ -7,8 +7,7 @@
 
 use crate::{
     app::Intent,
-    i18n,
-    theme as t,
+    i18n, theme as t,
     views::{Emit, path_label},
     widgets::{self, Segment},
     worker::Job,
@@ -82,7 +81,11 @@ pub struct Songs {
     index: Option<Arc<SongIndex>>,
     /// Monotonic generation bumped whenever `index` changes (avoids raw-pointer ABA).
     generation: u64,
-    cache_load: Option<(PathBuf, Option<PathBuf>, std::sync::mpsc::Receiver<Option<SongIndex>>)>,
+    cache_load: Option<(
+        PathBuf,
+        Option<PathBuf>,
+        std::sync::mpsc::Receiver<Option<SongIndex>>,
+    )>,
     scan: Option<Scan>,
     error: Option<String>,
     /// The folder `index` was loaded or scanned for.
@@ -108,8 +111,8 @@ impl Songs {
                 if std::thread::Builder::new()
                     .name("hitsounds-rs-songs-cache".into())
                     .spawn(move || {
-                        let loaded = SongIndex::load(&cache_path)
-                            .filter(|index| index.root == wanted);
+                        let loaded =
+                            SongIndex::load(&cache_path).filter(|index| index.root == wanted);
                         let _ = tx.send(loaded);
                         repaint.request_repaint();
                     })
@@ -145,12 +148,9 @@ impl Songs {
                             self.generation = self.generation.wrapping_add(1);
                         }
                         let repaint = ctx.clone();
-                        self.scan = Some(Scan::start(
-                            root,
-                            cache,
-                            self.index.clone(),
-                            move || repaint.request_repaint(),
-                        ));
+                        self.scan = Some(Scan::start(root, cache, self.index.clone(), move || {
+                            repaint.request_repaint()
+                        }));
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -163,12 +163,9 @@ impl Songs {
                     self.cache_load = None;
                     if self.root.as_deref() == Some(root.as_path()) {
                         let repaint = ctx.clone();
-                        self.scan = Some(Scan::start(
-                            root,
-                            cache,
-                            self.index.clone(),
-                            move || repaint.request_repaint(),
-                        ));
+                        self.scan = Some(Scan::start(root, cache, self.index.clone(), move || {
+                            repaint.request_repaint()
+                        }));
                     }
                 }
             }
@@ -252,11 +249,16 @@ impl Picker {
             Sort::Artist => rows.sort_by_cached_key(|i| (lower(&m(i).artist), lower(&m(i).title))),
             Sort::Title => rows.sort_by_cached_key(|i| (lower(&m(i).title), lower(&m(i).artist))),
         }
-        let query_changed = self.rows_for.as_ref().is_none_or(|(q, ..)| *q != self.query);
+        let query_changed = self
+            .rows_for
+            .as_ref()
+            .is_none_or(|(q, ..)| *q != self.query);
         self.rows = rows;
         self.rows_for = Some(key);
         let still_listed = self.selected.as_ref().is_some_and(|folder| {
-            self.rows.iter().any(|&i| index.mapsets[i].folder == *folder)
+            self.rows
+                .iter()
+                .any(|&i| index.mapsets[i].folder == *folder)
         });
         if query_changed || !still_listed {
             self.selected = self
@@ -310,8 +312,8 @@ impl Picker {
                 };
                 if step != 0 {
                     let last = self.rows.len() as isize - 1;
-                    let next = position(self, index)
-                        .map_or(0, |p| (p as isize + step).clamp(0, last));
+                    let next =
+                        position(self, index).map_or(0, |p| (p as isize + step).clamp(0, last));
                     self.selected = Some(index.mapsets[self.rows[next as usize]].folder.clone());
                     moved = true;
                 }
@@ -352,8 +354,16 @@ impl Picker {
 
                 ui.horizontal(|ui| {
                     let texts = [
-                        (Sort::Changed, "mapsets-sort-newest", "mapsets-sort-newest-hint"),
-                        (Sort::Artist, "mapsets-sort-artist", "mapsets-sort-artist-hint"),
+                        (
+                            Sort::Changed,
+                            "mapsets-sort-newest",
+                            "mapsets-sort-newest-hint",
+                        ),
+                        (
+                            Sort::Artist,
+                            "mapsets-sort-artist",
+                            "mapsets-sort-artist-hint",
+                        ),
                         (Sort::Title, "mapsets-sort-title", "mapsets-sort-title-hint"),
                     ]
                     .map(|(value, label, hint)| (value, i18n::t(label), i18n::t(hint)));
@@ -411,7 +421,12 @@ impl Picker {
                     .zip(selected_row)
                     .map(|(index, row)| &index.mapsets[self.rows[row]])
                     .filter(|m| m.editable())
-                    .map(|m| index.as_deref().expect("selected from the index").path_of(m));
+                    .map(|m| {
+                        index
+                            .as_deref()
+                            .expect("selected from the index")
+                            .path_of(m)
+                    });
                 if (self.footer(ui, cx, selection.clone(), emit) || choose) && selection.is_some() {
                     chosen = Some(selection);
                 }
@@ -426,10 +441,7 @@ impl Picker {
     fn subtitle(&self, projects_dir: Option<&Path>) -> String {
         match &self.purpose {
             Purpose::Create => match projects_dir {
-                Some(dir) => i18n::tf(
-                    "mapsets-subtitle-create",
-                    &[("folder", plain(dir).into())],
-                ),
+                Some(dir) => i18n::tf("mapsets-subtitle-create", &[("folder", plain(dir).into())]),
                 None => i18n::t("mapsets-subtitle-create-ask"),
             },
             Purpose::Change => i18n::t("mapsets-subtitle-change"),
@@ -444,7 +456,13 @@ impl Picker {
     }
 
     /// The count, refresh state and folder. True when Refresh was clicked.
-    fn status_line(&self, ui: &mut Ui, cx: &Env<'_>, root: &Path, index: Option<&SongIndex>) -> bool {
+    fn status_line(
+        &self,
+        ui: &mut Ui,
+        cx: &Env<'_>,
+        root: &Path,
+        index: Option<&SongIndex>,
+    ) -> bool {
         let mut refresh = false;
         ui.horizontal(|ui| {
             let count = index.map_or(0, |i| i.mapsets.len());
@@ -494,7 +512,13 @@ impl Picker {
     }
 
     /// The rows; returns a double-clicked mapset.
-    fn list(&mut self, ui: &mut Ui, index: &SongIndex, selected: Option<usize>, moved: bool) -> Option<PathBuf> {
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        index: &SongIndex,
+        selected: Option<usize>,
+        moved: bool,
+    ) -> Option<PathBuf> {
         let mut picked = None;
         let now = now_ms();
         ScrollArea::vertical()
@@ -522,7 +546,13 @@ impl Picker {
     }
 
     /// Browse, Cancel and the action. True when the action was clicked.
-    fn footer(&self, ui: &mut Ui, cx: &Env<'_>, selection: Option<PathBuf>, emit: Emit<'_>) -> bool {
+    fn footer(
+        &self,
+        ui: &mut Ui,
+        cx: &Env<'_>,
+        selection: Option<PathBuf>,
+        emit: Emit<'_>,
+    ) -> bool {
         let mut act = false;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(cx.available, |ui| {
@@ -593,7 +623,12 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if !editable {
                 widgets::tag(ui, unusable_reason(mapset), t::DIM);
-            } else if mapset.diffs.iter().filter(|d| d.editable()).all(|d| d.mode == 2) {
+            } else if mapset
+                .diffs
+                .iter()
+                .filter(|d| d.editable())
+                .all(|d| d.mode == 2)
+            {
                 widgets::tag(ui, i18n::t("mapsets-tag-catch"), t::MUTED);
             }
             if let Some(id) = mapset.set_id {
@@ -610,7 +645,10 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
     });
     let mut details = Vec::new();
     if !mapset.creator.is_empty() {
-        details.push(i18n::tf("mapsets-mapped-by", &[("creator", mapset.creator.as_str().into())]));
+        details.push(i18n::tf(
+            "mapsets-mapped-by",
+            &[("creator", mapset.creator.as_str().into())],
+        ));
     }
     let names: Vec<&str> = mapset
         .diffs
@@ -622,7 +660,11 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
     if !names.is_empty() {
         details.push(names.join(", "));
     }
-    let others = mapset.diffs.iter().filter(|d| editable && !d.editable()).count();
+    let others = mapset
+        .diffs
+        .iter()
+        .filter(|d| editable && !d.editable())
+        .count();
     if others > 0 {
         details.push(i18n::tf("mapsets-other-modes", &[("count", others.into())]));
     }
@@ -630,9 +672,13 @@ fn mapset_row(ui: &mut Ui, mapset: &MapsetEntry, selected: bool, now: u64) -> eg
         details.push(ago(now.saturating_sub(mapset.modified)));
     }
     child.add(
-        Label::new(t::muted(details.join("  ·  ")).size(12.0).color(meta_colour))
-            .truncate()
-            .selectable(false),
+        Label::new(
+            t::muted(details.join("  ·  "))
+                .size(12.0)
+                .color(meta_colour),
+        )
+        .truncate()
+        .selectable(false),
     );
     let response = if editable {
         response
