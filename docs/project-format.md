@@ -171,6 +171,21 @@ projects upgrade on load: `mute_slider_slides: true` migrates to `silent` on `sl
 and `whistle.all`, `mute_slider_ticks: true` migrates to `silent` on `tick.all`, and
 the legacy booleans are dropped on the next save.
 
+**Format 4** (D-176 to D-181) adds per-channel `row_height`, `group`, `stacked`,
+`level` (mix-ratio envelope), project `groups`, `patterns`, `clips`, `next_group_id`,
+`next_pattern_id`, and `next_clip_id`.
+
+**Format 5** (D-202, D-203, D-206) adds:
+- `export.default_hitnormal` (`source`, `sample_set`, `volume`, `merge_with_hitnormals`),
+  migrated from legacy `export.addition_only_normal` on load (`skin_default` →
+  `difficulty`);
+- `FallbackTarget` on `fallback` and `diffs[].fallback` (`null` = `none`, integer =
+  `channel`, `"default_hitnormal"` = `default_hitnormal`);
+- per-channel `sample_fx` (`gain`, `soft_clip`, `start_ms`, `end_ms`, `fade_out_ms`,
+  `anti_click_in`, `speed`, `keep_pitch`, omitted when default) and quantized `fx` on
+  `schema` `Source::File` entries (omitted when `None`);
+- `offset_ticks` on `clips[]` (default `0`, omitted when `0`) for left-edge clip trims.
+
 ## Compatibility rules
 - Bump `format_version` for any change that older builds would misread. `Project::load`
   refuses files that are too new.

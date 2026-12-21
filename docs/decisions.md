@@ -28,6 +28,10 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-195 to D-199 | Large sample libraries (built): no file limit and a scanner off the job worker, a compact front-coded index per library folder, a folder-table listing with index rows, Recent, Favourites, search in a folder, a terse Browser, a long-path-aware manifest | [decisions/large-libraries.md](decisions/large-libraries.md) |
 | D-200 | Mixer faders turn with the wheel: 1 % a notch, 5 % with Shift, one undo step per turn | [decisions/mixer-wheel.md](decisions/mixer-wheel.md) |
 | D-201 | App icon is a mascot: a mint-haired chibi over step pads in the app's teal, drawn as a hand-made SVG, ReqTrac's sibling, no osu! circle | [decisions/branding.md](decisions/branding.md) |
+| D-202 | Default hitnormal: custom file in Project settings, unified `FallbackTarget`, smart index filling, opt-in merge under explicit hitnormals (format 5) | [decisions/default-hitnormal.md](decisions/default-hitnormal.md) |
+| D-203 | Sample shaping (`SampleFx`): gain 10–400 %, hard/soft clip, source-ms trim & fade-out, varispeed + attack-preserving WSOLA keep-pitch, float clipping waveform (format 5) | [decisions/sample-shaping.md](decisions/sample-shaping.md) |
+| D-204 to D-205 | Timeline QoL: edge auto-scrolling across all drags with song-time/content-Y anchors; precise 1 % volume entry across Mixer, Hit volume lane and rack knob | [decisions/timeline-qol.md](decisions/timeline-qol.md) |
+| D-206 | FL-style pattern clips: Pattern Picker + rail selector, auto-packed multi-row Clips with mini previews, left-edge trim (`offset_ticks`), Playlist gestures, true-to-osu! Pattern Loop, locked Edit-in-Place (format 5) | [decisions/pattern-clips-fl.md](decisions/pattern-clips-fl.md) |
 
 ## Answered questions
 

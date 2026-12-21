@@ -107,3 +107,41 @@ lists only hits that are on the base layer. Tests: `hs-core`
 | A hit edited in a lane | *Claude's call:* it leaves the clip; the pattern lays it again on its next edit. *Make unique* and *Convert to hits* keep exceptions. |
 | Moving and stretching | *Claude's call:* by the current snap; a moved clip keeps its length in beats. |
 | Timing changes | *Claude's call:* clip hits stay put like any hit (D-32); the next layout uses the new grid. |
+
+## 23.6 FL-style pattern workflow (v1.5.0, D-206, format 5)
+
+Extends §23.1–§23.4 while keeping patterns **Base-only and sample-channel-only**
+(D-182):
+
+- **Pattern Picker & rail selector:** the left Browser dock (`F8`) gets a
+  `Samples | Patterns` segmented tab listing every pattern with colour bar, name, beat
+  length, clip count, `▶`/`■` Loop preview, `+ New pattern`, active brush selection,
+  double-click edit, and right-click menu. The Clips rail header also gets a compact
+  active-pattern dropdown pill so stamping works even with the Browser closed.
+- **Multi-row Playlist Clips area & left-edge trim:** overlapping clips auto-pack into
+  stacked visual rows (pure view state, zero format field) while keeping the D-183
+  amber overlap marker so mixed hits remain visible. Each clip renders mini coloured
+  hit ticks inside its block across repeats. `Clip` gains `offset_ticks: u32` (default
+  `0`, format 5) so dragging a clip's left edge trims or extends its start without
+  shifting pattern phase.
+- **FL Playlist gestures & shortcuts:** Draw click on empty Clips space stamps the
+  active pattern; Paint drag paints back-to-back copies; dragging a clip moves it (with
+  edge auto-scroll, D-204); `Ctrl+click` toggles clip multi-selection (matching lanes);
+  `Shift+drag` clones selected clip(s); box-select on empty Clips space multi-selects;
+  `Ctrl+B` (`Action::DuplicateClip`, rebindable per D-92) duplicates selected clip(s)
+  right after; `take_clipboard` routes `Ctrl+C`/`X`/`V` to clips when Clips owns the
+  active selection (refusing clip paste on difficulty layers).
+- **True-to-osu! Pattern Loop & upgraded Pattern Editor:** `▶ Loop` plays the pattern
+  at the playhead's redline BPM through `packages_for → resolve → SampleLibrary::render`
+  (preserving D-26) with a live step highlight; pressing Space stops an active loop.
+  The Pattern Editor adds a header pattern switcher, channel mute/solo dots bound to
+  `Channel::muted`/`solo` (D-14a), `×2` (double pattern & steps, capped at 64 beats),
+  and *Clear*.
+- **Explicit locked Edit-in-Place mode:** triggered from the clip menu or Pattern
+  Editor (Base only). Spotlights the clip's first repeat span on the real Base channel
+  lanes, dims and locks edits outside that span, displays a banner (`Editing "<name>"
+  (used by N clips) · [Step grid] [Done (Esc)]`), ghosts unreachable steps on shortened
+  clips, rounds edits to 1/48 beat, and re-lays every clip of the pattern live.
+- **Clip ownership band:** clip spans render a faint pattern-coloured translucent band
+  behind the Base lanes (with pattern name on hover), keeping hit glyphs uncluttered
+  alongside D-134 and D-178 marks.

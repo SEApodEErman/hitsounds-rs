@@ -228,6 +228,13 @@ copying.
    missing `<set>-hitnormal<index>` file resolves to the exact index-0 skin/default
    sample handle, so leaving empty objects on a preceding custom index behaves identically
    to index 0.
+7. **Custom default hitnormal slot filling and opt-in hitnormal layering** (D-202).
+   Filling a custom `<set>-hitnormal<index>` slot on indices ridden by empty objects
+   (or across all exported indices in Hitsound-only / Base diff export) and optionally
+   mixing the default hitnormal underneath explicit hitnormal channels in `resolve()`
+   follow §1–§2's lookup and hierarchy rules. **Unverified in game:** real-mapset
+   playback of filled custom-index default hitnormal slots and merged hitnormals in
+   osu!stable.
 
 ## 9. Editor conventions hitsounds-rs mirrors (UI only)
 
