@@ -41,6 +41,8 @@ file you need.
 - `docs/roadmap.md` → `docs/roadmap/<topic>.md`: what is built and what is next.
 - `docs/findings.md`: how osu!stable hitsounds actually work. Its Contents line jumps
   to the right section.
+- `docs/code-tour.md`: which file holds what, and the path of one edit. Written for
+  people; update it when a file it names moves.
 - `docs/architecture.md`: crate layout and the rules between crates.
 
 The UI bar is flagship polish (D-55).
@@ -65,6 +67,9 @@ The UI bar is flagship polish (D-55).
   an entry in `THIRD_PARTY_NOTICES.md`.
 - After any change to `Cargo.lock`, run `python tools/third-party-licenses.py` and commit
   `THIRD_PARTY_LICENSES.txt` with it (D-208). CI fails if it is out of date.
+- Keep files findable by hand. Past about 1,000 lines, split a file by what it is for:
+  `foo.rs` keeps the main types, `foo/<part>.rs` holds the parts, each with a `//!` line
+  saying what it is for, and inline tests move to `foo/tests.rs`.
 - Never commit copyrighted test material (mapsets, songs, skins, samples). Use synthetic
   fixtures.
 - Never commit model weights or `.onnx` files (D-71).

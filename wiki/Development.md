@@ -31,6 +31,10 @@ every pull request.
 
 ## Layout
 
+To find your way in the code, start with the
+[code tour](https://github.com/SEApodEErman/hitsounds-rs/blob/main/docs/code-tour.md): the path
+of one edit, and which file to open to change what.
+
 ```text
 crates/
   osu-format/    lossless .osu reader and writer, greenline merge
@@ -39,7 +43,7 @@ crates/
   hs-export/     apply hitsounds to difficulties, WAV/OGG, backups and restore, ranking checks
   hs-separate/   drum stem separation (HT-Demucs FT drums through ONNX Runtime)
   hs-session/    editor session: project, undo, mapset watch, playback, separation, settings
-  hitsounds-rs/  the Windows app (egui and eframe)
+  hitsounds-rs/  the app (egui and eframe)
 docs/            design, decisions, osu! findings, methodology, file formats
 installer/       Inno Setup script
 tools/           ONNX Runtime fetch, Demucs export, packaging, demo mapset, wiki publish

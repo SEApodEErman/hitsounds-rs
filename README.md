@@ -105,6 +105,7 @@ bash tools/fetch-onnxruntime.sh                                        # macOS a
 cargo run -p hitsounds-rs --release
 ```
 
+New to the code? Start with the [code tour](docs/code-tour.md).
 See [Development](../../wiki/Development) for tests, the crate layout, the design
 documents in [`docs/`](docs/README.md) and how releases are made.
 

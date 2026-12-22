@@ -1,5 +1,8 @@
 # Architecture
 
+This is the reference: crates, rules, data flow and storage. If you are new to the code,
+start with the [code tour](code-tour.md).
+
 ## Overview
 
 ```text
@@ -18,7 +21,7 @@
   │ model,    │      │ apply, wav,  │  render mixes │ buffers,    │
   │ projection│      │ backup,      │               │ mix,        │
   │ packing,  │      │ RC checks    │               │ transport,  │
-  │ resolve   │      └──────┬───────┘               │ (cpal) M1   │
+  │ resolve   │      └──────┬───────┘               │ (cpal)      │
   └─────┬─────┘             │                       └─────────────┘
         └──────────┬────────┘
                    ▼
@@ -44,17 +47,19 @@
 |---|---|---|
 | `osu-format` | Line-preserving `.osu` document; typed timing points, hit objects, hit samples; greenline merge | `OsuDocument`, `TimingPoint`, `TimingPointChange`, `HitObject`, `HitSample` |
 | `hs-core` | Project file, channels (sample and instrument, with notes), diff profiles and overrides, projection, packing and index allocation, osu! playback resolution, the beat grid (`grid`), keysound kits (`kit`, `instrument`), and MIDI import: parsing, timing, grouping and the linked-reload difference (`midi`) | `Project`, `Channel`, `Note`, `InstrumentSource`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage`, `midi::{Midi, ImportSettings, MidiLink}` |
-| `hs-audio` | PCM buffers, offline mix, transport state; real-time engine (M1) with stable's 8-playback limit per file and the *cut short* check (`mixer::cut_short`); SoundFont rendering (`soundfont`, rustysynth) | `AudioBuffer`, `mix`, `Transport`, `Scheduled`, `soundfont::Font` |
+| `hs-audio` | PCM buffers, offline mix, transport state; real-time engine with stable's 8-playback limit per file and the *cut short* check (`mixer::cut_short`); SoundFont rendering (`soundfont`, rustysynth) | `AudioBuffer`, `mix`, `Transport`, `Scheduled`, `soundfont::Font` |
 | `hs-export` | Apply hits to a diff, WAV and Ogg Vorbis encoding, backups and restore, ranking checks | `apply_hits`, `WrittenHit`, `blank_wav`, `encode`, `backup::{list_backups, restore_backup}`, `check_sample` |
 | `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, the pending hitsound import with its merges taken apart (`hs_import`, D-139), finding a hitsound diff's mapset (`import`), drum separation runs (stem write, reuse, out-of-date check), keysound kits and SoundFont renders (`keysounds`), the pending MIDI import and linked-file reload (`midi_import`, `Session::check_links`), app settings with saved MIDI mappings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `hs_import::PendingHitsounds`, `separation::Separation`, `keysounds::Keysounds`, `midi_import::PendingImport`, `songs::{SongIndex, Scan}` |
 | `hs-separate` | Drum stem separation (D-70 to D-73): HT-Demucs FT drums through ONNX Runtime on the CPU, torch-compatible STFT and chunked overlap-add. Pure: audio in, drum audio out; loads only ONNX Runtime and the model from given paths | `separate`, `DrumsModel`, `SegmentModel`, `Progress` |
-| `hitsounds-rs` | The Windows app: egui views, worker thread, and Win32 chrome | `Studio`, `Worker` |
+| `hitsounds-rs` | The app: egui views, the worker thread, and the code for each OS in `platform/` | `Studio`, `Intent`, `Worker`, `Job` |
 
 ## Data flow
 
 ### Editing
-1. The UI edits the `Project` (channels, events, overrides) by sending `Edit`s through
-   `hs-session`. The core is the source of truth; the UI reads it every frame.
+1. The UI edits the `Project` (channels, events, overrides) by sending `Edit`s to the
+   worker thread, which runs them through `hs-session`. The core is the source of truth;
+   the UI draws the latest `ProjectView` the worker built from it. The code tour follows
+   [one edit all the way](code-tour.md#what-happens-when-you-turn-a-volume-knob).
 2. When the base layer or a diff profile changes, or a watched `.osu` changes, the
    affected diffs are re-projected and the UI draws the new projection and warnings.
    Projection is linear in events + edges and cheap enough to rerun on every edit.
@@ -138,7 +143,7 @@ shell installs the keymap from `AppSettings::keybinds` each frame, and every sho
 check, menu label and tooltip reads it.
 
 - The timeline is custom-drawn with egui's painter; hit-testing is done by hand.
-- File watching (M5) uses the `notify` crate on the mapset folder, debounced. osu!
+- File watching uses the `notify` crate on the mapset folder, debounced. osu!
   writes a temp file and then renames it.
 - App-wide settings (`hs-session/src/settings.rs`) live in `settings.json` in the app's
   config folder: the skin folder (D-40), recent projects (D-41), sample library folders
@@ -148,8 +153,9 @@ check, menu label and tooltip reads it.
   `hitsounds-rs/src/mapsets.rs`). It runs on its own thread (`songs::Scan`), caches the
   list in `songs.json` next to `settings.json`, and seeds changed folders from osu!'s
   `osu!.db` (`hs-session/src/osudb.rs`) before falling back to `.osu` headers.
-- `hs-session/src/library.rs` lists library folders. `hitsounds-rs/src/chrome.rs` draws the
-  custom title bar (D-57) and turns Alt+Space into play/pause (D-46).
+- `hs-session/src/library.rs` lists library folders.
+- `hitsounds-rs/src/views/title_bar.rs` draws the title bar. `platform/windows.rs` holds the
+  Win32 window frame under it (D-57) and turns Alt+Space into play/pause (D-46).
 - The piano roll (`editor/piano_roll.rs`, D-97) is a bottom panel added after the side
   panels, so it spans the timeline's column; `Timeline::advance` moves the shared view
   before either draws (D-106 (8), D-108).
@@ -184,5 +190,5 @@ Nothing hitsounds-rs needs internally goes into the mapset folder (RC: no unused
   untouched. Fixtures must be synthetic or licensed; never commit real mapsets.
 - **Export verification**: after applying, `resolve` must reproduce the intended
   sounds. This is the same check export runs at runtime.
-- **Parity tests vs Mapping Tools** (M2): run the same layers through MT's Hitsound
+- **Parity tests vs Mapping Tools** (planned, not built): run the same layers through MT's Hitsound
   Studio and through hitsounds-rs, then compare the hitsound diff and sample sets.
