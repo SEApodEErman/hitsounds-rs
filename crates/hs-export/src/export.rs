@@ -25,7 +25,7 @@ mod samples;
 mod write;
 pub use hitsound_diff::{BASE_VERSION, is_base_file};
 pub use manifest::Manifest;
-pub(crate) use planning::{existing_samples, osu_file};
+pub(crate) use planning::{ExistingSample, existing_samples, osu_file};
 pub use planning::{plan, silent_notes};
 pub use write::execute;
 pub(crate) use write::{audio_filename, unix_ms};

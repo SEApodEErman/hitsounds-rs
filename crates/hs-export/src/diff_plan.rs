@@ -638,36 +638,7 @@ fn preview_with_mapset(
         }
     };
 
-    // Monitoring: drop inaudible channels, and whole hits that become empty, BEFORE
-    // resolving packages so `DiffPlan::from_projection` runs only once (D-14a).
-    let any_solo = project.channels.iter().any(|c| c.solo);
-    let all_audible = !any_solo && project.channels.iter().all(|c| !c.muted);
-    let mut silenced = HashSet::new();
-    if !all_audible {
-        let audible: HashSet<ChannelId> = project
-            .channels
-            .iter()
-            .filter(|c| !c.muted && (!any_solo || c.solo))
-            .map(|c| c.id)
-            .collect();
-        let key = |target: Target| match target {
-            Target::Edge(i) => (false, i),
-            Target::Tick(i) => (true, i),
-        };
-        for hit in &mut projection.hits {
-            // D-202: a default hitnormal fallback has no channel to mute.
-            let default_hitnormal = hit.kind == HitKind::Fallback && hit.channels.is_empty();
-            if matches!(hit.kind, HitKind::Matched | HitKind::Fallback) && !default_hitnormal {
-                hit.channels.retain(|c| audible.contains(c));
-                if hit.channels.is_empty() {
-                    silenced.insert(key(hit.target));
-                }
-            }
-        }
-        projection
-            .hits
-            .retain(|h| !silenced.contains(&key(h.target)));
-    }
+    let silenced = silence_muted(project, &mut projection);
     let mut plan = DiffPlan::from_projection(
         project,
         diff.map(|d| d.profile),
@@ -742,11 +713,11 @@ fn preview_with_mapset(
     );
     let sounds = edge_sounds(&plan.timeline, &objects, &points, general_set);
 
-    let file = |stem: &str| {
-        existing.as_ref().and_then(|files| {
-            let entry = files.get(stem)?;
-            Some((project.mapset_dir.join(&entry.file), entry.len))
-        })
+    let samples = SampleLookup {
+        project,
+        bodies: &plan.bodies,
+        schema: &schema_by_index,
+        existing: existing.as_ref(),
     };
     // D-202, as export: a muted end plays a default-filled hitnormal only when a
     // non-muted edge already makes that file exist.
@@ -785,7 +756,7 @@ fn preview_with_mapset(
                     if p.index != 0
                         && !generated
                         && let Some((path, _)) =
-                            sample_file_stem(p.set, p.sound, p.index).and_then(|s| file(&s))
+                            sample_file_stem(p.set, p.sound, p.index).and_then(|s| samples.file(&s))
                     {
                         content = single(Source::File { path, fx: None });
                     }
@@ -799,19 +770,102 @@ fn preview_with_mapset(
                 .collect(),
         })
         .collect();
-    let slider_sound = |obj: Option<usize>, p: SliderPlaying, end_ms| {
+    let sorted_points;
+    let tick_points = if points.windows(2).all(|w| w[0].time <= w[1].time) {
+        points.as_slice()
+    } else {
+        sorted_points = {
+            let mut v = points.clone();
+            v.sort_by(|a, b| a.time.total_cmp(&b.time));
+            v
+        };
+        sorted_points.as_slice()
+    };
+    for (i, &tick) in plan.timeline.ticks.iter().enumerate() {
+        if !silenced.contains(&(true, i)) {
+            let playing = slider_sounds::tick_at_sorted(tick, &objects, tick_points, general_set);
+            preview.push(PreviewHit {
+                time: tick.time,
+                sounds: vec![samples.slider_sound(None, playing, None).0],
+            });
+        }
+    }
+    let slides = slider_sounds::slides_with_object(&plan.timeline, &objects, &points, general_set);
+    let slider_plays = play_bodies(&plan.timeline, slides, general_set, &samples, &mut preview);
+    preview.sort_by_key(|h| h.time);
+    Ok((preview, slider_plays))
+}
+
+/// Takes muted channels, and those that a solo silences, out of the hits before they are
+/// packed (D-14a). Returns the hits that nothing is left of: whether each is a tick, and
+/// its index.
+fn silence_muted(project: &Project, projection: &mut Projection) -> HashSet<(bool, usize)> {
+    let any_solo = project.channels.iter().any(|c| c.solo);
+    let all_audible = !any_solo && project.channels.iter().all(|c| !c.muted);
+    let mut silenced = HashSet::new();
+    if !all_audible {
+        let audible: HashSet<ChannelId> = project
+            .channels
+            .iter()
+            .filter(|c| !c.muted && (!any_solo || c.solo))
+            .map(|c| c.id)
+            .collect();
+        let key = |target: Target| match target {
+            Target::Edge(i) => (false, i),
+            Target::Tick(i) => (true, i),
+        };
+        for hit in &mut projection.hits {
+            // D-202: a default hitnormal fallback has no channel to mute.
+            let default_hitnormal = hit.kind == HitKind::Fallback && hit.channels.is_empty();
+            if matches!(hit.kind, HitKind::Matched | HitKind::Fallback) && !default_hitnormal {
+                hit.channels.retain(|c| audible.contains(c));
+                if hit.channels.is_empty() {
+                    silenced.insert(key(hit.target));
+                }
+            }
+        }
+        projection
+            .hits
+            .retain(|h| !silenced.contains(&key(h.target)));
+    }
+    silenced
+}
+
+/// Finds the sound behind a sample set, sound and index, as the export would leave it.
+struct SampleLookup<'a> {
+    project: &'a Project,
+    bodies: &'a Bodies,
+    schema: &'a HashMap<u32, &'a CustomIndex>,
+    /// The mapset's own sample files, by stem.
+    existing: Option<&'a BTreeMap<String, crate::export::ExistingSample>>,
+}
+
+impl SampleLookup<'_> {
+    /// The mapset's file of this name, and its size.
+    fn file(&self, stem: &str) -> Option<(PathBuf, u64)> {
+        let entry = self.existing?.get(stem)?;
+        Some((self.project.mapset_dir.join(&entry.file), entry.len))
+    }
+
+    /// What a slider's body or tick plays, and where that comes from.
+    fn slider_sound(
+        &self,
+        obj: Option<usize>,
+        p: SliderPlaying,
+        end_ms: Option<Ms>,
+    ) -> (PreviewSound, ResolvedSliderSample) {
         let slot = p.sound.stem(p.set, 1);
         let mixes = (p.index != 0)
             .then(|| {
                 let slot_name = slot.as_deref()?;
-                schema_by_index
+                self.schema
                     .get(&p.index)
                     .and_then(|c| c.slots.get(slot_name))
                     .filter(|m| !m.is_empty() && CustomIndex::needs_file(slot_name, m))
             })
             .flatten();
         let has_override = obj.is_some_and(|o| {
-            plan.bodies.get(&o).is_some_and(|b| match p.sound {
+            self.bodies.get(&o).is_some_and(|b| match p.sound {
                 SliderSound::Slide => b.slide.is_some(),
                 SliderSound::Whistle => b.whistle && b.whistle_sample.is_some(),
                 SliderSound::Tick => false,
@@ -840,7 +894,7 @@ fn preview_with_mapset(
             };
             (mixes.clone(), true, resolved)
         } else if let Some((path, len)) = (p.index != 0)
-            .then(|| p.stem().and_then(|s| file(&s)))
+            .then(|| p.stem().and_then(|s| self.file(&s)))
             .flatten()
         {
             let is_silent = len < 1024;
@@ -857,7 +911,7 @@ fn preview_with_mapset(
             };
             (single(Source::File { path, fx: None }), false, resolved)
         } else if p.index != 0 {
-            match project.export.slider_samples.resolve(p.sound, p.set) {
+            match self.project.export.slider_samples.resolve(p.sound, p.set) {
                 SliderSample::SkinDefault => (
                     single(Source::SkinSlider {
                         set: p.set,
@@ -906,29 +960,19 @@ fn preview_with_mapset(
             },
             resolved,
         )
-    };
-    let sorted_points;
-    let tick_points = if points.windows(2).all(|w| w[0].time <= w[1].time) {
-        points.as_slice()
-    } else {
-        sorted_points = {
-            let mut v = points.clone();
-            v.sort_by(|a, b| a.time.total_cmp(&b.time));
-            v
-        };
-        sorted_points.as_slice()
-    };
-    for (i, &tick) in plan.timeline.ticks.iter().enumerate() {
-        if !silenced.contains(&(true, i)) {
-            let playing = slider_sounds::tick_at_sorted(tick, &objects, tick_points, general_set);
-            preview.push(PreviewHit {
-                time: tick.time,
-                sounds: vec![slider_sound(None, playing, None).0],
-            });
-        }
     }
-    let head_times: BTreeMap<usize, Ms> = plan
-        .timeline
+}
+
+/// Adds the sounds of the slider bodies to `preview`, and returns what each slider plays,
+/// by its start time.
+fn play_bodies(
+    timeline: &DiffTimeline,
+    slides: Vec<(usize, Ms, Ms, SliderPlaying)>,
+    general_set: SampleSet,
+    lookup: &SampleLookup<'_>,
+    preview: &mut Vec<PreviewHit>,
+) -> BTreeMap<Ms, SliderBodyPlay> {
+    let head_times: BTreeMap<usize, Ms> = timeline
         .edges
         .iter()
         .filter(|e| e.kind == EdgeKind::SliderHead)
@@ -945,10 +989,8 @@ fn preview_with_mapset(
     // head-transition greenline reports its dominant body sound (D-148).
     let mut slide_best: BTreeMap<usize, (Ms, SampleSet, ResolvedSliderSample)> = BTreeMap::new();
     let mut whistle_best: BTreeMap<usize, (Ms, SampleSet, ResolvedSliderSample)> = BTreeMap::new();
-    for (obj, time, end, playing) in
-        slider_sounds::slides_with_object(&plan.timeline, &objects, &points, general_set)
-    {
-        let (sound, resolved) = slider_sound(Some(obj), playing, Some(end));
+    for (obj, time, end, playing) in slides {
+        let (sound, resolved) = lookup.slider_sound(Some(obj), playing, Some(end));
         preview.push(PreviewHit {
             time,
             sounds: vec![sound],
@@ -1001,8 +1043,7 @@ fn preview_with_mapset(
             },
         );
     }
-    preview.sort_by_key(|h| h.time);
-    Ok((preview, slider_plays))
+    slider_plays
 }
 
 fn single(source: Source) -> BTreeSet<SourceMix> {

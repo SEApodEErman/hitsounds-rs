@@ -164,34 +164,7 @@ pub fn restore_backup(
         )));
     }
 
-    // Read every restorable file from the backup folder, rejecting symlinks (D-126).
-    // Names that differ only in case are separate files here: the folder was written
-    // from a mapset, and a case-sensitive disk can hold both (D-166).
-    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for entry in fs::read_dir(&backup_dir)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            return Err(ExportError::Blocked(format!(
-                "backup contains a symbolic link ({name})"
-            )));
-        }
-        if !file_type.is_file() || !is_plain_name(&name) {
-            continue;
-        }
-        if !(osu_file(&name) || parse_sample_name(&name).is_some()) {
-            continue;
-        }
-        files.insert(name.clone(), fs::read(entry.path())?);
-    }
-    if files.is_empty() {
-        return Err(ExportError::Blocked(format!(
-            "backup {backup_id} has no restorable .osu or sample files"
-        )));
-    }
+    let files = read_backup(&backup_dir, backup_id)?;
 
     let manifest =
         Manifest::load_checked(project_dir).map_err(|e| ExportError::Blocked(e.to_string()))?;
@@ -210,30 +183,7 @@ pub fn restore_backup(
     );
     let claimed: BTreeSet<&str> = targets.values().copied().collect();
 
-    // Never delete any song audio file referenced by an existing or restored `.osu`.
-    let mut protected_audio = BTreeSet::new();
-    for file in mapset_files.keys().filter(|f| osu_file(f)) {
-        if let Ok(text) = fs::read_to_string(mapset_dir.join(file)) {
-            let doc = OsuDocument::parse(&text);
-            if let Some(audio) = audio_filename(&doc)
-                && let Some(name) = audio.to_str()
-            {
-                protected_audio.insert(name_key(name));
-            }
-        }
-    }
-    for (name, bytes) in &files {
-        if osu_file(name)
-            && let Ok(text) = std::str::from_utf8(bytes)
-        {
-            let doc = OsuDocument::parse(text);
-            if let Some(audio) = audio_filename(&doc)
-                && let Some(audio_name) = audio.to_str()
-            {
-                protected_audio.insert(name_key(audio_name));
-            }
-        }
-    }
+    let protected_audio = song_files(mapset_dir, mapset_files.keys(), &files);
 
     let mut changes: Vec<Change<'_>> = Vec::new();
     let mut files_removed = 0usize;
@@ -301,34 +251,9 @@ pub fn restore_backup(
         safety_backup = Some(backup.keep());
     }
 
-    // Update the manifest to reflect the restored mapset state: an entry stays only while
-    // the file it recorded is one a backed-up file is written to, so it is back (or never
-    // left), or is song audio that is protected. It is recorded as the mapset spells the
-    // file. The ownership rule decides, not a folded name, so on a case-sensitive disk a
-    // restored `SOFT-HITCLAP.WAV` does not keep `soft-hitclap.wav` on the list (D-166).
-    let written: Vec<&str> = targets.values().copied().collect();
-    let restored_file = |recorded: &str| -> Option<String> {
-        same_file_name(written.iter().copied(), recorded, same).map(str::to_owned)
-    };
     let manifest_bytes = if manifest_applies {
-        let updated = Manifest {
-            files: manifest
-                .files
-                .iter()
-                .filter_map(|f| {
-                    restored_file(f)
-                        .or_else(|| protected_audio.contains(&name_key(f)).then(|| f.clone()))
-                })
-                .collect(),
-            mapset_dir: manifest.mapset_dir.clone(),
-            sliders: slider_sounds::History::default(),
-            hitsound_diff: manifest.hitsound_diff.as_deref().and_then(restored_file),
-        };
-        if updated != manifest {
-            Some(serde_json::to_vec_pretty(&updated).map_err(std::io::Error::other)?)
-        } else {
-            None
-        }
+        let written: Vec<&str> = targets.values().copied().collect();
+        restored_manifest(&manifest, &written, &protected_audio, same)?
     } else {
         None
     };
@@ -353,6 +278,110 @@ pub fn restore_backup(
         files_removed,
         unchanged,
     })
+}
+
+/// Reads every file the backup can restore. A symbolic link in it is refused (D-126).
+/// Names that differ only in case are separate files here: the folder was written from a
+/// mapset, and a case-sensitive disk can hold both (D-166).
+fn read_backup(
+    backup_dir: &Path,
+    backup_id: &str,
+) -> Result<BTreeMap<String, Vec<u8>>, ExportError> {
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for entry in fs::read_dir(backup_dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            return Err(ExportError::Blocked(format!(
+                "backup contains a symbolic link ({name})"
+            )));
+        }
+        if !file_type.is_file() || !is_plain_name(&name) {
+            continue;
+        }
+        if !(osu_file(&name) || parse_sample_name(&name).is_some()) {
+            continue;
+        }
+        files.insert(name.clone(), fs::read(entry.path())?);
+    }
+    if files.is_empty() {
+        return Err(ExportError::Blocked(format!(
+            "backup {backup_id} has no restorable .osu or sample files"
+        )));
+    }
+    Ok(files)
+}
+
+/// The song files that the mapset's difficulties, or the backed-up ones, name. They are
+/// never deleted.
+fn song_files<'a>(
+    mapset_dir: &Path,
+    mapset_files: impl Iterator<Item = &'a String>,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> BTreeSet<String> {
+    let mut protected_audio = BTreeSet::new();
+    for file in mapset_files.filter(|f| osu_file(f)) {
+        if let Ok(text) = fs::read_to_string(mapset_dir.join(file)) {
+            let doc = OsuDocument::parse(&text);
+            if let Some(audio) = audio_filename(&doc)
+                && let Some(name) = audio.to_str()
+            {
+                protected_audio.insert(name_key(name));
+            }
+        }
+    }
+    for (name, bytes) in files {
+        if osu_file(name)
+            && let Ok(text) = std::str::from_utf8(bytes)
+        {
+            let doc = OsuDocument::parse(text);
+            if let Some(audio) = audio_filename(&doc)
+                && let Some(audio_name) = audio.to_str()
+            {
+                protected_audio.insert(name_key(audio_name));
+            }
+        }
+    }
+    protected_audio
+}
+
+/// The manifest after the restore, as the bytes to write, or `None` if it stays the same.
+/// An entry stays only while the file it recorded is one a backed-up file is `written` to,
+/// so it is back (or never left), or is song audio that is protected. It is recorded as
+/// the mapset spells the file. The ownership rule decides, not a folded name, so on a
+/// case-sensitive disk a restored `SOFT-HITCLAP.WAV` does not keep `soft-hitclap.wav` on
+/// the list (D-166).
+fn restored_manifest(
+    manifest: &Manifest,
+    written: &[&str],
+    protected_audio: &BTreeSet<String>,
+    same: impl Fn(&str, &str) -> bool + Copy,
+) -> Result<Option<Vec<u8>>, ExportError> {
+    let restored_file = |recorded: &str| -> Option<String> {
+        same_file_name(written.iter().copied(), recorded, same).map(str::to_owned)
+    };
+    let updated = Manifest {
+        files: manifest
+            .files
+            .iter()
+            .filter_map(|f| {
+                restored_file(f)
+                    .or_else(|| protected_audio.contains(&name_key(f)).then(|| f.clone()))
+            })
+            .collect(),
+        mapset_dir: manifest.mapset_dir.clone(),
+        sliders: slider_sounds::History::default(),
+        hitsound_diff: manifest.hitsound_diff.as_deref().and_then(restored_file),
+    };
+    if updated == *manifest {
+        return Ok(None);
+    }
+    Ok(Some(
+        serde_json::to_vec_pretty(&updated).map_err(std::io::Error::other)?,
+    ))
 }
 
 /// Where each backed-up file is written in the mapset (D-166), by name: the mapset's

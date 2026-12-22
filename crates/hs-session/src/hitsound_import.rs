@@ -1276,23 +1276,7 @@ impl PendingHitsounds {
                     next = next.max(id + 1);
                     post_ids.push(id);
                     participating.push(id);
-                    edits.push(Edit::AddChannel {
-                        props: ChannelProps {
-                            name: inst.name.clone(),
-                            color: colour(id).into(),
-                            sample_set: inst.set,
-                            hitsound: inst.hitsound,
-                            sample: SampleSource::SkinDefault,
-                            volume: inst.volume,
-                            sample_fx: hs_core::SampleFx::default(),
-                            stacked: Default::default(),
-                            kind: ChannelKind::Instrument,
-                            instrument: Some(InstrumentSource::Kit(kit)),
-                        },
-                        index: None,
-                        events: inst.events(),
-                        notes: inst.notes.clone(),
-                    });
+                    edits.push(instrument_channel(inst, kit, id, colour));
                 }
                 Landed::Row { index, id, new } => {
                     let row = &self.plan.rows[index];
@@ -1303,23 +1287,8 @@ impl PendingHitsounds {
                     if new {
                         next = next.max(id + 1);
                         post_ids.push(id);
-                        edits.push(Edit::AddChannel {
-                            props: ChannelProps {
-                                name: row.name.clone(),
-                                color: colour(id).into(),
-                                sample_set: row.set,
-                                hitsound: row.key.part.hitsound,
-                                sample: sample_for(row),
-                                volume: row.volume,
-                                sample_fx: hs_core::SampleFx::default(),
-                                stacked: Default::default(),
-                                kind: ChannelKind::Sample,
-                                instrument: None,
-                            },
-                            index: None,
-                            events: row.events.clone(),
-                            notes: Vec::new(),
-                        });
+                        let events = row.events.clone();
+                        edits.push(sample_channel(row, id, colour, sample_for(row), events));
                     } else {
                         let channel = project.channel(id)?;
                         let events: Vec<(ChannelId, Ms)> = row
@@ -1340,23 +1309,7 @@ impl PendingHitsounds {
             part_to_channel.entry(row.key.part).or_insert(id);
             if new {
                 post_ids.push(id);
-                edits.push(Edit::AddChannel {
-                    props: ChannelProps {
-                        name: row.name.clone(),
-                        color: colour(id).into(),
-                        sample_set: row.set,
-                        hitsound: row.key.part.hitsound,
-                        sample: sample_for(row),
-                        volume: row.volume,
-                        sample_fx: hs_core::SampleFx::default(),
-                        stacked: Default::default(),
-                        kind: ChannelKind::Sample,
-                        instrument: None,
-                    },
-                    index: None,
-                    events: Vec::new(),
-                    notes: Vec::new(),
-                });
+                edits.push(sample_channel(row, id, colour, sample_for(row), Vec::new()));
             }
         }
         if self.reorder_existing {
@@ -1374,6 +1327,53 @@ impl PendingHitsounds {
                 }
             }
         }
+        self.difficulty_edits(project, &part_to_channel, &mut edits);
+        if self.replace_volume && project.volume != self.source.volume {
+            edits.push(Edit::SetVolume {
+                diff: None,
+                points: (!self.source.volume.is_empty()).then(|| self.source.volume.points.clone()),
+            });
+        }
+        let bodies = &self.source.bodies;
+        let mut export = project.export.clone();
+        if bodies.mute_slides {
+            if export.slider_samples.slide.all.is_skin_default() {
+                export.slider_samples.slide.all = SliderSample::Silent;
+            }
+            if export.slider_samples.whistle.all.is_skin_default() {
+                export.slider_samples.whistle.all = SliderSample::Silent;
+            }
+        }
+        if bodies.mute_ticks && export.slider_samples.tick.all.is_skin_default() {
+            export.slider_samples.tick.all = SliderSample::Silent;
+        } else if self.import_slider_bodies
+            && export.slider_samples.tick.all.is_skin_default()
+            && let Some(tick_file) = &bodies.tick_file
+            && let Some(path) = self.slider_file_dest(tick_file, preview)
+        {
+            export.slider_samples.tick.all = SliderSample::File { path, volume: 1.0 };
+        }
+        if export != project.export {
+            edits.push(Edit::SetExport {
+                export: export.clone(),
+            });
+        }
+        if self.import_slider_bodies {
+            self.slider_body_edits(project, &export, preview, &mut edits);
+        }
+        if edits.is_empty() {
+            return None;
+        }
+        Some(Edit::Batch { edits })
+    }
+
+    /// What other difficulties add, remove and turn up or down against Base (D-141).
+    fn difficulty_edits(
+        &self,
+        project: &Project,
+        part_to_channel: &BTreeMap<PartKey, ChannelId>,
+        edits: &mut Vec<Edit>,
+    ) {
         for diff in &self.overrides.diffs {
             if project.diff(&diff.file).is_none() {
                 continue;
@@ -1432,127 +1432,103 @@ impl PendingHitsounds {
                 }
             }
         }
-        if self.replace_volume && project.volume != self.source.volume {
-            edits.push(Edit::SetVolume {
-                diff: None,
-                points: (!self.source.volume.is_empty()).then(|| self.source.volume.points.clone()),
-            });
+    }
+
+    /// The slide and whistle samples of single sliders (D-148).
+    fn slider_body_edits(
+        &self,
+        project: &Project,
+        export: &hs_core::project::ExportSettings,
+        preview: bool,
+        edits: &mut Vec<Edit>,
+    ) {
+        let source_file = self.file_name();
+        let mut body_diffs: Vec<(String, &SliderBodies)> = Vec::new();
+        if project.diff(&source_file).is_some() {
+            body_diffs.push((source_file.clone(), &self.source.bodies));
         }
-        let bodies = &self.source.bodies;
-        let mut export = project.export.clone();
-        if bodies.mute_slides {
-            if export.slider_samples.slide.all.is_skin_default() {
-                export.slider_samples.slide.all = SliderSample::Silent;
+        for file in &self.override_diffs {
+            if file == &source_file || project.diff(file).is_none() {
+                continue;
             }
-            if export.slider_samples.whistle.all.is_skin_default() {
-                export.slider_samples.whistle.all = SliderSample::Silent;
+            if let Some(extra) = self.extra_sources.get(file) {
+                body_diffs.push((file.clone(), &extra.bodies));
             }
         }
-        if bodies.mute_ticks && export.slider_samples.tick.all.is_skin_default() {
-            export.slider_samples.tick.all = SliderSample::Silent;
-        } else if self.import_slider_bodies
-            && export.slider_samples.tick.all.is_skin_default()
-            && let Some(tick_file) = &bodies.tick_file
-            && let Some(path) = self.slider_file_dest(tick_file, preview)
-        {
-            export.slider_samples.tick.all = SliderSample::File { path, volume: 1.0 };
-        }
-        if export != project.export {
-            edits.push(Edit::SetExport {
-                export: export.clone(),
-            });
-        }
-        if self.import_slider_bodies {
-            let source_file = self.file_name();
-            let mut body_diffs: Vec<(String, &SliderBodies)> = Vec::new();
-            if project.diff(&source_file).is_some() {
-                body_diffs.push((source_file.clone(), &self.source.bodies));
-            }
-            for file in &self.override_diffs {
-                if file == &source_file || project.diff(file).is_none() {
-                    continue;
-                }
-                if let Some(extra) = self.extra_sources.get(file) {
-                    body_diffs.push((file.clone(), &extra.bodies));
-                }
-            }
-            for (file, diff_bodies) in body_diffs {
-                let Some(profile) = project.diff(&file) else {
-                    continue;
-                };
-                let existing: BTreeMap<Ms, (usize, &Override)> = profile
-                    .overrides
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, ov)| match ov {
-                        Override::SliderBody { slider_time, .. } => Some((*slider_time, (idx, ov))),
-                        _ => None,
-                    })
-                    .collect();
-                let mut removals: Vec<usize> = Vec::new();
-                let mut additions: Vec<Override> = Vec::new();
-                for sb in &diff_bodies.sliders {
-                    let resolve_slot =
-                        |slot: &SlotSample, sound: SliderSound| -> Option<SliderSample> {
-                            let default = export.slider_samples.resolve(sound, sb.resolved_set);
-                            match slot {
-                                SlotSample::Skin => (!default.is_skin_default())
-                                    .then_some(SliderSample::SkinDefault),
-                                SlotSample::Silent => (*default != SliderSample::Silent)
-                                    .then_some(SliderSample::Silent),
-                                SlotSample::File(name) => {
-                                    let path = self.slider_file_dest(name, preview)?;
-                                    let sample = SliderSample::File { path, volume: 1.0 };
-                                    (*default != sample).then_some(sample)
-                                }
+        for (file, diff_bodies) in body_diffs {
+            let Some(profile) = project.diff(&file) else {
+                continue;
+            };
+            let existing: BTreeMap<Ms, (usize, &Override)> = profile
+                .overrides
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, ov)| match ov {
+                    Override::SliderBody { slider_time, .. } => Some((*slider_time, (idx, ov))),
+                    _ => None,
+                })
+                .collect();
+            let mut removals: Vec<usize> = Vec::new();
+            let mut additions: Vec<Override> = Vec::new();
+            for sb in &diff_bodies.sliders {
+                let resolve_slot =
+                    |slot: &SlotSample, sound: SliderSound| -> Option<SliderSample> {
+                        let default = export.slider_samples.resolve(sound, sb.resolved_set);
+                        match slot {
+                            SlotSample::Skin => {
+                                (!default.is_skin_default()).then_some(SliderSample::SkinDefault)
                             }
-                        };
-                    let slide = resolve_slot(&sb.slide, SliderSound::Slide);
-                    let whistle_sample = sb
-                        .whistle_sample
-                        .as_ref()
-                        .and_then(|w| resolve_slot(w, SliderSound::Whistle));
-                    if sb.sample_set == SampleSet::Auto
-                        && !sb.whistle
-                        && slide.is_none()
-                        && whistle_sample.is_none()
-                    {
+                            SlotSample::Silent => {
+                                (*default != SliderSample::Silent).then_some(SliderSample::Silent)
+                            }
+                            SlotSample::File(name) => {
+                                let path = self.slider_file_dest(name, preview)?;
+                                let sample = SliderSample::File { path, volume: 1.0 };
+                                (*default != sample).then_some(sample)
+                            }
+                        }
+                    };
+                let slide = resolve_slot(&sb.slide, SliderSound::Slide);
+                let whistle_sample = sb
+                    .whistle_sample
+                    .as_ref()
+                    .and_then(|w| resolve_slot(w, SliderSound::Whistle));
+                if sb.sample_set == SampleSet::Auto
+                    && !sb.whistle
+                    && slide.is_none()
+                    && whistle_sample.is_none()
+                {
+                    continue;
+                }
+                let desired = Override::SliderBody {
+                    slider_time: sb.slider_time,
+                    sample_set: sb.sample_set,
+                    whistle: sb.whistle,
+                    slide,
+                    whistle_sample,
+                };
+                if let Some(&(idx, cur)) = existing.get(&sb.slider_time) {
+                    if *cur == desired {
                         continue;
                     }
-                    let desired = Override::SliderBody {
-                        slider_time: sb.slider_time,
-                        sample_set: sb.sample_set,
-                        whistle: sb.whistle,
-                        slide,
-                        whistle_sample,
-                    };
-                    if let Some(&(idx, cur)) = existing.get(&sb.slider_time) {
-                        if *cur == desired {
-                            continue;
-                        }
-                        removals.push(idx);
-                    }
-                    additions.push(desired);
+                    removals.push(idx);
                 }
-                removals.sort_unstable_by(|a, b| b.cmp(a));
-                for index in removals {
-                    edits.push(Edit::RemoveOverride {
-                        file: file.clone(),
-                        index,
-                    });
-                }
-                for value in additions {
-                    edits.push(Edit::AddOverride {
-                        file: file.clone(),
-                        value,
-                    });
-                }
+                additions.push(desired);
+            }
+            removals.sort_unstable_by(|a, b| b.cmp(a));
+            for index in removals {
+                edits.push(Edit::RemoveOverride {
+                    file: file.clone(),
+                    index,
+                });
+            }
+            for value in additions {
+                edits.push(Edit::AddOverride {
+                    file: file.clone(),
+                    value,
+                });
             }
         }
-        if edits.is_empty() {
-            return None;
-        }
-        Some(Edit::Batch { edits })
     }
 
     fn slider_file_dest(&self, name: &str, preview: bool) -> Option<PathBuf> {
@@ -1633,6 +1609,57 @@ impl PendingHitsounds {
             *s *= scale;
         }
         Some(mixed)
+    }
+}
+
+fn instrument_channel(
+    inst: &plan::InstrumentRow,
+    kit: Kit,
+    id: ChannelId,
+    colour: ColourFor,
+) -> Edit {
+    Edit::AddChannel {
+        props: ChannelProps {
+            name: inst.name.clone(),
+            color: colour(id).into(),
+            sample_set: inst.set,
+            hitsound: inst.hitsound,
+            sample: SampleSource::SkinDefault,
+            volume: inst.volume,
+            sample_fx: hs_core::SampleFx::default(),
+            stacked: Default::default(),
+            kind: ChannelKind::Instrument,
+            instrument: Some(InstrumentSource::Kit(kit)),
+        },
+        index: None,
+        events: inst.events(),
+        notes: inst.notes.clone(),
+    }
+}
+
+fn sample_channel(
+    row: &Row,
+    id: ChannelId,
+    colour: ColourFor,
+    sample: SampleSource,
+    events: Vec<Ms>,
+) -> Edit {
+    Edit::AddChannel {
+        props: ChannelProps {
+            name: row.name.clone(),
+            color: colour(id).into(),
+            sample_set: row.set,
+            hitsound: row.key.part.hitsound,
+            sample,
+            volume: row.volume,
+            sample_fx: hs_core::SampleFx::default(),
+            stacked: Default::default(),
+            kind: ChannelKind::Sample,
+            instrument: None,
+        },
+        index: None,
+        events,
+        notes: Vec::new(),
     }
 }
 

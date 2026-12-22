@@ -236,159 +236,7 @@ pub(crate) fn apply(
         o.hitsound.set(Hitsound::Whistle, body.whistle);
     }
 
-    // D-144: propagate an overridden slider's span index (and, when the slider uses
-    // SampleSet::Auto, its resolved sample set) onto existing non-tick greenlines
-    // strictly inside `(edge_start + 5 ms, next_edge - 2 ms)` so mid-slider SV changes
-    // keep the custom slide/whistle playing seamlessly without restarting or falling
-    // back to another sample set.
-    let mut mid_edits = Vec::new();
-    let custom_objects: BTreeSet<usize> = bodies
-        .iter()
-        .filter(|(_, b)| b.has_custom_sample())
-        .map(|(&obj, _)| obj)
-        .collect();
-    if !custom_objects.is_empty() {
-        let mut by_obj: BTreeMap<usize, Vec<(usize, Ms)>> = BTreeMap::new();
-        for (edge_idx, edge) in timeline.edges.iter().enumerate() {
-            if custom_objects.contains(&edge.object) {
-                by_obj
-                    .entry(edge.object)
-                    .or_default()
-                    .push((edge_idx, edge.time));
-            }
-        }
-        let assigned_edge: BTreeMap<usize, u32> = resolved
-            .iter()
-            .zip(indices)
-            .filter_map(|(r, &idx)| match r.target {
-                Target::Edge(i) => Some((i, idx)),
-                Target::Tick(_) => None,
-            })
-            .collect();
-        let edges_sorted = timeline.edges.windows(2).all(|w| w[0].time <= w[1].time);
-        let no_other_edge_near = |t: f64, end_ms: Ms| -> bool {
-            let interferes = |e: &hs_core::projection::Edge| {
-                e.time != end_ms
-                    && t >= f64::from(e.time) - MID_SLIDER_TAIL_GUARD_MS
-                    && t <= f64::from(e.time) + HITSOUND_LOOKAHEAD_MS
-            };
-            if edges_sorted {
-                let lo = timeline
-                    .edges
-                    .partition_point(|e| f64::from(e.time) < t - HITSOUND_LOOKAHEAD_MS);
-                timeline.edges[lo..]
-                    .iter()
-                    .take_while(|e| f64::from(e.time) <= t + MID_SLIDER_TAIL_GUARD_MS)
-                    .all(|e| !interferes(e))
-            } else {
-                timeline.edges.iter().all(|e| !interferes(e))
-            }
-        };
-        for (object, mut edges) in by_obj {
-            let propagate_set = bodies
-                .get(&object)
-                .is_some_and(|b| b.sample_set == SampleSet::Auto);
-            edges.sort_by_key(|&(_, t)| t);
-            for window in edges.windows(2) {
-                let (start_edge, start_ms) = window[0];
-                let (_, end_ms) = window[1];
-                let pts_sorted = points.windows(2).all(|w| w[0].time <= w[1].time);
-                let start_point = if pts_sorted {
-                    active_point_sorted(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
-                } else {
-                    active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
-                };
-                let span_index = assigned_edge
-                    .get(&start_edge)
-                    .copied()
-                    .unwrap_or_else(|| start_point.map_or(0, |p| p.sample_index));
-                if span_index == 0 {
-                    continue;
-                }
-                let span_set = set_at(SampleSet::Auto, start_point, general);
-                let lo = f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS;
-                let hi = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
-                if hi <= lo {
-                    continue;
-                }
-                let mut changed_index = false;
-                let mut changed_set = false;
-                let last_before = if pts_sorted {
-                    active_point_sorted(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
-                } else {
-                    active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
-                };
-                let end_lo = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
-                let end_hi = f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS;
-                let end_has_own_point = if pts_sorted {
-                    let e_lo = points.partition_point(|p| p.time < end_lo);
-                    points[e_lo..]
-                        .iter()
-                        .take_while(|p| p.time <= end_hi)
-                        .any(|p| p.time >= end_lo && p.time <= end_hi)
-                } else {
-                    points.iter().any(|p| p.time >= end_lo && p.time <= end_hi)
-                };
-                let slice = if pts_sorted {
-                    let p_lo = points.partition_point(|p| p.time <= lo);
-                    let p_hi = points.partition_point(|p| p.time < hi);
-                    &mut points[p_lo..p_hi]
-                } else {
-                    points.as_mut_slice()
-                };
-                // Propagate onto both greenlines and mid-slider BPM redlines (editing only
-                // sample_index / sample_set per D-19; BPM, meter, SV and kiai are untouched).
-                for point in slice
-                    .iter_mut()
-                    .filter(|p| p.time > lo && p.time < hi && no_other_edge_near(p.time, end_ms))
-                {
-                    let index_diff = point.sample_index != span_index;
-                    let set_diff =
-                        propagate_set && set_at(SampleSet::Auto, Some(point), general) != span_set;
-                    if index_diff || set_diff {
-                        mid_edits.push(MidPointEdit {
-                            time: point.time,
-                            before: point.sample_index,
-                            after: span_index,
-                            before_set: set_diff.then_some(point.sample_set),
-                            after_set: set_diff.then_some(span_set),
-                        });
-                        if index_diff {
-                            point.sample_index = span_index;
-                            changed_index = true;
-                        }
-                        if set_diff {
-                            point.sample_set = span_set;
-                            changed_set = true;
-                        }
-                    }
-                }
-                if (changed_index || changed_set)
-                    && !end_has_own_point
-                    && let Some(prev) = last_before
-                {
-                    let need_index = changed_index && prev.sample_index != span_index;
-                    let need_set =
-                        changed_set && set_at(SampleSet::Auto, Some(&prev), general) != span_set;
-                    if need_index || need_set {
-                        let mut revert = TimingPointChange::hitsound(TimingPoint {
-                            time: f64::from(end_ms),
-                            sample_set: prev.sample_set,
-                            sample_index: prev.sample_index,
-                            volume: prev.volume,
-                            ..prev
-                        });
-                        revert.sample_set = need_set;
-                        revert.index = need_index;
-                        revert.volume = false;
-                        revert.fuzziness = 0.0;
-                        TimingPointChange::apply_all(points, &[revert], false);
-                    }
-                }
-            }
-        }
-    }
-
+    let mid_edits = carry_custom_samples(timeline, points, bodies, resolved, indices, general);
     if !resolved.iter().any(|r| matches!(r.target, Target::Tick(_))) {
         return mid_edits;
     }
@@ -433,6 +281,170 @@ pub(crate) fn apply(
             point.volume = hit.volume;
         }
         TimingPointChange::apply_all(points, &[exit], false);
+    }
+    mid_edits
+}
+
+/// Propagates an overridden slider's span index (and, when the slider uses
+/// SampleSet::Auto, its resolved sample set) onto existing non-tick greenlines
+/// strictly inside `(edge_start + 5 ms, next_edge - 2 ms)` so mid-slider SV changes
+/// keep the custom slide/whistle playing seamlessly without restarting or falling
+/// back to another sample set.
+fn carry_custom_samples(
+    timeline: &DiffTimeline,
+    points: &mut Vec<TimingPoint>,
+    bodies: &Bodies,
+    resolved: &[ResolvedPackage],
+    indices: &[u32],
+    general: SampleSet,
+) -> Vec<MidPointEdit> {
+    let mut mid_edits = Vec::new();
+    let custom_objects: BTreeSet<usize> = bodies
+        .iter()
+        .filter(|(_, b)| b.has_custom_sample())
+        .map(|(&obj, _)| obj)
+        .collect();
+    if custom_objects.is_empty() {
+        return mid_edits;
+    }
+    let mut by_obj: BTreeMap<usize, Vec<(usize, Ms)>> = BTreeMap::new();
+    for (edge_idx, edge) in timeline.edges.iter().enumerate() {
+        if custom_objects.contains(&edge.object) {
+            by_obj
+                .entry(edge.object)
+                .or_default()
+                .push((edge_idx, edge.time));
+        }
+    }
+    let assigned_edge: BTreeMap<usize, u32> = resolved
+        .iter()
+        .zip(indices)
+        .filter_map(|(r, &idx)| match r.target {
+            Target::Edge(i) => Some((i, idx)),
+            Target::Tick(_) => None,
+        })
+        .collect();
+    let edges_sorted = timeline.edges.windows(2).all(|w| w[0].time <= w[1].time);
+    let no_other_edge_near = |t: f64, end_ms: Ms| -> bool {
+        let interferes = |e: &hs_core::projection::Edge| {
+            e.time != end_ms
+                && t >= f64::from(e.time) - MID_SLIDER_TAIL_GUARD_MS
+                && t <= f64::from(e.time) + HITSOUND_LOOKAHEAD_MS
+        };
+        if edges_sorted {
+            let lo = timeline
+                .edges
+                .partition_point(|e| f64::from(e.time) < t - HITSOUND_LOOKAHEAD_MS);
+            timeline.edges[lo..]
+                .iter()
+                .take_while(|e| f64::from(e.time) <= t + MID_SLIDER_TAIL_GUARD_MS)
+                .all(|e| !interferes(e))
+        } else {
+            timeline.edges.iter().all(|e| !interferes(e))
+        }
+    };
+    for (object, mut edges) in by_obj {
+        let propagate_set = bodies
+            .get(&object)
+            .is_some_and(|b| b.sample_set == SampleSet::Auto);
+        edges.sort_by_key(|&(_, t)| t);
+        for window in edges.windows(2) {
+            let (start_edge, start_ms) = window[0];
+            let (_, end_ms) = window[1];
+            let pts_sorted = points.windows(2).all(|w| w[0].time <= w[1].time);
+            let start_point = if pts_sorted {
+                active_point_sorted(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
+            } else {
+                active_point(points, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS)
+            };
+            let span_index = assigned_edge
+                .get(&start_edge)
+                .copied()
+                .unwrap_or_else(|| start_point.map_or(0, |p| p.sample_index));
+            if span_index == 0 {
+                continue;
+            }
+            let span_set = set_at(SampleSet::Auto, start_point, general);
+            let lo = f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS;
+            let hi = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
+            if hi <= lo {
+                continue;
+            }
+            let mut changed_index = false;
+            let mut changed_set = false;
+            let last_before = if pts_sorted {
+                active_point_sorted(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
+            } else {
+                active_point(points, f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS).cloned()
+            };
+            let end_lo = f64::from(end_ms) - MID_SLIDER_TAIL_GUARD_MS;
+            let end_hi = f64::from(end_ms) + HITSOUND_LOOKAHEAD_MS;
+            let end_has_own_point = if pts_sorted {
+                let e_lo = points.partition_point(|p| p.time < end_lo);
+                points[e_lo..]
+                    .iter()
+                    .take_while(|p| p.time <= end_hi)
+                    .any(|p| p.time >= end_lo && p.time <= end_hi)
+            } else {
+                points.iter().any(|p| p.time >= end_lo && p.time <= end_hi)
+            };
+            let slice = if pts_sorted {
+                let p_lo = points.partition_point(|p| p.time <= lo);
+                let p_hi = points.partition_point(|p| p.time < hi);
+                &mut points[p_lo..p_hi]
+            } else {
+                points.as_mut_slice()
+            };
+            // Propagate onto both greenlines and mid-slider BPM redlines (editing only
+            // sample_index / sample_set per D-19; BPM, meter, SV and kiai are untouched).
+            for point in slice
+                .iter_mut()
+                .filter(|p| p.time > lo && p.time < hi && no_other_edge_near(p.time, end_ms))
+            {
+                let index_diff = point.sample_index != span_index;
+                let set_diff =
+                    propagate_set && set_at(SampleSet::Auto, Some(point), general) != span_set;
+                if index_diff || set_diff {
+                    mid_edits.push(MidPointEdit {
+                        time: point.time,
+                        before: point.sample_index,
+                        after: span_index,
+                        before_set: set_diff.then_some(point.sample_set),
+                        after_set: set_diff.then_some(span_set),
+                    });
+                    if index_diff {
+                        point.sample_index = span_index;
+                        changed_index = true;
+                    }
+                    if set_diff {
+                        point.sample_set = span_set;
+                        changed_set = true;
+                    }
+                }
+            }
+            if (changed_index || changed_set)
+                && !end_has_own_point
+                && let Some(prev) = last_before
+            {
+                let need_index = changed_index && prev.sample_index != span_index;
+                let need_set =
+                    changed_set && set_at(SampleSet::Auto, Some(&prev), general) != span_set;
+                if need_index || need_set {
+                    let mut revert = TimingPointChange::hitsound(TimingPoint {
+                        time: f64::from(end_ms),
+                        sample_set: prev.sample_set,
+                        sample_index: prev.sample_index,
+                        volume: prev.volume,
+                        ..prev
+                    });
+                    revert.sample_set = need_set;
+                    revert.index = need_index;
+                    revert.volume = false;
+                    revert.fuzziness = 0.0;
+                    TimingPointChange::apply_all(points, &[revert], false);
+                }
+            }
+        }
     }
     mid_edits
 }
