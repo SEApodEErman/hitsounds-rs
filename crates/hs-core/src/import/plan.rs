@@ -799,39 +799,8 @@ pub fn plan_with_context(
     let preferred = preferred_sets(source, &slots);
     let home = homes(&slots, &keys, choices, &preferred);
 
-    // Where each part was heard, at what gain, in which file.
     let mania = source.mode == Mode::Mania;
-    let row_of = |edge: &SourceEdge, key: PartKey| RowKey {
-        part: key,
-        layer_volume: mania.then_some(edge.volume),
-    };
-    let mut heard: BTreeMap<RowKey, Vec<(Ms, f32, Option<String>)>> = BTreeMap::new();
-    let mut first_time: BTreeMap<PartKey, (i32, Ms)> = BTreeMap::new();
-    let mut file_uses: BTreeMap<String, usize> = BTreeMap::new();
-    let mut file_slot: BTreeMap<String, BTreeSet<(SampleSet, Hitsound)>> = BTreeMap::new();
-    for (edge, edge_slots) in source.edges.iter().zip(&slots) {
-        for slot in edge_slots {
-            if let Some(file) = &slot.file {
-                *file_uses.entry(file.clone()).or_default() += 1;
-                file_slot
-                    .entry(file.clone())
-                    .or_default()
-                    .insert((slot.set, slot.sound));
-            }
-            for &(key, gain) in &slot.parts {
-                heard.entry(row_of(edge, key)).or_default().push((
-                    edge.time,
-                    gain,
-                    slot.file.clone(),
-                ));
-                let at = (edge.column_x, edge.time);
-                first_time
-                    .entry(key)
-                    .and_modify(|t| *t = (*t).min(at))
-                    .or_insert(at);
-            }
-        }
-    }
+    let heard = hear(source, &slots, mania);
 
     // A part is skipped for ordering/broken checks when every row for it is skipped.
     let mut skipped_parts: BTreeSet<PartKey> = keys
@@ -839,6 +808,7 @@ pub fn plan_with_context(
         .copied()
         .filter(|&p| {
             heard
+                .rows
                 .keys()
                 .filter(|rk| rk.part == p)
                 .all(|rk| choices.skipped.contains(rk))
@@ -846,10 +816,166 @@ pub fn plan_with_context(
         .collect();
     let mut rules = constraints(&slots, &times, &home, &skipped_parts);
 
-    // The sample each audio part plays: a file holding it alone, preferring one heard
-    // in its home slot (or used in this diff), then WAV, then the most used.
+    let sample_of = samples_of(&keys, &home, comp, &heard);
+    let mut rows = make_rows(&heard, &home, &sample_of, comp, choices);
+    name_rows(&mut rows, choices);
+
+    // The order: by part, then a part's rows by volume, loudest first.
+    let parts: Vec<PartKey> = keys.iter().copied().collect();
+    let part_order = order(&parts, &rules, |k| {
+        let (column, first) = heard.first_time.get(k).copied().unwrap_or((0, 0));
+        if mania {
+            (column, 0, first, *k)
+        } else {
+            (0, sound_rank(k.hitsound), first, *k)
+        }
+    });
+    let position = |k: &PartKey| part_order.iter().position(|p| p == k).unwrap_or(usize::MAX);
+    rows.sort_by_key(|r| (position(&r.key.part), std::cmp::Reverse(r.key.layer_volume)));
+    if let Some(dragged) = &choices.order {
+        let at = |k: &RowKey| dragged.iter().position(|d| d == k).unwrap_or(usize::MAX);
+        rows.sort_by_key(|r| at(&r.key));
+    }
+
+    // Fold detected pitched keysounds into instrument channels (piano roll) instead of
+    // emitting one sample channel per key. We always count qualifying keysounds so the UI
+    // can offer the toggle even when the user turns grouping off.
+    let (mut instruments, folded_rows, detected_keysounds, overflow_keysounds) = fold_keysounds(
+        &rows,
+        &heard.rows,
+        &sample_of,
+        comp,
+        choices,
+        ctx,
+        mania,
+        &preferred,
+    );
+    if choices.group_keysounds && !folded_rows.is_empty() {
+        // If the user skipped any folded instruments, exclude their parts from the
+        // priority constraints so remaining sample rows aren't constrained by skipped
+        // instruments (D-192).
+        let inst_skipped: BTreeSet<PartKey> = instruments
+            .iter()
+            .filter(|i| i.skipped)
+            .flat_map(|i| i.keys.values().map(|&(_, pk)| pk))
+            .collect();
+        if !inst_skipped.is_empty() {
+            skipped_parts.extend(inst_skipped);
+            rules = constraints(&slots, &times, &home, &skipped_parts);
+            if choices.order.is_none() && choices.rack_order.is_none() {
+                let reordered = order(&parts, &rules, |k| {
+                    let (column, first) = heard.first_time.get(k).copied().unwrap_or((0, 0));
+                    if mania {
+                        (column, 0, first, *k)
+                    } else {
+                        (0, sound_rank(k.hitsound), first, *k)
+                    }
+                });
+                let pos = |k: &PartKey| reordered.iter().position(|p| p == k).unwrap_or(usize::MAX);
+                rows.sort_by_key(|r| (pos(&r.key.part), std::cmp::Reverse(r.key.layer_volume)));
+            }
+        }
+        place_instruments(&mut instruments, &mut rows, &folded_rows, &rules);
+    }
+    if let Some(rack_ord) = &choices.rack_order {
+        let entry_pos = |entry: RackEntry| {
+            rack_ord
+                .iter()
+                .position(|&e| e == entry)
+                .unwrap_or(usize::MAX)
+        };
+        rows.sort_by_key(|r| entry_pos(RackEntry::Row(r.key)));
+        instruments.sort_by_key(|i| entry_pos(RackEntry::Instrument(i.id)));
+        for inst in &mut instruments {
+            let ipos = entry_pos(RackEntry::Instrument(inst.id));
+            if ipos != usize::MAX {
+                inst.insert_at = rows
+                    .iter()
+                    .take_while(|r| entry_pos(RackEntry::Row(r.key)) < ipos)
+                    .count();
+            }
+        }
+    }
+
+    let broken = broken_rules(&rows, &instruments, &rules);
+
+    let check = source.timeline.as_ref().map(|timeline| {
+        check(
+            source,
+            &slots,
+            &rows,
+            &instruments,
+            &sample_of,
+            timeline,
+            choices,
+            ctx,
+        )
+    });
+    Plan {
+        rows,
+        instruments,
+        detected_keysounds,
+        overflow_keysounds,
+        broken,
+        check,
+    }
+}
+
+/// Where the parts of a difficulty are heard, and which files they are in.
+#[derive(Default)]
+struct Heard {
+    /// The times of each row, with the gain and the file.
+    rows: HeardMap,
+    /// The mania column and time each part is first heard at.
+    first_time: BTreeMap<PartKey, (i32, Ms)>,
+    file_uses: BTreeMap<String, usize>,
+    file_slot: BTreeMap<String, BTreeSet<(SampleSet, Hitsound)>>,
+}
+
+fn hear(source: &SourceDiff, slots: &[Vec<Slot>], mania: bool) -> Heard {
+    let row_of = |edge: &SourceEdge, key: PartKey| RowKey {
+        part: key,
+        layer_volume: mania.then_some(edge.volume),
+    };
+    let mut heard = Heard::default();
+    for (edge, edge_slots) in source.edges.iter().zip(slots) {
+        for slot in edge_slots {
+            if let Some(file) = &slot.file {
+                *heard.file_uses.entry(file.clone()).or_default() += 1;
+                heard
+                    .file_slot
+                    .entry(file.clone())
+                    .or_default()
+                    .insert((slot.set, slot.sound));
+            }
+            for &(key, gain) in &slot.parts {
+                heard.rows.entry(row_of(edge, key)).or_default().push((
+                    edge.time,
+                    gain,
+                    slot.file.clone(),
+                ));
+                let at = (edge.column_x, edge.time);
+                heard
+                    .first_time
+                    .entry(key)
+                    .and_modify(|t| *t = (*t).min(at))
+                    .or_insert(at);
+            }
+        }
+    }
+    heard
+}
+
+/// The sample each audio part plays: a file holding it alone, preferring one heard in its
+/// home slot (or used in this diff), then WAV, then the most used.
+fn samples_of(
+    keys: &BTreeSet<PartKey>,
+    home: &BTreeMap<PartKey, (SampleSet, Home)>,
+    comp: &Composition,
+    heard: &Heard,
+) -> BTreeMap<PartKey, (String, f32)> {
     let mut sample_of: BTreeMap<PartKey, (String, f32)> = BTreeMap::new();
-    for &key in &keys {
+    for &key in keys {
         let PartSound::Audio(part) = key.sound else {
             continue;
         };
@@ -861,15 +987,17 @@ pub fn plan_with_context(
         let best = solo_files.max_by(|(a, _), (b, _)| {
             let score = |name: &str| {
                 (
-                    file_slot
+                    heard
+                        .file_slot
                         .get(name)
                         .is_some_and(|s| s.contains(&(set, key.hitsound))),
-                    file_slot
+                    heard
+                        .file_slot
                         .get(name)
                         .is_some_and(|s| s.iter().any(|&(_, h)| h == key.hitsound)),
-                    file_uses.contains_key(name),
+                    heard.file_uses.contains_key(name),
                     name.to_ascii_lowercase().ends_with(".wav"),
-                    file_uses.get(name).copied().unwrap_or(0),
+                    heard.file_uses.get(name).copied().unwrap_or(0),
                 )
             };
             score(a).cmp(&score(b)).then_with(|| b.cmp(a))
@@ -878,16 +1006,28 @@ pub fn plan_with_context(
             sample_of.insert(key, (name.clone(), c[0].1));
         }
     }
+    sample_of
+}
 
+fn make_rows(
+    heard: &Heard,
+    home: &BTreeMap<PartKey, (SampleSet, Home)>,
+    sample_of: &BTreeMap<PartKey, (String, f32)>,
+    comp: &Composition,
+    choices: &Choices,
+) -> Vec<Row> {
     let mixes_of = |part: usize| {
         comp.files
             .iter()
             .filter(|(name, c)| {
-                c.len() > 1 && c.iter().any(|&(p, _)| p == part) && file_uses.contains_key(*name)
+                c.len() > 1
+                    && c.iter().any(|&(p, _)| p == part)
+                    && heard.file_uses.contains_key(*name)
             })
             .count()
     };
-    let mut rows: Vec<Row> = heard
+    heard
+        .rows
         .iter()
         .map(|(&key, hits)| {
             let (set, reason) = home[&key.part].clone();
@@ -937,10 +1077,12 @@ pub fn plan_with_context(
                 skipped: choices.skipped.contains(&key),
             }
         })
-        .collect();
+        .collect()
+}
 
-    // Names that repeat get the volume (when split by layer volume) and, if still
-    // repeated, the slot or a number so every row gets a distinct default name.
+/// Names that repeat get the volume (when split by layer volume) and, if still
+/// repeated, the slot or a number so every row gets a distinct default name.
+fn name_rows(rows: &mut [Row], choices: &Choices) {
     let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
     for (i, row) in rows.iter_mut().enumerate() {
         let same: Vec<usize> = (0..names.len()).filter(|&j| names[j] == names[i]).collect();
@@ -976,160 +1118,112 @@ pub fn plan_with_context(
             row.name = custom.to_owned();
         }
     }
+}
 
-    // The order: by part, then a part's rows by volume, loudest first.
-    let parts: Vec<PartKey> = keys.iter().copied().collect();
-    let part_order = order(&parts, &rules, |k| {
-        let (column, first) = first_time.get(k).copied().unwrap_or((0, 0));
-        if mania {
-            (column, 0, first, *k)
-        } else {
-            (0, sound_rank(k.hitsound), first, *k)
-        }
-    });
-    let position = |k: &PartKey| part_order.iter().position(|p| p == k).unwrap_or(usize::MAX);
-    rows.sort_by_key(|r| (position(&r.key.part), std::cmp::Reverse(r.key.layer_volume)));
-    if let Some(dragged) = &choices.order {
-        let at = |k: &RowKey| dragged.iter().position(|d| d == k).unwrap_or(usize::MAX);
-        rows.sort_by_key(|r| at(&r.key));
-    }
-
-    // Fold detected pitched keysounds into instrument channels (piano roll) instead of
-    // emitting one sample channel per key. We always count qualifying keysounds so the UI
-    // can offer the toggle even when the user turns grouping off.
-    let (mut instruments, folded_rows, detected_keysounds, overflow_keysounds) = fold_keysounds(
-        &rows, &heard, &sample_of, comp, choices, ctx, mania, &preferred,
-    );
-    if choices.group_keysounds && !folded_rows.is_empty() {
-        // If the user skipped any folded instruments, exclude their parts from the
-        // priority constraints so remaining sample rows aren't constrained by skipped
-        // instruments (D-192).
-        let inst_skipped: BTreeSet<PartKey> = instruments
+/// Gives each instrument its place among the sample rows that weren't folded into one: the
+/// one that breaks the fewest priority constraints (D-09), and of those the nearest to its
+/// parts' median place before folding.
+fn place_instruments(
+    instruments: &mut [InstrumentRow],
+    rows: &mut Vec<Row>,
+    folded_rows: &BTreeSet<RowKey>,
+    rules: &[GroupRule],
+) {
+    let orig_pos: BTreeMap<PartKey, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.key.part, i))
+        .collect();
+    let kept_orig_positions: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !folded_rows.contains(&r.key))
+        .map(|(i, _)| i)
+        .collect();
+    rows.retain(|r| !folded_rows.contains(&r.key));
+    let kept_idx: BTreeMap<PartKey, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.key.part, i))
+        .collect();
+    for inst in instruments {
+        let inst_parts: BTreeSet<PartKey> = inst.keys.values().map(|&(_, pk)| pk).collect();
+        let mut orig_ranks: Vec<usize> = inst_parts
             .iter()
-            .filter(|i| i.skipped)
-            .flat_map(|i| i.keys.values().map(|&(_, pk)| pk))
+            .filter_map(|pk| orig_pos.get(pk).copied())
             .collect();
-        if !inst_skipped.is_empty() {
-            skipped_parts.extend(inst_skipped);
-            rules = constraints(&slots, &times, &home, &skipped_parts);
-            if choices.order.is_none() && choices.rack_order.is_none() {
-                let reordered = order(&parts, &rules, |k| {
-                    let (column, first) = first_time.get(k).copied().unwrap_or((0, 0));
-                    if mania {
-                        (column, 0, first, *k)
-                    } else {
-                        (0, sound_rank(k.hitsound), first, *k)
-                    }
-                });
-                let pos = |k: &PartKey| reordered.iter().position(|p| p == k).unwrap_or(usize::MAX);
-                rows.sort_by_key(|r| (pos(&r.key.part), std::cmp::Reverse(r.key.layer_volume)));
+        orig_ranks.sort_unstable();
+        let target_orig = orig_ranks
+            .get(orig_ranks.len() / 2)
+            .copied()
+            .unwrap_or(rows.len());
+        let target_pos = kept_orig_positions
+            .iter()
+            .filter(|&&p| p < target_orig)
+            .count();
+        let mut best_pos = target_pos;
+        let mut best_cost = usize::MAX;
+        let mut best_dist = usize::MAX;
+        for pos in 0..=rows.len() {
+            let cost = broken_by(&inst_parts, pos, &kept_idx, rules);
+            let dist = pos.abs_diff(target_pos);
+            if cost < best_cost || (cost == best_cost && dist < best_dist) {
+                best_cost = cost;
+                best_dist = dist;
+                best_pos = pos;
             }
         }
-        // Compute each instrument's optimal rack position relative to the remaining sample
-        // rows: minimize weighted broken D-09 priority constraints against kept rows,
-        // breaking ties by placing near the instrument's median original topological rank.
-        let orig_pos: BTreeMap<PartKey, usize> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.key.part, i))
-            .collect();
-        let kept_orig_positions: Vec<usize> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| !folded_rows.contains(&r.key))
-            .map(|(i, _)| i)
-            .collect();
-        rows.retain(|r| !folded_rows.contains(&r.key));
-        let kept_idx: BTreeMap<PartKey, usize> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.key.part, i))
-            .collect();
-        for inst in &mut instruments {
-            let inst_parts: BTreeSet<PartKey> = inst.keys.values().map(|&(_, pk)| pk).collect();
-            let mut orig_ranks: Vec<usize> = inst_parts
+        inst.insert_at = best_pos;
+    }
+}
+
+/// How many moments break a priority constraint with an instrument of `inst_parts` at `pos`.
+fn broken_by(
+    inst_parts: &BTreeSet<PartKey>,
+    pos: usize,
+    kept_idx: &BTreeMap<PartKey, usize>,
+    rules: &[GroupRule],
+) -> usize {
+    let mut cost = 0usize;
+    for rule in rules {
+        let w = rule.times.len();
+        let inst_moved = rule.moved.iter().any(|m| inst_parts.contains(m));
+        if inst_moved {
+            let min_home = rule
+                .at_home
                 .iter()
-                .filter_map(|pk| orig_pos.get(pk).copied())
-                .collect();
-            orig_ranks.sort_unstable();
-            let target_orig = orig_ranks
-                .get(orig_ranks.len() / 2)
-                .copied()
-                .unwrap_or(rows.len());
-            let target_pos = kept_orig_positions
+                .filter_map(|h| kept_idx.get(h).copied())
+                .min();
+            if let Some(h_idx) = min_home
+                && h_idx >= pos
+            {
+                cost += w;
+            }
+        }
+        let inst_home = rule.at_home.iter().any(|h| inst_parts.contains(h));
+        if inst_home {
+            let min_other_home = rule
+                .at_home
                 .iter()
-                .filter(|&&p| p < target_orig)
-                .count();
-            let mut best_pos = target_pos;
-            let mut best_cost = usize::MAX;
-            let mut best_dist = usize::MAX;
-            for pos in 0..=rows.len() {
-                let mut cost = 0usize;
-                for rule in &rules {
-                    let w = rule.times.len();
-                    let inst_moved = rule.moved.iter().any(|m| inst_parts.contains(m));
-                    if inst_moved {
-                        let min_home = rule
-                            .at_home
-                            .iter()
-                            .filter_map(|h| kept_idx.get(h).copied())
-                            .min();
-                        if let Some(h_idx) = min_home
-                            && h_idx >= pos
-                        {
-                            cost += w;
-                        }
-                    }
-                    let inst_home = rule.at_home.iter().any(|h| inst_parts.contains(h));
-                    if inst_home {
-                        let min_other_home = rule
-                            .at_home
-                            .iter()
-                            .filter_map(|h| kept_idx.get(h).copied())
-                            .min();
-                        let best_home_pos = min_other_home.map_or(pos, |h| h.min(pos));
-                        for m in &rule.moved {
-                            if let Some(&m_idx) = kept_idx.get(m)
-                                && best_home_pos > m_idx
-                            {
-                                cost += w;
-                            }
-                        }
-                    }
-                }
-                let dist = pos.abs_diff(target_pos);
-                if cost < best_cost || (cost == best_cost && dist < best_dist) {
-                    best_cost = cost;
-                    best_dist = dist;
-                    best_pos = pos;
+                .filter_map(|h| kept_idx.get(h).copied())
+                .min();
+            let best_home_pos = min_other_home.map_or(pos, |h| h.min(pos));
+            for m in &rule.moved {
+                if let Some(&m_idx) = kept_idx.get(m)
+                    && best_home_pos > m_idx
+                {
+                    cost += w;
                 }
             }
-            inst.insert_at = best_pos;
         }
     }
-    if let Some(rack_ord) = &choices.rack_order {
-        let entry_pos = |entry: RackEntry| {
-            rack_ord
-                .iter()
-                .position(|&e| e == entry)
-                .unwrap_or(usize::MAX)
-        };
-        rows.sort_by_key(|r| entry_pos(RackEntry::Row(r.key)));
-        instruments.sort_by_key(|i| entry_pos(RackEntry::Instrument(i.id)));
-        for inst in &mut instruments {
-            let ipos = entry_pos(RackEntry::Instrument(inst.id));
-            if ipos != usize::MAX {
-                inst.insert_at = rows
-                    .iter()
-                    .take_while(|r| entry_pos(RackEntry::Row(r.key)) < ipos)
-                    .count();
-            }
-        }
-    }
+    cost
+}
 
-    // Constraints the final order actually breaks: a rule is broken only when EVERY
-    // at-home part of the edge ranks below a moved part (D-09). Skipped rows are
-    // excluded. Unified rank interleaves `instruments` at their `insert_at` positions.
+/// Constraints the final order actually breaks: a rule is broken only when EVERY
+/// at-home part of the edge ranks below a moved part (D-09). Skipped rows are
+/// excluded. Unified rank interleaves `instruments` at their `insert_at` positions.
+fn broken_rules(rows: &[Row], instruments: &[InstrumentRow], rules: &[GroupRule]) -> Vec<Broken> {
     let mut rank: BTreeMap<PartKey, usize> = BTreeMap::new();
     let mut unified_pos = 0usize;
     for row_idx in 0..=rows.len() {
@@ -1150,7 +1244,7 @@ pub fn plan_with_context(
         }
     }
     let mut broken_map: BTreeMap<(PartKey, PartKey), Vec<Ms>> = BTreeMap::new();
-    for rule in &rules {
+    for rule in rules {
         let Some((&best_home, best_rank)) = rule
             .at_home
             .iter()
@@ -1170,7 +1264,7 @@ pub fn plan_with_context(
             }
         }
     }
-    let broken = broken_map
+    broken_map
         .into_iter()
         .map(|((above, below), mut times)| {
             times.sort_unstable();
@@ -1181,28 +1275,7 @@ pub fn plan_with_context(
                 times,
             }
         })
-        .collect();
-
-    let check = source.timeline.as_ref().map(|timeline| {
-        check(
-            source,
-            &slots,
-            &rows,
-            &instruments,
-            &sample_of,
-            timeline,
-            choices,
-            ctx,
-        )
-    });
-    Plan {
-        rows,
-        instruments,
-        detected_keysounds,
-        overflow_keysounds,
-        broken,
-        check,
-    }
+        .collect()
 }
 
 type HeardMap = BTreeMap<RowKey, Vec<(Ms, f32, Option<String>)>>;

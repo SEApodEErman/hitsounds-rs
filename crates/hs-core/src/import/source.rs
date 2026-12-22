@@ -370,7 +370,6 @@ fn read_slider_bodies(
     general: SampleSet,
     folder: &Folder,
 ) -> SliderBodies {
-    let mut out = SliderBodies::default();
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
 
@@ -388,7 +387,13 @@ fn read_slider_bodies(
         }
     }
 
-    let mut slider_slots: BTreeSet<(SampleSet, u32)> = BTreeSet::new();
+    let mut reader = BodyReader {
+        points: &sorted,
+        general,
+        folder,
+        slots: BTreeSet::new(),
+        out: SliderBodies::default(),
+    };
     for (obj_idx, start_ms) in heads {
         let Some(obj) = objects.get(obj_idx) else {
             continue;
@@ -398,6 +403,38 @@ fn read_slider_bodies(
             .copied()
             .unwrap_or(start_ms)
             .max(start_ms);
+        reader.slider(obj, start_ms, end_ms);
+    }
+    reader.out.sliders.sort_by_key(|s| s.slider_time);
+    reader.ticks(timeline, objects);
+    reader.blanks();
+    reader.out
+}
+
+struct BodyReader<'a> {
+    /// The timing points, in order.
+    points: &'a [TimingPoint],
+    general: SampleSet,
+    folder: &'a Folder,
+    /// Every sample set and index a slider body uses.
+    slots: BTreeSet<(SampleSet, u32)>,
+    out: SliderBodies,
+}
+
+/// A part of a slider between two greenlines.
+struct Segment {
+    dur: f64,
+    norm_set: SampleSet,
+    add_set: SampleSet,
+    slide: SlotSample,
+    whistle_sample: Option<SlotSample>,
+}
+
+impl BodyReader<'_> {
+    /// Reads one slider. Its body can change sound at greenlines inside it, so it counts as
+    /// what plays the longest (D-148).
+    fn slider(&mut self, obj: &HitObject, start_ms: Ms, end_ms: Ms) {
+        let (sorted, general, folder) = (self.points, self.general, self.folder);
         let whistle = obj.hitsound.has(Hitsound::Whistle);
         let obj_norm = obj.hit_sample.normal_set;
         let obj_add = obj.hit_sample.addition_set;
@@ -411,7 +448,7 @@ fn read_slider_bodies(
                 }
             })
         };
-        let head_point = active_point(&sorted, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS);
+        let head_point = active_point(sorted, f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS);
         let head_point_set = resolve_point_set(head_point);
         if let Some(p) = head_point {
             let head_body_set = if obj_norm == SampleSet::Auto {
@@ -419,13 +456,13 @@ fn read_slider_bodies(
             } else {
                 obj_norm
             };
-            slider_slots.insert((head_body_set, p.sample_index));
+            self.slots.insert((head_body_set, p.sample_index));
         }
 
         // Split the slider into live segments at any mid-slider greenlines (matching
         // osu!stable's live `now + 5 ms` lookup, findings §3).
         let mut cuts: Vec<f64> = vec![f64::from(start_ms)];
-        for p in &sorted {
+        for p in sorted {
             if p.time > f64::from(start_ms) + HITSOUND_LOOKAHEAD_MS
                 && p.time < f64::from(end_ms) - 2.0
                 && cuts.last().is_none_or(|&prev| p.time > prev + 0.01)
@@ -435,13 +472,6 @@ fn read_slider_bodies(
         }
         let end_f = f64::from(end_ms);
 
-        struct Segment {
-            dur: f64,
-            norm_set: SampleSet,
-            add_set: SampleSet,
-            slide: SlotSample,
-            whistle_sample: Option<SlotSample>,
-        }
         let rank = |s: &Segment| -> u8 {
             let score = |sample: &SlotSample| match sample {
                 SlotSample::File(_) => 2,
@@ -456,7 +486,7 @@ fn read_slider_bodies(
         for (idx, &seg_start) in cuts.iter().enumerate() {
             let seg_end = cuts.get(idx + 1).copied().unwrap_or(end_f);
             let dur = (seg_end - seg_start).max(1.0);
-            let pt = active_point(&sorted, seg_start + HITSOUND_LOOKAHEAD_MS);
+            let pt = active_point(sorted, seg_start + HITSOUND_LOOKAHEAD_MS);
             let tp_set = resolve_point_set(pt);
             let tp_index = pt.map_or(0, |p| p.sample_index);
             let norm_set = if obj_norm == SampleSet::Auto {
@@ -469,7 +499,7 @@ fn read_slider_bodies(
             } else {
                 obj_add
             };
-            slider_slots.insert((norm_set, tp_index));
+            self.slots.insert((norm_set, tp_index));
             let seg = Segment {
                 dur,
                 norm_set,
@@ -491,7 +521,7 @@ fn read_slider_bodies(
         }
 
         let Some(dom) = dominant else {
-            continue;
+            return;
         };
         let effective_set = if dom.slide == SlotSample::Skin
             && matches!(
@@ -514,12 +544,12 @@ fn read_slider_bodies(
             || has_non_skin_whistle
         {
             if let SlotSample::File(name) = &dom.slide {
-                out.custom_files.insert(name.clone());
+                self.out.custom_files.insert(name.clone());
             }
             if let Some(SlotSample::File(name)) = &dom.whistle_sample {
-                out.custom_files.insert(name.clone());
+                self.out.custom_files.insert(name.clone());
             }
-            out.sliders.push(SourceSliderBody {
+            self.out.sliders.push(SourceSliderBody {
                 slider_time: start_ms,
                 resolved_set: effective_set,
                 sample_set,
@@ -529,88 +559,95 @@ fn read_slider_bodies(
             });
         }
     }
-    out.sliders.sort_by_key(|s| s.slider_time);
 
-    // Inspect actual slider ticks (looked up at `tick + 2 ms`, findings §1).
-    let mut tick_custom_files: BTreeSet<String> = BTreeSet::new();
-    let mut tick_any_custom_index = false;
-    let mut tick_all_same_file = true;
-    for tick in &timeline.ticks {
-        let Some(pt) = active_point(&sorted, f64::from(tick.time) + 2.0) else {
-            continue;
-        };
-        if pt.sample_index == 0 {
-            continue;
-        }
-        tick_any_custom_index = true;
-        let obj_norm = objects
-            .get(tick.object)
-            .map_or(SampleSet::Auto, |o| o.hit_sample.normal_set);
-        let tp_set = if pt.sample_set == SampleSet::Auto {
-            general
-        } else {
-            pt.sample_set
-        };
-        let tick_set = if obj_norm == SampleSet::Auto {
-            tp_set
-        } else {
-            obj_norm
-        };
-        match slider_index_sample(tick_set, "slidertick", pt.sample_index, folder) {
-            SlotSample::File(name) => {
-                tick_custom_files.insert(name);
+    /// The one custom file every slider tick plays, if they all play the same.
+    fn ticks(&mut self, timeline: &DiffTimeline, objects: &[HitObject]) {
+        let (sorted, general, folder) = (self.points, self.general, self.folder);
+        // Inspect actual slider ticks (looked up at `tick + 2 ms`, findings §1).
+        let mut tick_custom_files: BTreeSet<String> = BTreeSet::new();
+        let mut tick_any_custom_index = false;
+        let mut tick_all_same_file = true;
+        for tick in &timeline.ticks {
+            let Some(pt) = active_point(sorted, f64::from(tick.time) + 2.0) else {
+                continue;
+            };
+            if pt.sample_index == 0 {
+                continue;
             }
-            SlotSample::Skin | SlotSample::Silent => {
-                tick_all_same_file = false;
+            tick_any_custom_index = true;
+            let obj_norm = objects
+                .get(tick.object)
+                .map_or(SampleSet::Auto, |o| o.hit_sample.normal_set);
+            let tp_set = if pt.sample_set == SampleSet::Auto {
+                general
+            } else {
+                pt.sample_set
+            };
+            let tick_set = if obj_norm == SampleSet::Auto {
+                tp_set
+            } else {
+                obj_norm
+            };
+            match slider_index_sample(tick_set, "slidertick", pt.sample_index, folder) {
+                SlotSample::File(name) => {
+                    tick_custom_files.insert(name);
+                }
+                SlotSample::Skin | SlotSample::Silent => {
+                    tick_all_same_file = false;
+                }
             }
         }
-    }
-    if tick_any_custom_index && tick_all_same_file && tick_custom_files.len() == 1 {
-        let name = tick_custom_files.into_iter().next().unwrap();
-        out.custom_files.insert(name.clone());
-        out.tick_file = Some(name);
-    } else if !tick_custom_files.is_empty() {
-        out.not_imported = tick_custom_files.len();
+        if tick_any_custom_index && tick_all_same_file && tick_custom_files.len() == 1 {
+            let name = tick_custom_files.into_iter().next().unwrap();
+            self.out.custom_files.insert(name.clone());
+            self.out.tick_file = Some(name);
+        } else if !tick_custom_files.is_empty() {
+            self.out.not_imported = tick_custom_files.len();
+        }
     }
 
-    let (mut slides, mut ticks) = ((0, 0), (0, 0));
-    for name in folder.names() {
-        let lower = name.to_ascii_lowercase();
-        let Some((stem, ext)) = lower.rsplit_once('.') else {
-            continue;
-        };
-        if !matches!(ext, "wav" | "ogg" | "mp3") {
-            continue;
+    /// Whether the mapset mutes every slide or tick with blank files.
+    fn blanks(&mut self) {
+        let folder = self.folder;
+        let slider_slots = &self.slots;
+        let (mut slides, mut ticks) = ((0, 0), (0, 0));
+        for name in folder.names() {
+            let lower = name.to_ascii_lowercase();
+            let Some((stem, ext)) = lower.rsplit_once('.') else {
+                continue;
+            };
+            if !matches!(ext, "wav" | "ogg" | "mp3") {
+                continue;
+            }
+            let kind = ["normal-", "soft-", "drum-"]
+                .iter()
+                .find_map(|set| stem.strip_prefix(set))
+                .map(|rest| rest.trim_end_matches(|c: char| c.is_ascii_digit()));
+            let blank = folder.size(name).is_some_and(|s| s < SILENT_BYTES);
+            let counter = match kind {
+                Some("sliderslide") | Some("sliderwhistle") => &mut slides,
+                Some("slidertick") => &mut ticks,
+                _ => continue,
+            };
+            if blank {
+                counter.0 += 1;
+            } else {
+                counter.1 += 1;
+            }
         }
-        let kind = ["normal-", "soft-", "drum-"]
-            .iter()
-            .find_map(|set| stem.strip_prefix(set))
-            .map(|rest| rest.trim_end_matches(|c: char| c.is_ascii_digit()));
-        let blank = folder.size(name).is_some_and(|s| s < SILENT_BYTES);
-        let counter = match kind {
-            Some("sliderslide") | Some("sliderwhistle") => &mut slides,
-            Some("slidertick") => &mut ticks,
-            _ => continue,
-        };
-        if blank {
-            counter.0 += 1;
-        } else {
-            counter.1 += 1;
-        }
+        self.out.mute_slides = slides.0 > 0
+            && slides.1 == 0
+            && !slider_slots.is_empty()
+            && slider_slots
+                .iter()
+                .all(|&(set, idx)| has_blank_slider(folder, set, "sliderslide", idx));
+        self.out.mute_ticks = ticks.0 > 0
+            && ticks.1 == 0
+            && !slider_slots.is_empty()
+            && slider_slots
+                .iter()
+                .all(|&(set, idx)| has_blank_slider(folder, set, "slidertick", idx));
     }
-    out.mute_slides = slides.0 > 0
-        && slides.1 == 0
-        && !slider_slots.is_empty()
-        && slider_slots
-            .iter()
-            .all(|&(set, idx)| has_blank_slider(folder, set, "sliderslide", idx));
-    out.mute_ticks = ticks.0 > 0
-        && ticks.1 == 0
-        && !slider_slots.is_empty()
-        && slider_slots
-            .iter()
-            .all(|&(set, idx)| has_blank_slider(folder, set, "slidertick", idx));
-    out
 }
 
 #[cfg(test)]

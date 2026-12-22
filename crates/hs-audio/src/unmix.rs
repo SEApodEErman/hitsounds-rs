@@ -893,10 +893,61 @@ pub fn analyse(
         .max(0.0)
         .round() as isize;
 
-    // Step 1: Prepare (resample & trim) all inputs in parallel.
+    let mut prepared = prepare_all(inputs)?;
+    let live: Vec<usize> = (0..inputs.len())
+        .filter(|&i| prepared[i].is_some())
+        .collect();
+    let max_frames = live
+        .iter()
+        .map(|&i| prepared[i].as_ref().unwrap().x.len() / 2)
+        .max()
+        .unwrap_or(0);
+    let fft_len = (max_frames + max_lag as usize).next_power_of_two().max(512);
+    measure_spectra(&mut prepared, live.len(), fft_len);
+    let groups = group_copies(&prepared, &live, max_lag, settings.same_sound);
+    let reference: Vec<usize> = groups
+        .iter()
+        .map(|g| {
+            *g.iter()
+                .max_by(|&&a, &&b| {
+                    prepared[a]
+                        .as_ref()
+                        .unwrap()
+                        .energy
+                        .total_cmp(&prepared[b].as_ref().unwrap().energy)
+                })
+                .unwrap()
+        })
+        .collect();
+    let files = file_sounds(&prepared, &groups, &reference, max_lag);
+
+    let signals: Vec<&Signal> = reference
+        .iter()
+        .map(|&r| prepared[r].as_ref().unwrap())
+        .collect();
+    let cache = FitCache::new(&signals, max_lag);
+    let parts = find_parts(&signals, &cache, settings);
+    let kinds: Vec<SoundKind> = (0..signals.len())
+        .map(|t| sound_kind(&signals, &cache, settings, &parts, t))
+        .collect();
+    let sounds = groups
+        .into_iter()
+        .zip(reference)
+        .zip(kinds)
+        .map(|((files, reference), kind)| Sound {
+            reference,
+            files,
+            kind,
+        })
+        .collect();
+    Ok(Analysis { files, sounds })
+}
+
+/// Resamples and trims every input, on several threads when there are many.
+fn prepare_all(inputs: &[AudioBuffer]) -> Result<Vec<Option<Signal>>, resample::ResampleError> {
     let threads = worker_count(inputs.len());
-    let mut prepared: Vec<Option<Signal>> = if threads <= 1 {
-        inputs.iter().map(prepare).collect::<Result<_, _>>()?
+    if threads <= 1 {
+        inputs.iter().map(prepare).collect()
     } else {
         let chunk = inputs.len().div_ceil(threads);
         let mut results: Vec<Result<Option<Signal>, resample::ResampleError>> =
@@ -919,44 +970,45 @@ pub fn analyse(
                 }
             }
         });
-        results.into_iter().collect::<Result<_, _>>()?
-    };
-
-    let live: Vec<usize> = (0..inputs.len())
-        .filter(|&i| prepared[i].is_some())
-        .collect();
-    let max_frames = live
-        .iter()
-        .map(|&i| prepared[i].as_ref().unwrap().x.len() / 2)
-        .max()
-        .unwrap_or(0);
-    let fft_len = (max_frames + max_lag as usize).next_power_of_two().max(512);
-    let edges = spec_band_edges(fft_len / 2);
-
-    // Step 2: Compute exact Parseval spectral-band signatures in parallel.
-    if !live.is_empty() {
-        let threads = worker_count(live.len());
-        if threads <= 1 {
-            for sig in prepared.iter_mut().flatten() {
-                compute_spec(sig, fft_len, &edges);
-            }
-        } else {
-            let chunk = prepared.len().div_ceil(threads);
-            std::thread::scope(|s| {
-                for slice in prepared.chunks_mut(chunk) {
-                    s.spawn(move || {
-                        for sig in slice.iter_mut().flatten() {
-                            compute_spec(sig, fft_len, &edges);
-                        }
-                    });
-                }
-            });
-        }
+        results.into_iter().collect()
     }
+}
 
-    // Step 3: One sound per group of copies, using the Parseval spectral bound to skip
-    // non-matching pairs in nanoseconds with zero false negatives.
-    let mut root: Vec<usize> = (0..inputs.len()).collect();
+/// Gives every signal its exact Parseval band energies, which [`group_copies`] compares
+/// before it compares sound. `live` is how many of them there are.
+fn measure_spectra(prepared: &mut [Option<Signal>], live: usize, fft_len: usize) {
+    let edges = spec_band_edges(fft_len / 2);
+    if live == 0 {
+        return;
+    }
+    let threads = worker_count(live);
+    if threads <= 1 {
+        for sig in prepared.iter_mut().flatten() {
+            compute_spec(sig, fft_len, &edges);
+        }
+    } else {
+        let chunk = prepared.len().div_ceil(threads);
+        std::thread::scope(|s| {
+            for slice in prepared.chunks_mut(chunk) {
+                s.spawn(move || {
+                    for sig in slice.iter_mut().flatten() {
+                        compute_spec(sig, fft_len, &edges);
+                    }
+                });
+            }
+        });
+    }
+}
+
+/// Puts inputs that are the same sound into one group. The band energies bound how alike
+/// two signals can be, so pairs that can't match are skipped at once and none is missed.
+fn group_copies(
+    prepared: &[Option<Signal>],
+    live: &[usize],
+    max_lag: isize,
+    same_sound: f64,
+) -> Vec<Vec<usize>> {
+    let mut root: Vec<usize> = (0..prepared.len()).collect();
     fn find(root: &mut [usize], mut i: usize) -> usize {
         while root[i] != i {
             root[i] = root[root[i]];
@@ -964,7 +1016,7 @@ pub fn analyse(
         }
         i
     }
-    let spec_thresh = settings.same_sound - 1e-3;
+    let spec_thresh = same_sound - 1e-3;
     for (k, &i) in live.iter().enumerate() {
         for &j in &live[k + 1..] {
             if find(&mut root, i) == find(&mut root, j) {
@@ -978,15 +1030,15 @@ pub fn analyse(
             if spec_dot(&a.spec, &b.spec) < spec_thresh {
                 continue;
             }
-            if best_lag(a, b, max_lag).1 >= settings.same_sound {
+            if best_lag(a, b, max_lag).1 >= same_sound {
                 let (ra, rb) = (find(&mut root, i), find(&mut root, j));
                 root[ra.max(rb)] = ra.min(rb);
             }
         }
     }
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    let mut group_of = vec![usize::MAX; inputs.len()];
-    for &i in &live {
+    let mut group_of = vec![usize::MAX; prepared.len()];
+    for &i in live {
         let r = find(&mut root, i);
         if group_of[r] == usize::MAX {
             group_of[r] = groups.len();
@@ -995,21 +1047,17 @@ pub fn analyse(
         group_of[i] = group_of[r];
         groups[group_of[r]].push(i);
     }
-    let reference: Vec<usize> = groups
-        .iter()
-        .map(|g| {
-            *g.iter()
-                .max_by(|&&a, &&b| {
-                    prepared[a]
-                        .as_ref()
-                        .unwrap()
-                        .energy
-                        .total_cmp(&prepared[b].as_ref().unwrap().energy)
-                })
-                .unwrap()
-        })
-        .collect();
-    let mut files: Vec<Option<FileSound>> = vec![None; inputs.len()];
+    groups
+}
+
+/// Which sound each file is, and its gain against that sound's reference.
+fn file_sounds(
+    prepared: &[Option<Signal>],
+    groups: &[Vec<usize>],
+    reference: &[usize],
+    max_lag: isize,
+) -> Vec<Option<FileSound>> {
+    let mut files: Vec<Option<FileSound>> = vec![None; prepared.len()];
     for (s, g) in groups.iter().enumerate() {
         let r = prepared[reference[s]].as_ref().unwrap();
         for &f in g {
@@ -1029,165 +1077,53 @@ pub fn analyse(
             });
         }
     }
+    files
+}
 
-    let signals: Vec<&Signal> = reference
-        .iter()
-        .map(|&r| prepared[r].as_ref().unwrap())
-        .collect();
+/// The sounds that the others are made of.
+struct Parts {
+    is_part: Vec<bool>,
+    /// What the best fit of each sound from all the others left over.
+    first: Vec<f64>,
+    /// For a sound that became a part later, what the parts before it left over. If they
+    /// explained some of its energy, it holds a sound that is never heard alone.
+    joined: Vec<Option<f64>>,
+}
+
+/// The best fit so far of every sound that isn't a part, from the parts.
+struct Fits {
+    kept: Vec<Vec<usize>>,
+    gains: Vec<Vec<f64>>,
+    residual: Vec<f64>,
+}
+
+/// Finds the smallest set of sounds that every other sound is a fit of. Sounds nothing
+/// else fits are parts for certain.
+///
+/// Incremental greedy selection: maintain each non-part's current exact fit
+/// `(kept_parts, gains, residual)` against `parts`. Scoring a candidate `c` against
+/// an unexplained target `t` first checks the KKT gradient `dot(e_t, s_c) > 0` in O(k)
+/// and then fits only `kept_parts[t] ∪ {c}` (typically 1–6 variables instead of all
+/// parts). Whenever a winner `c` joins `parts`, affected targets are refitted exactly
+/// against all `parts`.
+fn find_parts(signals: &[&Signal], cache: &FitCache, settings: &Settings) -> Parts {
     let n = signals.len();
-    let cache = FitCache::new(&signals, max_lag);
-
-    // Step 4: Find parts — the smallest set of sounds every other sound is a fit of.
-    // Sounds nothing else fits are parts for certain (computed in parallel).
     let tau = settings.max_residual;
-    let first: Vec<f64> = {
-        let threads = worker_count(n);
-        if threads <= 1 {
-            (0..n)
-                .map(|t| {
-                    let cands = &cache.candidates[t];
-                    fit_pruned(&signals, t, cands, settings.min_gain, &cache).2
-                })
-                .collect()
-        } else {
-            let chunk = n.div_ceil(threads);
-            let mut out = vec![1.0f64; n];
-            std::thread::scope(|s| {
-                let mut handles = Vec::new();
-                for start in (0..n).step_by(chunk) {
-                    let end = (start + chunk).min(n);
-                    let signals = &signals;
-                    let cache = &cache;
-                    handles.push(s.spawn(move || {
-                        (start..end)
-                            .map(|t| {
-                                let cands = &cache.candidates[t];
-                                (t, fit_pruned(signals, t, cands, settings.min_gain, cache).2)
-                            })
-                            .collect::<Vec<_>>()
-                    }));
-                }
-                for h in handles {
-                    for (t, r) in h.join().expect("first fit worker") {
-                        out[t] = r;
-                    }
-                }
-            });
-            out
-        }
-    };
+    let first = fit_from_all_others(signals, cache, settings);
     let mut is_part: Vec<bool> = first.iter().map(|&r| r > tau).collect();
-    // A sound that joined in the loop, with what the parts before it left over: a
-    // sound some of whose energy the parts explained holds a sound never heard alone.
     let mut joined: Vec<Option<f64>> = vec![None; n];
-    // Incremental greedy selection: maintain each non-part's current exact fit
-    // `(kept_parts, gains, residual)` against `parts`. Scoring a candidate `c` against
-    // an unexplained target `t` first checks the KKT gradient `dot(e_t, s_c) > 0` in O(k)
-    // and then fits only `kept_parts[t] ∪ {c}` (typically 1–6 variables instead of all
-    // parts). Whenever a winner `c` joins `parts`, affected targets are refitted exactly
-    // against all `parts`.
     let mut parts: Vec<usize> = (0..n).filter(|&p| is_part[p]).collect();
-    let fit_against_parts = |t: usize, parts: &[usize]| -> (Vec<usize>, Vec<f64>, f64) {
-        let cands = &cache.candidates[t];
-        let active: Vec<usize> = cands
-            .iter()
-            .copied()
-            .filter(|&p| p != t && parts.binary_search(&p).is_ok())
-            .collect();
-        if active.is_empty() {
-            return (Vec::new(), Vec::new(), 1.0);
-        }
-        fit_pruned(&signals, t, &active, settings.min_gain, &cache)
-    };
-    let mut cur_kept: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut cur_gains: Vec<Vec<f64>> = vec![Vec::new(); n];
-    let mut cur_res: Vec<f64> = vec![0.0; n];
-    {
-        let non_parts: Vec<usize> = (0..n).filter(|&t| !is_part[t]).collect();
-        let threads = worker_count(non_parts.len());
-        if threads <= 1 {
-            for &t in &non_parts {
-                let (k, g, r) = fit_against_parts(t, &parts);
-                cur_kept[t] = k;
-                cur_gains[t] = g;
-                cur_res[t] = r;
-            }
-        } else {
-            let chunk = non_parts.len().div_ceil(threads);
-            std::thread::scope(|s| {
-                let mut handles = Vec::new();
-                for slice in non_parts.chunks(chunk) {
-                    let parts = &parts;
-                    handles.push(s.spawn(move || {
-                        slice
-                            .iter()
-                            .map(|&t| (t, fit_against_parts(t, parts)))
-                            .collect::<Vec<_>>()
-                    }));
-                }
-                for h in handles {
-                    for (t, (k, g, r)) in h.join().expect("initial residual worker") {
-                        cur_kept[t] = k;
-                        cur_gains[t] = g;
-                        cur_res[t] = r;
-                    }
-                }
-            });
-        }
-    }
-    let mut is_unexplained: Vec<bool> = (0..n).map(|t| !is_part[t] && cur_res[t] > tau).collect();
+    let mut fits = fit_from_parts(signals, cache, settings, &is_part, &parts);
+    let mut is_unexplained: Vec<bool> = (0..n)
+        .map(|t| !is_part[t] && fits.residual[t] > tau)
+        .collect();
     let mut cached_delta: Vec<Option<(usize, f64)>> = vec![None; n];
     let mut dirty: Vec<usize> = (0..n).filter(|&c| is_unexplained[c]).collect();
 
     loop {
         if !dirty.is_empty() {
             let to_eval: Vec<usize> = dirty.drain(..).filter(|&c| is_unexplained[c]).collect();
-            let eval_one = |c: usize| -> (usize, f64) {
-                let mut resolved = 0usize;
-                let mut sum_delta = 0.0f64;
-                let mut small = Vec::with_capacity(12);
-                for &t in &cache.rev_candidates[c] {
-                    if t == c || !is_unexplained[t] {
-                        continue;
-                    }
-                    // KKT quick check when unmasked and lags match: if `dot(e_t, s_c) <= 0`,
-                    // `c` cannot enter the NNLS solution and `cur_res[t]` is unchanged.
-                    if cache.masked_frames[t].is_none() && cache.pair_lag[t][c] == 0 {
-                        let mut grad = cache.pair_dot[t][c];
-                        let mut all_zero_lag = true;
-                        for (&p, &gp) in cur_kept[t].iter().zip(&cur_gains[t]) {
-                            if cache.pair_lag[t][p] != 0 {
-                                all_zero_lag = false;
-                                break;
-                            }
-                            grad -= gp * cache.gram0[c][p];
-                        }
-                        if all_zero_lag {
-                            if grad <= 0.0 {
-                                continue;
-                            }
-                            // Upper bound on energy reduction `grad^2 / E_c`: if adding `c`
-                            // cannot move residual by even 0.5 %, skip the fit.
-                            let max_drop =
-                                (grad * grad) / (signals[c].energy * signals[t].energy).max(1e-30);
-                            if max_drop < 0.005 {
-                                continue;
-                            }
-                        }
-                    }
-                    small.clear();
-                    small.extend_from_slice(&cur_kept[t]);
-                    small.push(c);
-                    small.sort_unstable();
-                    let new_r = fit_pruned(&signals, t, &small, settings.min_gain, &cache).2;
-                    let new_r = new_r.min(cur_res[t]);
-                    if new_r <= tau {
-                        resolved += 1;
-                    }
-                    sum_delta += new_r - cur_res[t];
-                }
-                (resolved, sum_delta)
-            };
+            let eval_one = |c: usize| score(signals, cache, settings, &fits, &is_unexplained, c);
             let threads = worker_count(to_eval.len());
             if threads <= 1 {
                 for c in to_eval {
@@ -1216,13 +1152,13 @@ pub fn analyse(
             let (ra, da) = cached_delta[a].expect("computed");
             let (rb, db) = cached_delta[b].expect("computed");
             rb.cmp(&ra)
-                .then((da - cur_res[a]).total_cmp(&(db - cur_res[b])))
+                .then((da - fits.residual[a]).total_cmp(&(db - fits.residual[b])))
                 .then(a.cmp(&b))
         });
         let Some(c) = best else {
             break;
         };
-        joined[c] = Some(cur_res[c]);
+        joined[c] = Some(fits.residual[c]);
         is_part[c] = true;
         is_unexplained[c] = false;
         cached_delta[c] = None;
@@ -1235,11 +1171,11 @@ pub fn analyse(
             if !is_unexplained[t] {
                 continue;
             }
-            let (k, g, new_r) = fit_against_parts(t, &parts);
-            if (new_r - cur_res[t]).abs() > 1e-12 || new_r <= tau || k != cur_kept[t] {
-                cur_kept[t] = k;
-                cur_gains[t] = g;
-                cur_res[t] = new_r;
+            let (k, g, new_r) = fit_against_parts(signals, cache, settings, t, &parts);
+            if (new_r - fits.residual[t]).abs() > 1e-12 || new_r <= tau || k != fits.kept[t] {
+                fits.kept[t] = k;
+                fits.gains[t] = g;
+                fits.residual[t] = new_r;
                 if new_r <= tau {
                     is_unexplained[t] = false;
                     cached_delta[t] = None;
@@ -1259,68 +1195,233 @@ pub fn analyse(
             }
         }
     }
+    Parts {
+        is_part,
+        first,
+        joined,
+    }
+}
 
-    let kinds: Vec<SoundKind> = (0..n)
-        .map(|t| {
-            if is_part[t] {
-                return match joined[t] {
-                    Some(left) if left < 0.9 => SoundKind::Unresolved {
-                        residual: left as f32,
-                    },
-                    _ => SoundKind::Part {
-                        residual: first[t] as f32,
-                    },
-                };
+/// What the best fit of each sound from all the others leaves over.
+fn fit_from_all_others(signals: &[&Signal], cache: &FitCache, settings: &Settings) -> Vec<f64> {
+    let n = signals.len();
+    let threads = worker_count(n);
+    if threads <= 1 {
+        (0..n)
+            .map(|t| {
+                let cands = &cache.candidates[t];
+                fit_pruned(signals, t, cands, settings.min_gain, cache).2
+            })
+            .collect()
+    } else {
+        let chunk = n.div_ceil(threads);
+        let mut out = vec![1.0f64; n];
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for start in (0..n).step_by(chunk) {
+                let end = (start + chunk).min(n);
+                handles.push(s.spawn(move || {
+                    (start..end)
+                        .map(|t| {
+                            let cands = &cache.candidates[t];
+                            (t, fit_pruned(signals, t, cands, settings.min_gain, cache).2)
+                        })
+                        .collect::<Vec<_>>()
+                }));
             }
-            // A mix is fitted again from the parts, without the faint ones.
-            let active_parts: Vec<usize> = cache.candidates[t]
-                .iter()
-                .copied()
-                .filter(|&p| p != t && is_part[p])
-                .collect();
-            let (kept, gains, residual) =
-                fit_pruned(&signals, t, &active_parts, settings.min_gain, &cache);
-            if residual > settings.max_residual {
-                return SoundKind::Unresolved {
-                    residual: residual as f32,
-                };
+            for h in handles {
+                for (t, r) in h.join().expect("first fit worker") {
+                    out[t] = r;
+                }
             }
-            if kept.len() < 2 {
-                // Close to one part but not a copy of it: a sound of its own.
-                return SoundKind::Part {
-                    residual: first[t] as f32,
-                };
-            }
-            let loudest = gains.iter().copied().fold(0.0f64, f64::max).max(1e-30);
-            // Only divide out uniform scaling when the mix was clip-normalised (near full
-            // scale) or a part sits louder than its solo file; quiet unclipped mixes keep
-            // their real gains so volume relative to other slots isn't lost.
-            let divisor = if loudest > 1.0 || signals[t].orig_peak >= 0.95 {
-                loudest
-            } else {
-                1.0
-            };
-            SoundKind::Mix {
-                parts: kept
-                    .iter()
-                    .zip(&gains)
-                    .map(|(&p, &g)| (p, (g / divisor) as f32))
-                    .collect(),
-                residual: residual as f32,
-            }
-        })
+        });
+        out
+    }
+}
+
+/// Fits sound `t` from the parts: which it holds, their gains, and what is left over.
+fn fit_against_parts(
+    signals: &[&Signal],
+    cache: &FitCache,
+    settings: &Settings,
+    t: usize,
+    parts: &[usize],
+) -> (Vec<usize>, Vec<f64>, f64) {
+    let cands = &cache.candidates[t];
+    let active: Vec<usize> = cands
+        .iter()
+        .copied()
+        .filter(|&p| p != t && parts.binary_search(&p).is_ok())
         .collect();
-    let sounds = groups
-        .into_iter()
-        .zip(reference)
-        .zip(kinds)
-        .map(|((files, reference), kind)| Sound {
-            reference,
-            files,
-            kind,
-        })
+    if active.is_empty() {
+        return (Vec::new(), Vec::new(), 1.0);
+    }
+    fit_pruned(signals, t, &active, settings.min_gain, cache)
+}
+
+/// [`fit_against_parts`] for every sound that isn't a part.
+fn fit_from_parts(
+    signals: &[&Signal],
+    cache: &FitCache,
+    settings: &Settings,
+    is_part: &[bool],
+    parts: &[usize],
+) -> Fits {
+    let n = signals.len();
+    let mut cur_kept: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut cur_gains: Vec<Vec<f64>> = vec![Vec::new(); n];
+    let mut cur_res: Vec<f64> = vec![0.0; n];
+    let non_parts: Vec<usize> = (0..n).filter(|&t| !is_part[t]).collect();
+    let threads = worker_count(non_parts.len());
+    if threads <= 1 {
+        for &t in &non_parts {
+            let (k, g, r) = fit_against_parts(signals, cache, settings, t, parts);
+            cur_kept[t] = k;
+            cur_gains[t] = g;
+            cur_res[t] = r;
+        }
+    } else {
+        let chunk = non_parts.len().div_ceil(threads);
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for slice in non_parts.chunks(chunk) {
+                handles.push(s.spawn(move || {
+                    slice
+                        .iter()
+                        .map(|&t| (t, fit_against_parts(signals, cache, settings, t, parts)))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            for h in handles {
+                for (t, (k, g, r)) in h.join().expect("initial residual worker") {
+                    cur_kept[t] = k;
+                    cur_gains[t] = g;
+                    cur_res[t] = r;
+                }
+            }
+        });
+    }
+    Fits {
+        kept: cur_kept,
+        gains: cur_gains,
+        residual: cur_res,
+    }
+}
+
+/// How much making `c` a part would explain: the sounds it would explain fully, and the
+/// change in what is left over of all of them.
+fn score(
+    signals: &[&Signal],
+    cache: &FitCache,
+    settings: &Settings,
+    fits: &Fits,
+    is_unexplained: &[bool],
+    c: usize,
+) -> (usize, f64) {
+    let tau = settings.max_residual;
+    let mut resolved = 0usize;
+    let mut sum_delta = 0.0f64;
+    let mut small = Vec::with_capacity(12);
+    for &t in &cache.rev_candidates[c] {
+        if t == c || !is_unexplained[t] {
+            continue;
+        }
+        // KKT quick check when unmasked and lags match: if `dot(e_t, s_c) <= 0`,
+        // `c` cannot enter the NNLS solution and `fits.residual[t]` is unchanged.
+        if cache.masked_frames[t].is_none() && cache.pair_lag[t][c] == 0 {
+            let mut grad = cache.pair_dot[t][c];
+            let mut all_zero_lag = true;
+            for (&p, &gp) in fits.kept[t].iter().zip(&fits.gains[t]) {
+                if cache.pair_lag[t][p] != 0 {
+                    all_zero_lag = false;
+                    break;
+                }
+                grad -= gp * cache.gram0[c][p];
+            }
+            if all_zero_lag {
+                if grad <= 0.0 {
+                    continue;
+                }
+                // Upper bound on energy reduction `grad^2 / E_c`: if adding `c`
+                // cannot move residual by even 0.5 %, skip the fit.
+                let max_drop = (grad * grad) / (signals[c].energy * signals[t].energy).max(1e-30);
+                if max_drop < 0.005 {
+                    continue;
+                }
+            }
+        }
+        small.clear();
+        small.extend_from_slice(&fits.kept[t]);
+        small.push(c);
+        small.sort_unstable();
+        let new_r = fit_pruned(signals, t, &small, settings.min_gain, cache).2;
+        let new_r = new_r.min(fits.residual[t]);
+        if new_r <= tau {
+            resolved += 1;
+        }
+        sum_delta += new_r - fits.residual[t];
+    }
+    (resolved, sum_delta)
+}
+
+/// Whether sound `t` is a part, a mix of parts, or neither for certain.
+fn sound_kind(
+    signals: &[&Signal],
+    cache: &FitCache,
+    settings: &Settings,
+    parts: &Parts,
+    t: usize,
+) -> SoundKind {
+    let Parts {
+        is_part,
+        first,
+        joined,
+    } = parts;
+    if is_part[t] {
+        return match joined[t] {
+            Some(left) if left < 0.9 => SoundKind::Unresolved {
+                residual: left as f32,
+            },
+            _ => SoundKind::Part {
+                residual: first[t] as f32,
+            },
+        };
+    }
+    // A mix is fitted again from the parts, without the faint ones.
+    let active_parts: Vec<usize> = cache.candidates[t]
+        .iter()
+        .copied()
+        .filter(|&p| p != t && is_part[p])
         .collect();
-    Ok(Analysis { files, sounds })
+    let (kept, gains, residual) = fit_pruned(signals, t, &active_parts, settings.min_gain, cache);
+    if residual > settings.max_residual {
+        return SoundKind::Unresolved {
+            residual: residual as f32,
+        };
+    }
+    if kept.len() < 2 {
+        // Close to one part but not a copy of it: a sound of its own.
+        return SoundKind::Part {
+            residual: first[t] as f32,
+        };
+    }
+    let loudest = gains.iter().copied().fold(0.0f64, f64::max).max(1e-30);
+    // Only divide out uniform scaling when the mix was clip-normalised (near full
+    // scale) or a part sits louder than its solo file; quiet unclipped mixes keep
+    // their real gains so volume relative to other slots isn't lost.
+    let divisor = if loudest > 1.0 || signals[t].orig_peak >= 0.95 {
+        loudest
+    } else {
+        1.0
+    };
+    SoundKind::Mix {
+        parts: kept
+            .iter()
+            .zip(&gains)
+            .map(|(&p, &g)| (p, (g / divisor) as f32))
+            .collect(),
+        residual: residual as f32,
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 use super::*;
 use crate::DiffProfile;
+use crate::channel::ROW_HEIGHTS;
 
 #[test]
 fn a_format_4_set_export_replays_its_addition_only_normal() {
