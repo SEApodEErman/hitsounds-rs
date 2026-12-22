@@ -288,100 +288,14 @@ pub fn choose_audio_dialog(
                     ui.add_enabled_ui(available, |ui| {
                         for (idx, choice) in prompt.choices.iter().enumerate() {
                             let active = *selected == idx;
-                            let card_id = ui.make_persistent_id(("audio-choice-card", idx));
-                            let hovered = ui
-                                .ctx()
-                                .data(|d| d.get_temp::<bool>(card_id))
-                                .unwrap_or(false);
-                            let fill = if active {
-                                t::ACCENT_SURFACE
-                            } else if hovered {
-                                t::HOVER
+                            let badge = if prompt.imported_index == Some(idx) {
+                                Some(i18n::t("audio-choice-from-imported"))
+                            } else if idx == 0 && has_clear_majority {
+                                Some(i18n::t("audio-choice-most-diffs"))
                             } else {
-                                t::RAISED
+                                None
                             };
-                            let stroke = t::stroke(if active { t::ACCENT } else { t::EDGE });
-                            let resp = Frame::new()
-                                .fill(fill)
-                                .stroke(stroke)
-                                .corner_radius(t::CONTROL_RADIUS)
-                                .inner_margin(Margin::symmetric(t::SPACE as i8, t::GAP as i8))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        let glyph = if active {
-                                            icons::RADIO_BUTTON
-                                        } else {
-                                            icons::CIRCLE
-                                        };
-                                        ui.label(t::icon(glyph).size(15.0).color(if active {
-                                            t::ACCENT
-                                        } else {
-                                            t::DIM
-                                        }));
-                                        let badge = if prompt.imported_index == Some(idx) {
-                                            Some(i18n::t("audio-choice-from-imported"))
-                                        } else if idx == 0 && has_clear_majority {
-                                            Some(i18n::t("audio-choice-most-diffs"))
-                                        } else {
-                                            None
-                                        };
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                if let Some(tag) = badge {
-                                                    ui.label(t::meta(tag, t::ACCENT));
-                                                    ui.add_space(t::GAP);
-                                                }
-                                                ui.with_layout(
-                                                    Layout::left_to_right(Align::Center),
-                                                    |ui| {
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&choice.audio_name)
-                                                                    .strong()
-                                                                    .color(t::TEXT),
-                                                            )
-                                                            .truncate(),
-                                                        )
-                                                        .on_hover_text(&choice.audio_name);
-                                                    },
-                                                );
-                                            },
-                                        );
-                                    });
-                                    ui.add_space(2.0);
-                                    let shown: Vec<&str> =
-                                        choice.diffs.iter().take(4).map(String::as_str).collect();
-                                    let mut names = shown.join(", ");
-                                    if choice.diffs.len() > 4 {
-                                        names.push_str(&format!(
-                                            " {}",
-                                            i18n::tf(
-                                                "hsimport-and-more",
-                                                &[("count", (choice.diffs.len() - 4).into())],
-                                            )
-                                        ));
-                                    }
-                                    let used_resp = ui.label(t::meta(
-                                        i18n::tf(
-                                            "audio-choice-used-by",
-                                            &[
-                                                ("count", choice.diffs.len().into()),
-                                                ("diffs", names.into()),
-                                            ],
-                                        ),
-                                        t::MUTED,
-                                    ));
-                                    if choice.diffs.len() > 4 {
-                                        used_resp.on_hover_text(choice.diffs.join(", "));
-                                    }
-                                })
-                                .response
-                                .interact(Sense::click())
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            ui.ctx()
-                                .data_mut(|d| d.insert_temp(card_id, resp.hovered()));
+                            let resp = audio_choice_card(ui, idx, choice, active, badge);
                             if active && moved_by_key {
                                 resp.scroll_to_me(None);
                             }
@@ -434,6 +348,96 @@ pub fn choose_audio_dialog(
     } else if modal.should_close() {
         emit(Intent::DismissDialog);
     }
+}
+
+/// One song of the list, with the difficulties that use it. `badge` says why it is likely
+/// the right one.
+fn audio_choice_card(
+    ui: &mut Ui,
+    idx: usize,
+    choice: &hs_session::AudioChoice,
+    active: bool,
+    badge: Option<String>,
+) -> egui::Response {
+    let card_id = ui.make_persistent_id(("audio-choice-card", idx));
+    let hovered = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(card_id))
+        .unwrap_or(false);
+    let fill = if active {
+        t::ACCENT_SURFACE
+    } else if hovered {
+        t::HOVER
+    } else {
+        t::RAISED
+    };
+    let stroke = t::stroke(if active { t::ACCENT } else { t::EDGE });
+    let resp = Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(t::CONTROL_RADIUS)
+        .inner_margin(Margin::symmetric(t::SPACE as i8, t::GAP as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let glyph = if active {
+                    icons::RADIO_BUTTON
+                } else {
+                    icons::CIRCLE
+                };
+                ui.label(
+                    t::icon(glyph)
+                        .size(15.0)
+                        .color(if active { t::ACCENT } else { t::DIM }),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(tag) = badge {
+                        ui.label(t::meta(tag, t::ACCENT));
+                        ui.add_space(t::GAP);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&choice.audio_name).strong().color(t::TEXT),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&choice.audio_name);
+                    });
+                });
+            });
+            ui.add_space(2.0);
+            let shown: Vec<&str> = choice.diffs.iter().take(4).map(String::as_str).collect();
+            let mut names = shown.join(", ");
+            if choice.diffs.len() > 4 {
+                names.push_str(&format!(
+                    " {}",
+                    i18n::tf(
+                        "hsimport-and-more",
+                        &[("count", (choice.diffs.len() - 4).into())],
+                    )
+                ));
+            }
+            let used_resp = ui.label(t::meta(
+                i18n::tf(
+                    "audio-choice-used-by",
+                    &[
+                        ("count", choice.diffs.len().into()),
+                        ("diffs", names.into()),
+                    ],
+                ),
+                t::MUTED,
+            ));
+            if choice.diffs.len() > 4 {
+                used_resp.on_hover_text(choice.diffs.join(", "));
+            }
+        })
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(card_id, resp.hovered()));
+    resp
 }
 
 /// Forgets which tab each modal was left on, so the next one opens on its first tab:

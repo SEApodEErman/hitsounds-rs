@@ -313,7 +313,149 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         return list;
     }
 
-    let layer = project.layer.file.as_deref();
+    playback_commands(cx, project, &mut list);
+    layer_commands(project, &mut list);
+    channel_commands(cx, project, &mut list);
+    pattern_commands(cx, project, &mut list);
+    row_commands(project, &mut list);
+    list.push(Command::text(
+        "palette-add-channel",
+        "",
+        icons::PLUS,
+        Intent::Job(Job::AddChannel),
+    ));
+    list.push(Command::text(
+        "palette-add-starter-kit",
+        "",
+        icons::PLUS,
+        Intent::Job(Job::AddStarterKit),
+    ));
+    list.push(Command::text(
+        "palette-next-bookmark",
+        shortcuts::label(Shortcut::NextBookmark),
+        icons::BOOKMARK_SIMPLE,
+        Intent::Editor(EditorAction::NextBookmark),
+    ));
+    list.push(Command::text(
+        "palette-previous-bookmark",
+        shortcuts::label(Shortcut::PreviousBookmark),
+        icons::BOOKMARK_SIMPLE,
+        Intent::Editor(EditorAction::PreviousBookmark),
+    ));
+    list.push(Command::text(
+        "palette-export",
+        shortcuts::label(Shortcut::Export),
+        icons::EXPORT,
+        Intent::OpenExport,
+    ));
+    list.push(Command::text(
+        "palette-save",
+        shortcuts::label(Shortcut::Save),
+        icons::FLOPPY_DISK,
+        Intent::Job(Job::Save),
+    ));
+    if project.can_undo {
+        list.push(Command::text(
+            "palette-undo",
+            shortcuts::label(Shortcut::Undo),
+            icons::ARROW_COUNTER_CLOCKWISE,
+            Intent::Job(Job::History { redo: false }),
+        ));
+    }
+    if project.can_redo {
+        list.push(Command::text(
+            "palette-redo",
+            shortcuts::label(Shortcut::Redo),
+            icons::ARROW_CLOCKWISE,
+            Intent::Job(Job::History { redo: true }),
+        ));
+    }
+    list.extend(tool_and_panel_commands());
+    selection_commands(cx, &mut list);
+    list.push(Command::text(
+        "palette-project-settings",
+        "",
+        icons::SLIDERS,
+        Intent::Show(Dialog::Project),
+    ));
+    list.push(Command::text(
+        "palette-refresh",
+        "",
+        icons::ARROWS_CLOCKWISE,
+        Intent::Job(Job::Refresh { automatic: false }),
+    ));
+    list.push(Command::text(
+        "palette-rescan-library",
+        "",
+        icons::ARROWS_CLOCKWISE,
+        Intent::RescanLibrary(None),
+    ));
+    list.push(Command::text(
+        "palette-change-mapset",
+        "",
+        icons::FOLDER_OPEN,
+        Intent::Job(Job::ChangeMapset),
+    ));
+    if cx.separating {
+        list.push(Command::text(
+            "palette-cancel-separation",
+            "",
+            icons::STOP,
+            Intent::CancelSeparation,
+        ));
+    } else {
+        list.push(Command::text(
+            if project.project.audio.stem_origin.is_some() {
+                "palette-separate-again"
+            } else {
+                "palette-separate"
+            },
+            "",
+            icons::WAVEFORM,
+            Intent::Job(Job::Separate),
+        ));
+    }
+    import_commands(project, &mut list);
+    if !project.warnings.is_empty() {
+        list.push(Command::text(
+            "palette-warnings",
+            "",
+            icons::WARNING,
+            Intent::Show(Dialog::Warnings),
+        ));
+    }
+    list.push(Command::text(
+        "palette-close-project",
+        shortcuts::label(Shortcut::CloseProject),
+        icons::X,
+        Intent::Job(Job::Close),
+    ));
+    list.push(Command::text(
+        "palette-new-project",
+        shortcuts::label(Shortcut::NewProject),
+        icons::FILE_PLUS,
+        Intent::Job(Job::Create),
+    ));
+    list.push(Command::text(
+        "palette-new-from-hitsounds",
+        "",
+        icons::FILE_ARROW_DOWN,
+        Intent::Job(Job::ImportHitsounds(None)),
+    ));
+    list.push(Command::text(
+        "palette-open-project",
+        shortcuts::label(Shortcut::OpenProject),
+        icons::FOLDER_OPEN,
+        Intent::Job(Job::Open),
+    ));
+    scales(&mut list);
+    languages(&mut list);
+    dialogs(&mut list);
+    list
+}
+
+/// Play, the start of the song, and what is heard.
+fn playback_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Command>) {
     list.push(Command::text(
         if cx.playing {
             "palette-pause"
@@ -373,6 +515,11 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Job(Job::Monitor(to)),
         ));
     }
+}
+
+/// The next issue, and the other layers.
+fn layer_commands(project: &ProjectView, list: &mut Vec<Command>) {
+    let layer = project.layer.file.as_deref();
     if layer.is_some() {
         list.push(Command::text(
             "palette-next-issue",
@@ -405,6 +552,9 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Job(Job::SelectLayer(Some(diff.file.clone()))),
         ));
     }
+}
+
+fn channel_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Command>) {
     for channel in &project.project.channels {
         list.push(Command::args(
             "palette-go-to-channel",
@@ -428,6 +578,10 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Editor(EditorAction::EditLevel(Some(channel.id))),
         ));
     }
+}
+
+/// Patterns and the Clips strip (D-181, D-206).
+fn pattern_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Command>) {
     // D-191: the Clips strip, when there is one to show or hide.
     if !project.project.patterns.is_empty() {
         let shown = cx.editor.is_none_or(|status| status.clips);
@@ -443,7 +597,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         ));
     }
     // D-183: patterns, on Base.
-    if layer.is_none() {
+    if project.layer.file.is_none() {
         if cx.editor.is_some_and(|status| status.selected_hits > 0) {
             list.push(Command::text(
                 "palette-make-pattern",
@@ -481,7 +635,10 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Editor(EditorAction::LoopPattern),
         ));
     }
-    // D-185: layout for every row at once.
+}
+
+/// The layout of all rack rows at once (D-185).
+fn row_commands(project: &ProjectView, list: &mut Vec<Command>) {
     let groups = &project.project.groups;
     if groups.iter().any(|g| !g.folded) {
         list.push(Command::text(
@@ -512,59 +669,10 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Editor(EditorAction::ResetRowHeights),
         ));
     }
-    list.push(Command::text(
-        "palette-add-channel",
-        "",
-        icons::PLUS,
-        Intent::Job(Job::AddChannel),
-    ));
-    list.push(Command::text(
-        "palette-add-starter-kit",
-        "",
-        icons::PLUS,
-        Intent::Job(Job::AddStarterKit),
-    ));
-    list.push(Command::text(
-        "palette-next-bookmark",
-        shortcuts::label(Shortcut::NextBookmark),
-        icons::BOOKMARK_SIMPLE,
-        Intent::Editor(EditorAction::NextBookmark),
-    ));
-    list.push(Command::text(
-        "palette-previous-bookmark",
-        shortcuts::label(Shortcut::PreviousBookmark),
-        icons::BOOKMARK_SIMPLE,
-        Intent::Editor(EditorAction::PreviousBookmark),
-    ));
-    list.push(Command::text(
-        "palette-export",
-        shortcuts::label(Shortcut::Export),
-        icons::EXPORT,
-        Intent::OpenExport,
-    ));
-    list.push(Command::text(
-        "palette-save",
-        shortcuts::label(Shortcut::Save),
-        icons::FLOPPY_DISK,
-        Intent::Job(Job::Save),
-    ));
-    if project.can_undo {
-        list.push(Command::text(
-            "palette-undo",
-            shortcuts::label(Shortcut::Undo),
-            icons::ARROW_COUNTER_CLOCKWISE,
-            Intent::Job(Job::History { redo: false }),
-        ));
-    }
-    if project.can_redo {
-        list.push(Command::text(
-            "palette-redo",
-            shortcuts::label(Shortcut::Redo),
-            icons::ARROW_CLOCKWISE,
-            Intent::Job(Job::History { redo: true }),
-        ));
-    }
-    list.extend(tool_and_panel_commands());
+}
+
+/// What to do with the selected hits, notes or clips.
+fn selection_commands(cx: &Offer<'_>, list: &mut Vec<Command>) {
     list.push(Command::text(
         "palette-group-notes",
         shortcuts::label(Shortcut::GroupNotes),
@@ -632,49 +740,10 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     ] {
         list.push(Command::text(key, "", icon, Intent::Editor(act)));
     }
-    list.push(Command::text(
-        "palette-project-settings",
-        "",
-        icons::SLIDERS,
-        Intent::Show(Dialog::Project),
-    ));
-    list.push(Command::text(
-        "palette-refresh",
-        "",
-        icons::ARROWS_CLOCKWISE,
-        Intent::Job(Job::Refresh { automatic: false }),
-    ));
-    list.push(Command::text(
-        "palette-rescan-library",
-        "",
-        icons::ARROWS_CLOCKWISE,
-        Intent::RescanLibrary(None),
-    ));
-    list.push(Command::text(
-        "palette-change-mapset",
-        "",
-        icons::FOLDER_OPEN,
-        Intent::Job(Job::ChangeMapset),
-    ));
-    if cx.separating {
-        list.push(Command::text(
-            "palette-cancel-separation",
-            "",
-            icons::STOP,
-            Intent::CancelSeparation,
-        ));
-    } else {
-        list.push(Command::text(
-            if project.project.audio.stem_origin.is_some() {
-                "palette-separate-again"
-            } else {
-                "palette-separate"
-            },
-            "",
-            icons::WAVEFORM,
-            Intent::Job(Job::Separate),
-        ));
-    }
+}
+
+/// MIDI files, hitsounded difficulties and the drum stem.
+fn import_commands(project: &ProjectView, list: &mut Vec<Command>) {
     list.push(Command::text(
         "palette-import-midi",
         "",
@@ -725,42 +794,6 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             Intent::Job(Job::RemoveStem),
         ));
     }
-    if !project.warnings.is_empty() {
-        list.push(Command::text(
-            "palette-warnings",
-            "",
-            icons::WARNING,
-            Intent::Show(Dialog::Warnings),
-        ));
-    }
-    list.push(Command::text(
-        "palette-close-project",
-        shortcuts::label(Shortcut::CloseProject),
-        icons::X,
-        Intent::Job(Job::Close),
-    ));
-    list.push(Command::text(
-        "palette-new-project",
-        shortcuts::label(Shortcut::NewProject),
-        icons::FILE_PLUS,
-        Intent::Job(Job::Create),
-    ));
-    list.push(Command::text(
-        "palette-new-from-hitsounds",
-        "",
-        icons::FILE_ARROW_DOWN,
-        Intent::Job(Job::ImportHitsounds(None)),
-    ));
-    list.push(Command::text(
-        "palette-open-project",
-        shortcuts::label(Shortcut::OpenProject),
-        icons::FOLDER_OPEN,
-        Intent::Job(Job::Open),
-    ));
-    scales(&mut list);
-    languages(&mut list);
-    dialogs(&mut list);
-    list
 }
 
 /// Indices of the commands matching `query`, best first. Every word must appear in the

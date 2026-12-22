@@ -3,11 +3,11 @@
 use super::{Emit, Shell};
 use crate::{
     app::{Dialog, Intent},
-    editor::{EditorAction, Panel, Tool, ruler::DIVISORS},
+    editor::{EditorAction, Panel, Status, Tool, ruler::DIVISORS},
     i18n,
     shortcuts::{self, Shortcut},
     theme as t,
-    worker::Job,
+    worker::{Job, ProjectView},
 };
 use eframe::egui::{Button, Color32, Ui, containers::menu::MenuButton};
 use egui_phosphor::regular as icons;
@@ -67,6 +67,20 @@ fn menu(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// What every menu needs to know to list its rows.
+#[derive(Clone, Copy)]
+struct Menus<'a> {
+    shell: &'a Shell<'a>,
+    project: Option<&'a ProjectView>,
+    editor: Option<Status>,
+    /// The worker is free.
+    ok: bool,
+    /// A project is open, too.
+    open: bool,
+    /// Its editor shows, too, not the export page.
+    editing: bool,
+}
+
 /// File, Edit, View, Tools, Help. Every action in the app is listed here by name, with
 /// its shortcut, so nothing depends on knowing an icon (D-61).
 pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
@@ -75,8 +89,31 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
     let open = ok && project.is_some();
     let editor = shell.editor.filter(|_| open);
     let editing = editor.is_some();
+    let menus = Menus {
+        shell,
+        project,
+        editor,
+        ok,
+        open,
+        editing,
+    };
+    menu(ui, &i18n::t("menu-file"), |ui| menus.file(ui, emit));
+    menu(ui, &i18n::t("menu-edit"), |ui| menus.edit(ui, emit));
+    menu(ui, &i18n::t("menu-view"), |ui| menus.view(ui, emit));
+    menu(ui, &i18n::t("menu-tools"), |ui| menus.tools(ui, emit));
+    menu(ui, &i18n::t("menu-help"), |ui| menus.help(ui, emit));
+}
 
-    menu(ui, &i18n::t("menu-file"), |ui| {
+impl Menus<'_> {
+    fn file(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus {
+            shell,
+            project,
+            ok,
+            open,
+            editing,
+            ..
+        } = self;
         if item(
             ui,
             &i18n::t("menu-new-project-from-mapset"),
@@ -96,29 +133,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) {
             emit(Intent::Job(Job::Open));
         }
-        let recent = shell
-            .state
-            .map(|state| (&state.settings.recent, &state.recent_exists));
-        ui.add_enabled_ui(
-            ok && recent.is_some_and(|(list, _)| !list.is_empty()),
-            |ui| {
-                submenu(ui, &i18n::t("menu-open-recent"), |ui| {
-                    ui.set_min_width(t::MENU_WIDTH);
-                    let Some((list, exists)) = recent else {
-                        return;
-                    };
-                    for (recent, exists) in list.iter().zip(exists) {
-                        let row = ui
-                            .add_enabled(*exists, Button::new(recent.name.as_str()).truncate())
-                            .on_disabled_hover_text(i18n::t("menu-the-project-file-could-not"));
-                        if row.clicked() {
-                            emit(Intent::Job(Job::OpenRecent(recent.file.clone())));
-                            ui.close();
-                        }
-                    }
-                });
-            },
-        );
+        self.open_recent(ui, emit);
         ui.separator();
         if item(
             ui,
@@ -162,7 +177,66 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         ) {
             emit(Intent::Job(Job::HitsoundImport(None)));
         }
-        // §12.12: reload, edit and unlink linked MIDI files.
+        self.linked_midi(ui, emit);
+        ui.separator();
+        if item(ui, &i18n::t("menu-project-settings"), "", project.is_some()) {
+            emit(Intent::Show(Dialog::Project));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-change-mapset"),
+            "",
+            open && !shell.exporting,
+        ) {
+            emit(Intent::Job(Job::ChangeMapset));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-app-settings"),
+            shortcuts::label(Shortcut::Settings),
+            true,
+        ) {
+            emit(Intent::Show(Dialog::Settings));
+        }
+        ui.separator();
+        if item(ui, &i18n::t("menu-exit"), shortcuts::exit_label(), true) {
+            emit(Intent::Exit);
+        }
+    }
+
+    /// The projects opened lately. One whose file is gone is greyed out.
+    fn open_recent(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus { shell, ok, .. } = self;
+        let recent = shell
+            .state
+            .map(|state| (&state.settings.recent, &state.recent_exists));
+        ui.add_enabled_ui(
+            ok && recent.is_some_and(|(list, _)| !list.is_empty()),
+            |ui| {
+                submenu(ui, &i18n::t("menu-open-recent"), |ui| {
+                    ui.set_min_width(t::MENU_WIDTH);
+                    let Some((list, exists)) = recent else {
+                        return;
+                    };
+                    for (recent, exists) in list.iter().zip(exists) {
+                        let row = ui
+                            .add_enabled(*exists, Button::new(recent.name.as_str()).truncate())
+                            .on_disabled_hover_text(i18n::t("menu-the-project-file-could-not"));
+                        if row.clicked() {
+                            emit(Intent::Job(Job::OpenRecent(recent.file.clone())));
+                            ui.close();
+                        }
+                    }
+                });
+            },
+        );
+    }
+
+    /// Reload, edit and unlink linked MIDI files (§12.12).
+    fn linked_midi(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus {
+            project, editing, ..
+        } = self;
         let links = project.map(|p| p.links.as_slice()).unwrap_or_default();
         if item(
             ui,
@@ -191,33 +265,16 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 });
             });
         }
-        ui.separator();
-        if item(ui, &i18n::t("menu-project-settings"), "", project.is_some()) {
-            emit(Intent::Show(Dialog::Project));
-        }
-        if item(
-            ui,
-            &i18n::t("menu-change-mapset"),
-            "",
-            open && !shell.exporting,
-        ) {
-            emit(Intent::Job(Job::ChangeMapset));
-        }
-        if item(
-            ui,
-            &i18n::t("menu-app-settings"),
-            shortcuts::label(Shortcut::Settings),
-            true,
-        ) {
-            emit(Intent::Show(Dialog::Settings));
-        }
-        ui.separator();
-        if item(ui, &i18n::t("menu-exit"), shortcuts::exit_label(), true) {
-            emit(Intent::Exit);
-        }
-    });
+    }
 
-    menu(ui, &i18n::t("menu-edit"), |ui| {
+    fn edit(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus {
+            project,
+            editor,
+            open,
+            editing,
+            ..
+        } = self;
         if item(
             ui,
             &i18n::t("menu-undo"),
@@ -323,36 +380,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             }
         }
         ui.separator();
-        // D-183: patterns are found by name, not only by a right-click on empty lane.
-        let hits = editor.is_some_and(|status| status.selected_hits > 0);
-        if item(ui, &i18n::t("menu-make-pattern"), "", base && hits) {
-            emit(Intent::Editor(EditorAction::MakePattern));
-        }
-        if item(ui, &i18n::t("menu-new-pattern"), "", base) {
-            emit(Intent::Editor(EditorAction::NewPattern));
-        }
-        // D-206
-        if item(
-            ui,
-            &i18n::t("menu-duplicate-clip"),
-            shortcuts::label(Shortcut::DuplicateClip),
-            base && clips,
-        ) {
-            emit(Intent::Editor(EditorAction::DuplicateClip));
-        }
-        let looping = editor.is_some_and(|s| s.looping);
-        if item(
-            ui,
-            &i18n::t(if looping {
-                "palette-stop-pattern-loop"
-            } else {
-                "palette-loop-pattern"
-            }),
-            "",
-            editing && (looping || project.is_some_and(|p| !p.project.patterns.is_empty())),
-        ) {
-            emit(Intent::Editor(EditorAction::LoopPattern));
-        }
+        self.patterns(ui, emit, base, clips);
         ui.separator();
         if item(ui, &i18n::t("menu-add-channel"), "", editing) {
             emit(Intent::Job(Job::AddChannel));
@@ -380,9 +408,53 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         {
             emit(Intent::Editor(EditorAction::EditLevel(Some(id))));
         }
-    });
+    }
 
-    menu(ui, &i18n::t("menu-view"), |ui| {
+    /// Patterns are found by name here, not only by a right-click on an empty lane (D-183).
+    fn patterns(self, ui: &mut Ui, emit: Emit<'_>, base: bool, clips: bool) {
+        let Menus {
+            project,
+            editor,
+            editing,
+            ..
+        } = self;
+        let hits = editor.is_some_and(|status| status.selected_hits > 0);
+        if item(ui, &i18n::t("menu-make-pattern"), "", base && hits) {
+            emit(Intent::Editor(EditorAction::MakePattern));
+        }
+        if item(ui, &i18n::t("menu-new-pattern"), "", base) {
+            emit(Intent::Editor(EditorAction::NewPattern));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-duplicate-clip"),
+            shortcuts::label(Shortcut::DuplicateClip),
+            base && clips,
+        ) {
+            emit(Intent::Editor(EditorAction::DuplicateClip));
+        }
+        let looping = editor.is_some_and(|s| s.looping);
+        if item(
+            ui,
+            &i18n::t(if looping {
+                "palette-stop-pattern-loop"
+            } else {
+                "palette-loop-pattern"
+            }),
+            "",
+            editing && (looping || project.is_some_and(|p| !p.project.patterns.is_empty())),
+        ) {
+            emit(Intent::Editor(EditorAction::LoopPattern));
+        }
+    }
+
+    fn view(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus {
+            project,
+            editor,
+            editing,
+            ..
+        } = self;
         for panel in Panel::ALL {
             let on = editor.is_some_and(|status| status.open(panel));
             if check(ui, on, &panel.label(), panel.shortcut(), editing) {
@@ -478,6 +550,25 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             emit(Intent::Editor(EditorAction::ResetRowHeights));
         }
         ui.separator();
+        self.layer(ui, emit);
+        ui.separator();
+        self.interface_scale(ui, emit);
+        ui.separator();
+        if item(
+            ui,
+            &i18n::t("menu-command-palette"),
+            shortcuts::label(Shortcut::Palette),
+            true,
+        ) {
+            emit(Intent::Show(Dialog::Palette));
+        }
+    }
+
+    /// Which layer is edited: Base, or one difficulty.
+    fn layer(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus {
+            project, editing, ..
+        } = self;
         ui.add_enabled_ui(editing, |ui| {
             submenu(ui, &i18n::t("menu-layer"), |ui| {
                 ui.set_min_width(t::MENU_WIDTH - 40.0);
@@ -508,7 +599,10 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 }
             });
         });
-        ui.separator();
+    }
+
+    fn interface_scale(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus { shell, ok, .. } = self;
         let scale = shell
             .state
             .and_then(|state| state.settings.ui_scale)
@@ -548,18 +642,17 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 }
             });
         });
-        ui.separator();
-        if item(
-            ui,
-            &i18n::t("menu-command-palette"),
-            shortcuts::label(Shortcut::Palette),
-            true,
-        ) {
-            emit(Intent::Show(Dialog::Palette));
-        }
-    });
+    }
 
-    menu(ui, &i18n::t("menu-tools"), |ui| {
+    fn tools(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus {
+            shell,
+            project,
+            editor,
+            open,
+            editing,
+            ..
+        } = self;
         for tool in Tool::ALL {
             let on = editor.is_some_and(|status| status.tool == tool);
             if check(ui, on, &tool.label(), tool.shortcut(), editing) {
@@ -577,73 +670,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 }
             });
             submenu(ui, &i18n::t("menu-listen-to"), |ui| {
-                let Some(project) = project else {
-                    return;
-                };
-                let stems = project.stem_ready && project.project.audio.monitor == Monitor::Stems;
-                let toggle = shortcuts::label(Shortcut::ToggleMonitor);
-                if check(ui, !stems, &i18n::t("menu-song"), toggle, true) && stems {
-                    emit(Intent::Job(Job::Monitor(Monitor::Original)));
-                }
-                if check(
-                    ui,
-                    stems,
-                    &i18n::t("menu-drum-stem"),
-                    toggle,
-                    project.stem_ready,
-                ) && !stems
-                {
-                    emit(Intent::Job(Job::Monitor(Monitor::Stems)));
-                }
-                if !project.stem_ready {
-                    let note = if project.active_audio_differs {
-                        i18n::tf(
-                            "project-stem-inactive-on-diff",
-                            &[
-                                (
-                                    "ref",
-                                    project.reference_audio_name.as_deref().unwrap_or("").into(),
-                                ),
-                                (
-                                    "diff",
-                                    project.active_audio_name.as_deref().unwrap_or("").into(),
-                                ),
-                            ],
-                        )
-                    } else {
-                        i18n::t("menu-no-stem-yet-separate-or")
-                    };
-                    ui.label(t::meta(note, t::DIM));
-                }
-                // Listening mutes (D-77); the levels themselves are in the mixer (F9).
-                if let Some(state) = shell.state {
-                    ui.separator();
-                    let levels = state.settings.levels;
-                    if check(
-                        ui,
-                        levels.music_muted,
-                        &i18n::t("menu-mute-music"),
-                        "",
-                        true,
-                    ) {
-                        emit(Intent::Job(Job::Levels(hs_session::Levels {
-                            music_muted: !levels.music_muted,
-                            ..levels
-                        })));
-                    }
-                    if check(
-                        ui,
-                        levels.hits_muted,
-                        &i18n::t("menu-mute-all-channels"),
-                        "",
-                        true,
-                    ) {
-                        emit(Intent::Job(Job::Levels(hs_session::Levels {
-                            hits_muted: !levels.hits_muted,
-                            ..levels
-                        })));
-                    }
-                }
+                self.listen_to(ui, emit)
             });
         });
         ui.separator();
@@ -706,9 +733,82 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(ui, &i18n::t("menu-import-drum-stem"), "", open) {
             emit(Intent::Job(Job::ImportStem));
         }
-    });
+    }
 
-    menu(ui, &i18n::t("menu-help"), |ui| {
+    /// The song or its drum stem, and the listening mutes.
+    fn listen_to(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus { shell, project, .. } = self;
+        let Some(project) = project else {
+            return;
+        };
+        let stems = project.stem_ready && project.project.audio.monitor == Monitor::Stems;
+        let toggle = shortcuts::label(Shortcut::ToggleMonitor);
+        if check(ui, !stems, &i18n::t("menu-song"), toggle, true) && stems {
+            emit(Intent::Job(Job::Monitor(Monitor::Original)));
+        }
+        if check(
+            ui,
+            stems,
+            &i18n::t("menu-drum-stem"),
+            toggle,
+            project.stem_ready,
+        ) && !stems
+        {
+            emit(Intent::Job(Job::Monitor(Monitor::Stems)));
+        }
+        if !project.stem_ready {
+            let note = if project.active_audio_differs {
+                i18n::tf(
+                    "project-stem-inactive-on-diff",
+                    &[
+                        (
+                            "ref",
+                            project.reference_audio_name.as_deref().unwrap_or("").into(),
+                        ),
+                        (
+                            "diff",
+                            project.active_audio_name.as_deref().unwrap_or("").into(),
+                        ),
+                    ],
+                )
+            } else {
+                i18n::t("menu-no-stem-yet-separate-or")
+            };
+            ui.label(t::meta(note, t::DIM));
+        }
+        // Listening mutes (D-77); the levels themselves are in the mixer (F9).
+        if let Some(state) = shell.state {
+            ui.separator();
+            let levels = state.settings.levels;
+            if check(
+                ui,
+                levels.music_muted,
+                &i18n::t("menu-mute-music"),
+                "",
+                true,
+            ) {
+                emit(Intent::Job(Job::Levels(hs_session::Levels {
+                    music_muted: !levels.music_muted,
+                    ..levels
+                })));
+            }
+            if check(
+                ui,
+                levels.hits_muted,
+                &i18n::t("menu-mute-all-channels"),
+                "",
+                true,
+            ) {
+                emit(Intent::Job(Job::Levels(hs_session::Levels {
+                    hits_muted: !levels.hits_muted,
+                    ..levels
+                })));
+            }
+        }
+    }
+
+    fn help(self, ui: &mut Ui, emit: Emit<'_>) {
+        let Menus { shell, .. } = self;
         if item(
             ui,
             &i18n::t("menu-gestures-and-shortcuts"),
@@ -737,5 +837,5 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(ui, &i18n::t("menu-about-hitsounds-rs"), "", true) {
             emit(Intent::Show(Dialog::About));
         }
-    });
+    }
 }

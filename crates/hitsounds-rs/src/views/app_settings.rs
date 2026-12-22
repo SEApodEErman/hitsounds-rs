@@ -146,6 +146,15 @@ pub fn show_settings_tab(ctx: &Context, tab: SettingsTab) {
 
 /// *Setup & Libraries* tab: every folder and file the app reads (D-161).
 fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
+    skin_section(ui, state, emit);
+    songs_section(ui, state, emit);
+    projects_section(ui, state, emit);
+    sample_folders_section(ui, state, emit);
+    soundfonts_section(ui, state, emit);
+    drums_model_section(ui, state, emit);
+}
+
+fn skin_section(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("settings-skin-sample-folder"), |ui| {
         widgets::help(ui, &i18n::t("settings-the-folder-with-osu-s"));
         if let Some(path) = &state.settings.skin_dir {
@@ -171,6 +180,9 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             }
         });
     });
+}
+
+fn songs_section(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("settings-osu-songs-folder"), |ui| {
         widgets::help(ui, &i18n::t("settings-new-project-and-change-mapset"));
         match (&state.songs_dir, state.songs_detected) {
@@ -216,6 +228,9 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             }
         });
     });
+}
+
+fn projects_section(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("settings-projects-folder"), |ui| {
         widgets::help(ui, &i18n::t("settings-new-projects-are-created-here"));
         if let Some(path) = &state.settings.projects_dir {
@@ -243,6 +258,9 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             }
         });
     });
+}
+
+fn sample_folders_section(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("settings-sample-folders"), |ui| {
         widgets::help(ui, &i18n::t("settings-folders-with-your-own-hitsound"));
         for path in &state.settings.library {
@@ -268,7 +286,10 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             emit(Intent::Job(Job::AddLibrary));
         }
     });
-    // D-100: SoundFonts are a list in app settings, never bundled.
+}
+
+/// SoundFonts are a list in app settings, never bundled (D-100).
+fn soundfonts_section(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("settings-soundfonts"), |ui| {
         widgets::help(ui, &i18n::t("settings-soundfont-sf2-files-whose-presets"));
         for (path, presets) in state.soundfonts.iter() {
@@ -306,6 +327,9 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             emit(Intent::Job(Job::AddSoundFont(None)));
         }
     });
+}
+
+fn drums_model_section(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("settings-drum-separation-model"), |ui| {
         widgets::help(ui, &i18n::t("settings-the-ht-demucs-ft-drums"));
         if let Some(path) = &state.settings.separation_model {
