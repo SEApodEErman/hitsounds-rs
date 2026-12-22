@@ -32,6 +32,7 @@ New features add a new file in `docs/decisions/` and one row below.
 | D-203 | Sample shaping (`SampleFx`): gain 10–400 %, hard/soft clip, source-ms trim & fade-out, varispeed + attack-preserving WSOLA keep-pitch, float clipping waveform (format 5) | [decisions/sample-shaping.md](decisions/sample-shaping.md) |
 | D-204 to D-205 | Timeline QoL: edge auto-scrolling across all drags with song-time/content-Y anchors; precise 1 % volume entry across Mixer, Hit volume lane and rack knob | [decisions/timeline-qol.md](decisions/timeline-qol.md) |
 | D-206 | FL-style pattern clips: Pattern Picker + rail selector, auto-packed multi-row Clips with mini previews, left-edge trim (`offset_ticks`), Playlist gestures, true-to-osu! Pattern Loop, locked Edit-in-Place (format 5) | [decisions/pattern-clips-fl.md](decisions/pattern-clips-fl.md) |
+| D-207 | A mixed sample keeps its exact 1 % volume in the export instead of 5 % steps; fixes from the v1.5.0 blind test | [decisions/timeline-qol.md](decisions/timeline-qol.md) |
 
 ## Answered questions
 

@@ -143,7 +143,7 @@ This follows Mapping Tools exactly (findings §5). For every moment:
    added **once** however many additions coincide. Project settings can switch this to
    the additions' sample set (D-31), a fixed set (Normal / Soft / Drum), or Silent.
 4. **Volume**: the loudest channel sets the greenline volume. Others are baked into
-   the mix at their relative gain, quantised to 5 % steps.
+   the mix at their relative gain, to a whole percent (D-207).
 
 Example: `normal-hitnormal (Kick)` sits above `soft-hitnormal (Pad)` and both hit at
 01:23.456. They become one file, `normal-hitnormal<idx>.wav` = Kick + Pad. The object

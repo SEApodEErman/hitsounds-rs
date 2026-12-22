@@ -1237,7 +1237,7 @@ mod tests {
                 curve: Curve::Linear,
             },
         ]);
-        // Shares 100, 73, 47 and 20 %, kept to 5 % steps: four mixes.
+        // Shares 100, 73, 47 and 20 %: four mixes.
         assert_eq!(count(&p), 4);
         // With *Base hitsounds only* the export writes the base difficulty alone, and
         // the count follows it (D-95).

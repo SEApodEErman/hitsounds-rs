@@ -21,8 +21,8 @@ with its cost in custom indices in plain view (2026-12-12).
   - where the channel plays **alone**, or is the loudest, its level sets the greenline
     volume (as its fader does) and costs no file;
   - where it is **mixed under a louder channel**, each new share is a new mix, so it
-    can cost a custom index. Shares are kept to 5 % steps (`GAIN_STEP_PCT`), so a ramp
-    costs at most one index per 5 %.
+    can cost a custom index. Shares are kept to a whole percent (D-207), so a
+    ramp costs at most one index per 1 % it passes through.
 - **The greenline volume stays Hit volume (D-44)**: the master curve still scales the
   greenline of every hit on top. The channel curve is shared by every difficulty: it is
   part of the channel, as its fader is.

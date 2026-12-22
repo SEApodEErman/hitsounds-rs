@@ -279,11 +279,11 @@ each at its own anchor, each as its own link.
 - Notes drawn in the app start at the last used volume (100 % at first).
 - **Export uses the existing rule, with no new one:** packing already lets the loudest
   sample of a moment set the greenline volume and mixes quieter ones in at a relative
-  gain, quantised to `GAIN_STEP_PCT` (5 %) (`hs-core/src/packing.rs`; findings §5,
+  gain, to a whole percent (D-207; `hs-core/src/packing.rs`; findings §5,
   BalanceVolumes). Each note joins its moment's package as one sample at
   `channel.volume × note.volume`.
   - A lone note costs no extra file: its volume goes on the greenline.
-  - A chord with mixed volumes makes its own mix, and the 5 % step bounds how many.
+  - A chord with mixed volumes makes its own mix; chords share one only when their shares match.
   - The D-44 envelope still scales the greenline.
   - Greenline volume is clamped to 5–100 % as today; stable floors 5 % to 8 % (OQ-7).
 - **There are no velocity layers.** Velocity never picks a different sample.

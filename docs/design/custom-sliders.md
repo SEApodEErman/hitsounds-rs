@@ -121,7 +121,7 @@ pub struct SliderDefaults {
   - If `mute_slider_ticks` is true and `slider_samples.tick.all` is `SkinDefault`, set
     `tick.all = SliderSample::Silent`.
 - **Relative volume:** `SliderSample::File { volume, .. }` converts to a `SourceMix`
-  with `gain_pct` (rounded to `1..=100` or `GAIN_STEP_PCT`; at `100`, `single_source`
+  with `gain_pct` (rounded to `1..=100`; at `100`, `single_source`
   copies matching WAV/OGG files unchanged per D-69). Greenline hit volumes are never
   altered.
 - **Security (D-127):** custom slider file paths go through `SampleLibrary::allows` and

@@ -74,12 +74,9 @@ impl SliderSound {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SourceMix {
     pub source: Source,
-    /// Percent, quantized to [`GAIN_STEP_PCT`].
+    /// Whole percent (D-207).
     pub gain_pct: u8,
 }
-
-/// Gain quantization; coarser steps mean fewer distinct mixes (Mapping Tools "roughness").
-pub const GAIN_STEP_PCT: u8 = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackedSample {
@@ -570,9 +567,10 @@ fn max_volume(package: &Package) -> f32 {
         .max(1e-6)
 }
 
+/// The share of the loudest sample's volume, to a whole percent, so a mixed sample plays
+/// at the volume its channel shows (D-207).
 fn relative_gain(volume: f32, max_volume: f32) -> u8 {
-    let pct = (volume / max_volume * 100.0).clamp(0.0, 100.0);
-    ((pct / f32::from(GAIN_STEP_PCT)).round() as u8) * GAIN_STEP_PCT
+    (volume / max_volume * 100.0).clamp(0.0, 100.0).round() as u8
 }
 
 fn point_volume(volume: f32) -> u32 {
@@ -628,7 +626,8 @@ pub enum PackingError {
 ///
 /// `reserved` lists index numbers that must not be handed out because the mapset
 /// already holds sample files with that number which hitsounds-rs did not write (D-38).
-/// A previous index that has become reserved is renumbered.
+/// A previous index that has become reserved is renumbered. A schema saved when mixes were
+/// kept to 5 % steps takes the exact ones first ([`exact_gains`]).
 pub fn build_schema(
     requirements: &[CustomIndex],
     previous: Option<&[CustomIndex]>,
@@ -642,7 +641,8 @@ pub fn build_schema(
         }
         c
     };
-    match previous {
+    let previous = previous.map(|prev| exact_gains(prev, requirements));
+    match previous.as_deref() {
         None => give_indices(optimize(requirements), first_index, reserved),
         Some(prev) if allow_growth => {
             let all: Vec<CustomIndex> = prev
@@ -659,6 +659,37 @@ pub fn build_schema(
             reserved,
         ),
     }
+}
+
+/// `previous` with each mix nothing needs any more replaced by one that is needed and
+/// differs from it only by the rounding to 5 % that exports had before D-207. Otherwise a
+/// project's first export since then would pack its exact mixes around the rounded ones,
+/// with new index numbers and many more greenlines, or fail with growth disabled.
+fn exact_gains(previous: &[CustomIndex], requirements: &[CustomIndex]) -> Vec<CustomIndex> {
+    let mut wanted: BTreeMap<&str, BTreeSet<&BTreeSet<SourceMix>>> = BTreeMap::new();
+    for (slot, mixes) in requirements.iter().flat_map(|r| &r.slots) {
+        wanted.entry(slot).or_default().insert(mixes);
+    }
+    let rounded = |mixes: &BTreeSet<SourceMix>| -> BTreeSet<SourceMix> {
+        mixes
+            .iter()
+            .map(|m| SourceMix {
+                source: m.source.clone(),
+                gain_pct: (f32::from(m.gain_pct) / 5.0).round() as u8 * 5,
+            })
+            .collect()
+    };
+    let mut previous = previous.to_vec();
+    for (slot, mixes) in previous.iter_mut().flat_map(|c| &mut c.slots) {
+        if let Some(wanted) = wanted.get(slot.as_str())
+            && !mixes.is_empty()
+            && !wanted.contains(mixes)
+            && let Some(exact) = wanted.iter().find(|w| rounded(w) == *mixes)
+        {
+            *mixes = (*exact).clone();
+        }
+    }
+    previous
 }
 
 /// Drops schema entries no package was assigned to, so their numbers can be reused
@@ -1685,7 +1716,7 @@ mod tests {
         }
 
         #[test]
-        fn gains_quantise_to_the_step() {
+        fn gains_keep_the_exact_percent() {
             let pkgs = packages(vec![n(1000, 60, 1.0), n(1000, 64, 0.33)]);
             let r = resolve(
                 &pkgs[0],
@@ -1696,7 +1727,7 @@ mod tests {
                 .iter()
                 .map(|m| m.gain_pct)
                 .collect();
-            assert_eq!(gains, vec![100, 35], "33 % rounds to the 5 % step");
+            assert_eq!(gains, vec![100, 33]);
         }
 
         #[test]
@@ -1817,6 +1848,60 @@ mod tests {
         assert_eq!(r.volume, 80);
         let clap = r.requirement.slots["soft-hitclap"].iter().next().unwrap();
         assert_eq!(clap.gain_pct, 50);
+    }
+
+    #[test]
+    fn a_schema_saved_with_rounded_gains_takes_the_exact_ones() {
+        // D-207: index 1 was exported when 47 % was kept as 45 %.
+        let mix = |path: &str, gain_pct| {
+            BTreeSet::from([SourceMix {
+                source: Source::File {
+                    path: path.into(),
+                    fx: None,
+                },
+                gain_pct,
+            }])
+        };
+        let index = |index, slots: &[(&str, &BTreeSet<SourceMix>)]| CustomIndex {
+            index,
+            slots: slots
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.clone()))
+                .collect(),
+        };
+        let kick = mix("kick.wav", 100);
+        let hat = |gain| mix("hat.wav", gain);
+        let previous = [
+            index(
+                Some(1),
+                &[("drum-hitnormal", &kick), ("soft-hitwhistle", &hat(45))],
+            ),
+            index(Some(2), &[("soft-hitwhistle", &hat(100))]),
+        ];
+        let needs = [
+            index(
+                None,
+                &[("drum-hitnormal", &kick), ("soft-hitwhistle", &hat(47))],
+            ),
+            index(None, &[("soft-hitwhistle", &hat(100))]),
+        ];
+        let want = vec![
+            index(
+                Some(1),
+                &[("drum-hitnormal", &kick), ("soft-hitwhistle", &hat(47))],
+            ),
+            index(Some(2), &[("soft-hitwhistle", &hat(100))]),
+        ];
+        for growth in [true, false] {
+            let schema = build_schema(&needs, Some(&previous), growth, 1, &BTreeSet::new());
+            assert_eq!(schema, want, "growth {growth}");
+        }
+        // A mix still needed, or one at another gain altogether, is left alone.
+        let mut both = needs.to_vec();
+        both.push(index(None, &[("soft-hitwhistle", &hat(45))]));
+        assert_eq!(exact_gains(&previous, &both), previous);
+        let other = [index(None, &[("soft-hitwhistle", &hat(60))])];
+        assert_eq!(exact_gains(&previous, &other), previous);
     }
 
     #[test]
