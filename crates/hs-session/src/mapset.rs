@@ -85,7 +85,7 @@ impl Difficulty {
             // with `\` or `/`. The file must still be inside the mapset folder.
             audio: doc.value("General", "AudioFilename").and_then(|name| {
                 let dir = path.parent()?.canonicalize().ok()?;
-                let found = hs_export::lookup::resolve_relative(&dir, name.trim_matches('"'))?;
+                let found = hs_export::file_lookup::resolve_relative(&dir, name.trim_matches('"'))?;
                 let audio = found.canonicalize().ok()?;
                 (audio.is_file() && audio.starts_with(&dir)).then_some(audio)
             }),

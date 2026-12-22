@@ -42,12 +42,12 @@ easy to hit everywhere:
   each channel fader with clickable `widgets::percent_entry` (identical to Listening
   levels, D-87). Commits one `Edit::SetChannel` undo step; updates the hint bar to
   mention clicking `%` to type.
-- **Hit volume & Channel volume curve lane (`canvas.rs`):**
+- **Hit volume & Channel volume curve lane (`timeline.rs`):**
   - Keep **right-click = delete** (D-89).
   - Add **`Shift+drag`** (`0.25×` vertical sensitivity relative to the point's starting
     volume) for 1 % accuracy on the ~50 pt lane.
   - Show `"Double-click: type"` in the hover bubble (D-93) and hint bar.
-- **Channel rack knob (`rail.rs`):**
+- **Channel rack knob (`channel_rack.rs`):**
   - Show a compact live `%` readout bubble beside the knob while hovering or dragging.
   - Add **Right-click → Set volume…** opening an inline `percent_entry` (double-click
     keeps resetting to 100 %).

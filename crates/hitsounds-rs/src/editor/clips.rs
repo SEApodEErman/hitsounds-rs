@@ -3,10 +3,10 @@
 //! and opened; the pattern editor, where a step changes every clip of the pattern at
 //! once; and Edit in place, where a clip's first repeat is edited on the Base lanes.
 
-use super::canvas::{Canvas, Tool, Viewport, edit};
-use super::grid::DIVISORS;
+use super::ruler::DIVISORS;
+use super::timeline::{Canvas, Tool, Viewport, edit};
 use crate::{
-    i18n, keys, theme as t,
+    i18n, shortcuts, theme as t,
     views::Emit,
     widgets::{self, Hint},
     worker::ProjectView,
@@ -261,7 +261,7 @@ impl Clips {
                 None => self.deselect(),
             }
             // Delete and Escape reach the timeline's keys from here (D-183).
-            ui.memory_mut(|m| m.request_focus(super::canvas::surface_id()));
+            ui.memory_mut(|m| m.request_focus(super::timeline::surface_id()));
         }
         // Ctrl+clicks in a row pick clips rather than open them.
         if response.double_clicked()
@@ -278,7 +278,7 @@ impl Clips {
         if response.secondary_clicked()
             && let Some(point) = pointer
         {
-            ui.memory_mut(|m| m.request_focus(super::canvas::surface_id()));
+            ui.memory_mut(|m| m.request_focus(super::timeline::surface_id()));
             self.focused = true;
             self.menu = Some(match under {
                 Some((id, _)) => {
@@ -322,8 +322,8 @@ impl Clips {
                     ui.ctx(),
                     Hint::new(i18n::tf(key, &[("pattern", pattern.name.as_str().into())]))
                         .key(i18n::t("key-drag"), i18n::t("clips-do-move"))
-                        .key(keys::t("key-ctrl-click"), i18n::t("clips-do-toggle"))
-                        .key(keys::t("key-shift-drag"), i18n::t("clips-do-clone"))
+                        .key(shortcuts::t("key-ctrl-click"), i18n::t("clips-do-toggle"))
+                        .key(shortcuts::t("key-shift-drag"), i18n::t("clips-do-clone"))
                         .key(i18n::t("key-double-click"), i18n::t("clips-do-edit"))
                         .key(i18n::t("key-right-click"), i18n::t("rail-do-menu")),
                 );
@@ -366,7 +366,7 @@ impl Clips {
                 if widgets::describe(
                     ui.button(i18n::t("clips-duplicate")),
                     "",
-                    keys::label(keys::Action::DuplicateClip),
+                    shortcuts::label(shortcuts::Shortcut::DuplicateClip),
                 )
                 .clicked()
                 {
@@ -500,7 +500,7 @@ impl Clips {
                     && widgets::describe(
                         ui.button(i18n::t("clips-paste-here")),
                         "",
-                        keys::paste_label(),
+                        shortcuts::paste_label(),
                     )
                     .clicked()
                 {

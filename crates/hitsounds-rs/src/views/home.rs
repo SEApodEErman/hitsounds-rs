@@ -4,7 +4,7 @@ use super::{Emit, menus::shortcut_hint};
 use crate::{
     app::Intent,
     i18n,
-    keys::Action,
+    shortcuts::Shortcut,
     theme as t, widgets,
     worker::{Job, Snapshot},
 };
@@ -77,7 +77,7 @@ fn hero(ui: &mut Ui, state: &Snapshot, available: bool, emit: Emit<'_>) {
                 .button((t::icon(icons::FOLDER_OPEN), i18n::t("home-open-project")))
                 .on_hover_text(shortcut_hint(
                     &i18n::t("home-open-project-json"),
-                    Action::OpenProject,
+                    Shortcut::OpenProject,
                 ))
                 .clicked()
             {

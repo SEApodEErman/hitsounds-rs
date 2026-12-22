@@ -3,9 +3,9 @@
 
 use super::{Fixture, click, drag, harness};
 use crate::editor::{
-    canvas::Timeline,
-    grid::BeatGrid,
-    model::{Layer, Objects},
+    render_data::{Layer, Objects},
+    ruler::BeatGrid,
+    timeline::Timeline,
 };
 use crate::{app::Intent, theme, worker::Job};
 use eframe::egui::{Modifiers, PointerButton, pos2, vec2};
@@ -99,13 +99,13 @@ fn clicking_and_multi_selecting_slider_bodies_and_dropping_sample_opens_choice_p
 
     // 3. Dropping an audio file onto either selected body opens the 2-button Slide / Whistle popover.
     let sample = std::path::PathBuf::from("samples/whistle10.wav");
-    h.state_mut().timeline.rail.drop = Some(crate::editor::OsDrop {
+    h.state_mut().timeline.rack.drop = Some(crate::editor::OsDrop {
         pos: body1,
         files: vec![sample.clone()],
     });
     h.run_steps(2);
     assert!(
-        h.state().timeline.rail.drop.is_none(),
+        h.state().timeline.rack.drop.is_none(),
         "drop onto slider body is consumed"
     );
 

@@ -2,8 +2,8 @@
 
 use super::{committed, text_field};
 use crate::editor::{
-    canvas::edit,
-    rail::{SETS, set_name},
+    channel_rack::{SETS, set_name},
+    timeline::edit,
 };
 use crate::{
     i18n, theme as t,

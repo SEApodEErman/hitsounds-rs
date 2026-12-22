@@ -6,7 +6,9 @@ use super::{
     samples::is_keysound,
 };
 use crate::wav::encode_pcm16;
-use crate::{library::SampleLibrary, names::parse_sample_name, simulate::edge_sounds};
+use crate::{
+    sample_library::SampleLibrary, sample_names::parse_sample_name, simulate::edge_sounds,
+};
 use hs_audio::AudioBuffer;
 use hs_core::{Channel, Override, SampleSource, TickPolicy};
 use hs_core::{
@@ -463,9 +465,9 @@ fn a_direct_export_writes_the_custom_default_hitnormal_only_where_it_plays() {
     // The preview hears the same: the empty circle plays the custom file.
     let doc = OsuDocument::parse(&fs::read_to_string(fixture.map()).unwrap());
     let timeline = DiffTimeline::from_document(&doc).unwrap();
-    let hits = crate::plan::preview(
+    let hits = crate::diff_plan::preview(
         &fixture.project,
-        Some(&crate::plan::PreviewDiff {
+        Some(&crate::diff_plan::PreviewDiff {
             profile: &fixture.project.diffs[0],
             timeline: &timeline,
             objects: &doc.hit_objects().unwrap(),
@@ -519,9 +521,9 @@ fn a_muted_slider_end_never_promotes_the_default_hitnormal_on_its_own() {
 
     let doc = OsuDocument::parse(&fs::read_to_string(fixture.map()).unwrap());
     let timeline = DiffTimeline::from_document(&doc).unwrap();
-    let hits = crate::plan::preview(
+    let hits = crate::diff_plan::preview(
         &fixture.project,
-        Some(&crate::plan::PreviewDiff {
+        Some(&crate::diff_plan::PreviewDiff {
             profile: &fixture.project.diffs[0],
             timeline: &timeline,
             objects: &doc.hit_objects().unwrap(),
@@ -623,7 +625,7 @@ fn a_boosted_sample_is_rendered_louder_and_clipped_never_copied() {
     assert!(clipped > 0.999, "clipped at full scale: {clipped}");
 }
 
-use crate::disk::ignores_case;
+use crate::same_file::ignores_case;
 
 /// The sample files in `dir`, by name, with their bytes.
 fn samples_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -1525,7 +1527,7 @@ fn ogg_export_writes_vorbis_and_replaces_the_previous_wav() {
     assert!(!encoded.is_empty());
     for sample in &encoded {
         assert_eq!(&sample.bytes[..4], b"OggS");
-        assert!(sample.size >= crate::checks::MIN_AUDIBLE_BYTES);
+        assert!(sample.size >= crate::sample_checks::MIN_AUDIBLE_BYTES);
         let decoded = hs_audio::decode_bytes(sample.bytes.clone(), "ogg").unwrap();
         assert!(decoded.peak() > 0.1, "{}", sample.name);
     }
@@ -1603,7 +1605,9 @@ fn same_as_source_copies_an_unchanged_ogg_and_re_encodes_otherwise() {
     assert!(!encoded[0].fixes.is_empty());
     assert!(!encoded[0].content.contains("copied"));
     let decoded = hs_audio::decode_bytes(encoded[0].bytes.clone(), "ogg").unwrap();
-    assert!(crate::checks::impact_delay_ms(&decoded) <= crate::checks::MAX_PEAK_DELAY_MS);
+    assert!(
+        crate::sample_checks::impact_delay_ms(&decoded) <= crate::sample_checks::MAX_PEAK_DELAY_MS
+    );
 }
 
 #[test]
@@ -1717,7 +1721,7 @@ fn a_shaped_single_source_uses_the_single_format_and_is_re_encoded() {
 
 #[test]
 fn custom_slider_defaults_render_at_custom_indices_and_match_preview() {
-    use crate::plan::{PreviewDiff, preview};
+    use crate::diff_plan::{PreviewDiff, preview};
     let mut fixture = Fixture::new();
     // Two sliders: one at 2000 (head gets kick -> custom index), plus a tick at 2500.
     // Put a custom slide loop (slow swell > 5 ms peak) as mapset default, and a
@@ -1866,7 +1870,7 @@ fn per_slider_custom_body_isolates_from_normal_sliders_and_handles_empty_head_an
     let tl = DiffTimeline::from_document(&doc).unwrap();
     let objs = doc.hit_objects().unwrap();
     let pts = doc.timing_points().unwrap();
-    let slides = slider::slides_with_object(&tl, &objs, &pts, SampleSet::Soft);
+    let slides = slider_sounds::slides_with_object(&tl, &objs, &pts, SampleSet::Soft);
     let idx_at = |obj: usize, sound: SliderSound| {
         slides
             .iter()
@@ -1967,7 +1971,7 @@ fn auto_set_custom_slider_propagates_and_restores_mid_slider_sample_set() {
     let tl = DiffTimeline::from_document(&doc).unwrap();
     let objs = doc.hit_objects().unwrap();
     let pts = doc.timing_points().unwrap();
-    let slides = slider::slides_with_object(&tl, &objs, &pts, SampleSet::Soft);
+    let slides = slider_sounds::slides_with_object(&tl, &objs, &pts, SampleSet::Soft);
     let slider_spans: Vec<_> = slides
         .iter()
         .filter(|&&(o, start, _, _)| o == 0 && start < 2995)

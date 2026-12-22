@@ -2,13 +2,13 @@
 
 use super::{PianoRoll, input::AUDITION_MS, surface_id};
 use crate::editor::{
-    canvas::{self, Clip, Timeline, edit},
-    grid,
+    ruler,
+    timeline::{self, Clip, Timeline, edit},
 };
 use crate::{
     app::Intent,
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     views::Emit,
     worker::ProjectView,
 };
@@ -36,7 +36,7 @@ impl PianoRoll {
             return;
         };
         self.switch_channel(channel.id);
-        let group = ctx.input_mut(|i| keys::pressed(i, Action::GroupNotes));
+        let group = ctx.input_mut(|i| shortcuts::pressed(i, Shortcut::GroupNotes));
         if group {
             self.group(view, channel, emit);
         }
@@ -46,7 +46,7 @@ impl PianoRoll {
             self.selection.clear();
         }
         if timeline.editing_notes {
-            let clip = canvas::take_clipboard(ctx);
+            let clip = timeline::take_clipboard(ctx);
             match clip {
                 Some(Clip::Copy) => self.copy_selection(channel),
                 Some(Clip::Cut) => self.cut_selection(view, channel, emit),
@@ -64,29 +64,33 @@ impl PianoRoll {
         }
         let pressed = ctx.input_mut(|input| {
             [
-                Action::SelectAll,
-                Action::DeleteSelection,
-                Action::PlaceHit,
-                Action::NoteUp,
-                Action::NoteDown,
-                Action::OctaveUp,
-                Action::OctaveDown,
+                Shortcut::SelectAll,
+                Shortcut::DeleteSelection,
+                Shortcut::PlaceHit,
+                Shortcut::NoteUp,
+                Shortcut::NoteDown,
+                Shortcut::OctaveUp,
+                Shortcut::OctaveDown,
             ]
             .into_iter()
-            .find(|&action| keys::pressed(input, action))
+            .find(|&action| shortcuts::pressed(input, action))
         });
         match pressed {
-            Some(Action::SelectAll) => self.select_all(view, channel),
-            Some(Action::DeleteSelection) => self.delete_selection(view, channel, emit),
-            Some(Action::PlaceHit) => self.place_at_playhead(view, channel, clock, timeline, emit),
+            Some(Shortcut::SelectAll) => self.select_all(view, channel),
+            Some(Shortcut::DeleteSelection) => self.delete_selection(view, channel, emit),
+            Some(Shortcut::PlaceHit) => {
+                self.place_at_playhead(view, channel, clock, timeline, emit)
+            }
             Some(
-                action
-                @ (Action::NoteUp | Action::NoteDown | Action::OctaveUp | Action::OctaveDown),
+                action @ (Shortcut::NoteUp
+                | Shortcut::NoteDown
+                | Shortcut::OctaveUp
+                | Shortcut::OctaveDown),
             ) => {
                 let keys = match action {
-                    Action::NoteUp => 1,
-                    Action::NoteDown => -1,
-                    Action::OctaveUp => 12,
+                    Shortcut::NoteUp => 1,
+                    Shortcut::NoteDown => -1,
+                    Shortcut::OctaveUp => 12,
                     _ => -12,
                 };
                 self.transpose(view, channel, keys, emit);
@@ -268,7 +272,7 @@ impl PianoRoll {
         let end = pasted.iter().map(|n| n.time).max().unwrap_or(at);
         let ids: BTreeSet<NoteKey> = pasted.iter().map(Note::id).collect();
         let replaced: Vec<NoteKey> = channel.notes
-            [grid::visible(&channel.notes, f64::from(at), f64::from(end), |n| n.time)]
+            [ruler::visible(&channel.notes, f64::from(at), f64::from(end), |n| n.time)]
         .iter()
         .map(Note::id)
         .filter(|id| !ids.contains(id))

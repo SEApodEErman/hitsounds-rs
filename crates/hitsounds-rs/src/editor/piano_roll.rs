@@ -3,7 +3,7 @@
 //! same viewport, snap divisor, tool and snap, so the two scroll and zoom together, and
 //! its keyboard column is as wide as the channel rack.
 
-use super::canvas::Timeline;
+use super::timeline::Timeline;
 use crate::{
     views::Emit,
     worker::{Job, ProjectView},

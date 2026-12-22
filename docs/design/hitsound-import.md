@@ -211,7 +211,7 @@ play with the song. Top to bottom:
 | `hs-core` | `import/standard.rs`: resolving edges into slot plays, home slots, priority constraints and the order, building channels and the check. Pure; it takes the split as input. D-66's mania reader moves beside it as `import/mania.rs` |
 | `hs-audio` | `unmix.rs`: sound identity and the NNLS split, on `AudioBuffer`s |
 | `hs-session` | Reading the difficulty and its files, decoding, the worker job, the pending import as a project (like `midi_import.rs`), matching existing channels, the commit |
-| `hitsounds-rs` | `editor/hs_import.rs` (the tab), the File menu and palette entries, the New project choice |
+| `hitsounds-rs` | `editor/hitsound_import_tab.rs` (the tab), the File menu and palette entries, the New project choice |
 
 ### 13.8 Tests (synthetic only)
 
@@ -287,7 +287,7 @@ What building changed or settled (D-140):
 - **Code:** `hs_audio::unmix` (the stereo-aware split and `same_sound`),
   `hs_core::import::{source, plan, overrides}` (the mania reader moved to
   `import/mania.rs`, and `edge_sounds` to `hs_core::resolve`),
-  `hs_session::hs_import` (the pending import), and `editor/hs_import.rs` (the tab).
+  `hs_session::hs_import` (the pending import), and `editor/hitsound_import_tab.rs` (the tab).
 - **Refinements (D-141, 2026-12-01):** timing-point volume curve skipping isolated
   ≤ 5 % slider-tail mutes; stereo comparison, cached lags and real mix gain
   preservation; exact disjunctive priority constraints; open-project `check()` with

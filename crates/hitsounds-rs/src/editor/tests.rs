@@ -1,9 +1,9 @@
 use super::{
-    Act,
-    canvas::{Geometry, Timeline},
-    grid::BeatGrid,
-    model::{Layer, Wave},
+    EditorAction,
     piano_roll::{self, PianoRoll, RollLayout},
+    render_data::{Layer, Wave},
+    ruler::BeatGrid,
+    timeline::{Geometry, Timeline},
 };
 use crate::{
     app::Intent,
@@ -64,7 +64,7 @@ struct Fixture {
     /// first and drops the rest.
     most_jobs_at_once: usize,
     notices: Vec<String>,
-    acts: Vec<Act>,
+    acts: Vec<EditorAction>,
     /// Files dropped on Add channel to become a channel each (D-124).
     new_channels: Vec<Vec<PathBuf>>,
     /// Slider body samples assigned via drop popover or inspector (D-144, D-147).
@@ -340,7 +340,10 @@ impl Fixture {
     /// The timeline's geometry as the last frame laid it out. Its rows are leaked so
     /// a test can hold the geometry across frames; a test leaks a few small layouts.
     fn geometry(&self) -> Geometry<'static> {
-        let layout = Box::leak(Box::new(super::rows::Rows::new(&self.view.project, None)));
+        let layout = Box::leak(Box::new(super::timeline_rows::Rows::new(
+            &self.view.project,
+            None,
+        )));
         self.timeline.geometry(self.body, &self.view, layout)
     }
     fn x(&self, time: f64) -> f32 {
@@ -615,7 +618,7 @@ fn workspace_at(
 }
 
 /// Runs one editor act on `fixture`'s view, applying the edits it sends.
-fn act(fixture: &mut Fixture, editor: &mut super::Editor, act: Act) -> Vec<Intent> {
+fn act(fixture: &mut Fixture, editor: &mut super::Editor, act: EditorAction) -> Vec<Intent> {
     let mut intents = Vec::new();
     editor.act(act, &fixture.view, &fixture.clock, 0.0, true, &mut |i| {
         intents.push(i)

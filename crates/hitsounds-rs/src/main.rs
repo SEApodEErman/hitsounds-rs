@@ -6,14 +6,14 @@ mod editor;
 mod export_view;
 mod file_dialog;
 mod i18n;
-mod keys;
 #[cfg(test)]
 mod layout_check;
-mod mapsets;
-mod notices;
+mod library_scanner;
+mod mapset_picker;
+mod notice_text;
 mod palette;
 mod platform;
-mod scanner;
+mod shortcuts;
 mod theme;
 mod update;
 mod views;

@@ -4,7 +4,7 @@ use super::{
     Fixture, Workspace, act, click, drag, harness, overview::seeks, pointer, wheel, workspace,
 };
 use crate::app::Intent;
-use crate::editor::{Act, grid::BeatGrid, rail::DragItem};
+use crate::editor::{EditorAction, channel_rack::DragItem, ruler::BeatGrid};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, pos2};
 use egui_kittest::{Harness, kittest::Queryable};
 use hs_session::Transport;
@@ -30,8 +30,8 @@ fn stable_wheel_seek_shift_playing_zoom_divisor_and_channel_scroll() {
     wheel(&mut h, cursor, 1.0, Modifiers::ALT);
     assert!(h.state().timeline.viewport.scale > scale);
     assert!((h.state().timeline.viewport.time(plot, cursor.x) - anchor).abs() < 0.02);
-    let rail = h.state().geometry().rail.center();
-    wheel(&mut h, rail, -1.0, Modifiers::NONE);
+    let rack = h.state().geometry().rack.center();
+    wheel(&mut h, rack, -1.0, Modifiers::NONE);
     assert!(h.state().timeline.scroll > 0.0);
     assert_eq!(h.state().clock.position_ms, 1000.0);
 }
@@ -180,7 +180,7 @@ fn follow_fit_priority_and_sample_drop() {
     );
     let g = h.state().geometry();
     let first = h.get_by_label("Reorder Track 1").rect().center();
-    let second = pos2(g.rail.center().x, g.row(1, 0.0).center().y);
+    let second = pos2(g.rack.center().x, g.row(1, 0.0).center().y);
     drag(&mut h, first, second);
     assert_eq!(h.state().view.project.channels[1].id, 1);
     let path = PathBuf::from("synthetic.wav");
@@ -290,12 +290,12 @@ fn tempo_labels_skip_red_lines_that_keep_the_tempo() {
         // Within 0.01 BPM of the line before.
         line(36_000.0, 500.04),
     ]);
-    let labels = crate::editor::paint::tempo_labels(&fixture.view, 15_000.0, 40_000.0);
+    let labels = crate::editor::timeline::paint::tempo_labels(&fixture.view, 15_000.0, 40_000.0);
     let text: Vec<_> = labels.iter().map(|l| (l.time, l.text.as_str())).collect();
     assert_eq!(text, [(20_000.0, "180 BPM"), (30_000.0, "120 BPM")]);
     assert_eq!(labels[0].bar_ms, 4.0 * 1000.0 / 3.0);
     // From the start every red line is compared with the one before, the first shows.
-    let labels = crate::editor::paint::tempo_labels(&fixture.view, 0.0, 40_000.0);
+    let labels = crate::editor::timeline::paint::tempo_labels(&fixture.view, 0.0, 40_000.0);
     assert_eq!(labels.len(), 3);
     assert_eq!(labels[0].text, "120 BPM");
 }
@@ -344,7 +344,7 @@ fn go_to_the_start_scrolls_back_with_the_playhead_already_there() {
     let mut fixture = Fixture::new(1);
     let mut editor = crate::editor::Editor::new(None);
     editor.timeline.follow = false;
-    let intents = act(&mut fixture, &mut editor, Act::GoToStart);
+    let intents = act(&mut fixture, &mut editor, EditorAction::GoToStart);
     assert!(matches!(
         intents.as_slice(),
         [Intent::Transport(Transport::Seek { ms: 0.0 })]
@@ -355,8 +355,14 @@ fn go_to_the_start_scrolls_back_with_the_playhead_already_there() {
     assert!(h.state().editor.timeline.viewport.left > 4_000.0);
     let app = h.state_mut();
     let view = app.state.active.clone().unwrap();
-    app.editor
-        .act(Act::GoToStart, &view, &app.clock, 0.0, true, &mut |_| {});
+    app.editor.act(
+        EditorAction::GoToStart,
+        &view,
+        &app.clock,
+        0.0,
+        true,
+        &mut |_| {},
+    );
     h.run_steps(3);
     assert_eq!(h.state().editor.timeline.viewport.left, 0.0);
 }

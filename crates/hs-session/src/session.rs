@@ -67,7 +67,7 @@ pub struct Session {
     pub import: Option<PendingImport>,
     /// A hitsound import waiting in its tab (D-139). Only one import is pending at a
     /// time, since both are shown through `shown`.
-    pub hs_import: Option<crate::hs_import::PendingHitsounds>,
+    pub hs_import: Option<crate::hitsound_import::PendingHitsounds>,
     /// The project as if the pending import were done: what the editor shows and the
     /// preview plays, so its notes can be heard while the offset is nudged (§12.9).
     shown: Option<Project>,

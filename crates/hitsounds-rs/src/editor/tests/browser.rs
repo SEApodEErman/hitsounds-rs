@@ -1,7 +1,7 @@
 //! The Browser: the library's rows, kits, search and the keyboard (D-198).
 
 use super::{Fixture, clips::with_clip, harness, pointer};
-use crate::editor::{grid::BeatGrid, model::Layer, rail::DragItem};
+use crate::editor::{channel_rack::DragItem, render_data::Layer, ruler::BeatGrid};
 use crate::{
     app::Intent,
     theme,
@@ -22,7 +22,7 @@ fn kits_drop_on_instrument_rows_and_add_channel_and_samples_skip_them() {
     // The instrument row is there with its name; a kit or sample only drops where it fits.
     let _ = h.get_by_label("Piano");
     let g = h.state().geometry();
-    let at = |row: usize| pos2(g.rail.center().x, g.row(row, 0.0).center().y);
+    let at = |row: usize| pos2(g.rack.center().x, g.row(row, 0.0).center().y);
     let kit = PathBuf::from("Synthetic Piano");
     let sample = PathBuf::from("synthetic.wav");
     for (item, row) in [
@@ -42,9 +42,9 @@ fn kits_drop_on_instrument_rows_and_add_channel_and_samples_skip_them() {
 
 #[test]
 fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
-    use hs_session::library::LibraryFolder;
+    use hs_session::library_folders::LibraryFolder;
     struct Browser {
-        library: crate::editor::library::Library,
+        library: crate::editor::browser::Browser,
         state: Snapshot,
         channel: Channel,
         kits: Vec<(Option<u32>, PathBuf)>,
@@ -134,9 +134,9 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
 fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
     // D-198: Left and Right close and open the selected folder while a Browser row has
     // the focus; the app then leaves the playhead alone (D-174).
-    use hs_session::library::LibraryFolder;
+    use hs_session::library_folders::LibraryFolder;
     struct Browser {
-        library: crate::editor::library::Library,
+        library: crate::editor::browser::Browser,
         state: Snapshot,
         fixture: Fixture,
     }
@@ -177,7 +177,7 @@ fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
                     initialized = true;
                     return;
                 }
-                if b.library.tabs(ui) == crate::editor::library::BrowserTab::Patterns {
+                if b.library.tabs(ui) == crate::editor::browser::BrowserTab::Patterns {
                     b.library.patterns(
                         ui,
                         &b.fixture.view,
@@ -220,9 +220,9 @@ fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
 fn a_kit_in_recent_loads_on_double_click_and_opens_nothing() {
     // D-198: a kit in Recent is a shortcut. A click selects it without an arrow to
     // open, a double-click uses it, and its menu can take it off Recent.
-    use hs_session::library::LibraryFolder;
+    use hs_session::library_folders::LibraryFolder;
     struct Browser {
-        library: crate::editor::library::Library,
+        library: crate::editor::browser::Browser,
         state: Snapshot,
         intents: Vec<Intent>,
     }
@@ -310,13 +310,13 @@ fn a_kit_in_recent_loads_on_double_click_and_opens_nothing() {
 
 /// A Browser drawn alone in a dock `width` points wide, with what it asks for kept.
 struct Browser {
-    library: crate::editor::library::Library,
+    library: crate::editor::browser::Browser,
     state: Snapshot,
     intents: Vec<Intent>,
 }
 
 fn browser(
-    listings: Vec<hs_session::library::LibraryFolder>,
+    listings: Vec<hs_session::library_folders::LibraryFolder>,
     width: f32,
 ) -> Harness<'static, Browser> {
     let settings = hs_session::settings::AppSettings {
@@ -365,7 +365,7 @@ fn browser(
     h
 }
 
-fn piano_kit(root: &std::path::Path) -> hs_session::library::LibraryFolder {
+fn piano_kit(root: &std::path::Path) -> hs_session::library_folders::LibraryFolder {
     let notes = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
@@ -374,7 +374,7 @@ fn piano_kit(root: &std::path::Path) -> hs_session::library::LibraryFolder {
         .map(|n| format!("Keys/Grand/Piano_{n}5.wav"))
         // A loop beside the kit, so Keys stays a folder (D-114).
         .chain(["Keys/Loops/loop.wav".to_owned()]);
-    hs_session::library::LibraryFolder::from_paths(root, files)
+    hs_session::library_folders::LibraryFolder::from_paths(root, files)
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn enter_in_the_browser_search_loads_the_row_the_arrows_reached() {
     // D-198: Ctrl+F, a word, Down, Enter. The box keeps the keyboard while Down
     // reaches a match, so Enter there loads it.
     let root = PathBuf::from("Library");
-    let listing = hs_session::library::LibraryFolder::from_paths(
+    let listing = hs_session::library_folders::LibraryFolder::from_paths(
         &root,
         ["Pack/kick.wav".to_owned(), "Pack/snare.wav".to_owned()],
     );
@@ -444,7 +444,7 @@ fn a_long_scope_chip_leaves_room_to_type() {
     let root = PathBuf::from("Library");
     let pack = "A Very Long Sample Pack Folder Name, Volume Three (Deluxe Edition)";
     let listing =
-        hs_session::library::LibraryFolder::from_paths(&root, [format!("{pack}/kick.wav")]);
+        hs_session::library_folders::LibraryFolder::from_paths(&root, [format!("{pack}/kick.wav")]);
     let mut h = browser(vec![listing], 240.0);
     h.get_by_label_contains("Volume Three").click();
     h.run_steps(2);
@@ -460,7 +460,7 @@ fn a_long_scope_chip_leaves_room_to_type() {
 #[test]
 fn ctrl_f_in_the_search_box_keeps_a_cleared_scope_cleared() {
     let root = PathBuf::from("Library");
-    let listing = hs_session::library::LibraryFolder::from_paths(
+    let listing = hs_session::library_folders::LibraryFolder::from_paths(
         &root,
         ["Pack/kick.wav".to_owned(), "Other/snare.wav".to_owned()],
     );

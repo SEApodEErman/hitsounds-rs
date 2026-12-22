@@ -156,7 +156,7 @@ pub enum Job {
     /// (D-139); `None` asks for it.
     HitsoundImport(Option<PathBuf>),
     /// A change made in the hitsound import tab.
-    HsImport(hs_session::hs_import::HsChange),
+    HsImport(hs_session::hitsound_import::HsChange),
     /// Play a row of the hitsound import.
     HsAudition(hs_core::import::plan::RowKey),
     /// Play a short arpeggio preview of a folded keysound instrument row.
@@ -309,7 +309,7 @@ pub enum Job {
     },
     /// Add a SoundFont to the app-wide list (D-100); asks for the file. With a target,
     /// the preset picker then opens on it for that target (D-116).
-    AddSoundFont(Option<crate::editor::presets::PresetFor>),
+    AddSoundFont(Option<crate::editor::preset_picker::PresetFor>),
     /// Read a MIDI file into the import tab (D-101); `None` asks for it.
     ImportMidi(Option<PathBuf>),
     /// A change made in the MIDI import tab.
@@ -433,7 +433,7 @@ impl Job {
                 ..
             } => Busy::ReadingHitsounds,
             Self::HitsoundImport(_) => Busy::SplittingHitsounds,
-            Self::HsImport(hs_session::hs_import::HsChange::Settings(_)) => {
+            Self::HsImport(hs_session::hitsound_import::HsChange::Settings(_)) => {
                 Busy::SplittingHitsounds
             }
             Self::HsImport(_) | Self::CancelHs => Busy::UpdatingHitsoundImport,

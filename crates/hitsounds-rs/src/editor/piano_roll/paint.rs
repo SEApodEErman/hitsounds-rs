@@ -6,8 +6,8 @@ use super::{
     layout::{Frame, KEYBOARD_WIDTH, is_black, key_name},
 };
 use crate::editor::{
-    canvas::{Timeline, Tool},
-    grid::{self, Ticks},
+    ruler::{self, Ticks},
+    timeline::{Timeline, Tool},
 };
 use crate::{i18n, theme as t};
 use eframe::egui::{
@@ -154,7 +154,7 @@ pub(super) fn paint(
             t::MATCHED
         };
         let mut last_x = f32::NEG_INFINITY;
-        for &time in &times[grid::visible(times, from, until, |t| *t)] {
+        for &time in &times[ruler::visible(times, from, until, |t| *t)] {
             let x = viewport.x(layout.notes, f64::from(time));
             if x - last_x >= 2.0 {
                 notes_p.vline(
@@ -173,7 +173,7 @@ pub(super) fn paint(
         let Some((times, leniency)) = &guides else {
             return true;
         };
-        grid::nearest(times, f64::from(time), |t| *t, leniency.max(0.5)).is_some()
+        ruler::nearest(times, f64::from(time), |t| *t, leniency.max(0.5)).is_some()
     };
 
     // Notes.
@@ -476,7 +476,7 @@ pub(super) fn velocity(
     };
     let notes = &frame.channel.notes;
     let mut last_x = f32::NEG_INFINITY;
-    for note in &notes[grid::visible(notes, from, until, |n| n.time)] {
+    for note in &notes[ruler::visible(notes, from, until, |n| n.time)] {
         let selected = roll.selection.contains(&note.id());
         let x = viewport.x(layout.velocity, f64::from(note.time));
         if x - last_x < 1.0 && !selected {

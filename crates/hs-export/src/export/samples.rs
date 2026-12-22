@@ -1,9 +1,9 @@
 //! The bytes of one sample file: copied unchanged or encoded, then checked (D-69).
 
 use super::SampleFile;
-use crate::checks::{SampleFix, SampleIssue, check_sample_with};
 use crate::encode::{SourceKind, encode, extension};
-use crate::library::SampleLibrary;
+use crate::sample_checks::{SampleFix, SampleIssue, check_sample_with};
+use crate::sample_library::SampleLibrary;
 use crate::wav::blank_wav;
 use hs_core::packing::{Source, SourceMix};
 use hs_core::project::SampleFormat;
@@ -160,7 +160,7 @@ fn onset_shift_ms(a: &hs_audio::AudioBuffer, b: &hs_audio::AudioBuffer) -> f64 {
 
 /// osu! loads a sample file under 1024 bytes as silence (findings §2).
 fn too_small(bytes: &[u8], issues: &mut Vec<SampleIssue>) {
-    if bytes.len() < crate::checks::MIN_AUDIBLE_BYTES {
+    if bytes.len() < crate::sample_checks::MIN_AUDIBLE_BYTES {
         issues.push(SampleIssue::TooSmall { bytes: bytes.len() });
     }
 }

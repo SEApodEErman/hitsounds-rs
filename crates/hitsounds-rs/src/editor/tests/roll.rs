@@ -7,11 +7,11 @@ use super::{
     type_value, wheel, workspace_at,
 };
 use crate::editor::{
-    Act,
-    canvas::Tool,
-    grid::BeatGrid,
-    model::Layer,
+    EditorAction,
     piano_roll::{self, PianoRoll},
+    render_data::Layer,
+    ruler::BeatGrid,
+    timeline::Tool,
 };
 use crate::{app::Intent, worker::Job};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, pos2, vec2};
@@ -58,7 +58,7 @@ fn instrument_lanes_show_moments_and_draw_and_paint_place_nothing() {
     );
     assert_eq!(
         single.state().acts,
-        [Act::OpenPiano(2, 2000)],
+        [EditorAction::OpenPiano(2, 2000)],
         "a single Draw click must emit OpenPiano without needing a double-click"
     );
     // Dragging with Draw or Paint places nothing on an instrument lane.
@@ -659,16 +659,16 @@ fn picking_an_instrument_in_the_roll_focuses_it_for_editing() {
 fn edit_menu_uses_the_open_rolls_selection_and_clipboard() {
     let mut fixture = with_piano();
     let mut editor = crate::editor::Editor::new(None);
-    act(&mut fixture, &mut editor, Act::OpenPiano(2, 500));
-    act(&mut fixture, &mut editor, Act::SelectAll);
-    act(&mut fixture, &mut editor, Act::Copy);
+    act(&mut fixture, &mut editor, EditorAction::OpenPiano(2, 500));
+    act(&mut fixture, &mut editor, EditorAction::SelectAll);
+    act(&mut fixture, &mut editor, EditorAction::Copy);
     let status = editor.status(&fixture.view);
     assert_eq!(
         (status.selected(), status.copied, status.selected_hits),
         (3, 3, 0)
     );
     fixture.clock.position_ms = 4000.0;
-    act(&mut fixture, &mut editor, Act::Paste);
+    act(&mut fixture, &mut editor, EditorAction::Paste);
     assert!(
         fixture
             .view
@@ -768,7 +768,7 @@ fn double_clicking_an_instrument_lane_opens_the_piano_roll_there() {
     let along = h.state().lane(1, 600.0);
     double_click(&mut h, along);
     assert!(
-        h.state().acts.contains(&Act::OpenPiano(2, 500)),
+        h.state().acts.contains(&EditorAction::OpenPiano(2, 500)),
         "{:?}",
         h.state().acts
     );
@@ -778,7 +778,7 @@ fn double_clicking_an_instrument_lane_opens_the_piano_roll_there() {
         h.state()
             .acts
             .iter()
-            .filter(|a| matches!(a, Act::OpenPiano(..)))
+            .filter(|a| matches!(a, EditorAction::OpenPiano(..)))
             .count(),
         1
     );

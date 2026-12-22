@@ -6,7 +6,7 @@ use super::{
     type_value, workspace,
 };
 use crate::app::Intent;
-use crate::editor::Act;
+use crate::editor::EditorAction;
 use eframe::egui::{Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use hs_core::{Curve, Edit};
@@ -125,7 +125,7 @@ fn a_right_click_on_a_segment_switches_it_and_a_plain_click_can_add_points() {
 
 fn lit(h: &Harness<'_, Fixture>, at: Pos2) -> Option<usize> {
     let f = h.state();
-    let canvas = crate::editor::canvas::Canvas {
+    let canvas = crate::editor::timeline::Canvas {
         view: &f.view,
         clock: &f.clock,
         geometry: f.geometry(),
@@ -136,9 +136,9 @@ fn lit(h: &Harness<'_, Fixture>, at: Pos2) -> Option<usize> {
     f.timeline.lit_segment(&canvas, Some(at))
 }
 
-fn bubble(h: &Harness<'_, Fixture>, at: Pos2) -> Option<crate::editor::canvas::VolumeBubble> {
+fn bubble(h: &Harness<'_, Fixture>, at: Pos2) -> Option<crate::editor::timeline::VolumeBubble> {
     let f = h.state();
-    let canvas = crate::editor::canvas::Canvas {
+    let canvas = crate::editor::timeline::Canvas {
         view: &f.view,
         clock: &f.clock,
         geometry: f.geometry(),
@@ -238,11 +238,9 @@ fn volume_over_time_opens_the_channels_level_curve() {
     h.run_steps(3);
     h.get_by_label_contains("Volume curve").click();
     h.run_steps(3);
-    let opened = h
-        .state()
-        .intents
-        .iter()
-        .any(|intent| matches!(intent, Intent::Editor(Act::EditLevel(Some(c))) if *c == id));
+    let opened = h.state().intents.iter().any(
+        |intent| matches!(intent, Intent::Editor(EditorAction::EditLevel(Some(c))) if *c == id),
+    );
     assert!(opened, "the button asks for the channel's level curve");
 }
 
@@ -276,7 +274,7 @@ fn the_volume_lane_edits_an_open_level_curve() {
         h.state()
             .acts
             .iter()
-            .any(|act| matches!(act, Act::EditLevel(None))),
+            .any(|act| matches!(act, EditorAction::EditLevel(None))),
         "Done goes back to the hit volume"
     );
 }

@@ -15,8 +15,8 @@ every frame.
 
 | Step | Where | What it does |
 |---|---|---|
-| 1 | [`editor/rail/row.rs`](../crates/hitsounds-rs/src/editor/rail/row.rs) `Rail::row` | Draws the knob, sees the drag, and calls `edit(emit, Edit::SetChannel { .. })` |
-| 2 | [`editor/canvas.rs`](../crates/hitsounds-rs/src/editor/canvas.rs) `edit` | Wraps it as `Intent::Job(Job::Edit(..))` |
+| 1 | [`editor/channel_rack/row.rs`](../crates/hitsounds-rs/src/editor/channel_rack/row.rs) `ChannelRack::row` | Draws the knob, sees the drag, and calls `edit(emit, Edit::SetChannel { .. })` |
+| 2 | [`editor/timeline.rs`](../crates/hitsounds-rs/src/editor/timeline.rs) `edit` | Wraps it as `Intent::Job(Job::Edit(..))` |
 | 3 | [`app.rs`](../crates/hitsounds-rs/src/app.rs) `Studio::dispatch` | Runs every `Intent` at the end of the frame. A `Job` goes to the worker thread through `Studio::start` |
 | 4 | [`worker/run.rs`](../crates/hitsounds-rs/src/worker/run.rs) `State::run` | One `match` arm for each `Job`. This one calls `Session::edit` |
 | 5 | [`session.rs`](../crates/hs-session/src/session.rs) `Session::edit` | Applies the edit, records an undo step, and rebuilds what the preview plays |
@@ -35,9 +35,9 @@ dragged don't: they go straight to the audio engine (`Studio::transport`,
 | `Edit` | A change to the project. Almost all can be undone | [`hs-core/src/edit.rs`](../crates/hs-core/src/edit.rs) |
 | `Job` | Work for the worker thread. `Job::Edit` carries an `Edit`; the others open, import, export and so on | [`worker/job.rs`](../crates/hitsounds-rs/src/worker/job.rs) |
 | `Intent` | Anything the interface can ask for. `Intent::Job` carries a `Job`; the others open dialogs, show toasts and so on | [`app.rs`](../crates/hitsounds-rs/src/app.rs) |
-| `Act` | A command that changes only the editor's view or selection, such as zoom, or that builds an edit from the selection | [`editor/mod.rs`](../crates/hitsounds-rs/src/editor/mod.rs) |
-| `Action` | A keyboard shortcut's name, so its key can be changed | [`keys.rs`](../crates/hitsounds-rs/src/keys.rs) |
-| `Command` | A message to the audio thread | [`hs-audio/src/mixer.rs`](../crates/hs-audio/src/mixer.rs) |
+| `EditorAction` | A command that changes only the editor's view or selection, such as zoom, or that builds an edit from the selection | [`editor/mod.rs`](../crates/hitsounds-rs/src/editor/mod.rs) |
+| `Shortcut` | The name of a keyboard shortcut, so its key can be changed | [`shortcuts.rs`](../crates/hitsounds-rs/src/shortcuts.rs) |
+| `MixerCommand` | A message to the audio thread | [`hs-audio/src/realtime_mixer.rs`](../crates/hs-audio/src/realtime_mixer.rs) |
 | `Outcome` | What a finished `Job` tells the interface, such as a toast to show | [`worker.rs`](../crates/hitsounds-rs/src/worker.rs) |
 
 `emit` is the function views use to send an `Intent`.
@@ -51,19 +51,19 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Menus, home page, status bar, dialogs, toasts | `views/`, one file each |
 | App settings, Project settings, Help | `views/app_settings.rs`, `views/project_settings.rs`, `views/help.rs` |
 | Toolbar and difficulty tabs | `editor/mod.rs` |
-| Timeline: what a click or drag does | `editor/canvas/input.rs`, then `editor/canvas/gesture.rs` |
-| Timeline: zoom, scroll, jumps | `editor/canvas/navigate.rs` |
-| Timeline: how it looks | `editor/paint.rs` |
-| Volume lane | `editor/canvas/volume.rs` |
-| Channel rack (the rows on the left) | `editor/rail/` |
-| Browser | `editor/library/` |
+| Timeline: what a click or drag does | `editor/timeline/input.rs`, then `editor/timeline/gesture.rs` |
+| Timeline: zoom, scroll, jumps | `editor/timeline/navigate.rs` |
+| Timeline: how it looks | `editor/timeline/paint.rs` |
+| Volume lane | `editor/timeline/volume.rs` |
+| Channel rack (the rows on the left) | `editor/channel_rack/` |
+| Browser | `editor/browser/` |
 | Channel settings, Difficulty review | `editor/inspector/` |
 | Mixer | `editor/mixer.rs` |
 | Piano roll | `editor/piano_roll/` |
 | Pattern clips and the pattern editor | `editor/clips/` |
-| MIDI import tab, hitsound import tab | `editor/midi.rs`, `editor/hs_import.rs` |
+| MIDI import tab, hitsound import tab | `editor/midi_import_tab.rs`, `editor/hitsound_import_tab.rs` |
 | Export page | `export_view.rs` |
-| Shortcuts and their default keys | `keys.rs` |
+| Shortcuts and their default keys | `shortcuts.rs` |
 | Command palette (Ctrl+K) | `palette.rs` |
 | Colours, sizes and fonts; shared controls | `theme.rs`, `widgets.rs` |
 | Any text | `../locales/en.ftl` and the five other languages beside it |
@@ -76,7 +76,7 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | How channels merge into sample files and custom indices | [`hs-core/src/packing.rs`](../crates/hs-core/src/packing.rs) |
 | What osu! would play | [`hs-core/src/resolve.rs`](../crates/hs-core/src/resolve.rs) |
 | What the preview plays | [`hs-session/src/session/preview.rs`](../crates/hs-session/src/session/preview.rs) |
-| Reading an already hitsounded map | [`hs-core/src/import/`](../crates/hs-core/src/import), [`hs-session/src/hs_import.rs`](../crates/hs-session/src/hs_import.rs) |
+| Reading an already hitsounded map | [`hs-core/src/import/`](../crates/hs-core/src/import), [`hs-session/src/hitsound_import.rs`](../crates/hs-session/src/hitsound_import.rs) |
 | Reading a MIDI file | [`hs-core/src/midi/`](../crates/hs-core/src/midi), [`hs-session/src/midi_import.rs`](../crates/hs-session/src/midi_import.rs) |
 | Writing files into the mapset | [`hs-export/src/export/`](../crates/hs-export/src/export) |
 | Reading and writing `.osu` text | [`osu-format/src/`](../crates/osu-format/src) |
@@ -99,7 +99,7 @@ both go through it, so what you hear is what gets written.
    sample set, additions, a volume, and which sounds each sample file has to contain.
 4. **Number**: `packing::build_schema` and `packing::assign` share custom indices across
    the whole mapset.
-5. **Write**: [`apply::apply_hits`](../crates/hs-export/src/apply.rs) puts the result in
+5. **Write**: [`write_hits::apply_hits`](../crates/hs-export/src/write_hits.rs) puts the result in
    the `.osu` text, and [`export/samples.rs`](../crates/hs-export/src/export/samples.rs)
    makes the files.
 
@@ -112,8 +112,8 @@ anything ([`export/write.rs`](../crates/hs-export/src/export/write.rs)).
 The mapping words (channel, base layer, projection, package, custom index) are in the
 [methodology glossary](methodology.md#glossary). The code adds these:
 
-- **Rail**: the channel rack, the rows on the left of the timeline.
-- **Canvas**: the timeline's view state and gestures. `paint.rs` draws it.
+- **Rack**: the channel rack, the rows on the left of the timeline.
+- **Canvas**: what one frame of the timeline is drawn from.
 - **Lane**: one channel's row across the timeline.
 - **Layer**: what is being edited: *Base*, or one difficulty.
 - **Guide**: the difficulty whose objects are shown while editing *Base*.

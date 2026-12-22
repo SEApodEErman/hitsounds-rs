@@ -1326,7 +1326,7 @@ pub fn analyse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mix::mix;
+    use crate::offline_mix::mix;
 
     const RATE: u32 = 44_100;
 

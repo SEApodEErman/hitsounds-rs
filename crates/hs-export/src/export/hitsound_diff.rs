@@ -3,7 +3,7 @@
 
 use super::planning::osu_file;
 use crate::notice::Notice;
-use crate::slider::SliderPlaying;
+use crate::slider_sounds::SliderPlaying;
 use hs_core::paths::name_key;
 use hs_core::projection::DiffTimeline;
 use osu_format::OsuDocument;
@@ -114,7 +114,7 @@ pub(super) struct Template {
 /// breaking ties by file name. An earlier base hitsound difficulty is never one.
 pub(super) fn base_template(
     mapset: &Path,
-    inputs: &BTreeMap<String, crate::write::FileStamp>,
+    inputs: &BTreeMap<String, crate::safe_write::FileStamp>,
     generated: Option<&str>,
     preferred: Option<&str>,
 ) -> Result<Template, Notice> {

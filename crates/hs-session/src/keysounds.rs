@@ -6,7 +6,7 @@
 //! needs it and kept: its file name is its identity (D-106), so a file that exists is
 //! never made again.
 
-use crate::library::{LibraryFolder, is_audio, natural_key};
+use crate::library_folders::{LibraryFolder, is_audio, natural_key};
 pub use hs_audio::soundfont::{Font, PresetInfo};
 use hs_core::instrument::{
     InstrumentSource, Kit, KitVariant, MiddleC, NoteKey, SoundFontPreset, VariantRule,
@@ -847,10 +847,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             10,
         );
-        let listing = crate::library::scan(root);
+        let listing = crate::library_folders::scan(root);
         let kits = kit_folders(&listing);
         let folder = |path: &str| match listing.find(&root.join(path)) {
-            Some(crate::library::Entry::Folder(f)) => f,
+            Some(crate::library_folders::Entry::Folder(f)) => f,
             other => panic!("{path}: {other:?}"),
         };
         let kit = |path: &str, keys, variants| KitFolder {
@@ -1232,7 +1232,7 @@ mod tests {
             std::env::var("HITSOUNDS_RS_KIT_LIBRARY").expect("set HITSOUNDS_RS_KIT_LIBRARY"),
         );
         let started = std::time::Instant::now();
-        let listing = crate::library::scan(&root);
+        let listing = crate::library_folders::scan(&root);
         let kits = kit_folders(&listing);
         eprintln!(
             "{} files listed, {} kits, in {:?}",

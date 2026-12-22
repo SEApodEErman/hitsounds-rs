@@ -1,7 +1,7 @@
 //! The edits that make, move and copy patterns and clips.
 
 use super::step_editor::MAX_BEATS;
-use crate::editor::grid::BeatGrid;
+use crate::editor::ruler::BeatGrid;
 use crate::{i18n, worker::ProjectView};
 use hs_core::{
     ChannelId, Clip, ClipId, Edit, Ms, Pattern, PatternId,

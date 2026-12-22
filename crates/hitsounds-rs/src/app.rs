@@ -2,13 +2,14 @@
 
 use crate::{
     crash,
-    editor::{Act, Editor, Panel, Tool},
+    editor::{Editor, EditorAction, Panel, Tool},
     export_view::{ExportPage, Included},
     i18n,
-    keys::{self, Action},
-    mapsets::{self, Picker, Purpose, Songs},
+    mapset_picker::{self, Picker, Purpose, Songs},
     palette::{Offer, Palette},
-    platform, theme as t, update, views,
+    platform,
+    shortcuts::{self, Shortcut},
+    theme as t, update, views,
     widgets::{self, Hint},
     worker::{Busy, Job, Outcome, Snapshot, Worker},
 };
@@ -72,7 +73,7 @@ pub enum Intent {
         backwards: bool,
     },
     /// A view or selection action of the workspace (tools, zoom, panels).
-    Editor(Act),
+    Editor(EditorAction),
     /// A short message in a toast, such as what Group selection did (§12.5).
     Notice(String),
     /// Open the wiki in the default browser (D-161).
@@ -197,7 +198,7 @@ pub struct Studio {
     /// The "update ready" toast has been shown.
     update_announced: bool,
     /// Every library folder's listing, scanned and checked off the UI thread (D-195).
-    library: crate::scanner::Scanner,
+    library: crate::library_scanner::Scanner,
     /// A whole drive or the home folder waiting to be confirmed as a library folder,
     /// whether it is the home folder, and the dialog it was asked from, which comes
     /// back when it closes (D-195).
@@ -322,7 +323,7 @@ impl Studio {
             audio_choice: None,
             update_started: false,
             update_announced: false,
-            library: crate::scanner::Scanner::new(library),
+            library: crate::library_scanner::Scanner::new(library),
             library_confirm: None,
             crash_notice: None,
         }
@@ -982,7 +983,7 @@ impl Studio {
                     crate::platform::reveal(&path);
                 } else {
                     // A sample whose folder is still there: it is the file that went.
-                    let file = hs_session::library::is_audio(&path)
+                    let file = hs_session::library_folders::is_audio(&path)
                         && path.parent().is_some_and(std::path::Path::is_dir);
                     let key = if file {
                         "app-file-gone"
@@ -1289,7 +1290,7 @@ impl Studio {
         let scale = self.ui_scale();
         let larger = t::step_scale(ctx, scale, true);
         let smaller = t::step_scale(ctx, scale, false);
-        let map = keys::current();
+        let map = shortcuts::current();
         // D-198: while the Browser has the keyboard, its arrows open and close folders.
         let browser = self.editor.browser_has_focus();
         let pressed = |i: &mut egui::InputState, action| map.pressed(i, action);
@@ -1299,27 +1300,27 @@ impl Studio {
                 && i.events
                     .iter()
                     .any(|event| matches!(event, Event::Text(text) if text == "?"));
-            if pressed(i, Action::Help) || question {
+            if pressed(i, Shortcut::Help) || question {
                 return Some(Intent::Show(Dialog::Help));
             }
-            if keys::encore_binding().pressed(i) {
+            if shortcuts::encore_binding().pressed(i) {
                 // D-56: the encore is a visual detail in About and never edits the project.
                 return Some(Intent::Show(Dialog::Encore));
             }
-            if pressed(i, Action::Palette) {
+            if pressed(i, Shortcut::Palette) {
                 return Some(Intent::Show(Dialog::Palette));
             }
-            if pressed(i, Action::Settings) {
+            if pressed(i, Shortcut::Settings) {
                 return Some(Intent::Show(Dialog::Settings));
             }
             // D-68: browser-style interface scale keys, saved as an app setting.
-            if pressed(i, Action::ScaleUp) {
+            if pressed(i, Shortcut::ScaleUp) {
                 return larger.map(|s| Intent::Job(Job::UiScale(Some(s))));
             }
-            if pressed(i, Action::ScaleDown) {
+            if pressed(i, Shortcut::ScaleDown) {
                 return smaller.map(|s| Intent::Job(Job::UiScale(Some(s))));
             }
-            if pressed(i, Action::ScaleReset) && scale != 1.0 {
+            if pressed(i, Shortcut::ScaleReset) && scale != 1.0 {
                 return Some(Intent::Job(Job::UiScale(None)));
             }
             if self.export.is_some() {
@@ -1330,72 +1331,72 @@ impl Studio {
             if !self.ready() {
                 return None;
             }
-            if pressed(i, Action::NewProject) {
+            if pressed(i, Shortcut::NewProject) {
                 return Some(Intent::Job(Job::Create));
             }
-            if pressed(i, Action::OpenProject) {
+            if pressed(i, Shortcut::OpenProject) {
                 return Some(Intent::Job(Job::Open));
             }
             let project = self.active()?;
-            if pressed(i, Action::Export) {
+            if pressed(i, Shortcut::Export) {
                 return Some(Intent::OpenExport);
             }
             for panel in Panel::ALL {
                 if pressed(i, panel.action()) {
-                    return Some(Intent::Editor(Act::Toggle(panel)));
+                    return Some(Intent::Editor(EditorAction::Toggle(panel)));
                 }
             }
             for tool in Tool::ALL {
                 if pressed(i, tool.action()) {
-                    return Some(Intent::Editor(Act::Tool(tool)));
+                    return Some(Intent::Editor(EditorAction::Tool(tool)));
                 }
             }
-            if pressed(i, Action::ToggleWaveform) {
-                return Some(Intent::Editor(Act::Waveform));
+            if pressed(i, Shortcut::ToggleWaveform) {
+                return Some(Intent::Editor(EditorAction::Waveform));
             }
-            if pressed(i, Action::PreviousBookmark) {
-                return Some(Intent::Editor(Act::PreviousBookmark));
+            if pressed(i, Shortcut::PreviousBookmark) {
+                return Some(Intent::Editor(EditorAction::PreviousBookmark));
             }
-            if pressed(i, Action::NextBookmark) {
-                return Some(Intent::Editor(Act::NextBookmark));
+            if pressed(i, Shortcut::NextBookmark) {
+                return Some(Intent::Editor(EditorAction::NextBookmark));
             }
-            if !browser && pressed(i, Action::SeekBack) {
-                return Some(Intent::Editor(Act::StepSnap(-1)));
+            if !browser && pressed(i, Shortcut::SeekBack) {
+                return Some(Intent::Editor(EditorAction::StepSnap(-1)));
             }
-            if !browser && pressed(i, Action::SeekForward) {
-                return Some(Intent::Editor(Act::StepSnap(1)));
+            if !browser && pressed(i, Shortcut::SeekForward) {
+                return Some(Intent::Editor(EditorAction::StepSnap(1)));
             }
             // D-191: four snaps at once, as Shift+wheel steps.
-            if pressed(i, Action::SeekBackFar) {
-                return Some(Intent::Editor(Act::StepSnap(-4)));
+            if pressed(i, Shortcut::SeekBackFar) {
+                return Some(Intent::Editor(EditorAction::StepSnap(-4)));
             }
-            if pressed(i, Action::SeekForwardFar) {
-                return Some(Intent::Editor(Act::StepSnap(4)));
+            if pressed(i, Shortcut::SeekForwardFar) {
+                return Some(Intent::Editor(EditorAction::StepSnap(4)));
             }
             if project.layer.file.is_some() {
-                if pressed(i, Action::NextIssue) {
+                if pressed(i, Shortcut::NextIssue) {
                     return Some(Intent::StepIssue { backwards: false });
                 }
-                if pressed(i, Action::PreviousIssue) {
+                if pressed(i, Shortcut::PreviousIssue) {
                     return Some(Intent::StepIssue { backwards: true });
                 }
             }
-            if pressed(i, Action::Save) {
+            if pressed(i, Shortcut::Save) {
                 return Some(Intent::Job(Job::Save));
             }
-            if pressed(i, Action::CloseProject) {
+            if pressed(i, Shortcut::CloseProject) {
                 return Some(Intent::Job(Job::Close));
             }
-            if project.can_redo && pressed(i, Action::Redo) {
+            if project.can_redo && pressed(i, Shortcut::Redo) {
                 return Some(Intent::Job(Job::History { redo: true }));
             }
-            if project.can_undo && pressed(i, Action::Undo) {
+            if project.can_undo && pressed(i, Shortcut::Undo) {
                 return Some(Intent::Job(Job::History { redo: false }));
             }
-            if pressed(i, Action::GoToStart) {
-                return Some(Intent::Editor(Act::GoToStart));
+            if pressed(i, Shortcut::GoToStart) {
+                return Some(Intent::Editor(EditorAction::GoToStart));
             }
-            if project.stem_ready && pressed(i, Action::ToggleMonitor) {
+            if project.stem_ready && pressed(i, Shortcut::ToggleMonitor) {
                 let source = match project.project.audio.monitor {
                     Monitor::Original => Monitor::Stems,
                     Monitor::Stems => Monitor::Original,
@@ -1403,8 +1404,8 @@ impl Studio {
                 return Some(Intent::Job(Job::Monitor(source)));
             }
             // D-46: Alt+Space plays and pauses while Space does.
-            let alt_space = alt_space && map.has_plain(Action::PlayPause, Key::Space);
-            if pressed(i, Action::PlayPause) || alt_space {
+            let alt_space = alt_space && map.has_plain(Shortcut::PlayPause, Key::Space);
+            if pressed(i, Shortcut::PlayPause) || alt_space {
                 return Some(Intent::TogglePlayback);
             }
             None
@@ -1523,7 +1524,7 @@ impl eframe::App for Studio {
         self.poll_made_model(ctx, now);
         self.songs.poll(ctx);
         if let Some(state) = &self.state {
-            keys::install(&state.settings.keybinds);
+            shortcuts::install(&state.settings.keybinds);
         }
         self.poll_library(ctx);
         self.watch_crash_notice(now);
@@ -1799,7 +1800,7 @@ impl eframe::App for Studio {
                 .as_ref()
                 .filter(|s| s.projects_ready)
                 .and_then(|s| s.settings.projects_dir.clone());
-            let env = mapsets::Env {
+            let env = mapset_picker::Env {
                 songs: &self.songs,
                 songs_dir: songs_dir.as_deref(),
                 projects_dir: projects_dir.as_deref(),

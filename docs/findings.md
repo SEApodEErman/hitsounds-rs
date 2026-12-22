@@ -206,9 +206,9 @@ copying.
 | Rule | Where it lands |
 |---|---|
 | No unused or 0-byte files in the mapset folder | Project, backups and stems live **outside** the mapset (D-27). Export removes stale files hitsounds-rs created. |
-| Clicked hitsounds: clear impact, **peak ≤ 5 ms** late | `hs_export::checks::LatePeak` |
+| Clicked hitsounds: clear impact, **peak ≤ 5 ms** late | `hs_export::sample_checks::LatePeak` |
 | Active hitsounds must be **WAV or OGG**, not MP3 | Export writes 16-bit WAV by default, or float WAV or Ogg Vorbis (D-69). Sources are copied unchanged only when they are WAV or OGG. |
-| Every hitsound file **≥ 25 ms** | `checks::TooShort` |
+| Every hitsound file **≥ 25 ms** | `sample_checks::TooShort` |
 | Silent files must be the **44-byte** blank WAV | `wav::blank_wav()` |
 | Storyboarded hitsounds can't replace active ones | Storyboard fallback is off by default and opt-in later (D-06). |
 | Hitsounds must be audible | Warn on very low effective volume (planned). |

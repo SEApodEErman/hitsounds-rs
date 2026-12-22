@@ -26,10 +26,10 @@ Today hitsounds-rs handles slider sounds in three limited ways:
   attach a custom audio file.
 
 Everything needed for simulation and looping preview is already built:
-`hs_export::slider::slides` tracks live greenline changes mid-slider (`now + 5 ms`),
-`slider::tick_at` resolves ticks (`tick + 2 ms`), `hs_export::plan` feeds both into the
+`hs_export::slider_sounds::slides` tracks live greenline changes mid-slider (`now + 5 ms`),
+`slider_sounds::tick_at` resolves ticks (`tick + 2 ms`), `hs_export::diff_plan` feeds both into the
 preview, `hs_audio::Mixer` loops sustained voices until `end_ms`, `CustomIndex.slots`
-is keyed by arbitrary slot stems, and `apply.rs` (D-81) already inspects `sliderslide`,
+is keyed by arbitrary slot stems, and `write_hits.rs` (D-81) already inspects `sliderslide`,
 `sliderwhistle` and `slidertick` slots when deciding whether a reset slider head can
 keep the preceding index.
 
@@ -136,9 +136,9 @@ leaving index-0 sliders on the skin (the user's choice, matching D-39).
   - Replace the `blanks: BTreeSet<String>` collection with a map of default slider
     outputs (`stem -> BTreeSet<SourceMix>`), populated after `written_objects` and
     `written_points` are verified:
-    - For every `(start, stop, playing)` in `slider::slides(tl, &written_objects,
+    - For every `(start, stop, playing)` in `slider_sounds::slides(tl, &written_objects,
       &written_points, general_set)` and every `tick` in `tl.ticks` via
-      `slider::tick_at(...)`:
+      `slider_sounds::tick_at(...)`:
       - Skip when `playing.index == 0`.
       - Resolve `project.export.slider_samples.resolve(playing.sound, playing.set)`.
       - Skip `SkinDefault`; record `Silent` as `single(Source::Silent)` or `File` as
@@ -152,7 +152,7 @@ leaving index-0 sliders on the skin (the user's choice, matching D-39).
        the same `SampleLibrary::render` + format (`single_format`, D-69) path as hit
        samples, with the sustained-sample check rule of §14.5.
 - **Cost:** zero extra custom indices and zero extra greenlines.
-- **Preview parity (`hs-export/src/plan.rs`, D-26):**
+- **Preview parity (`hs-export/src/diff_plan.rs`, D-26):**
   - In `preview_with_mapset`, `slider_sound` resolves in the same order:
     1. `schema` slot (when present and `CustomIndex::needs_file` is true — covers both
        `TickPolicy::Render` ticks and per-slider custom `SliderBody` slots);
@@ -176,7 +176,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
      `Source::SkinSlider { set, sound }` at `gain_pct == 100` needs **no file** when
      `sound.stem(*set, 1).as_deref() == Some(slot)` (matching how `Source::Skin`
      already works for hit slots).
-2. **Preventing index leakage across sliders (`hs-export/src/plan.rs`):**
+2. **Preventing index leakage across sliders (`hs-export/src/diff_plan.rs`):**
    - A `CustomIndex` with `{ "soft-hitnormal": skin, "soft-sliderslide": custom.wav }`
      would otherwise `fit` a normal slider whose requirement only names
      `"soft-hitnormal"`, causing the normal slider to accidentally play `custom.wav`.
@@ -191,7 +191,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
      - `File` → `Source::File` at its baked gain.
    - Circles and spinner ends do not play `sliderslide` / `sliderwhistle`, so they can
      still share indices freely with either custom-slide or default sliders.
-   - `apply.rs` D-81 (`plays_skin`) already checks `CustomIndex::needs_file` on
+   - `write_hits.rs` D-81 (`plays_skin`) already checks `CustomIndex::needs_file` on
      `sliderslide`, `sliderwhistle` and `slidertick`, so an empty reset slider head
      after a custom-slide slider leaves that custom index automatically.
    - When no per-slider custom body overrides exist for `(set, sound)`, no slider slots
@@ -204,20 +204,20 @@ and letting body volume follow the active greenline / volume envelope (D-44).
      slot(s), with `volume: None` on `WrittenHit` so the active greenline volume is
      preserved. That way an explicit per-slider override always plays instead of being
      silently dropped at index 0.
-4. **Mid-slider greenlines and re-export history (`hs-export/src/slider.rs`):**
-   - In `slider::apply`, for each span `[edge_start, next_edge)` of a slider carrying a
+4. **Mid-slider greenlines and re-export history (`hs-export/src/slider_sounds.rs`):**
+   - In `slider_sounds::apply`, for each span `[edge_start, next_edge)` of a slider carrying a
      custom body sample, propagate the span's assigned `sample_index` onto any existing
      non-tick greenlines strictly inside `(edge_start + 5 ms, next_edge - 2 ms)` (before
      applying `TickPolicy::Render` ticks and their `+5 ms` reverts), keeping SV, BPM,
      volume, kiai and sample set untouched.
-   - Record custom-slide adjustments in `Manifest.sliders` (`slider::History`) where
+   - Record custom-slide adjustments in `Manifest.sliders` (`slider_sounds::History`) where
      needed so direct re-exports cleanly restore previous slider writes.
    - **Verified in stable:** mid-slider SV greenlines keeping both the custom index and
      resolved sample set let a custom `sliderslide` keep looping seamlessly without
      restarting or cutting out (D-144).
 5. **Export verification (`hs-export/src/export.rs`):**
-   - Mirror the existing `slider::tick_at` check with a verification pass over
-     `slider::slides(tl, &written_objects, &written_points, general_set)`: confirm that
+   - Mirror the existing `slider_sounds::tick_at` check with a verification pass over
+     `slider_sounds::slides(tl, &written_objects, &written_points, general_set)`: confirm that
      every span belonging to a slider with a custom `SliderBody` sample resolves to its
      expected `(set, sound, index)` and that `needed` contains the matching rendered
      sample. Report any greenline conflict as a blocking export problem.
@@ -234,7 +234,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 - **`sliderslide` and `sliderwhistle`:** continuous looping sounds (often soft swells or
   seamless loops whose peak is naturally > 5 ms in, and where trimming start frames can
   break loop alignment). Add a `sustained: bool` (or `SampleClass`) parameter to
-  `check_sample` and `auto_fix` in `hs-export/src/checks.rs` so `sliderslide` and
+  `check_sample` and `auto_fix` in `hs-export/src/sample_checks.rs` so `sliderslide` and
   `sliderwhistle`:
   - **skip** `LatePeak` and `TrimmedLeadingSilence`;
   - **keep** `TooShort` (pad to 25 ms), `TooSmall` (< 1024 bytes) and `SilentNotBlank`.
@@ -249,7 +249,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
     a `SliderBody` override, registering trusted network servers (D-127).
   - Clear/invalidate cached renders when a slider sample changes, and support auditioning
     a configured slider sample directly.
-  - Update `hs-session/src/hs_import.rs` so imported muted slides/ticks write
+  - Update `hs-session/src/hitsound_import.rs` so imported muted slides/ticks write
     `SliderSample::Silent` into `export.slider_samples` instead of the legacy booleans.
 - **Project settings › Slider sounds (`hitsounds-rs/src/views.rs`):**
   - Same home as *Hitnormal under lone additions* (D-78), because slider sounds affect
@@ -269,7 +269,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
   - Replace the two *Blank slider … at custom indices* checkboxes with a compact
     read-only summary of the project's slider sound settings (matching *Lone additions*),
     with a note pointing to *File › Project settings…*.
-- **Difficulty Objects lane — osu!-style object timeline (`paint.rs`, `canvas.rs`, `model.rs`, D-147):**
+- **Difficulty Objects lane — osu!-style object timeline (`paint.rs`, `timeline.rs`, `render_data.rs`, D-147):**
   - Upgrade the Difficulty **Objects** lane from disconnected diamonds into an osu!-editor-style object strip:
     - **Circles** draw as round nodes showing their **osu! combo number** (`1, 2, 3…`, reset on `new_combo` bit `0x04` and after spinners, computed on `Edge` in `DiffTimeline::from_document`), with the **projection state on the outer ring colour** (matched lime, fallback amber, muted slate, empty coral).
     - **Sliders** draw a filled **body capsule** connecting head → repeats → tail, with the head circle carrying its combo number, repeat and tail circles unnumbered (each keeping its own edge projection-state ring colour), and slider ticks sitting along the body.
@@ -294,10 +294,10 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 
 | Crate | Changes |
 |---|---|
-| `hs-core` | `SliderSample`, `PerSet<T>`, `SliderDefaults` (`slider.rs` or `project.rs`); `ExportSettings.slider_samples` + legacy migration in `Project::upgrade()`; `FORMAT_VERSION = 3`; `Override::SliderBody` `slide` and `whistle_sample` fields; `CustomIndex::needs_file` handling `Source::SkinSlider`; `Edge.combo_number` in `DiffTimeline::from_document` (D-147) |
-| `hs-export` | `export.rs` default slider file rendering, `slider::slides` verification, `needed` precedence; `plan.rs` preview resolution and `DiffPlan` per-slider body slots + anti-leakage + empty-head handling; `slider.rs` extended `Bodies`, mid-slider index propagation, `History` updates; `checks.rs` sustained-sample check/auto-fix rule |
-| `hs-session` | Project `samples/` copy helper + `NetworkTrust` for slider samples; `hs_import.rs` writing `slider_samples`; audition & preview cache invalidation |
-| `hitsounds-rs` | Project settings *Slider sounds* section (`views.rs`); Export view summary (`export_view.rs`); osu!-style Objects timeline with combo numbers, projection-state rings, clickable/multi-selectable slider bodies and 2-button Slide/Whistle drop popover (`paint.rs`, `canvas.rs`, `model.rs`, `rail.rs`, D-147); Selected slider body (single + batch) inspector & `override_label` (`inspector.rs`), worker jobs (`worker.rs`) |
+| `hs-core` | `SliderSample`, `PerSet<T>`, `SliderDefaults` (`slider_samples.rs` or `project.rs`); `ExportSettings.slider_samples` + legacy migration in `Project::upgrade()`; `FORMAT_VERSION = 3`; `Override::SliderBody` `slide` and `whistle_sample` fields; `CustomIndex::needs_file` handling `Source::SkinSlider`; `Edge.combo_number` in `DiffTimeline::from_document` (D-147) |
+| `hs-export` | `export.rs` default slider file rendering, `slider_sounds::slides` verification, `needed` precedence; `diff_plan.rs` preview resolution and `DiffPlan` per-slider body slots + anti-leakage + empty-head handling; `slider_sounds.rs` extended `Bodies`, mid-slider index propagation, `History` updates; `sample_checks.rs` sustained-sample check/auto-fix rule |
+| `hs-session` | Project `samples/` copy helper + `NetworkTrust` for slider samples; `hitsound_import.rs` writing `slider_samples`; audition & preview cache invalidation |
+| `hitsounds-rs` | Project settings *Slider sounds* section (`views.rs`); Export view summary (`export_view.rs`); osu!-style Objects timeline with combo numbers, projection-state rings, clickable/multi-selectable slider bodies and 2-button Slide/Whistle drop popover (`paint.rs`, `timeline.rs`, `render_data.rs`, `channel_rack.rs`, D-147); Selected slider body (single + batch) inspector & `override_label` (`inspector.rs`), worker jobs (`worker.rs`) |
 
 ### 14.9 Tests (synthetic only)
 
@@ -323,7 +323,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
   - An explicit custom `SliderBody` on an empty slider head plays its custom slide with
     the skin hitnormal and keeps the active greenline volume.
   - A mid-slider SV greenline inside a custom-slide slider keeps the slider's custom
-    index and passes `slider::slides` verification.
+    index and passes `slider_sounds::slides` verification.
   - A looping `sliderslide` / `sliderwhistle` with a slow attack (> 5 ms peak) triggers
     neither `LatePeak` nor `TrimmedLeadingSilence`, while a `< 25 ms` slide is padded;
     a late-peak `slidertick` still warns/trims.
@@ -332,7 +332,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 - **Session & UI (`hs-session`, `hitsounds-rs`):**
   - Picking a slider sample copies and deduplicates into `samples/` and respects
     `NetworkTrust`.
-  - `hs_import` sets `slider_samples` to `Silent` for blank mapset slider files.
+  - `hitsound_import` sets `slider_samples` to `Silent` for blank mapset slider files.
   - Kittest covering Project settings *Slider sounds* (mode switch, per-set override,
     undo), clicking & multi-selecting slider bodies on the osu!-style Objects lane, the
     2-button Slide/Whistle drop popover, and Difficulty review *Selected slider body*
@@ -346,10 +346,10 @@ and letting body volume follow the active greenline / volume envelope (D-44).
    unit & JSON round-trip tests.
 2. **Phase 2, packing, export and preview (`hs-export`):** mapset/set default slider
    rendering and preview, per-slider `SliderBody` slot packing with anti-leakage,
-   empty-head handling, mid-slider index propagation, `slider::slides` verification,
-   sustained-sample `checks.rs` rule, full export/preview/re-export tests.
+   empty-head handling, mid-slider index propagation, `slider_sounds::slides` verification,
+   sustained-sample `sample_checks.rs` rule, full export/preview/re-export tests.
 3. **Phase 3, session (`hs-session`):** copy-into-`samples/` helper for slider samples,
-   `hs_import.rs` migration, audition and preview cache invalidation.
+   `hitsound_import.rs` migration, audition and preview cache invalidation.
 4. **Phase 4, UI (`hitsounds-rs`):** Project settings *Slider sounds*, Export view
    summary, osu!-style Objects lane (combo numbers, projection-state rings, clickable &
    multi-selectable slider bodies, 2-button Slide/Whistle drop popover), Difficulty
@@ -376,14 +376,14 @@ None. New questions go into decisions.md as OQ-14 onwards.
 
 Build-time calls recorded while implementing Phases 1–5 (D-142 to D-147):
 
-- **Compact `PerSet<T>` storage (`hs-core/src/slider.rs`):** per-set overrides
+- **Compact `PerSet<T>` storage (`hs-core/src/slider_samples.rs`):** per-set overrides
   (`normal`, `soft`, `drum`) are stored as `Option<Box<T>>` so `ExportSettings` and
   `Edit::SetExport` stay small without changing the JSON representation.
-- **Saved-schema anti-leakage (`hs-export/src/plan.rs`):** `apply_body_anti_leakage`
+- **Saved-schema anti-leakage (`hs-export/src/diff_plan.rs`):** `apply_body_anti_leakage`
   checks both active per-slider `SliderBody` overrides and stale non-skin slider body
   slots still present in `project.schema`, preventing normal sliders from matching an
   old custom-slide index after overrides are cleared and re-exported.
-- **Mid-slider greenline restore & tail guard (`hs-export/src/slider.rs`):** mid-slider
+- **Mid-slider greenline restore & tail guard (`hs-export/src/slider_sounds.rs`):** mid-slider
   custom-index edits are recorded in `Manifest.sliders.mid_points` (`MidPointEdit`) for
   clean restore on re-export, skip greenlines within 5 ms of any timeline edge, and
   revert at the slider tail when no tail greenline already sets the expected index.
@@ -393,7 +393,7 @@ Build-time calls recorded while implementing Phases 1–5 (D-142 to D-147):
   (D-145).
 - **osu!-style Objects lane (`hitsounds-rs`):** `OBJECTS_HEIGHT` is `30.0` (`theme.rs`)
   so combo numbers, projection-state rings and slider capsules read cleanly without
-  crowding lanes; `Objects` builds `SliderSpan` records (`editor/model.rs`) from
+  crowding lanes; `Objects` builds `SliderSpan` records (`editor/render_data.rs`) from
   `DiffTimeline`; the 2-button Slide / Whistle drop popover uses a non-movable
   foreground `egui::Area` dismissed with `clicked_elsewhere()` while pausing timeline
   presses beneath it.

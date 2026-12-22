@@ -5,9 +5,9 @@
 
 use crate::{
     app::{Dialog, Intent},
-    editor::{Act, Panel, Tool},
+    editor::{EditorAction, Panel, Tool},
     i18n::{self, Locale},
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t,
     views::Emit,
     worker::{Job, ProjectView},
@@ -138,7 +138,7 @@ fn languages(list: &mut Vec<Command>) {
 
 /// The palette's commands as label and editor act, for the editor's tests.
 #[cfg(test)]
-pub(crate) fn editor_acts(cx: &Offer<'_>) -> Vec<(String, Act)> {
+pub(crate) fn editor_acts(cx: &Offer<'_>) -> Vec<(String, EditorAction)> {
     commands(cx)
         .into_iter()
         .filter_map(|c| match c.intent {
@@ -183,7 +183,7 @@ fn tool_and_panel_commands() -> Vec<Command> {
             &[("tool", tool.label_en().into())],
             tool.shortcut(),
             icons::CURSOR,
-            Intent::Editor(Act::Tool(tool)),
+            Intent::Editor(EditorAction::Tool(tool)),
         )
     });
     let panels = Panel::ALL.into_iter().map(|panel| {
@@ -193,7 +193,7 @@ fn tool_and_panel_commands() -> Vec<Command> {
             &[("panel", panel.label_en().into())],
             panel.shortcut(),
             panel.icon(),
-            Intent::Editor(Act::Toggle(panel)),
+            Intent::Editor(EditorAction::Toggle(panel)),
         )
     });
     tools.chain(panels).collect()
@@ -205,13 +205,13 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     let dialogs = |list: &mut Vec<Command>| {
         list.push(Command::text(
             "palette-app-settings",
-            keys::label(Action::Settings),
+            shortcuts::label(Shortcut::Settings),
             icons::GEAR,
             Intent::Show(Dialog::Settings),
         ));
         list.push(Command::text(
             "palette-help",
-            keys::label(Action::Help),
+            shortcuts::label(Shortcut::Help),
             icons::QUESTION,
             Intent::Show(Dialog::Help),
         ));
@@ -228,7 +228,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             list.push(Command::args(
                 "palette-scale-larger",
                 &[("scale", t::scale_label(scale).into())],
-                keys::label(Action::ScaleUp),
+                shortcuts::label(Shortcut::ScaleUp),
                 icons::MAGNIFYING_GLASS_PLUS,
                 Intent::Job(Job::UiScale(Some(scale))),
             ));
@@ -237,14 +237,14 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             list.push(Command::args(
                 "palette-scale-smaller",
                 &[("scale", t::scale_label(scale).into())],
-                keys::label(Action::ScaleDown),
+                shortcuts::label(Shortcut::ScaleDown),
                 icons::MAGNIFYING_GLASS_MINUS,
                 Intent::Job(Job::UiScale(Some(scale))),
             ));
         }
         list.push(Command::text(
             "palette-scale-reset",
-            keys::label(Action::ScaleReset),
+            shortcuts::label(Shortcut::ScaleReset),
             icons::MAGNIFYING_GLASS,
             Intent::Job(Job::UiScale(None)),
         ));
@@ -256,13 +256,13 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     let Some(project) = cx.project else {
         list.push(Command::text(
             "palette-new-project",
-            keys::label(Action::NewProject),
+            shortcuts::label(Shortcut::NewProject),
             icons::FILE_PLUS,
             Intent::Job(Job::Create),
         ));
         list.push(Command::text(
             "palette-open-project",
-            keys::label(Action::OpenProject),
+            shortcuts::label(Shortcut::OpenProject),
             icons::FOLDER_OPEN,
             Intent::Job(Job::Open),
         ));
@@ -305,7 +305,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         ));
         list.push(Command::text(
             "palette-save",
-            keys::label(Action::Save),
+            shortcuts::label(Shortcut::Save),
             icons::FLOPPY_DISK,
             Intent::Job(Job::Save),
         ));
@@ -320,7 +320,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         } else {
             "palette-play"
         },
-        keys::label(Action::PlayPause),
+        shortcuts::label(Shortcut::PlayPause),
         if cx.playing {
             icons::PAUSE
         } else {
@@ -330,9 +330,9 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     ));
     list.push(Command::text(
         "palette-go-to-start",
-        keys::label(Action::GoToStart),
+        shortcuts::label(Shortcut::GoToStart),
         icons::SKIP_BACK,
-        Intent::Editor(Act::GoToStart),
+        Intent::Editor(EditorAction::GoToStart),
     ));
     let levels = cx.levels;
     list.push(Command::text(
@@ -368,7 +368,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         };
         list.push(Command::text(
             label,
-            keys::label(Action::ToggleMonitor),
+            shortcuts::label(Shortcut::ToggleMonitor),
             icons::WAVEFORM,
             Intent::Job(Job::Monitor(to)),
         ));
@@ -376,13 +376,13 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     if layer.is_some() {
         list.push(Command::text(
             "palette-next-issue",
-            keys::label(Action::NextIssue),
+            shortcuts::label(Shortcut::NextIssue),
             icons::ARROW_DOWN,
             Intent::StepIssue { backwards: false },
         ));
         list.push(Command::text(
             "palette-previous-issue",
-            keys::label(Action::PreviousIssue),
+            shortcuts::label(Shortcut::PreviousIssue),
             icons::ARROW_UP,
             Intent::StepIssue { backwards: true },
         ));
@@ -425,7 +425,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             &[("channel", channel.name.as_str().into())],
             "",
             icons::CHART_LINE,
-            Intent::Editor(Act::EditLevel(Some(channel.id))),
+            Intent::Editor(EditorAction::EditLevel(Some(channel.id))),
         ));
     }
     // D-191: the Clips strip, when there is one to show or hide.
@@ -439,7 +439,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             },
             "",
             icons::REPEAT,
-            Intent::Editor(Act::ClipsStrip),
+            Intent::Editor(EditorAction::ClipsStrip),
         ));
     }
     // D-183: patterns, on Base.
@@ -449,22 +449,22 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
                 "palette-make-pattern",
                 "",
                 icons::REPEAT,
-                Intent::Editor(Act::MakePattern),
+                Intent::Editor(EditorAction::MakePattern),
             ));
         }
         list.push(Command::text(
             "palette-new-pattern",
             "",
             icons::REPEAT,
-            Intent::Editor(Act::NewPattern),
+            Intent::Editor(EditorAction::NewPattern),
         ));
         // D-206: FL-style clip and pattern commands.
         if cx.editor.is_some_and(|status| status.selected_clips > 0) {
             list.push(Command::text(
                 "palette-duplicate-clip",
-                keys::label(Action::DuplicateClip),
+                shortcuts::label(Shortcut::DuplicateClip),
                 icons::COPY,
-                Intent::Editor(Act::DuplicateClip),
+                Intent::Editor(EditorAction::DuplicateClip),
             ));
         }
     }
@@ -478,7 +478,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             },
             "",
             if looping { icons::STOP } else { icons::PLAY },
-            Intent::Editor(Act::LoopPattern),
+            Intent::Editor(EditorAction::LoopPattern),
         ));
     }
     // D-185: layout for every row at once.
@@ -488,7 +488,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             "palette-collapse-groups",
             "",
             icons::CARET_UP,
-            Intent::Editor(Act::FoldGroups(true)),
+            Intent::Editor(EditorAction::FoldGroups(true)),
         ));
     }
     if groups.iter().any(|g| g.folded) {
@@ -496,7 +496,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             "palette-expand-groups",
             "",
             icons::CARET_DOWN,
-            Intent::Editor(Act::FoldGroups(false)),
+            Intent::Editor(EditorAction::FoldGroups(false)),
         ));
     }
     if project
@@ -509,7 +509,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
             "palette-reset-row-heights",
             "",
             icons::ARROWS_VERTICAL,
-            Intent::Editor(Act::ResetRowHeights),
+            Intent::Editor(EditorAction::ResetRowHeights),
         ));
     }
     list.push(Command::text(
@@ -526,32 +526,32 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     ));
     list.push(Command::text(
         "palette-next-bookmark",
-        keys::label(Action::NextBookmark),
+        shortcuts::label(Shortcut::NextBookmark),
         icons::BOOKMARK_SIMPLE,
-        Intent::Editor(Act::NextBookmark),
+        Intent::Editor(EditorAction::NextBookmark),
     ));
     list.push(Command::text(
         "palette-previous-bookmark",
-        keys::label(Action::PreviousBookmark),
+        shortcuts::label(Shortcut::PreviousBookmark),
         icons::BOOKMARK_SIMPLE,
-        Intent::Editor(Act::PreviousBookmark),
+        Intent::Editor(EditorAction::PreviousBookmark),
     ));
     list.push(Command::text(
         "palette-export",
-        keys::label(Action::Export),
+        shortcuts::label(Shortcut::Export),
         icons::EXPORT,
         Intent::OpenExport,
     ));
     list.push(Command::text(
         "palette-save",
-        keys::label(Action::Save),
+        shortcuts::label(Shortcut::Save),
         icons::FLOPPY_DISK,
         Intent::Job(Job::Save),
     ));
     if project.can_undo {
         list.push(Command::text(
             "palette-undo",
-            keys::label(Action::Undo),
+            shortcuts::label(Shortcut::Undo),
             icons::ARROW_COUNTER_CLOCKWISE,
             Intent::Job(Job::History { redo: false }),
         ));
@@ -559,7 +559,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     if project.can_redo {
         list.push(Command::text(
             "palette-redo",
-            keys::label(Action::Redo),
+            shortcuts::label(Shortcut::Redo),
             icons::ARROW_CLOCKWISE,
             Intent::Job(Job::History { redo: true }),
         ));
@@ -567,15 +567,15 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     list.extend(tool_and_panel_commands());
     list.push(Command::text(
         "palette-group-notes",
-        keys::label(Action::GroupNotes),
+        shortcuts::label(Shortcut::GroupNotes),
         icons::PIANO_KEYS,
-        Intent::Editor(Act::GroupNotes),
+        Intent::Editor(EditorAction::GroupNotes),
     ));
     list.push(Command::text(
         "palette-toggle-waveform",
-        keys::label(Action::ToggleWaveform),
+        shortcuts::label(Shortcut::ToggleWaveform),
         icons::WAVEFORM,
-        Intent::Editor(Act::Waveform),
+        Intent::Editor(EditorAction::Waveform),
     ));
     let (select_all, copy, cut, paste) = if cx.editor.is_some_and(|s| s.editing_notes) {
         (
@@ -600,19 +600,35 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         )
     };
     for (key, icon, act) in [
-        ("palette-zoom-in", icons::MAGNIFYING_GLASS_PLUS, Act::ZoomIn),
+        (
+            "palette-zoom-in",
+            icons::MAGNIFYING_GLASS_PLUS,
+            EditorAction::ZoomIn,
+        ),
         (
             "palette-zoom-out",
             icons::MAGNIFYING_GLASS_MINUS,
-            Act::ZoomOut,
+            EditorAction::ZoomOut,
         ),
-        ("palette-fit", icons::ARROWS_OUT_LINE_HORIZONTAL, Act::Fit),
-        ("palette-follow", icons::ARROW_LINE_RIGHT, Act::Follow),
-        ("palette-keep-playhead", icons::PUSH_PIN, Act::KeepPlayhead),
-        (select_all, icons::SELECTION_ALL, Act::SelectAll),
-        (copy, icons::COPY, Act::Copy),
-        (cut, icons::SCISSORS, Act::Cut),
-        (paste, icons::CLIPBOARD_TEXT, Act::Paste),
+        (
+            "palette-fit",
+            icons::ARROWS_OUT_LINE_HORIZONTAL,
+            EditorAction::Fit,
+        ),
+        (
+            "palette-follow",
+            icons::ARROW_LINE_RIGHT,
+            EditorAction::Follow,
+        ),
+        (
+            "palette-keep-playhead",
+            icons::PUSH_PIN,
+            EditorAction::KeepPlayhead,
+        ),
+        (select_all, icons::SELECTION_ALL, EditorAction::SelectAll),
+        (copy, icons::COPY, EditorAction::Copy),
+        (cut, icons::SCISSORS, EditorAction::Cut),
+        (paste, icons::CLIPBOARD_TEXT, EditorAction::Paste),
     ] {
         list.push(Command::text(key, "", icon, Intent::Editor(act)));
     }
@@ -719,13 +735,13 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     }
     list.push(Command::text(
         "palette-close-project",
-        keys::label(Action::CloseProject),
+        shortcuts::label(Shortcut::CloseProject),
         icons::X,
         Intent::Job(Job::Close),
     ));
     list.push(Command::text(
         "palette-new-project",
-        keys::label(Action::NewProject),
+        shortcuts::label(Shortcut::NewProject),
         icons::FILE_PLUS,
         Intent::Job(Job::Create),
     ));
@@ -737,7 +753,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
     ));
     list.push(Command::text(
         "palette-open-project",
-        keys::label(Action::OpenProject),
+        shortcuts::label(Shortcut::OpenProject),
         icons::FOLDER_OPEN,
         Intent::Job(Job::Open),
     ));
@@ -1022,13 +1038,13 @@ mod tests {
         let list = i18n::with_test_catalog(Locale::Es, source, tool_and_panel_commands);
         let searched: Vec<String> = list.iter().map(Command::search_text).collect();
         let labels: Vec<&str> = searched.iter().map(String::as_str).collect();
-        let find = |act: Act| {
+        let find = |act: EditorAction| {
             list.iter()
                 .position(|c| matches!(c.intent, Intent::Editor(a) if a == act))
                 .unwrap()
         };
-        let draw = find(Act::Tool(Tool::Draw));
-        let mixer = find(Act::Toggle(Panel::Mixer));
+        let draw = find(EditorAction::Tool(Tool::Draw));
+        let mixer = find(EditorAction::Toggle(Panel::Mixer));
         assert_eq!(list[draw].label, "Herramienta: Dibujar");
         assert_eq!(list[draw].english.as_deref(), Some("Tool: Draw"));
         assert_eq!(rank(&labels, "draw"), vec![draw]);
@@ -1036,7 +1052,7 @@ mod tests {
         assert_eq!(list[mixer].label, "Mostrar u ocultar: Mezclador");
         assert_eq!(rank(&labels, "mixer"), vec![mixer]);
         // A tool whose name isn't translated still reads in English.
-        let paint = find(Act::Tool(Tool::Paint));
+        let paint = find(EditorAction::Tool(Tool::Paint));
         assert_eq!(list[paint].label, "Herramienta: Paint");
         assert_eq!(rank(&labels, "paint"), vec![paint]);
     }

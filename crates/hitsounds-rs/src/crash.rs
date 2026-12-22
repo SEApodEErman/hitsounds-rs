@@ -33,7 +33,7 @@ pub fn install() {
         let report = report(info, &message);
         let saved = save(&report);
         default(info);
-        if hs_session::guard::active() {
+        if hs_session::catch_panic::active() {
             return;
         }
         tell_user(&message, saved);
@@ -103,7 +103,7 @@ fn report(info: &PanicHookInfo<'_>, message: &str) -> String {
     let thread = std::thread::current();
     let mut text = String::new();
     // D-130: a panic a guard catches is only a failed file read.
-    let what = if hs_session::guard::active() {
+    let what = if hs_session::catch_panic::active() {
         "caught a decoder panic and kept running"
     } else {
         "crashed"

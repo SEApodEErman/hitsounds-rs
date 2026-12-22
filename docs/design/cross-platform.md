@@ -120,7 +120,7 @@ even when the window works.
   path parsing. On Unix a `\` is part of a name and there is no `Prefix` component, so
   `samples\kits\…` is rejected, and `\\?\C:\…` reads as a network path. Parse stored
   paths with Windows rules on every OS (D-165). The tests in `paths.rs` and
-  `hs-export/src/library.rs` cover this and must pass on all three OSes.
+  `hs-export/src/sample_library.rs` cover this and must pass on all three OSes.
 - **`is_under` (`worker.rs`)** swapped `/` for `\` and called `Path::starts_with`. On
   Unix the whole path was then one component, so the check only passed for equal
   paths. It guards a project inside a mapset, the projects folder inside Songs, and
@@ -267,7 +267,7 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
 
 ### 17.7 Input and shortcuts
 
-- The input checks already accept Ctrl or Cmd (`keys.rs`, `canvas.rs`,
+- The input checks already accept Ctrl or Cmd (`shortcuts.rs`, `timeline.rs`,
   `piano_roll.rs`), and saved bindings already read `cmd`. Still to do on macOS:
   - Show `⌘ ⌥ ⇧` in labels and keycaps.
   - IBM Plex Mono has no `⌘`, so add Inter as a Monospace fallback before Noto CJK,
@@ -281,7 +281,7 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
 - The Easter egg in `app.rs` checks `Modifiers::CTRL` only.
 
 *Built in Phase 5:*
-- `keys::Binding::display_for(macos)` formats macOS shortcuts in Apple modifier order
+- `shortcuts::Binding::display_for(macos)` formats macOS shortcuts in Apple modifier order
   (`⌥⇧⌘`) with `+` rendered directly as `⌘+` (stored `settings.json` bindings keep
   `Ctrl+…` and parse `Ctrl`/`Cmd`/`Command` on every OS). `theme::keycap_parts` splits
   both `Ctrl+Shift+Z` / `Ctrl++` and `⌘S` / `⇧⌘Z` / `⌘+` / `⌘+click` into separate
@@ -289,11 +289,11 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
 - `theme::font_definitions` places `Inter` right behind `IBM Plex Mono` in
   `FontFamily::Monospace` (before `Noto Sans CJK`, which lacks `⌥`), so `⌘`, `⌥` and
   `⇧` render in both Proportional and Monospace without tofu boxes.
-- On macOS, `Action::DeleteSelection` defaults to `[Backspace, Delete]`, `views.rs`
+- On macOS, `Shortcut::DeleteSelection` defaults to `[Backspace, Delete]`, `views.rs`
   menu/sheet fixed labels use `⌘Q` / `⌘C` / `⌘X` / `⌘V` (`Alt+F4` / `Ctrl+…`
   elsewhere), and `Binding::reserved_for(true)` additionally reserves `⌘H`, `⌥⌘H`,
   `⌘M` and `⌘Q`.
-- `app.rs` uses `keys::encore_binding().pressed(i)`, matching both `Ctrl` and `Command`
+- `app.rs` uses `shortcuts::encore_binding().pressed(i)`, matching both `Ctrl` and `Command`
   on `Ctrl/Cmd+Shift+Alt+H`.
 - The shortcut search in App settings (D-161) uses `Binding::matches_search`: the text
   on screen, the stored form (`Ctrl+Shift+Z`) and, from two letters on, the modifier
@@ -461,11 +461,11 @@ OS's own name (`Finder`, `Files`). The key-parity and glyph-coverage tests in
 - `browser-help` selects `Explorer` / `Finder` / `file manager` via Fluent `$os`, and
   shortcut/gesture strings in all six `.ftl` files parameterize `$ctrl`, `$alt`,
   `$shift`, `$copy`, `$cut`, `$paste`, `$undo`, `$larger` and `$smaller` through
-  `keys::t` so macOS shows `⌘`/`⌥`/`⇧` while Windows and Linux keep `Ctrl`/`Alt`/`Shift`.
+  `shortcuts::t` so macOS shows `⌘`/`⌥`/`⇧` while Windows and Linux keep `Ctrl`/`Alt`/`Shift`.
 *Built in Phase 6:*
 - Removed `separation-unavailable-here` and parameterized drum-separation runtime,
   script (`make-drums-model.ps1` / `make-drums-model.sh`), and file-manager
-  instructions across all six `.ftl` files via `$os` (`keys::t`).
+  instructions across all six `.ftl` files via `$os` (`shortcuts::t`).
 
 ### 17.11 Build, packaging and updates
 

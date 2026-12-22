@@ -251,7 +251,7 @@ Spec: [design/custom-sliders.md](../design/custom-sliders.md) §14; §14.12 list
 questions are open.
 
 - [x] **Phase 1, core model (`hs-core`).** `SliderSample`, `PerSet`, `SliderDefaults`
-  (`slider.rs`), project format 3 upgrading legacy `mute_slider_slides` /
+  (`slider_samples.rs`), project format 3 upgrading legacy `mute_slider_slides` /
   `mute_slider_ticks` (D-142, D-146), extended `Override::SliderBody` (D-144),
   `CustomIndex::needs_file` for `SkinSlider`, `Edge.combo_number` in `DiffTimeline`
   (D-147), unit and JSON round-trip tests.
@@ -259,10 +259,10 @@ questions are open.
   slider rendering at custom indices and preview parity (D-142, D-143); per-slider
   `SliderBody` slot packing with anti-leakage (including stale saved-schema protection),
   empty-head handling, mid-slider index propagation with manifest restoration and
-  `slider::slides` verification (D-144); sustained-sample `checks.rs` rule (D-145); full
+  `slider_sounds::slides` verification (D-144); sustained-sample `sample_checks.rs` rule (D-145); full
   export, preview and re-export tests.
 - [x] **Phase 3, session (`hs-session`).** Copy-into-`samples/` helper and `NetworkTrust`
-  for slider samples (`import_slider_sample`), `hs_import.rs` migration, audition
+  for slider samples (`import_slider_sample`), `hitsound_import.rs` migration, audition
   (`audition_slider_sample`) and sustained-aware preview cache (`auto_fix_with`).
 - [x] **Phase 4, UI (`hitsounds-rs`).** Project settings *Slider sounds*, Export view
   summary, osu!-style Objects lane (combo numbers, projection-state rings, clickable &

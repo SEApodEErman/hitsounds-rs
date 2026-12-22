@@ -7,7 +7,7 @@ For a tester whose library holds more than 20,000 samples (D-195 to D-199). Buil
 
 ## 1. Listing model (D-197)
 
-- [x] `hs_session::library::LibraryFolder` is the depth-first folder table: sibling
+- [x] `hs_session::library_folders::LibraryFolder` is the depth-first folder table: sibling
   links, `subtree_end`, separate `name` and `lower` spans, NFC-normalized `lower`, file
   ranges, `total`, `stopped`. The walk sorts each folder as it reads it. It skips `.`
   folders, Hidden+System folders on Windows and non-UTF-8 names, reads each folder's
@@ -28,7 +28,7 @@ For a tester whose library holds more than 20,000 samples (D-195 to D-199). Buil
 
 ## 2. Scanner and wiring (D-195)
 
-- [x] `scanner::Scanner`, polled each frame: a thread per library folder's walk or
+- [x] `library_scanner::Scanner`, polled each frame: a thread per library folder's walk or
   check, `sync`/`rescan`/`refresh`/`stop`, a live count, repaint requests,
   cancellation every 256 entries.
 - [x] The app writes the listings and states into `state.library` and
@@ -49,7 +49,7 @@ For a tester whose library holds more than 20,000 samples (D-195 to D-199). Buil
 
 ## 3. Saved index (D-196)
 
-- [x] `hs_session::library::index`: `HSLX` v1 with the root record, front coding,
+- [x] `hs_session::library_folders::index`: `HSLX` v1 with the root record, front coding,
   varints and CRC-32, named by SHA-256 of the host key without a trailing separator,
   written through `NamedTempFile::persist` in `<local app data>/library`.
 - [x] Hardened reads: CRC first, counts bounded by length, parents before children

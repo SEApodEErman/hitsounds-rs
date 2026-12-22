@@ -2,8 +2,8 @@
 
 use super::{KEY_HEIGHT, PianoRoll, VELOCITY_HEIGHT};
 use crate::editor::{
-    canvas::{self, Timeline},
-    grid,
+    ruler,
+    timeline::{self, Timeline},
 };
 use crate::{i18n, theme as t, worker::ProjectView};
 use eframe::egui::{Rect, pos2, vec2};
@@ -29,7 +29,7 @@ pub(crate) struct RollLayout {
 
 impl RollLayout {
     pub fn new(body: Rect) -> Self {
-        let left = body.left() + canvas::rail_width(body.width());
+        let left = body.left() + timeline::rack_width(body.width());
         let right = (body.right() - t::TIMELINE_SCROLLBAR).max(left);
         let split = (body.bottom() - VELOCITY_HEIGHT).max(body.top());
         Self {
@@ -224,7 +224,7 @@ impl PianoRoll {
     /// The notes that may show between `from` and `until` ms.
     pub(super) fn visible<'a>(frame: &Frame<'a>, from: f64, until: f64) -> &'a [Note] {
         let notes = &frame.channel.notes;
-        let range = grid::visible(notes, from - f64::from(frame.longest), until, |n| n.time);
+        let range = ruler::visible(notes, from - f64::from(frame.longest), until, |n| n.time);
         &notes[range]
     }
 }

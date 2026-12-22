@@ -34,7 +34,7 @@ and the trim toast.
   clip; a drag adds one undo step per value. Fix: `.update_while_editing(false)` and
   commit on release or Enter (as `export_view.rs` does).
 - [x] **Ctrl+A selects hits in folded groups**, so Delete or a drag changes hits that
-  can't be seen. `canvas.rs` `select_all`, about line 1036. Skip folded members, as box
+  can't be seen. `timeline.rs` `select_all`, about line 1036. Skip folded members, as box
   select does. Also: selecting a folded channel from the mixer or the command palette
   (`Intent::SelectChannel`) should unfold its group and scroll to it, as the issue jump
   does.
@@ -42,7 +42,7 @@ and the trim toast.
   clear it (it undoes real work instead). `session.rs` `projects_same_saved`: normalise
   `row_height` and `group.folded` as `muted` and `solo` already are.
 - [x] **The volume curve lane stays on the old channel** after selecting another one,
-  and Escape doesn't leave it (`editor/mod.rs` about 457, `canvas.rs` `level`). Leave
+  and Escape doesn't leave it (`editor/mod.rs` about 457, `timeline.rs` `level`). Leave
   curve mode on a channel switch and on Escape.
 - [x] **The Drop mark is a fixed 7 pt stripe** (blocker). `paint.rs` `stacked_mark`,
   about 1239: wrong when zoomed in, spills onto neighbours when zoomed out, and covers
@@ -51,7 +51,7 @@ and the trim toast.
   (`paint.rs` about 1246 vs `merge_mark`), and `CHANNEL_COLORS[1]` is close to
   `t::WARNING`. Give Mix in its own shape or place (for example a cap on top).
 - [x] **The volume curve's index count ignores *Base hitsounds only***
-  (`hs-export/src/plan.rs` about 342, `custom_index_count`): include the base plan when
+  (`hs-export/src/diff_plan.rs` about 342, `custom_index_count`): include the base plan when
   `export.base_hitsound_diff` is on.
 
 ## B. UX changes: the user picks
@@ -67,7 +67,7 @@ and the trim toast.
   editor and then deselects, and overlapping clips are marked. *Make unique* is hidden
   when a pattern has one clip; unused patterns can be edited or deleted from the empty
   strip; `pattern-used-by` gets a `[0]` branch.
-- [x] **B2. Tall rows stretch the controls.** `rail.rs` about 1389 and 1618: the name
+- [x] **B2. Tall rows stretch the controls.** `channel_rack.rs` about 1389 and 1618: the name
   button, merge badge and slot chip fill up to 120 pt while the knobs stay 22 pt. Pin
   them to normal height. Widen the resize edge from 4 pt to 6 to 8 pt, centred on the
   seam, and show the height in the hint bar while dragging. Add *Reset row height* to

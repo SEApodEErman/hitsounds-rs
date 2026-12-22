@@ -15,9 +15,9 @@ Current state:
   measured p95 1.7 ms CPU fitted to the song and 1.6 ms at the step-pad zoom.
 - **Where things are**: `widgets.rs` (hint bar, light, knob, fader, segmented switch,
   form rows), `views.rs` (title bar, menus, status bar, dialogs, home), `editor/mod.rs`
-  (toolbar, layer strip, docks, `Act`), `editor/canvas.rs` (tools and gestures),
-  `editor/paint.rs` (pads and hits), `editor/rail.rs` (rack rows), `editor/inspector.rs`
-  (the two right-hand tabs), `editor/mixer.rs`, `editor/library.rs` (Browser).
+  (toolbar, layer strip, docks, `EditorAction`), `editor/timeline.rs` (tools and gestures),
+  `editor/timeline/paint.rs` (pads and hits), `editor/channel_rack.rs` (rack rows), `editor/inspector.rs`
+  (the two right-hand tabs), `editor/mixer.rs`, `editor/browser.rs` (Browser).
 - **Checked on screen** with the synthetic smoke project at 1440 × 860 and 960 × 600:
   home, base layer, a difficulty layer, every menu, the slot popup, the channel menu,
   Project and App settings, the gesture sheet, the mixer, Export, and a paint stroke.
@@ -28,17 +28,17 @@ Current state:
 - **2026-11-14, after the first hands-on pass:** empty objects keep the custom index
   before them when it changes nothing (D-81); mapsets are picked by name from the osu!
   Songs folder, new projects can go to a projects folder without asking, and a moved
-  mapset is found again (D-82, `mapsets.rs`); a maximized window starts maximized (D-83).
+  mapset is found again (D-82, `mapset_picker.rs`); a maximized window starts maximized (D-83).
   The picker was checked on screen with a synthetic Songs folder (create, keyboard,
   moved mapset) and against the developer's real install (8,261 mapsets, found through
   the registry).
 - **2026-11-14, tester feedback:** tools reordered to Select, Draw, Paint, Delete on
   1–4 (D-86); listening levels take a typed value (D-87); copy, cut and paste of hits at
-  the playhead (D-88, `Timeline::paste` in `editor/canvas.rs`); the Hit volume lane adds
+  the playhead (D-88, `Timeline::paste` in `editor/timeline.rs`); the Hit volume lane adds
   points only with Ctrl+click, and a click on a point switches ramp and step (D-89).
   Covered by editor tests; **not yet checked on screen**.
 - **2026-11-14, second tester round (D-92):** every shortcut can be rebound in App
-  settings (`keys.rs`); wheel steps while playing chain from the last step instead of
+  settings (`shortcuts.rs`); wheel steps while playing chain from the last step instead of
   the lagging audio clock (engine seek counting in `hs-audio/src/engine.rs`); the Hit
   volume lane has its own tinted ground, a filled band, scale labels and an empty-curve
   hint, and the waveform is neutral grey; the waveform can be hidden (button beside
@@ -102,7 +102,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     rules for event edits and overrides; `ProjectedHit::events` so packing finds each
     moment's notes; format 2 in `project.rs` (`Project::upgrade`).
   - `hs-audio`: `soundfont.rs` (`Font::render`, `test_sine_sf2` for tests); the
-    per-file voice limit in `mixer.rs` (`Scheduled::max_voices`); `duration_ms`.
+    per-file voice limit in `realtime_mixer.rs` (`Scheduled::max_voices`); `duration_ms`.
   - `hs-session`: `keysounds.rs` (`kit_folders` for the Browser, `scan_kit`,
     `Keysounds::prepare`, which copies used kit keys and renders SoundFont notes on
     every `sync_playback`, and `file_for` for auditions); `Session::use_kit`,
@@ -117,7 +117,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     location anywhere.
 - **2026-11-26, phase 3 steps 1, 2, 3 and 5 done** (committed):
   - Browser: library listings carry their kits (`LibraryFolder::kits`, found in
-    `library::scan`); kit folders show the keys icon and summary, search finds them,
+    `library_folders::scan`); kit folders show the keys icon and summary, search finds them,
     and a selected kit offers *Use on <channel>* and *New instrument channel*.
     `DragItem::Kit` drops on *Add channel* or an instrument row; rows light up only for
     drops that fit (`DragItem::fits`).
@@ -131,7 +131,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     instrument channels in a difficulty.
   - Channel settings: a *Sound* section for instruments (kit, keys, middle C with a
     play button, variant rule, missing-key count; SoundFont preset picker and render
-    velocity), `rail::soundfont_menu`; App settings lists SoundFonts.
+    velocity), `channel_rack::soundfont_menu`; App settings lists SoundFonts.
   - QA: `sandbox/keysound-qa` (ignored) holds a synthetic mapset, a 24-key sine kit and
     a format 2 project; run the app with `HITSOUNDS_RS_CONFIG_DIR` pointing at its
     `config`. Pass Windows paths (`pwd -W`) to the QA hooks: a POSIX path panics the
@@ -139,7 +139,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
 - **2026-11-26, the piano roll is built** (D-108): `editor/piano_roll.rs`, a bottom
   panel (`Panel::Piano`, F10) drawn after the side panels and before the timeline.
   `Timeline::advance` moves the shared view first and `Timeline::wheel_over` is the
-  shared wheel; `canvas::rail_width` keeps the keyboard column as wide as the rack.
+  shared wheel; `timeline::rack_width` keeps the keyboard column as wide as the rack.
   Gestures, the velocity lane, Fold, *Objects from*, the difficulty limits, Ctrl+G
   (also the Edit menu, the palette and a right-click menu on empty space), the arrows
   and the note clipboard are in; the lane opens it with a double-click and the channel
@@ -156,7 +156,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
 - **2026-11-27, phase 4 done** (D-109): `hs_core::midi` (parse with `midly`, timing,
   snap, grouping, GM names and slots), `hs_session::midi_import` (`PendingImport`,
   `Session::begin_import`, `change_import`, `commit_import`, saved mappings in
-  `settings::MidiMap`), and the import tab (`editor/midi.rs`, `ImportView` in
+  `settings::MidiMap`), and the import tab (`editor/midi_import_tab.rs`, `ImportView` in
   `worker.rs`). The session shows the project as if imported (`Session::shown`), so
   ghosts play; paint.rs hatches them and the rack marks new rows. **Checked on screen**
   with a synthetic `.mid` in `sandbox/keysound-qa` (made by a script, not committed):
@@ -197,7 +197,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     step into a ramp.
   - D-124: files from Explorer drop on rack rows, Add channel and Browser folders, and
     paste into the Browser (`chrome::cursor_point`, `chrome::take_pasted_files`,
-    `hs_session::library::add_files`, `Job::AddToLibrary`, `Job::NewChannels`).
+    `hs_session::library_folders::add_files`, `Job::AddToLibrary`, `Job::NewChannels`).
     **Checked on screen** through the QA hook (`drop`, and `pastefiles`, which runs
     Ctrl+V's clipboard read on a real `CF_HDROP` clipboard): a drop on a folder, on Add
     channel, and a paste with one new file and one already there. **Not checked:** a
@@ -209,7 +209,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     names the channels and the set.
 - **2026-11-29, merges on the channel (D-134):** with the same setting on, a difficulty
   marks merges in the rack and the lanes as well: an amber count at the end of the
-  name plate (`rail::merge_badge`, a click is `Act::NextMerge` and
+  name plate (`channel_rack::merge_badge`, a click is `EditorAction::NextMerge` and
   `Timeline::next_merge`), an amber bar under each merged hit (`paint::merge_mark`),
   and the hint bar says which set the hit plays in (`Layer::merged`,
   `Layer::merge_counts`, from `SetClash::events`). **Checked on screen** in

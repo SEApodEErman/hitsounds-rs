@@ -13,7 +13,7 @@ use crate::file_dialog;
 #[cfg(windows)]
 use crate::platform::Owner;
 use crate::{
-    editor::model::{Objects, Wave},
+    editor::render_data::{Objects, Wave},
     file_dialog::{Kind, Spec},
     i18n, theme,
 };
@@ -552,7 +552,7 @@ impl State {
         osu: &Path,
         reference_diff: Option<String>,
     ) -> Result<Option<Outcome>, String> {
-        let (source, _) = hs_session::hs_import::read_source(osu)?;
+        let (source, _) = hs_session::hitsound_import::read_source(osu)?;
         let Some((session, changed, midi)) = self.new_session(mapset, reference_diff.clone())?
         else {
             return Ok(reference_diff

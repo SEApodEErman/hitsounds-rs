@@ -379,14 +379,14 @@ From the Phase 5 review, round 1 (2026-12-08), none of them blocking:
   `Binding::matches_search` matches the rendered text, the stored text and the
   modifier names (`cmd`, `command`, `ctrl`, `control`, `opt`, `option`, `alt`,
   `shift`, from two letters on) on every OS; `keybinds_section` calls it.
-- **MacBook `Home` and function-key defaults** (`keys.rs`): MacBooks have no
+- **MacBook `Home` and function-key defaults** (`shortcuts.rs`): MacBooks have no
   dedicated `Home` key (`GoToStart`) and default `F1`/`F6`–`F10` to media keys. Phase
   5 adds `Backspace` to `DeleteSelection` and leaves `Home`/F-keys rebindable; revisit
   if Mac testers want secondary defaults.
 - ~~**Minor prose consistency in `midi-offset-help`** (`locales/*.ftl`): says `Shift`
   in prose rather than `{ $shift }`. Still accurate on macOS keyboards.~~ Fixed in the
-  backlog cleanup (2026-12-09): all six files use `{ $shift }` and `editor/midi.rs`
-  formats the string through `keys::t`, which passes `$shift` (`⇧` on macOS); the
+  backlog cleanup (2026-12-09): all six files use `{ $shift }` and `editor/midi_import_tab.rs`
+  formats the string through `shortcuts::t`, which passes `$shift` (`⇧` on macOS); the
   platform copy test in `i18n.rs` checks the string on each OS.
 
 From the Phase 3a review, round 2 (2026-12-08), none of them blocking:
@@ -430,7 +430,7 @@ From the Phase 3a review, round 1 (2026-12-07), none of them blocking:
   falls back to the first entry as before; the `LC_ALL`/`LC_MESSAGES`/`LANG`
   precedence has a test of its own.
 
-- **File IDs on exFAT, FAT32, SMB and FUSE:** untested. `disk::FileId` holds its
+- **File IDs on exFAT, FAT32, SMB and FUSE:** untested. `same_file::FileId` holds its
   Windows handle while comparing and treats a file number of 0 as unknown (foreign),
   but real behaviour on these file systems is unverified.
 - **`same_mapset_path` on a case-insensitive Linux mount** when the mapset folder's case

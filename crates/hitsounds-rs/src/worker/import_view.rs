@@ -91,7 +91,7 @@ impl ImportView {
 #[derive(Debug, Clone)]
 pub struct HsRowView {
     pub row: hs_core::import::plan::Row,
-    pub target: hs_session::hs_import::Target,
+    pub target: hs_session::hitsound_import::Target,
 }
 
 /// A mixed file: its name, its parts' names and gains, and what they left over.
@@ -186,7 +186,7 @@ pub struct HsImportView {
 
 impl HsImportView {
     pub(super) fn new(
-        pending: &hs_session::hs_import::PendingHitsounds,
+        pending: &hs_session::hitsound_import::PendingHitsounds,
         session: &Session,
     ) -> Self {
         use hs_core::import::plan::PartSound;

@@ -121,7 +121,7 @@ pub fn encode_vorbis(buf: &AudioBuffer) -> Result<Vec<u8>, vorbis_rs::VorbisErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checks::impact_delay_ms;
+    use crate::sample_checks::impact_delay_ms;
 
     /// A drum-like hit: `lead` frames of silence, then a decaying 200 Hz tone.
     fn hit(rate: u32, channels: u16, lead: usize, frames: usize) -> AudioBuffer {

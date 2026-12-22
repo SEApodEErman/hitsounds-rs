@@ -5,7 +5,7 @@ use super::{
     roll::piano_harness,
     timeline::{press, release},
 };
-use crate::editor::{Act, canvas::Tool, grid::BeatGrid, model::Layer};
+use crate::editor::{EditorAction, render_data::Layer, ruler::BeatGrid, timeline::Tool};
 use crate::{
     app::Intent,
     theme,
@@ -95,11 +95,11 @@ fn selected_hits_become_a_pattern_with_a_clip() {
     h.run_steps(2);
     h.get_by_label("Make pattern from selection").click();
     h.run_steps(2);
-    assert_eq!(h.state().acts, [Act::MakePattern]);
+    assert_eq!(h.state().acts, [EditorAction::MakePattern]);
     let mut editor = crate::editor::Editor::new(None);
     editor.timeline = std::mem::take(&mut h.state_mut().timeline);
     editor.timeline.show_clips = false;
-    let intents = act(h.state_mut(), &mut editor, Act::MakePattern);
+    let intents = act(h.state_mut(), &mut editor, EditorAction::MakePattern);
     assert!(
         matches!(intents.as_slice(), [Intent::Job(Job::Edit(_))]),
         "one undo step"
@@ -307,7 +307,7 @@ fn a_new_pattern_starts_at_the_playhead_and_opens_its_editor() {
     let mut fixture = Fixture::new(2);
     fixture.clock.position_ms = 1_100.0;
     let mut editor = crate::editor::Editor::new(None);
-    act(&mut fixture, &mut editor, Act::NewPattern);
+    act(&mut fixture, &mut editor, EditorAction::NewPattern);
     let project = &fixture.view.project;
     assert_eq!(project.patterns.len(), 1);
     let pattern = &project.patterns[0];
@@ -322,7 +322,7 @@ fn a_new_pattern_starts_at_the_playhead_and_opens_its_editor() {
     let intents = act(
         &mut diff,
         &mut crate::editor::Editor::new(None),
-        Act::NewPattern,
+        EditorAction::NewPattern,
     );
     assert!(diff.view.project.patterns.is_empty());
     assert!(matches!(intents.as_slice(), [Intent::Notice(_)]));
@@ -333,11 +333,11 @@ fn make_pattern_from_the_menu_takes_the_selection() {
     let mut fixture = Fixture::new(2);
     let mut editor = crate::editor::Editor::new(None);
     editor.timeline.selection = [(1, 500), (2, 1125)].into();
-    act(&mut fixture, &mut editor, Act::MakePattern);
+    act(&mut fixture, &mut editor, EditorAction::MakePattern);
     assert_eq!(fixture.view.project.patterns.len(), 1);
     assert!(editor.timeline.selection.is_empty());
     // Nothing selected: a notice says what to do.
-    let intents = act(&mut fixture, &mut editor, Act::MakePattern);
+    let intents = act(&mut fixture, &mut editor, EditorAction::MakePattern);
     assert!(matches!(intents.as_slice(), [Intent::Notice(_)]));
 }
 
@@ -516,13 +516,13 @@ fn delete_removes_the_selected_clip_and_escape_steps_back() {
 fn the_clips_strip_hides_and_a_new_pattern_brings_it_back() {
     let mut fixture = with_clip();
     let mut editor = crate::editor::Editor::new(None);
-    act(&mut fixture, &mut editor, Act::ClipsStrip);
+    act(&mut fixture, &mut editor, EditorAction::ClipsStrip);
     assert!(!editor.status(&fixture.view).clips);
     fixture.timeline.show_clips = editor.timeline.show_clips;
     let h = harness(fixture);
     assert_eq!(h.state().geometry().clips.height(), 0.0, "hidden");
     let mut fixture = with_clip();
-    act(&mut fixture, &mut editor, Act::NewPattern);
+    act(&mut fixture, &mut editor, EditorAction::NewPattern);
     assert!(editor.status(&fixture.view).clips, "a new pattern is seen");
 }
 
@@ -983,7 +983,7 @@ fn a_short_clip_in_place_ghosts_its_unreachable_steps() {
 #[test]
 fn the_patterns_tab_lists_patterns_and_picks_the_active_one() {
     struct Dock {
-        library: crate::editor::library::Library,
+        library: crate::editor::browser::Browser,
         clips: crate::editor::clips::Clips,
         view: ProjectView,
         intents: Vec<Intent>,
@@ -1004,7 +1004,7 @@ fn the_patterns_tab_lists_patterns_and_picks_the_active_one() {
     clips.adopt(&fixture.view);
     assert_eq!(clips.active, Some(ids[0]), "the first pattern is the brush");
     let dock = Dock {
-        library: crate::editor::library::Library::default(),
+        library: crate::editor::browser::Browser::default(),
         clips,
         view: fixture.view,
         intents: Vec::new(),
@@ -1026,7 +1026,7 @@ fn the_patterns_tab_lists_patterns_and_picks_the_active_one() {
                     intents,
                 } = dock;
                 let emit = &mut |i| intents.push(i);
-                if library.tabs(ui) == crate::editor::library::BrowserTab::Patterns {
+                if library.tabs(ui) == crate::editor::browser::BrowserTab::Patterns {
                     library.patterns(ui, view, clips, 0.0, true, emit);
                 }
             },
@@ -1054,7 +1054,7 @@ fn the_patterns_tab_lists_patterns_and_picks_the_active_one() {
         h.state()
             .intents
             .iter()
-            .any(|i| matches!(i, Intent::Editor(Act::NewPattern)))
+            .any(|i| matches!(i, Intent::Editor(EditorAction::NewPattern)))
     );
 }
 
@@ -1067,7 +1067,7 @@ fn the_loop_command_starts_and_stops_the_active_pattern() {
     let mut editor = crate::editor::Editor::new(None);
     editor.adopt(&fixture.view);
     let id = fixture.view.project.patterns[0].id;
-    let intents = act(&mut fixture, &mut editor, Act::LoopPattern);
+    let intents = act(&mut fixture, &mut editor, EditorAction::LoopPattern);
     assert!(matches!(
         intents[..],
         [Intent::Job(Job::StartPatternLoop(p, at))] if p == id && at == 2_000.0
@@ -1075,9 +1075,9 @@ fn the_loop_command_starts_and_stops_the_active_pattern() {
     editor.set_pattern_loop(Some((id, 0.5)));
     assert!(editor.pattern_looping());
     assert!(editor.status(&fixture.view).looping);
-    let intents = act(&mut fixture, &mut editor, Act::LoopPattern);
+    let intents = act(&mut fixture, &mut editor, EditorAction::LoopPattern);
     assert!(matches!(intents[..], [Intent::Job(Job::StopPatternLoop)]));
-    act(&mut fixture, &mut editor, Act::NewPattern);
+    act(&mut fixture, &mut editor, EditorAction::NewPattern);
     let newest = fixture.view.project.patterns.last().unwrap().id;
     assert_eq!(editor.timeline.clips.active, Some(newest));
 }
@@ -1219,13 +1219,13 @@ fn edit_menu_targets_clips_even_without_selected_hits() {
         .clips
         .select_only(f.view.project.clips[0].id);
     assert_eq!(editor.status(&f.view).selected(), 1);
-    act(&mut f, &mut editor, Act::Cut);
+    act(&mut f, &mut editor, EditorAction::Cut);
     assert!(f.view.project.clips.is_empty());
     assert_eq!(editor.status(&f.view).copied, 1);
     f.clock.position_ms = 3000.0;
-    act(&mut f, &mut editor, Act::Paste);
+    act(&mut f, &mut editor, EditorAction::Paste);
     assert_eq!(f.view.project.clips[0].start, 3000);
-    act(&mut f, &mut editor, Act::DeleteSelection);
+    act(&mut f, &mut editor, EditorAction::DeleteSelection);
     assert!(f.view.project.clips.is_empty());
 }
 
@@ -1303,7 +1303,7 @@ fn a_new_pattern_before_the_first_beat_starts_on_it() {
         meter: 4,
     }]);
     let mut editor = crate::editor::Editor::new(None);
-    act(&mut fixture, &mut editor, Act::NewPattern);
+    act(&mut fixture, &mut editor, EditorAction::NewPattern);
     let clip = &fixture.view.project.clips[0];
     assert_eq!((clip.start, clip.end), (200, 2200));
 }

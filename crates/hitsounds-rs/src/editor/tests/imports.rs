@@ -215,7 +215,7 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
 fn the_hitsound_import_tab_changes_rows_and_imports() {
     use hs_core::import::plan::{Check, DiffReason, Home, PartKey, PartSound, Row, RowKey};
     use hs_core::import::source::{Mode, SliderBodies};
-    use hs_session::hs_import::{HsChange, Target};
+    use hs_session::hitsound_import::{HsChange, Target};
     let key = |part: usize, hitsound| RowKey {
         part: PartKey {
             sound: PartSound::Audio(part),

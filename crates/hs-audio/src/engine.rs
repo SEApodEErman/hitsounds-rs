@@ -6,7 +6,7 @@
 //! survives stream replacement when the OS invalidates the output device or it goes
 //! away (design §17.6), on every OS.
 
-use crate::mixer::{Command, Mixer, Retired};
+use crate::realtime_mixer::{Mixer, MixerCommand, Retired};
 use crate::{MonitorSource, TransportState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -62,7 +62,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(5);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 struct RenderState {
-    rx: Receiver<Command>,
+    rx: Receiver<MixerCommand>,
     mixer: Mixer,
     block: Vec<f32>,
     /// Seeks the mixer has handled, compared with [`Clock::seeks`].
@@ -199,7 +199,7 @@ fn report(failed: &AtomicBool, worker: &std::thread::Thread, kind: ErrorKind) {
 }
 
 pub struct Engine {
-    tx: Sender<Command>,
+    tx: Sender<MixerCommand>,
     clock: Arc<Mutex<Clock>>,
     sample_rate: u32,
     stop: Arc<AtomicBool>,
@@ -218,14 +218,14 @@ impl Engine {
     fn start_with(
         open_wait: Duration,
         run: impl FnOnce(
-            Receiver<Command>,
+            Receiver<MixerCommand>,
             Arc<Mutex<Clock>>,
             Arc<AtomicBool>,
             Sender<Result<u32, EngineError>>,
         ) + Send
         + 'static,
     ) -> Result<Self, EngineError> {
-        let (tx, rx) = mpsc::channel::<Command>();
+        let (tx, rx) = mpsc::channel::<MixerCommand>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, EngineError>>();
         let clock = Arc::new(Mutex::new(Clock {
             position_ms: 0.0,
@@ -273,8 +273,8 @@ impl Engine {
         self.sample_rate
     }
 
-    pub fn send(&self, command: Command) {
-        if let Command::Seek(ms) = command {
+    pub fn send(&self, command: MixerCommand) {
+        if let MixerCommand::Seek(ms) = command {
             let ms = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
             // Show the new position at once instead of after the next callback. It is
             // heard one output latency from now, which is also what the callback will
@@ -555,7 +555,7 @@ impl RateConverter {
 }
 
 fn run_output(
-    rx: Receiver<Command>,
+    rx: Receiver<MixerCommand>,
     clock: Arc<Mutex<Clock>>,
     stop: Arc<AtomicBool>,
     ready: Sender<Result<u32, EngineError>>,
@@ -611,7 +611,7 @@ fn run_output(
                     rx, mixer, seeks, ..
                 } = &mut *state;
                 while let Ok(command) = rx.try_recv() {
-                    if matches!(command, Command::Seek(_)) {
+                    if matches!(command, MixerCommand::Seek(_)) {
                         *seeks += 1;
                     }
                     mixer.handle(command);
@@ -706,7 +706,7 @@ where
                     seeks,
                 } = &mut *state;
                 while let Ok(command) = rx.try_recv() {
-                    if matches!(command, Command::Seek(_)) {
+                    if matches!(command, MixerCommand::Seek(_)) {
                         *seeks += 1;
                     }
                     mixer.handle(command);

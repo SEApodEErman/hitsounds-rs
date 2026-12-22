@@ -5,12 +5,12 @@ use super::{
     import_view::{HsImportView, ImportView},
 };
 use crate::{
-    editor::model::{Layer, Objects, Wave},
+    editor::render_data::{Layer, Objects, Wave},
     i18n,
 };
 use hs_core::{ChannelId, NoteKey, Project, SampleSource};
 use hs_session::keysounds::PresetInfo;
-use hs_session::{Session, library::Libraries, settings::AppSettings};
+use hs_session::{Session, library_folders::Libraries, settings::AppSettings};
 use std::collections::BTreeMap;
 use std::{
     path::PathBuf,
@@ -90,7 +90,7 @@ pub struct Snapshot {
     pub library: Option<Arc<Libraries>>,
     /// What each library folder's row says (D-195), in the settings' order; filled by
     /// the app like `library`.
-    pub library_status: Vec<crate::scanner::RootState>,
+    pub library_status: Vec<crate::library_scanner::RootState>,
     /// The presets of each SoundFont in the settings list (D-100), or why it can't be read.
     pub soundfonts: SoundFonts,
 }

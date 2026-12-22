@@ -9,12 +9,12 @@ use super::{
     surface_id,
 };
 use crate::editor::{
-    canvas::{Timeline, Tool, WheelArea, edit},
-    grid,
+    ruler,
+    timeline::{Timeline, Tool, WheelArea, edit},
 };
 use crate::{
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t,
     views::Emit,
     widgets::{self, Hint},
@@ -117,7 +117,7 @@ impl PianoRoll {
         let time = timeline.viewport.time(frame.layout.velocity, x);
         let reach = f64::from(t::HIT_RADIUS) / timeline.viewport.scale;
         let notes = &frame.channel.notes;
-        let near = &notes[grid::visible(notes, time - reach, time + reach, |n| n.time)];
+        let near = &notes[ruler::visible(notes, time - reach, time + reach, |n| n.time)];
         let closest = |selected_only: bool| {
             near.iter()
                 .filter(|n| !selected_only || self.selection.contains(&n.id()))
@@ -226,7 +226,7 @@ impl PianoRoll {
                         reduced,
                         plot: layout.notes,
                         page,
-                        rail: None,
+                        rack: None,
                     },
                     now,
                     emit,
@@ -338,7 +338,7 @@ impl PianoRoll {
                 let group = ui.add_enabled(
                     base && self.selection.len() >= 2,
                     egui::Button::new(i18n::t("piano-group"))
-                        .shortcut_text(keys::label(Action::GroupNotes)),
+                        .shortcut_text(shortcuts::label(Shortcut::GroupNotes)),
                 );
                 if group.clicked() {
                     self.group(view, channel, emit);
@@ -351,7 +351,7 @@ impl PianoRoll {
                     } else {
                         "piano-remove-moments"
                     }))
-                    .shortcut_text(keys::label(Action::DeleteSelection)),
+                    .shortcut_text(shortcuts::label(Shortcut::DeleteSelection)),
                 );
                 if delete.clicked() {
                     self.delete_selection(view, channel, emit);
@@ -772,7 +772,7 @@ impl PianoRoll {
                 let from = timeline.viewport.time(layout.velocity, a.x - 1.0);
                 let until = timeline.viewport.time(layout.velocity, b.x + 1.0);
                 let notes = &frame.channel.notes;
-                for note in &notes[grid::visible(notes, from, until, |n| n.time)] {
+                for note in &notes[ruler::visible(notes, from, until, |n| n.time)] {
                     if !self.selection.is_empty() && !self.selection.contains(&note.id()) {
                         continue;
                     }

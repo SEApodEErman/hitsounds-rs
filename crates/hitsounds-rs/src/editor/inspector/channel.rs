@@ -2,9 +2,9 @@
 
 use super::{committed, instrument::instrument_sound, shaping, text_field};
 use crate::editor::{
-    Act,
-    canvas::edit,
-    rail::{sample_name, slot_file, slot_matrix},
+    EditorAction,
+    channel_rack::{sample_name, slot_file, slot_matrix},
+    timeline::edit,
 };
 use crate::{
     app::Intent,
@@ -27,7 +27,7 @@ pub(super) fn channel_settings(
     ui: &mut Ui,
     view: &ProjectView,
     soundfonts: &SoundFonts,
-    library: Option<&hs_session::library::Libraries>,
+    library: Option<&hs_session::library_folders::Libraries>,
     channel: &Channel,
     level_open: bool,
     emit: Emit<'_>,
@@ -177,7 +177,7 @@ fn level_curve(ui: &mut Ui, view: &ProjectView, channel: &Channel, open: bool, e
             (t::icon(icons::CHART_LINE).size(13.0), label),
         ));
         if widgets::describe(button, &i18n::t("channel-level-curve-hint"), "").clicked() {
-            emit(Intent::Editor(Act::EditLevel(
+            emit(Intent::Editor(EditorAction::EditLevel(
                 (!open).then_some(channel.id),
             )));
         }

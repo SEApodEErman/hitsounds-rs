@@ -5,7 +5,7 @@ use super::{Emit, app_settings::SettingsTab, path_label};
 use crate::{
     app::Intent,
     export_view::addition_only_label,
-    i18n, keys, theme as t, widgets,
+    i18n, shortcuts, theme as t, widgets,
     worker::{Job, ProjectView, Snapshot},
 };
 use eframe::egui::{self, Button, Response, Ui};
@@ -659,7 +659,7 @@ fn drum_stem(
                 ui.add_enabled(can, Button::new((t::icon(icons::WAVEFORM), label)))
             };
             let why = if !state.runtime_ready {
-                keys::t("project-onnx-runtime-onnxruntime-dll-is")
+                shortcuts::t("project-onnx-runtime-onnxruntime-dll-is")
             } else {
                 i18n::t("project-choose-the-drums-model-in")
             };

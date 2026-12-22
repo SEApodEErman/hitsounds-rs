@@ -51,7 +51,7 @@ impl Font {
         // failed allocation can't be caught, so the sizes are checked against the file
         // first. A panic while it reads is an error, not a crash.
         chunks_fit(bytes).map_err(SoundFontError::Read)?;
-        let font = crate::guard::catch("The SoundFont", || {
+        let font = crate::catch_panic::catch("The SoundFont", || {
             SoundFont::new(&mut std::io::Cursor::new(bytes))
         })
         .map_err(SoundFontError::Read)?
@@ -94,7 +94,7 @@ impl Font {
         velocity: u8,
         length_ms: u32,
     ) -> Result<AudioBuffer, SoundFontError> {
-        crate::guard::catch("The SoundFont", || {
+        crate::catch_panic::catch("The SoundFont", || {
             self.render_unguarded(bank, preset, key, velocity, length_ms)
         })
         .map_err(SoundFontError::Synth)?

@@ -1,10 +1,10 @@
 //! The record of what earlier exports wrote into the mapset. Only files it lists are ever
 //! overwritten or cleaned up without asking.
 
-use crate::disk::same_file;
-use crate::names::parse_sample_name;
 use crate::notice::Notice;
-use crate::slider;
+use crate::same_file::same_file;
+use crate::sample_names::parse_sample_name;
+use crate::slider_sounds;
 use hs_core::paths::{claim_owned, is_plain_name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -20,7 +20,7 @@ pub struct Manifest {
     #[serde(default)]
     pub mapset_dir: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) sliders: slider::History,
+    pub(crate) sliders: slider_sounds::History,
     /// The base hitsound difficulty written into the mapset last time (D-95).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hitsound_diff: Option<String>,

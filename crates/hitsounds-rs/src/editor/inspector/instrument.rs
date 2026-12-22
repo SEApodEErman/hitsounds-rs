@@ -1,7 +1,7 @@
 //! Channel settings for an instrument channel: its kit (D-99) or SoundFont preset (D-100).
 
 use super::{committed, shaping};
-use crate::editor::rail::soundfont_menu;
+use crate::editor::channel_rack::soundfont_menu;
 use crate::{
     app::Intent,
     i18n, theme as t,
@@ -23,7 +23,7 @@ pub(super) fn instrument_sound(
     ui: &mut Ui,
     view: &ProjectView,
     soundfonts: &SoundFonts,
-    library: Option<&hs_session::library::Libraries>,
+    library: Option<&hs_session::library_folders::Libraries>,
     channel: &Channel,
     props: &mut ChannelProps,
     emit: Emit<'_>,
@@ -55,11 +55,11 @@ pub(super) fn instrument_sound(
                 },
             );
             // D-115: the library's kits, then a folder. Notes are kept either way.
-            crate::editor::rail::kit_menu(ui, library, Some(channel.id), &label, emit);
+            crate::editor::channel_rack::kit_menu(ui, library, Some(channel.id), &label, emit);
             soundfont_menu(
                 ui,
                 soundfonts,
-                crate::editor::presets::PresetFor::Channel(Some(channel.id)),
+                crate::editor::preset_picker::PresetFor::Channel(Some(channel.id)),
                 &i18n::t("channel-soundfont-preset"),
                 emit,
             );
@@ -264,9 +264,9 @@ fn soundfont_fields(
                         .min_size(vec2(ui.available_width() - 8.0, 0.0)),
                 );
                 if widgets::describe(button, &i18n::t("channel-preset-hint"), "").clicked() {
-                    emit(Intent::Editor(crate::editor::Act::PickPreset(
+                    emit(Intent::Editor(crate::editor::EditorAction::PickPreset(
                         index,
-                        crate::editor::presets::PresetFor::Channel(Some(channel)),
+                        crate::editor::preset_picker::PresetFor::Channel(Some(channel)),
                     )));
                 }
             }

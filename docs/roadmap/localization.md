@@ -19,12 +19,12 @@ via embedded Fluent (`.ftl`) files and a bundled open-source CJK fallback font.
   `settings.json` round-trips `language`.
 - [x] **Phase 2, shell, settings & dialogs (`en.ftl`).** Extract strings across
   `views.rs`, `palette.rs` (with dual-language English + active-locale search, D-153),
-  `mapsets.rs`, `keys.rs`, `update.rs`, `crash.rs`, `main.rs`, and `export_view.rs`.
+  `mapset_picker.rs`, `shortcuts.rs`, `update.rs`, `crash.rs`, `main.rs`, and `export_view.rs`.
   *Verified:* palette tests match English queries against Spanish commands.
 - [x] **Phase 3, editor workspace (`en.ftl`).** Extract strings across `editor/*.rs`,
   `widgets.rs`, `app.rs`, and `worker.rs`, mapping structured core/export/session
   warnings and errors to Fluent keys at the UI boundary (keeping core crates pure, D-48).
-  *Verified:* `hs_session::Notice` and `hs_export::Notice` map to keys in `notices.rs`;
+  *Verified:* `hs_session::Notice` and `hs_export::Notice` map to keys in `notice_text.rs`;
   a test fails on any key the code names that `en.ftl` lacks, and on any unused key.
 - [x] **Phase 4, translations (`ja`, `zh-CN`, `ko`, `ru`, `es`).** Author complete,
   natural translations for all five languages with a consistent osu! hitsounding

@@ -3,10 +3,10 @@
 use super::{
     DiffExport, ExportError, ExportPlan, ExportReport, manifest::Manifest, planning::osu_file,
 };
-use crate::names::parse_sample_name;
 use crate::notice::Notice;
-use crate::write::write_atomic;
-use crate::write::{Change, commit, snapshot};
+use crate::safe_write::write_atomic;
+use crate::safe_write::{Change, commit, snapshot};
+use crate::sample_names::parse_sample_name;
 use hs_core::project::WriteMode;
 use osu_format::OsuDocument;
 use std::collections::BTreeSet;
@@ -164,12 +164,12 @@ fn execute_hitsound_only(
     // the spelling it was given on a mount that ignores case, so `audio.wav` and
     // `AUDIO.WAV` resolve to two paths for one file. The identities hold their handles
     // until the copy is done (see `FileId`).
-    let mut copied_ids: Vec<crate::disk::FileId> = Vec::new();
+    let mut copied_ids: Vec<crate::same_file::FileId> = Vec::new();
     let mut copied: BTreeSet<PathBuf> = BTreeSet::new();
     for name in audio {
         let Some(source) = name
             .to_str()
-            .and_then(|name| crate::lookup::resolve_relative(&mapset, name))
+            .and_then(|name| crate::file_lookup::resolve_relative(&mapset, name))
             .and_then(|found| found.canonicalize().ok())
         else {
             continue;
@@ -177,7 +177,7 @@ fn execute_hitsound_only(
         if !source.starts_with(&mapset) || !source.is_file() || !copied.insert(source.clone()) {
             continue;
         }
-        let id = crate::disk::FileId::of(&source);
+        let id = crate::same_file::FileId::of(&source);
         if id.as_ref().is_some_and(|id| copied_ids.contains(id)) {
             continue;
         }

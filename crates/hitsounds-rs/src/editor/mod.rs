@@ -1,20 +1,19 @@
 //! The workspace: toolbar, layer strip, timeline with its channel rack, and the docked
 //! browser, channel settings, difficulty review, mixer (D-61) and piano roll (D-97).
 
-mod canvas;
+mod browser;
+mod channel_rack;
 mod clips;
-pub(crate) mod grid;
-mod hs_import;
+mod hitsound_import_tab;
 mod inspector;
-mod library;
-mod midi;
+mod midi_import_tab;
 mod mixer;
-pub(crate) mod model;
-mod paint;
 pub(crate) mod piano_roll;
-pub(crate) mod presets;
-mod rail;
-mod rows;
+pub(crate) mod preset_picker;
+pub(crate) mod render_data;
+pub(crate) mod ruler;
+mod timeline;
+mod timeline_rows;
 
 #[cfg(test)]
 mod tests;
@@ -22,14 +21,12 @@ mod tests;
 use crate::{
     app::Intent,
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t,
     views::Emit,
     widgets::{self, Hint, Segment},
     worker::{Job, ProjectView, Snapshot},
 };
-pub use canvas::Tool;
-use canvas::{Timeline, seek};
 use eframe::egui::{
     self, Align, Button, Context, Frame, Label, Layout, Margin, RichText, ScrollArea, StrokeKind,
     Ui, vec2,
@@ -39,6 +36,8 @@ use hs_core::{ChannelId, EdgeKind};
 use hs_session::{Clock, Transport};
 pub use inspector::Tab;
 pub use mixer::flush_listening;
+pub use timeline::Tool;
+use timeline::{Timeline, seek};
 
 /// The dockable parts of the workspace, each with an FL-style function key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,18 +95,18 @@ impl Panel {
     }
 
     /// The shortcut that shows or hides it (D-61 defaults, rebindable by D-92).
-    pub fn action(self) -> Action {
+    pub fn action(self) -> Shortcut {
         match self {
-            Self::Channel => Action::PanelChannel,
-            Self::Review => Action::PanelReview,
-            Self::Browser => Action::PanelBrowser,
-            Self::Mixer => Action::PanelMixer,
-            Self::Piano => Action::PanelPiano,
+            Self::Channel => Shortcut::PanelChannel,
+            Self::Review => Shortcut::PanelReview,
+            Self::Browser => Shortcut::PanelBrowser,
+            Self::Mixer => Shortcut::PanelMixer,
+            Self::Piano => Shortcut::PanelPiano,
         }
     }
 
     pub fn shortcut(self) -> &'static str {
-        keys::label(self.action())
+        shortcuts::label(self.action())
     }
 
     pub fn icon(self) -> &'static str {
@@ -134,7 +133,7 @@ impl Panel {
 /// Things menus, shortcuts and the command palette can ask of the workspace. They only
 /// change view state or build the same edits the pointer gestures do (D-48).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Act {
+pub enum EditorAction {
     Tool(Tool),
     Snap(u32),
     ZoomIn,
@@ -187,7 +186,7 @@ pub enum Act {
     ResetRowHeights,
     /// Open the preset picker on the SoundFont at this place in App settings' list
     /// (D-116).
-    PickPreset(usize, presets::PresetFor),
+    PickPreset(usize, preset_picker::PresetFor),
 }
 
 /// A read-only summary of the workspace for the menus and the status bar.
@@ -255,14 +254,14 @@ pub struct Editor {
     pub os_drop: Option<OsDrop>,
     pub piano: piano_roll::PianoRoll,
     inspector: inspector::Inspector,
-    library: library::Library,
+    browser: browser::Browser,
     pub browser_open: bool,
     pub inspector_open: bool,
     pub mixer_open: bool,
     pub piano_open: bool,
     difficulty: bool,
     /// The SoundFont preset picker, while it's open (D-116).
-    presets: Option<presets::PresetPicker>,
+    presets: Option<preset_picker::PresetPicker>,
     /// The toolbar timecode while a time is being typed into it (D-159).
     jump: Option<JumpEdit>,
     /// How many words the toolbar has room for (D-63, design.md §15.3).
@@ -391,7 +390,7 @@ impl Editor {
                 timeline
             },
             inspector: inspector::Inspector::default(),
-            library: library::Library::with_sections_closed(
+            browser: browser::Browser::with_sections_closed(
                 flag("library-recent-closed", false),
                 flag("library-favourites-closed", false),
             ),
@@ -416,7 +415,7 @@ impl Editor {
         storage.set_string("clips-shown", self.timeline.show_clips.to_string());
         storage.set_string("keep-playhead", self.timeline.keep_playhead.to_string());
         // D-198: Recent and Favourites stay as they were left.
-        let (recent, favourites) = self.library.sections_closed();
+        let (recent, favourites) = self.browser.sections_closed();
         storage.set_string("library-recent-closed", recent.to_string());
         storage.set_string("library-favourites-closed", favourites.to_string());
     }
@@ -430,10 +429,10 @@ impl Editor {
         roots: &[std::path::PathBuf],
         emit: Emit<'_>,
     ) {
-        if !self.browser_open || !pointer.is_some_and(|at| self.library.contains(at)) {
+        if !self.browser_open || !pointer.is_some_and(|at| self.browser.contains(at)) {
             return;
         }
-        match self.library.paste_target(roots) {
+        match self.browser.paste_target(roots) {
             Some(folder) => emit(Intent::Job(Job::AddToLibrary { folder, files })),
             None if roots.is_empty() => {
                 emit(Intent::Notice(i18n::t("editor-paste-needs-folder")));
@@ -446,12 +445,12 @@ impl Editor {
     /// The Browser has the keyboard: Left and Right are its own, not the playhead's
     /// (D-198, D-174).
     pub fn browser_has_focus(&self) -> bool {
-        self.browser_open && self.library.has_focus()
+        self.browser_open && self.browser.has_focus()
     }
 
     pub fn show_library_file(&mut self, path: std::path::PathBuf) {
         self.browser_open = true;
-        self.library.show_file(path);
+        self.browser.show_file(path);
     }
 
     /// Whether an editor modal (such as the SoundFont preset picker) is open.
@@ -544,14 +543,14 @@ impl Editor {
     }
 
     /// Selects what an import added (D-101).
-    pub fn select_hits(&mut self, hits: Vec<model::Hit>) {
+    pub fn select_hits(&mut self, hits: Vec<render_data::Hit>) {
         self.timeline.editing_notes = false;
         self.timeline.selection = hits.into_iter().collect();
     }
 
     /// Opens the preset picker on a SoundFont (D-116), as after adding one.
-    pub fn pick_preset(&mut self, path: std::path::PathBuf, target: presets::PresetFor) {
-        self.presets = Some(presets::PresetPicker::new(path, target));
+    pub fn pick_preset(&mut self, path: std::path::PathBuf, target: preset_picker::PresetFor) {
+        self.presets = Some(preset_picker::PresetPicker::new(path, target));
     }
 
     /// A MIDI import started: its tab opens in the right dock (§12.9).
@@ -627,7 +626,7 @@ impl Editor {
 
     pub fn act(
         &mut self,
-        act: Act,
+        act: EditorAction,
         view: &ProjectView,
         clock: &Clock,
         now: f64,
@@ -643,39 +642,41 @@ impl Editor {
         let guarded = &mut |intent| clips::guard(view, in_place, intent, emit);
         let emit: Emit<'_> = guarded;
         match act {
-            Act::Tool(tool) => self.timeline.tool = tool,
-            Act::GoToStart => {
+            EditorAction::Tool(tool) => self.timeline.tool = tool,
+            EditorAction::GoToStart => {
                 seek(emit, 0.0);
                 self.timeline.show_start();
             }
             // D-159: the song's editor bookmarks, wrapping round at its ends.
-            Act::NextBookmark => {
+            EditorAction::NextBookmark => {
                 self.timeline
                     .step_bookmark(view, clock.position_ms, false, emit);
             }
-            Act::PreviousBookmark => {
+            EditorAction::PreviousBookmark => {
                 self.timeline
                     .step_bookmark(view, clock.position_ms, true, emit);
             }
-            Act::StepSnap(steps) => self.timeline.step_snap(view, clock, now, steps, emit),
-            Act::Snap(divisor) => self.timeline.divisor = divisor,
-            Act::ZoomIn => self.timeline.zoom_center(view, 1.34, now, reduced),
-            Act::ZoomOut => self.timeline.zoom_center(view, 0.75, now, reduced),
-            Act::Fit => self.timeline.fit(view, now, reduced),
-            Act::Follow => self.timeline.follow = !self.timeline.follow,
-            Act::KeepPlayhead => self.timeline.keep_playhead = !self.timeline.keep_playhead,
-            Act::Waveform => self.timeline.show_wave = !self.timeline.show_wave,
-            Act::ClipsStrip => self.timeline.show_clips = !self.timeline.show_clips,
-            Act::SelectAll => match piano_channel {
+            EditorAction::StepSnap(steps) => self.timeline.step_snap(view, clock, now, steps, emit),
+            EditorAction::Snap(divisor) => self.timeline.divisor = divisor,
+            EditorAction::ZoomIn => self.timeline.zoom_center(view, 1.34, now, reduced),
+            EditorAction::ZoomOut => self.timeline.zoom_center(view, 0.75, now, reduced),
+            EditorAction::Fit => self.timeline.fit(view, now, reduced),
+            EditorAction::Follow => self.timeline.follow = !self.timeline.follow,
+            EditorAction::KeepPlayhead => {
+                self.timeline.keep_playhead = !self.timeline.keep_playhead
+            }
+            EditorAction::Waveform => self.timeline.show_wave = !self.timeline.show_wave,
+            EditorAction::ClipsStrip => self.timeline.show_clips = !self.timeline.show_clips,
+            EditorAction::SelectAll => match piano_channel {
                 Some(ch) => self.piano.select_all(view, ch),
                 None => self.timeline.select_all(view),
             },
-            Act::Deselect => {
+            EditorAction::Deselect => {
                 self.piano.selection.clear();
                 self.timeline.clips.deselect();
                 self.timeline.reset_layer();
             }
-            Act::DeleteSelection => match piano_channel {
+            EditorAction::DeleteSelection => match piano_channel {
                 Some(ch) => self.piano.delete_selection(view, ch, emit),
                 None if self.timeline.clips.has_selection() => {
                     self.timeline.clips.delete_selected(emit)
@@ -683,35 +684,36 @@ impl Editor {
                 None => self.timeline.delete_selection(view, emit),
             },
             // D-206: clips when the Clips strip owns the selection.
-            Act::Copy => match piano_channel {
+            EditorAction::Copy => match piano_channel {
                 Some(ch) => self.piano.copy_selection(ch),
                 None => self.timeline.copy_any(view),
             },
-            Act::Cut => match piano_channel {
+            EditorAction::Cut => match piano_channel {
                 Some(ch) => self.piano.cut_selection(view, ch, emit),
                 None => self.timeline.cut_any(view, emit),
             },
-            Act::Paste => match piano_channel {
+            EditorAction::Paste => match piano_channel {
                 Some(ch) => self.piano.paste(view, ch, clock, &self.timeline, emit),
                 None => self.timeline.paste_any(view, clock, emit),
             },
-            Act::PlaceAtPlayhead => match piano_channel {
+            EditorAction::PlaceAtPlayhead => match piano_channel {
                 Some(ch) => self
                     .piano
                     .place_at_playhead(view, ch, clock, &self.timeline, emit),
                 None => self.timeline.place_at_playhead(view, clock, emit),
             },
-            Act::EditLevel(channel) => {
+            EditorAction::EditLevel(channel) => {
                 if let Some(id) = channel {
                     self.select_channel(id);
                 }
                 self.timeline.show_level(channel);
             }
-            Act::MakePattern => {
-                let selected: Vec<model::Hit> = self.timeline.selection.iter().copied().collect();
+            EditorAction::MakePattern => {
+                let selected: Vec<render_data::Hit> =
+                    self.timeline.selection.iter().copied().collect();
                 match clips::from_selection(view, &selected) {
                     Some(change) => {
-                        canvas::edit(emit, change);
+                        timeline::edit(emit, change);
                         self.timeline.selection.clear();
                         // D-206: the new pattern is the brush.
                         self.timeline.clips.active = Some(view.project.next_pattern_id.max(1));
@@ -721,9 +723,9 @@ impl Editor {
                     None => emit(Intent::Notice(i18n::t("notice-pattern-needs-hits"))),
                 }
             }
-            Act::NewPattern => match clips::new_pattern(view, clock.position_ms) {
+            EditorAction::NewPattern => match clips::new_pattern(view, clock.position_ms) {
                 Some((change, id)) => {
-                    canvas::edit(emit, change);
+                    timeline::edit(emit, change);
                     self.timeline.clips.opening = Some(id);
                     // D-206: a new pattern is the brush.
                     self.timeline.clips.active = Some(id);
@@ -731,13 +733,17 @@ impl Editor {
                 }
                 None => emit(Intent::Notice(i18n::t("notice-pattern-needs-base"))),
             },
-            Act::DuplicateClip => self.timeline.clips.duplicate(view, emit),
-            Act::LoopPattern => match (self.timeline.clips.looping, self.timeline.clips.active) {
-                (Some(_), _) => emit(Intent::Job(Job::StopPatternLoop)),
-                (None, Some(id)) => emit(Intent::Job(Job::StartPatternLoop(id, clock.position_ms))),
-                (None, None) => emit(Intent::Notice(i18n::t("notice-pick-a-pattern"))),
-            },
-            Act::FoldGroups(folded) => {
+            EditorAction::DuplicateClip => self.timeline.clips.duplicate(view, emit),
+            EditorAction::LoopPattern => {
+                match (self.timeline.clips.looping, self.timeline.clips.active) {
+                    (Some(_), _) => emit(Intent::Job(Job::StopPatternLoop)),
+                    (None, Some(id)) => {
+                        emit(Intent::Job(Job::StartPatternLoop(id, clock.position_ms)))
+                    }
+                    (None, None) => emit(Intent::Notice(i18n::t("notice-pick-a-pattern"))),
+                }
+            }
+            EditorAction::FoldGroups(folded) => {
                 let edits: Vec<hs_core::Edit> = view
                     .project
                     .groups
@@ -746,10 +752,10 @@ impl Editor {
                     .map(|g| hs_core::Edit::FoldGroup { id: g.id, folded })
                     .collect();
                 if !edits.is_empty() {
-                    canvas::edit(emit, hs_core::Edit::Batch { edits });
+                    timeline::edit(emit, hs_core::Edit::Batch { edits });
                 }
             }
-            Act::ResetRowHeights => {
+            EditorAction::ResetRowHeights => {
                 let edits: Vec<hs_core::Edit> = view
                     .project
                     .channels
@@ -761,36 +767,36 @@ impl Editor {
                     })
                     .collect();
                 if !edits.is_empty() {
-                    canvas::edit(emit, hs_core::Edit::Batch { edits });
+                    timeline::edit(emit, hs_core::Edit::Batch { edits });
                 }
             }
-            Act::Rename(id) => {
+            EditorAction::Rename(id) => {
                 if let Some(channel) = view.project.channel(id) {
                     self.timeline.channel = Some(id);
-                    self.timeline.rail.start_rename(channel);
+                    self.timeline.rack.start_rename(channel);
                 }
             }
-            Act::Toggle(panel) => {
+            EditorAction::Toggle(panel) => {
                 let open = self.panel_open(panel);
                 self.set_panel(panel, !open);
             }
-            Act::Show(panel) => self.set_panel(panel, true),
-            Act::PickPreset(font, target) => {
-                if let Some((path, _)) = self.timeline.rail.soundfonts.get(font) {
-                    self.presets = Some(presets::PresetPicker::new(path.clone(), target));
+            EditorAction::Show(panel) => self.set_panel(panel, true),
+            EditorAction::PickPreset(font, target) => {
+                if let Some((path, _)) = self.timeline.rack.soundfonts.get(font) {
+                    self.presets = Some(preset_picker::PresetPicker::new(path.clone(), target));
                 }
             }
-            Act::OpenPiano(channel, time) => {
+            EditorAction::OpenPiano(channel, time) => {
                 self.timeline.channel = Some(channel);
                 emit(Intent::SelectChannel(channel));
                 self.piano.reveal(channel, time);
                 self.set_panel(Panel::Piano, true);
             }
-            Act::NextMerge(channel) => {
+            EditorAction::NextMerge(channel) => {
                 self.timeline
                     .next_merge(view, clock.position_ms, channel, emit);
             }
-            Act::GroupNotes => {
+            EditorAction::GroupNotes => {
                 if let Some(channel) = self.timeline.instrument(view) {
                     self.piano.group(view, channel, emit);
                 }
@@ -858,13 +864,13 @@ impl Editor {
         }
         // D-124: the Browser takes a drop on one of its folders, the rack one on a row.
         let mut os_drop = self.os_drop.take();
-        self.library.drag = self.os_drag.filter(|_| self.browser_open);
-        self.library.drop = if self.browser_open {
+        self.browser.drag = self.os_drag.filter(|_| self.browser_open);
+        self.browser.drop = if self.browser_open {
             os_drop.take()
         } else {
             None
         };
-        self.timeline.rail.drag = self.os_drag;
+        self.timeline.rack.drag = self.os_drag;
         self.toolbar(ctx, view, clock, ready, emit);
         layer_strip(ctx, view, ready, emit);
 
@@ -947,19 +953,19 @@ impl Editor {
                     });
                 });
                 if collapse {
-                    self.library.collapse_all();
+                    self.browser.collapse_all();
                 }
                 // D-206: Samples | Patterns.
-                match self.library.tabs(ui) {
-                    library::BrowserTab::Samples => {
+                match self.browser.tabs(ui) {
+                    browser::BrowserTab::Samples => {
                         let target = self
                             .timeline
                             .channel
                             .and_then(|id| view.project.channel(id));
-                        self.library.show(ui, state, target, ready, emit);
+                        self.browser.show(ui, state, target, ready, emit);
                     }
-                    library::BrowserTab::Patterns => {
-                        self.library.patterns(
+                    browser::BrowserTab::Patterns => {
+                        self.browser.patterns(
                             ui,
                             view,
                             &mut self.timeline.clips,
@@ -974,7 +980,7 @@ impl Editor {
         if close_browser {
             self.browser_open = false;
         }
-        self.timeline.rail.drop = self.library.drop.take().or(os_drop);
+        self.timeline.rack.drop = self.browser.drop.take().or(os_drop);
         let names = state.settings.midi_maps.iter().map(|m| &m.name);
         if !names.clone().eq(self.inspector.midi_maps.iter()) {
             self.inspector.midi_maps = names.cloned().collect();
@@ -1002,10 +1008,10 @@ impl Editor {
             self.inspector_open = false;
         }
 
-        if !std::sync::Arc::ptr_eq(&self.timeline.rail.soundfonts, &state.soundfonts) {
-            self.timeline.rail.soundfonts = state.soundfonts.clone();
+        if !std::sync::Arc::ptr_eq(&self.timeline.rack.soundfonts, &state.soundfonts) {
+            self.timeline.rack.soundfonts = state.soundfonts.clone();
         }
-        self.timeline.rail.library = state.library.clone();
+        self.timeline.rack.library = state.library.clone();
         // D-106 (8): the piano roll's own panel goes after the side panels, so it spans
         // the timeline's column and its time axis lines up with the timeline's.
         let mut close_piano = false;
@@ -1035,12 +1041,12 @@ impl Editor {
             .show(ctx, |ui| {
                 self.timeline.show(ui, view, clock, ready, reduced, emit);
             });
-        if self.timeline.rail.drop.take().is_some() {
+        if self.timeline.rack.drop.take().is_some() {
             emit(Intent::Notice(i18n::t("editor-drop-where")));
         }
         if let Some(picker) = &mut self.presets {
             let (title, current, suggested) = match picker.target {
-                presets::PresetFor::Channel(Some(id)) => {
+                preset_picker::PresetFor::Channel(Some(id)) => {
                     let channel = view.project.channel(id);
                     let current = channel.and_then(|c| match &c.instrument {
                         Some(hs_core::InstrumentSource::SoundFont(sf))
@@ -1062,10 +1068,10 @@ impl Editor {
                         None,
                     )
                 }
-                presets::PresetFor::Channel(None) => {
+                preset_picker::PresetFor::Channel(None) => {
                     (i18n::t("presets-for-new-channel"), None, None)
                 }
-                presets::PresetFor::Import(source) => (
+                preset_picker::PresetFor::Import(source) => (
                     i18n::t("presets-for-midi-track"),
                     None,
                     match source {
@@ -1170,7 +1176,7 @@ impl Editor {
                         .selected_text(t::meta(format!("1/{}", self.timeline.divisor), t::TEXT))
                         .width(56.0)
                         .show_ui(ui, |ui| {
-                            for choice in grid::DIVISORS {
+                            for choice in ruler::DIVISORS {
                                 ui.selectable_value(
                                     &mut self.timeline.divisor,
                                     choice,
@@ -1182,7 +1188,7 @@ impl Editor {
                     widgets::describe(
                         snap,
                         &i18n::t("editor-snap-hint"),
-                        &keys::t("key-ctrl-wheel"),
+                        &shortcuts::t("key-ctrl-wheel"),
                     );
                     widgets::divider(ui);
 
@@ -1215,14 +1221,14 @@ impl Editor {
                             view.can_undo,
                             icons::ARROW_U_UP_LEFT,
                             i18n::t("editor-undo"),
-                            keys::label(Action::Undo),
+                            shortcuts::label(Shortcut::Undo),
                         ),
                         (
                             true,
                             view.can_redo,
                             icons::ARROW_U_UP_RIGHT,
                             i18n::t("editor-redo"),
-                            keys::label(Action::Redo),
+                            shortcuts::label(Shortcut::Redo),
                         ),
                     ] {
                         let response = ui
@@ -1254,7 +1260,7 @@ impl Editor {
                         if widgets::describe(
                             export,
                             &i18n::t("editor-export-hint"),
-                            keys::label(Action::Export),
+                            shortcuts::label(Shortcut::Export),
                         )
                         .clicked()
                         {
@@ -1272,7 +1278,7 @@ impl Editor {
                             if widgets::describe(response, &panel.summary(), panel.shortcut())
                                 .clicked()
                             {
-                                emit(Intent::Editor(Act::Toggle(panel)));
+                                emit(Intent::Editor(EditorAction::Toggle(panel)));
                             }
                         }
                         ui.min_rect().left()
@@ -1333,21 +1339,21 @@ fn transport(
         play.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
         });
-        if widgets::describe(play, &label, keys::label(Action::PlayPause)).clicked() {
+        if widgets::describe(play, &label, shortcuts::label(Shortcut::PlayPause)).clicked() {
             emit(Intent::TogglePlayback);
         }
         let stop = widgets::tool_button(ui, icons::STOP, &i18n::t("editor-stop"), false, None);
         if widgets::describe(
             stop,
             &i18n::t("editor-stop-hint"),
-            keys::label(Action::GoToStart),
+            shortcuts::label(Shortcut::GoToStart),
         )
         .clicked()
         {
             if clock.playing {
                 emit(Intent::TogglePlayback);
             }
-            emit(Intent::Editor(Act::GoToStart));
+            emit(Intent::Editor(EditorAction::GoToStart));
         }
     });
     let (bar, beat) = view.layer.grid.bar_beat(clock.position_ms);
@@ -1363,7 +1369,7 @@ fn transport(
                     jump_box(ui, view, clock, edit, timeline, emit)
                 } else {
                     ui.add(
-                        Label::new(t::mono_time(grid::timecode(clock.position_ms)))
+                        Label::new(t::mono_time(ruler::timecode(clock.position_ms)))
                             .selectable(false),
                     );
                     ui.add(
@@ -1445,7 +1451,7 @@ fn jump_box(
         return true;
     }
     if enter {
-        match grid::parse_jump_target(&edit.text, &view.layer.grid) {
+        match ruler::parse_jump_target(&edit.text, &view.layer.grid) {
             Some(ms) => {
                 let ms = ms.clamp(0.0, clock.length_ms.max(0.0));
                 timeline.jump(view, ms.round() as hs_core::Ms);
@@ -1506,13 +1512,13 @@ fn layer_strip(ctx: &Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
                                 (
                                     icons::CARET_DOWN,
                                     i18n::t("editor-next-issue"),
-                                    keys::label(Action::NextIssue),
+                                    shortcuts::label(Shortcut::NextIssue),
                                     false,
                                 ),
                                 (
                                     icons::CARET_UP,
                                     i18n::t("editor-previous-issue"),
-                                    keys::label(Action::PreviousIssue),
+                                    shortcuts::label(Shortcut::PreviousIssue),
                                     true,
                                 ),
                             ] {

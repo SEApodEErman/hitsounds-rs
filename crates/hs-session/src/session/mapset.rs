@@ -28,7 +28,7 @@ impl Session {
                     && (e.need_rescan()
                         || e.paths
                             .iter()
-                            .any(|p| is_osu(p) || crate::library::is_audio(p)))
+                            .any(|p| is_osu(p) || crate::library_folders::is_audio(p)))
             });
             if relevant {
                 on_change(&dir);

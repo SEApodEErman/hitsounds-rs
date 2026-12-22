@@ -5,10 +5,10 @@
 //! as data makes them testable here and gives undo/redo one place to live.
 
 use crate::channel::ROW_HEIGHTS;
-use crate::diff::{Override, TickPolicy};
+use crate::diff_profile::{Override, TickPolicy};
 use crate::instrument::{ChannelKind, InstrumentSource, Note, NoteKey};
-use crate::mute::SliderEndMute;
 use crate::project::{ExportSettings, StemOrigin};
+use crate::slider_end_mute::SliderEndMute;
 use crate::{Channel, ChannelId, Ms, Project, SampleSource, VolumeEnvelope, VolumePoint};
 use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};

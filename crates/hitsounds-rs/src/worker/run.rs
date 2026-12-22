@@ -17,7 +17,7 @@ use crate::{
 use hs_core::{ChannelKind, ChannelProps, DiffProps, Edit, InstrumentSource, SampleSource};
 use hs_session::keysounds::{Font, PresetInfo};
 use hs_session::midi_import::ImportChange;
-use hs_session::{Session, import, library, recovery, separation};
+use hs_session::{Session, import, library_folders, recovery, separation};
 use osu_format::{Hitsound, SampleSet};
 use std::{
     path::{Path, PathBuf},
@@ -72,7 +72,7 @@ impl State {
                 };
                 // Read it before making a project, so a file that can't be imported
                 // leaves nothing behind.
-                let (_source, dir) = hs_session::hs_import::read_source(&osu)?;
+                let (_source, dir) = hs_session::hitsound_import::read_source(&osu)?;
                 // D-66: the .osu's own folder, or its one sibling copy of the same set.
                 let mapset = match import::find_mapset(&dir) {
                     Some(dir) => dir,
@@ -415,7 +415,9 @@ impl State {
                     i18n::tf("worker-model-script-failed", &[("detail", detail.into())])
                 })?;
                 crate::platform::reveal(&script);
-                return Ok(Some(Outcome::Notice(crate::keys::t("worker-model-script"))));
+                return Ok(Some(Outcome::Notice(crate::shortcuts::t(
+                    "worker-model-script",
+                ))));
             }
             Job::ClearModel => {
                 self.change_settings(|settings| settings.set_separation_model(None))?;
@@ -977,7 +979,7 @@ impl State {
                 {
                     return Err(i18n::t("worker-not-in-library"));
                 }
-                let added = library::add_files(&folder, &files)?;
+                let added = library_folders::add_files(&folder, &files)?;
                 // D-195: the app's scanner re-reads just this folder, so the paths go
                 // back as the library has them, not as `canonicalize` gave them.
                 let roots = &self.settings.value.library;
@@ -995,7 +997,7 @@ impl State {
             Job::NewChannels(files) => {
                 let audio_files: Vec<PathBuf> = files
                     .into_iter()
-                    .filter(|f| f.is_file() && library::is_audio(f))
+                    .filter(|f| f.is_file() && library_folders::is_audio(f))
                     .collect();
                 if audio_files.is_empty() {
                     return Err(i18n::t("worker-choose-audio"));
@@ -1255,7 +1257,7 @@ fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Res
 }
 
 /// What D-124's copy did, in words.
-pub(super) fn added_notice(added: &library::Added, folder: &Path) -> String {
+pub(super) fn added_notice(added: &library_folders::Added, folder: &Path) -> String {
     let folder = folder.file_name().map_or_else(
         || folder.display().to_string(),
         |n| n.to_string_lossy().into(),

@@ -1,10 +1,10 @@
 //! List and restore direct-export backups from `<project_dir>/backups/` (D-19, D-149).
 
-use crate::disk::same_file;
 use crate::export::{ExportError, Manifest, audio_filename, osu_file, unix_ms};
-use crate::names::parse_sample_name;
-use crate::slider;
-use crate::write::{Change, commit, snapshot};
+use crate::safe_write::{Change, commit, snapshot};
+use crate::same_file::same_file;
+use crate::sample_names::parse_sample_name;
+use crate::slider_sounds;
 use hs_core::paths::{claim_owned, is_plain_name, name_key, same_file_name};
 use osu_format::OsuDocument;
 use serde::Serialize;
@@ -321,7 +321,7 @@ pub fn restore_backup(
                 })
                 .collect(),
             mapset_dir: manifest.mapset_dir.clone(),
-            sliders: slider::History::default(),
+            sliders: slider_sounds::History::default(),
             hitsound_diff: manifest.hitsound_diff.as_deref().and_then(restored_file),
         };
         if updated != manifest {
@@ -394,7 +394,7 @@ fn restore_targets<'a>(
 mod tests {
     use super::*;
     use crate::export::{execute, plan};
-    use crate::library::SampleLibrary;
+    use crate::sample_library::SampleLibrary;
     use crate::wav::encode_pcm16;
     use hs_audio::AudioBuffer;
     use hs_core::{Channel, DiffProfile, Project, SampleSource};
@@ -508,7 +508,7 @@ mod tests {
         assert!(mapset.join("soft-hitclap.wav").exists());
     }
 
-    use crate::disk::ignores_case;
+    use crate::same_file::ignores_case;
 
     /// The sample files in `dir`, by name, with their bytes.
     fn samples_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {

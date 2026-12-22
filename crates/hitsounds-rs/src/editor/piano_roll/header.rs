@@ -4,7 +4,7 @@ use super::{
     LEGEND_GLYPH, PianoRoll,
     layout::{HEADER_HEIGHT, source_label},
 };
-use crate::editor::{canvas::Timeline, rail};
+use crate::editor::{channel_rack, timeline::Timeline};
 use crate::{
     app::Intent,
     i18n, theme as t,
@@ -351,17 +351,17 @@ pub(super) fn choose_channel(
         widgets::help(ui, &i18n::t("piano-no-instruments-help"));
         ui.add_space(t::SMALL);
         ui.horizontal_wrapped(|ui| {
-            rail::kit_menu(
+            channel_rack::kit_menu(
                 ui,
-                timeline.rail.library.as_deref(),
+                timeline.rack.library.as_deref(),
                 None,
                 &i18n::t("piano-new-from-kit"),
                 emit,
             );
-            rail::soundfont_menu(
+            channel_rack::soundfont_menu(
                 ui,
-                &timeline.rail.soundfonts,
-                crate::editor::presets::PresetFor::Channel(None),
+                &timeline.rack.soundfonts,
+                crate::editor::preset_picker::PresetFor::Channel(None),
                 &i18n::t("piano-new-from-soundfont"),
                 emit,
             );

@@ -1,6 +1,6 @@
 //! The project file (`project.json`), stored outside the mapset folder (D-27).
 
-use crate::slider::{SliderDefaults, SliderSample};
+use crate::slider_samples::{SliderDefaults, SliderSample};
 use crate::{Channel, ChannelId, DiffProfile, Override};
 use osu_format::SampleSet;
 use serde::{Deserialize, Serialize};

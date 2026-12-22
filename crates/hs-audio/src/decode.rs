@@ -63,7 +63,7 @@ pub fn decode_file_with_mp3_trim(
 pub fn duration_ms(path: &Path) -> Result<u32, DecodeError> {
     let shown = path.display().to_string();
     // D-130: the probe reads the header with third-party code too.
-    crate::guard::catch(&shown, || duration_ms_unguarded(path)).map_err(|message| {
+    crate::catch_panic::catch(&shown, || duration_ms_unguarded(path)).map_err(|message| {
         DecodeError::Decode {
             path: shown,
             message,
@@ -134,7 +134,7 @@ fn decode(
     shown: String,
 ) -> Result<(AudioBuffer, Option<Mp3Trim>), DecodeError> {
     let name = shown.clone();
-    crate::guard::catch(&shown, || decode_unguarded(mss, ext, name, MAX_SAMPLES)).map_err(
+    crate::catch_panic::catch(&shown, || decode_unguarded(mss, ext, name, MAX_SAMPLES)).map_err(
         |message| DecodeError::Decode {
             path: shown,
             message,

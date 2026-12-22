@@ -3,7 +3,7 @@
 //! Every field applies on change as one undo step (D-43). Rows are a label on the left
 //! and a control on the right, grouped under plain section titles.
 
-use super::{Panel, canvas::Timeline, model::IssueKind};
+use super::{Panel, render_data::IssueKind, timeline::Timeline};
 use crate::{
     app::Intent,
     i18n, theme as t,
@@ -133,12 +133,12 @@ impl Inspector {
         // D-118: the import tab keeps its actions pinned under its own scroll area.
         if self.tab == Tab::Midi {
             if let Some(import) = &view.import {
-                super::midi::show(
+                super::midi_import_tab::show(
                     ui,
                     view,
                     import,
                     soundfonts,
-                    timeline.rail.library.as_deref(),
+                    timeline.rack.library.as_deref(),
                     &self.midi_maps,
                     clock,
                     ready,
@@ -149,7 +149,7 @@ impl Inspector {
         }
         if self.tab == Tab::Hitsounds {
             if let Some(import) = &view.hs_import {
-                super::hs_import::show(ui, view, import, ready, emit);
+                super::hitsound_import_tab::show(ui, view, import, ready, emit);
             }
             return close;
         }
@@ -166,7 +166,7 @@ impl Inspector {
                 Tab::Channel => {
                     if let Some(channel) = timeline.channel.and_then(|id| view.project.channel(id))
                     {
-                        let library = timeline.rail.library.as_deref();
+                        let library = timeline.rack.library.as_deref();
                         let level_open = timeline.level == Some(channel.id);
                         ui.add_enabled_ui(ready, |ui| {
                             channel_settings(

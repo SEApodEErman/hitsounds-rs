@@ -154,14 +154,14 @@ each at its own anchor, each as its own link.
   outside the view. Picking another instrument clears the selection and keeps the
   copied notes for pasting there. Editing a timeline lane switches back to hits.
   The Edit menu and command palette follow the same target.
-  Check `keys.rs` for clashes before binding the arrows;
+  Check `shortcuts.rs` for clashes before binding the arrows;
   every new shortcut must be rebindable (D-92).
 - **Group selection** (OQ-10, answered yes; in v1). Chords drawn or dragged by hand
   can end up a few ms apart, and in a difficulty each note must sit within 5 ms of
   the object (D-16), so a stray note goes unheard. The command fixes that:
   - **Where:** the piano roll's right-click menu on a selection, the Edit menu while
     the piano roll has focus, and the palette. Shortcut **Ctrl+G** (*Claude's call*;
-    nothing in `keys.rs` uses G today), rebindable.
+    nothing in `shortcuts.rs` uses G today), rebindable.
   - **Rule:** the same as import grouping (§12.11). `zip_events` over the selected
     notes, in time order (they're all on one channel), with the project's
     `export.grouping_leniency_ms`. A group takes its first note's time, each note
@@ -308,7 +308,7 @@ each at its own anchor, each as its own link.
 - **Overlap limit** (OQ-11, verified in stable, findings §13). Replaying a file doesn't
   cut it short, but each file allows 8 simultaneous playbacks (5 for built-in skin
   defaults), and one more takes over the playback that has run longest. The preview
-  mixer (`hs-audio/src/mixer.rs`) has the same limit, for D-26 parity (**built**,
+  mixer (`hs-audio/src/realtime_mixer.rs`) has the same limit, for D-26 parity (**built**,
   `Scheduled::max_voices`):
   - Count voices per buffer (`Arc<AudioBuffer>` identity, which is one export file).
   - At 8, the new voice replaces the one with the most frames played, stopping it on
@@ -436,7 +436,7 @@ off-grid note rounds; D-171) → merge duplicates.** Times are `f64` until then.
   - The time logic of `BeatGrid` (`snap`, `step_ms`, `bar_beat`, bar numbering,
     ticks) is now in `hs_core::grid` (**done**), so the import and the editor snap the
     same way; `BeatGrid::snap_within` is the import's snap over every divisor. The
-    colours stay in the UI crate (`editor/grid.rs`).
+    colours stay in the UI crate (`editor/ruler.rs`).
 - **Outside the song:** notes before 0 ms or after the song's end are dropped and
   counted in the summary.
 - **Duplicates after rounding:** the same sample channel and time keeps one hit. The
@@ -530,8 +530,8 @@ off-grid note rounds; D-171) → merge duplicates.** Times are `f64` until then.
 |---|---|
 | `hs-core` | `Note`, the channel kind and source types, note edits and the events invariant (`channel.rs`, `edit.rs`); expanding notes in `packing.rs`; `midi` (parsing with `midly`, tempo map, both timing modes, snap, grouping, mapping, the reload difference); `kit` (note-name parsing, middle-C guess, variant grouping and choice); the grid logic moved out of the UI |
 | `hs-audio` | `soundfont` (rendering with `rustysynth`); decoding tests for 32-bit float and integer WAVs with extra chunks |
-| `hs-session` | Kits in `library.rs`; copying kit keys; the render cache and worker jobs; the pending import (preview schedule with ghosts); `midi_links` watching and reload; saved drum and program maps and the SoundFont list in `settings.rs` |
-| `hitsounds-rs` | `editor/piano_roll.rs`; `editor/midi.rs` (the import tab); the instrument lane in `paint.rs` and `canvas.rs`; the rack row in `rail.rs`; Browser kit rows in `library.rs`; menus, palette entries, F10, file drop; App settings sections for SoundFonts and saved maps |
+| `hs-session` | Kits in `library_folders.rs`; copying kit keys; the render cache and worker jobs; the pending import (preview schedule with ghosts); `midi_links` watching and reload; saved drum and program maps and the SoundFont list in `settings.rs` |
+| `hitsounds-rs` | `editor/piano_roll.rs`; `editor/midi_import_tab.rs` (the import tab); the instrument lane in `paint.rs` and `timeline.rs`; the rack row in `channel_rack.rs`; Browser kit rows in `browser.rs`; menus, palette entries, F10, file drop; App settings sections for SoundFonts and saved maps |
 
 `osu-format`, `hs-core` and `hs-separate` stay pure (CLAUDE.md). Parsing MIDI bytes is
 pure; reading the file and walking kit folders happen in `hs-session`.

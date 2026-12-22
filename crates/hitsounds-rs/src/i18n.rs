@@ -889,7 +889,7 @@ mod tests {
             .collect();
         let missing: Vec<_> = named.difference(&english).collect();
         assert!(missing.is_empty(), "en.ftl lacks {missing:?}");
-        // `keys-action-*` ids are built from `Action::id`; keys.rs tests those.
+        // `keys-action-*` ids are built from `Shortcut::id`; shortcuts.rs tests those.
         let unused: Vec<_> = english
             .iter()
             .filter(|key| !key.starts_with("keys-action-") && !named.contains(*key))
@@ -1154,19 +1154,22 @@ mod tests {
             with_test_locale(locale, || {
                 let tag = locale.tag();
                 for (macos, os) in [(false, "windows"), (false, "linux"), (true, "macos")] {
-                    let zoom_in = crate::keys::t_for("menu-zoom-in-gesture", macos, os);
-                    let zoom_out = crate::keys::t_for("menu-zoom-out-gesture", macos, os);
+                    let zoom_in = crate::shortcuts::t_for("menu-zoom-in-gesture", macos, os);
+                    let zoom_out = crate::shortcuts::t_for("menu-zoom-out-gesture", macos, os);
                     let add_point =
-                        crate::keys::t_for("settings-adding-a-volume-point-takes", macos, os);
-                    let ui_scale =
-                        crate::keys::t_for("settings-makes-text-and-controls-larger", macos, os);
+                        crate::shortcuts::t_for("settings-adding-a-volume-point-takes", macos, os);
+                    let ui_scale = crate::shortcuts::t_for(
+                        "settings-makes-text-and-controls-larger",
+                        macos,
+                        os,
+                    );
                     let bind_help =
-                        crate::keys::t_for("settings-click-change-and-press-the", macos, os);
+                        crate::shortcuts::t_for("settings-click-change-and-press-the", macos, os);
                     // D-124's paste names the OS shortcut; Show in names its file manager.
-                    let paste = crate::keys::t_for("key-paste", macos, os);
-                    let browser = crate::keys::t_for("browser-reveal", macos, os);
-                    let shift_drag = crate::keys::t_for("key-shift-drag", macos, os);
-                    let midi_help = crate::keys::t_for("midi-offset-help", macos, os);
+                    let paste = crate::shortcuts::t_for("key-paste", macos, os);
+                    let browser = crate::shortcuts::t_for("browser-reveal", macos, os);
+                    let shift_drag = crate::shortcuts::t_for("key-shift-drag", macos, os);
+                    let midi_help = crate::shortcuts::t_for("midi-offset-help", macos, os);
                     let follow = t("settings-follow-the-windows-setting");
                     let following = t("settings-following-the-windows-animation-setting");
 
@@ -1235,7 +1238,7 @@ mod tests {
                         "settings-onnx-runtime-onnxruntime-dll-is",
                         "rail-no-runtime",
                     ] {
-                        let text = crate::keys::t_for(key, macos, os);
+                        let text = crate::shortcuts::t_for(key, macos, os);
                         assert!(
                             text.contains(expected_lib),
                             "{tag} ({os}) `{key}` missing {expected_lib}: {text}"
@@ -1246,14 +1249,14 @@ mod tests {
                         "settings-2-right-click-make-drums",
                         "worker-model-script",
                     ] {
-                        let text = crate::keys::t_for(key, macos, os);
+                        let text = crate::shortcuts::t_for(key, macos, os);
                         assert!(
                             text.contains(expected_script),
                             "{tag} ({os}) `{key}` missing {expected_script}: {text}"
                         );
                     }
                     let step1 =
-                        crate::keys::t_for("settings-1-write-the-script-explorer", macos, os);
+                        crate::shortcuts::t_for("settings-1-write-the-script-explorer", macos, os);
                     if os == "macos" {
                         assert!(
                             step1.contains("Finder") || step1.contains("访达"),

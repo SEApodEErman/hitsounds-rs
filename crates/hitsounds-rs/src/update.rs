@@ -761,7 +761,7 @@ fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), UpdateError> {
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(UpdateError::other)?;
     // D-130: a zip library panic is a failed update, not a crash at exit.
-    let names = hs_session::guard::catch("The update archive", || unpack(archive, &staging))
+    let names = hs_session::catch_panic::catch("The update archive", || unpack(archive, &staging))
         .map_err(UpdateError::other)
         .and_then(|unpacked| unpacked)
         .inspect_err(|_| {

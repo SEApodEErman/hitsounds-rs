@@ -19,9 +19,10 @@ impl Session {
         }
         let root = self.root().to_path_buf();
         let trust = self.trust.clone();
-        let pending = crate::hs_import::PendingHitsounds::new(path, &self.project, &root, &|p| {
-            trust.allows(p)
-        })?;
+        let pending =
+            crate::hitsound_import::PendingHitsounds::new(path, &self.project, &root, &|p| {
+                trust.allows(p)
+            })?;
         if self.hs_import.is_some() {
             self.clear_library();
         }
@@ -34,7 +35,7 @@ impl Session {
     /// Applies a change made in the hitsound import tab and plans again.
     pub fn change_hitsound_import(
         &mut self,
-        change: crate::hs_import::HsChange,
+        change: crate::hitsound_import::HsChange,
     ) -> Result<(), String> {
         let root = self.root().to_path_buf();
         let trust = self.trust.clone();
@@ -221,7 +222,7 @@ impl Session {
             return Err("No readable keys to play.".into());
         }
         let inputs: Vec<(&hs_audio::AudioBuffer, f32)> = parts.iter().map(|p| (p, 1.0)).collect();
-        let mixed = hs_audio::mix::mix(&inputs).map_err(err)?;
+        let mixed = hs_audio::offline_mix::mix(&inputs).map_err(err)?;
         self.playback.audition(&mixed, inst.volume)
     }
 
@@ -250,7 +251,7 @@ impl Session {
         if self.hs_import.is_none() {
             return;
         }
-        let mut reserved = crate::hs_import::existing_kit_names_on_disk(self.root());
+        let mut reserved = crate::hitsound_import::existing_kit_names_on_disk(self.root());
         for state in std::iter::once(&self.saved).chain(self.history.states()) {
             for ch in &state.channels {
                 if let Some(hs_core::InstrumentSource::Kit(k)) = &ch.instrument {

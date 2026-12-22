@@ -160,8 +160,8 @@ Initial release ships six locales:
    integrity + glyph-coverage test scaffolding.
 2. **Phase 2, shell, settings & dialogs (`en.ftl` extraction):** extract all strings in
    `views.rs` (menus, title/status bar, home/setup, App/Project settings, help, about,
-   toasts, separation card), `palette.rs` (with dual-language search), `mapsets.rs`,
-   `keys.rs`, `update.rs`, `crash.rs`, `main.rs`, and `export_view.rs`.
+   toasts, separation card), `palette.rs` (with dual-language search), `mapset_picker.rs`,
+   `shortcuts.rs`, `update.rs`, `crash.rs`, `main.rs`, and `export_view.rs`.
 3. **Phase 3, editor workspace (`en.ftl` extraction):** extract all strings in
    `editor/{mod,rail,canvas,paint,inspector,library,mixer,piano_roll,midi,hs_import,presets,model}.rs`,
    `widgets.rs`, `app.rs`, and `worker.rs` (mapping structured session/core/export
@@ -206,7 +206,7 @@ What shipped, where it differs from or adds to the plan above.
   `hs_core::channel::starter_drum_kit()` and are saved in the project as channel
   names, so a project reads the same whoever opens it.
 - **Core boundary (D-48):** `hs_session::Notice` and `hs_export::Notice` are structured
-  enums that `notices.rs` maps to Fluent keys. `update::UpdateError` keeps an
+  enums that `notice_text.rs` maps to Fluent keys. `update::UpdateError` keeps an
   `update-error-*` key plus any detail the system wrote, and formats only when shown,
   so a language switch re-renders it. The panic hook formats through
   `i18n::tf_in_panic`, which never blocks, panics or forces a lazy value, and falls

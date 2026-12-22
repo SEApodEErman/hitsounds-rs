@@ -6,7 +6,7 @@ use super::{
     layout::{overlaps, pack_rows, pattern_color, row_span},
     patterns::shifted,
 };
-use crate::editor::canvas::{Canvas, Viewport};
+use crate::editor::timeline::{Canvas, Viewport};
 use crate::{i18n, theme as t, widgets};
 use eframe::egui::{
     self, Align2, Button, FontId, Id, Rect, RichText, Sense, StrokeKind, Ui, WidgetInfo,
@@ -163,13 +163,13 @@ impl Clips {
 
     /// The active-pattern pill on the rack's Clips row (D-206): the pattern a stamp or a
     /// paint lays, picked here while the Browser is closed. Drawn after the rack.
-    pub(in crate::editor) fn rail_pill(&mut self, ui: &mut Ui, canvas: &Canvas<'_>) {
+    pub(in crate::editor) fn rack_pill(&mut self, ui: &mut Ui, canvas: &Canvas<'_>) {
         let g = canvas.geometry;
         let view = canvas.view;
         if g.clips.height() < PILL_HEIGHT || view.project.patterns.is_empty() {
             return;
         }
-        let right = g.rail.right() - t::GAP;
+        let right = g.rack.right() - t::GAP;
         let rect = Rect::from_min_size(
             pos2(right - PILL_WIDTH, g.clips.top() + 3.0),
             vec2(PILL_WIDTH, PILL_HEIGHT),
@@ -184,7 +184,7 @@ impl Clips {
         );
         let response = ui.interact(rect, Id::new("clips-active-pill"), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, &label));
-        let painter = ui.painter().with_clip_rect(g.rail);
+        let painter = ui.painter().with_clip_rect(g.rack);
         painter.rect(
             rect,
             rect.height() / 2.0,

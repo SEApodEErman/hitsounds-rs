@@ -105,7 +105,7 @@ impl PendingImport {
         layer: Option<String>,
     ) -> Result<Self, String> {
         // D-130: a parser panic on a damaged file is an error.
-        let midi = hs_audio::guard::catch("The MIDI file", || Midi::parse(bytes))?
+        let midi = hs_audio::catch_panic::catch("The MIDI file", || Midi::parse(bytes))?
             .map_err(|e| e.to_string())?;
         if midi.notes.is_empty() {
             return Err(format!("{} has no notes.", file_name(path)));

@@ -133,7 +133,8 @@ pub fn dialog(
                                 .chain(state.active.iter().flat_map(|p| &p.warnings))
                             {
                                 ui.label(
-                                    t::muted(crate::notices::session(warning)).color(t::WARNING),
+                                    t::muted(crate::notice_text::session(warning))
+                                        .color(t::WARNING),
                                 );
                                 ui.separator();
                             }

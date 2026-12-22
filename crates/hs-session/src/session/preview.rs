@@ -2,7 +2,7 @@
 
 use super::Session;
 use crate::playback::Waveform;
-use hs_audio::Command;
+use hs_audio::MixerCommand;
 use hs_core::Ms;
 use hs_core::project::Monitor;
 use hs_export::PreviewDiff;
@@ -153,7 +153,7 @@ impl Session {
     /// Applies the listening levels to playback (D-77). Monitoring only.
     pub fn set_levels(&self, levels: &crate::settings::Levels) -> Result<(), String> {
         let (music, hitsounds, auditions) = levels.gains();
-        self.playback.command(Command::SetVolumes {
+        self.playback.command(MixerCommand::SetVolumes {
             music,
             hitsounds,
             auditions,
@@ -162,7 +162,7 @@ impl Session {
 
     /// D-90: whether the song keeps its pitch below 1x. Monitoring only.
     pub fn set_keep_pitch(&self, on: bool) -> Result<(), String> {
-        self.playback.command(Command::SetKeepPitch(on))
+        self.playback.command(MixerCommand::SetKeepPitch(on))
     }
 
     pub fn transport(&self, action: Transport) -> Result<(), String> {
@@ -178,10 +178,12 @@ impl Session {
             Transport::Rate { .. } => {}
         }
         self.playback.command(match action {
-            Transport::Play => Command::Play,
-            Transport::Pause => Command::Pause,
-            Transport::Seek { ms } => Command::Seek(if ms.is_finite() { ms.max(0.0) } else { 0.0 }),
-            Transport::Rate { rate } => Command::SetRate(if rate.is_finite() {
+            Transport::Play => MixerCommand::Play,
+            Transport::Pause => MixerCommand::Pause,
+            Transport::Seek { ms } => {
+                MixerCommand::Seek(if ms.is_finite() { ms.max(0.0) } else { 0.0 })
+            }
+            Transport::Rate { rate } => MixerCommand::SetRate(if rate.is_finite() {
                 rate.clamp(0.25, 1.0)
             } else {
                 1.0

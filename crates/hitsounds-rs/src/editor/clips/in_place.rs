@@ -2,7 +2,7 @@
 //! change the pattern (D-206).
 
 use super::{Clips, layout::pattern_color, patterns::relaid};
-use crate::editor::canvas::edit;
+use crate::editor::timeline::edit;
 use crate::{
     app::Intent,
     i18n, theme as t,

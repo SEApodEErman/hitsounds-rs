@@ -7,15 +7,15 @@ use super::{
     samples::{blank_sample, sample_file, single_source},
     write::audio_filename,
 };
-use crate::apply::apply_hits_with_default;
-use crate::checks::{SampleIssue, auto_fix_with, is_sustained_stem};
-use crate::disk::same_file;
-use crate::library::{SampleLibrary, describe};
-use crate::names::{SampleName, parse_sample_name};
+use crate::diff_plan::{DiffPlan, apply_body_anti_leakage, build_schema};
 use crate::notice::Notice;
-use crate::plan::{DiffPlan, apply_body_anti_leakage, build_schema};
+use crate::same_file::same_file;
+use crate::sample_checks::{SampleIssue, auto_fix_with, is_sustained_stem};
+use crate::sample_library::{SampleLibrary, describe};
+use crate::sample_names::{SampleName, parse_sample_name};
 use crate::simulate::edge_sounds;
-use crate::slider::{self, SliderPlaying};
+use crate::slider_sounds::{self, SliderPlaying};
+use crate::write_hits::apply_hits_with_default;
 use hs_core::import::general_sample_set;
 use hs_core::packing::{self, CustomIndex, SliderSound, Source, SourceMix};
 use hs_core::paths::{claim_owned, name_key, owns, same_file_name};
@@ -151,7 +151,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         inputs: BTreeMap::new(),
         retained: Vec::new(),
         targets: BTreeMap::new(),
-        sliders: slider::History::default(),
+        sliders: slider_sounds::History::default(),
     };
 
     if let (Ok(proj), Ok(ms)) = (project_dir.canonicalize(), mapset.canonicalize())
@@ -171,10 +171,10 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     let previous_sliders = if manifest.applies_to(mapset) {
         manifest.sliders.clone()
     } else {
-        slider::History::default()
+        slider_sounds::History::default()
     };
     out.sliders = previous_sliders.clone();
-    out.inputs = match crate::write::snapshot(mapset, |file| {
+    out.inputs = match crate::safe_write::snapshot(mapset, |file| {
         osu_file(file) || parse_sample_name(file).is_some()
     }) {
         Ok(inputs) => inputs,
@@ -438,11 +438,11 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     // only what the hits asked for, so later exports still merge freely.
     let unfilled = schema.clone();
     let default_hitnormal = &settings.default_hitnormal;
-    let default_fill = crate::plan::default_fill_source(default_hitnormal);
-    crate::plan::fill_default_hitnormals(
+    let default_fill = crate::diff_plan::default_fill_source(default_hitnormal);
+    crate::diff_plan::fill_default_hitnormals(
         &mut schema,
         default_hitnormal,
-        &crate::plan::default_fill_sets(default_hitnormal, false),
+        &crate::diff_plan::default_fill_sets(default_hitnormal, false),
         None,
     );
     let mut base_indices: BTreeSet<u32> = BTreeSet::new();
@@ -485,7 +485,10 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         let before: Vec<String> = objects.iter().map(|o| o.serialize()).collect();
         let greenlines_before = points.iter().filter(|t| !t.uninherited).count();
         previous_sliders.restore(file, &mut objects, &mut points);
-        let body_fields: Vec<_> = objects.iter().map(slider::BodyFields::read).collect();
+        let body_fields: Vec<_> = objects
+            .iter()
+            .map(slider_sounds::BodyFields::read)
+            .collect();
         let general_set = general_sample_set(&p.doc);
         apply_hits_with_default(
             &p.plan.timeline,
@@ -498,7 +501,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         );
         let expected_edges = edge_sounds(&p.plan.timeline, &objects, &points, general_set);
         if direct && p.profile.is_some() {
-            let mid_edits = slider::apply(
+            let mid_edits = slider_sounds::apply(
                 &p.plan.timeline,
                 &mut objects,
                 &mut points,
@@ -640,7 +643,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
 
         let tl = &p.plan.timeline;
         let mut tick_circles = Vec::new();
-        for (tick, hit, index) in slider::assigned_ticks(tl, &p.plan.resolved, &indices) {
+        for (tick, hit, index) in slider_sounds::assigned_ticks(tl, &p.plan.resolved, &indices) {
             let expected = SliderPlaying {
                 set: hit.normal_set,
                 sound: SliderSound::Tick,
@@ -648,7 +651,8 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 volume: hit.volume,
             };
             let stem = if direct {
-                let played = slider::tick_at(tick, &written_objects, &written_points, general_set);
+                let played =
+                    slider_sounds::tick_at(tick, &written_objects, &written_points, general_set);
                 if played != expected {
                     out.problems.push(Notice::TickMismatch {
                         file: file.clone(),
@@ -687,8 +691,12 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             }
         };
         if direct {
-            let slide_spans =
-                slider::slides_with_object(tl, &written_objects, &written_points, general_set);
+            let slide_spans = slider_sounds::slides_with_object(
+                tl,
+                &written_objects,
+                &written_points,
+                general_set,
+            );
             for &(_, _, _, playing) in &slide_spans {
                 if playing.index == 0 {
                     continue;
@@ -712,7 +720,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
                 }
             }
             for &tick in &tl.ticks {
-                record_default_slider(slider::tick_at(
+                record_default_slider(slider_sounds::tick_at(
                     tick,
                     &written_objects,
                     &written_points,
@@ -721,7 +729,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             }
             // D-144: verify every custom SliderBody span resolved to its intended sample.
             // A tail greenline within `apply_hits`'s 2 ms fuzziness activates up to
-            // `HITSOUND_LOOKAHEAD_MS + 2` ms before `tail_time`, matching `slider::apply`'s
+            // `HITSOUND_LOOKAHEAD_MS + 2` ms before `tail_time`, matching `slider_sounds::apply`'s
             // mid-slider tail guard.
             const TAIL_VERIFY_GUARD_MS: hs_core::Ms =
                 osu_format::timing::HITSOUND_LOOKAHEAD_MS as hs_core::Ms + 2;
@@ -888,10 +896,10 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         (!base_indices.is_empty()).then_some(&base_indices)
     };
     if let Some(only) = coverage {
-        for (stem, mixes) in crate::plan::fill_default_hitnormals(
+        for (stem, mixes) in crate::diff_plan::fill_default_hitnormals(
             &mut schema,
             default_hitnormal,
-            &crate::plan::default_fill_sets(default_hitnormal, true),
+            &crate::diff_plan::default_fill_sets(default_hitnormal, true),
             Some(only),
         ) {
             needed.entry(stem).or_insert(mixes);

@@ -3,9 +3,9 @@
 use super::{Emit, Shell};
 use crate::{
     app::{Dialog, Intent},
-    editor::{Act, Panel, Tool, grid::DIVISORS},
+    editor::{EditorAction, Panel, Tool, ruler::DIVISORS},
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t,
     worker::Job,
 };
@@ -14,8 +14,8 @@ use egui_phosphor::regular as icons;
 use hs_core::project::Monitor;
 
 /// A hover text with the action's current key, if it has one (D-92).
-pub(super) fn shortcut_hint(text: &str, action: Action) -> String {
-    match keys::label(action) {
+pub(super) fn shortcut_hint(text: &str, action: Shortcut) -> String {
+    match shortcuts::label(action) {
         "" => text.to_owned(),
         key => format!("{text} ({key})"),
     }
@@ -80,7 +80,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-new-project-from-mapset"),
-            keys::label(Action::NewProject),
+            shortcuts::label(Shortcut::NewProject),
             ok,
         ) {
             emit(Intent::Job(Job::Create));
@@ -91,7 +91,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-open-project"),
-            keys::label(Action::OpenProject),
+            shortcuts::label(Shortcut::OpenProject),
             ok,
         ) {
             emit(Intent::Job(Job::Open));
@@ -123,7 +123,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-save-project"),
-            keys::label(Action::Save),
+            shortcuts::label(Shortcut::Save),
             open,
         ) {
             emit(Intent::Job(Job::Save));
@@ -131,7 +131,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-close-project"),
-            keys::label(Action::CloseProject),
+            shortcuts::label(Shortcut::CloseProject),
             open,
         ) {
             emit(Intent::Job(Job::Close));
@@ -144,7 +144,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         } else if item(
             ui,
             &i18n::t("menu-export"),
-            keys::label(Action::Export),
+            shortcuts::label(Shortcut::Export),
             editing,
         ) {
             emit(Intent::OpenExport);
@@ -206,13 +206,13 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-app-settings"),
-            keys::label(Action::Settings),
+            shortcuts::label(Shortcut::Settings),
             true,
         ) {
             emit(Intent::Show(Dialog::Settings));
         }
         ui.separator();
-        if item(ui, &i18n::t("menu-exit"), keys::exit_label(), true) {
+        if item(ui, &i18n::t("menu-exit"), shortcuts::exit_label(), true) {
             emit(Intent::Exit);
         }
     });
@@ -221,7 +221,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-undo"),
-            keys::label(Action::Undo),
+            shortcuts::label(Shortcut::Undo),
             open && project.is_some_and(|p| p.can_undo),
         ) {
             emit(Intent::Job(Job::History { redo: false }));
@@ -229,7 +229,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-redo"),
-            keys::label(Action::Redo),
+            shortcuts::label(Shortcut::Redo),
             open && project.is_some_and(|p| p.can_redo),
         ) {
             emit(Intent::Job(Job::History { redo: true }));
@@ -243,13 +243,13 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &label("menu-select-all-hits", "piano-select-all"),
-            keys::label(Action::SelectAll),
+            shortcuts::label(Shortcut::SelectAll),
             editing,
         ) {
-            emit(Intent::Editor(Act::SelectAll));
+            emit(Intent::Editor(EditorAction::SelectAll));
         }
         if item(ui, &i18n::t("menu-deselect"), "Esc", selected) {
-            emit(Intent::Editor(Act::Deselect));
+            emit(Intent::Editor(EditorAction::Deselect));
         }
         let delete_label = if clips {
             i18n::t("menu-delete-clips")
@@ -261,10 +261,10 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &delete_label,
-            keys::label(Action::DeleteSelection),
+            shortcuts::label(Shortcut::DeleteSelection),
             selected,
         ) {
-            emit(Intent::Editor(Act::DeleteSelection));
+            emit(Intent::Editor(EditorAction::DeleteSelection));
         }
         ui.separator();
         if item(
@@ -274,10 +274,10 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             } else {
                 label("menu-cut-selected-hits", "piano-cut-selected")
             },
-            keys::cut_label(),
+            shortcuts::cut_label(),
             selected,
         ) {
-            emit(Intent::Editor(Act::Cut));
+            emit(Intent::Editor(EditorAction::Cut));
         }
         if item(
             ui,
@@ -286,29 +286,29 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             } else {
                 label("menu-copy-selected-hits", "piano-copy-selected")
             },
-            keys::copy_label(),
+            shortcuts::copy_label(),
             selected,
         ) {
-            emit(Intent::Editor(Act::Copy));
+            emit(Intent::Editor(EditorAction::Copy));
         }
         let copied = editor.is_some_and(|status| status.copied > 0);
         if item(
             ui,
             &i18n::t("menu-paste-at-the-playhead"),
-            keys::paste_label(),
+            shortcuts::paste_label(),
             editing && copied,
         ) {
-            emit(Intent::Editor(Act::Paste));
+            emit(Intent::Editor(EditorAction::Paste));
         }
         ui.separator();
         let channel = editor.and_then(|status| status.channel);
         if item(
             ui,
             &label("menu-place-hit-at-the-playhead", "piano-place-at-playhead"),
-            keys::label(Action::PlaceHit),
+            shortcuts::label(Shortcut::PlaceHit),
             channel.is_some() && (!editing_notes || base),
         ) {
-            emit(Intent::Editor(Act::PlaceAtPlayhead));
+            emit(Intent::Editor(EditorAction::PlaceAtPlayhead));
         }
         // §12.5: Group selection sits in the Edit menu while the piano roll is open.
         if editor.is_some_and(|status| status.piano) {
@@ -316,29 +316,29 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             if item(
                 ui,
                 &i18n::t("menu-group-selected-notes-into-moments"),
-                keys::label(Action::GroupNotes),
+                shortcuts::label(Shortcut::GroupNotes),
                 base && notes >= 2,
             ) {
-                emit(Intent::Editor(Act::GroupNotes));
+                emit(Intent::Editor(EditorAction::GroupNotes));
             }
         }
         ui.separator();
         // D-183: patterns are found by name, not only by a right-click on empty lane.
         let hits = editor.is_some_and(|status| status.selected_hits > 0);
         if item(ui, &i18n::t("menu-make-pattern"), "", base && hits) {
-            emit(Intent::Editor(Act::MakePattern));
+            emit(Intent::Editor(EditorAction::MakePattern));
         }
         if item(ui, &i18n::t("menu-new-pattern"), "", base) {
-            emit(Intent::Editor(Act::NewPattern));
+            emit(Intent::Editor(EditorAction::NewPattern));
         }
         // D-206
         if item(
             ui,
             &i18n::t("menu-duplicate-clip"),
-            keys::label(Action::DuplicateClip),
+            shortcuts::label(Shortcut::DuplicateClip),
             base && clips,
         ) {
-            emit(Intent::Editor(Act::DuplicateClip));
+            emit(Intent::Editor(EditorAction::DuplicateClip));
         }
         let looping = editor.is_some_and(|s| s.looping);
         if item(
@@ -351,7 +351,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing && (looping || project.is_some_and(|p| !p.project.patterns.is_empty())),
         ) {
-            emit(Intent::Editor(Act::LoopPattern));
+            emit(Intent::Editor(EditorAction::LoopPattern));
         }
         ui.separator();
         if item(ui, &i18n::t("menu-add-channel"), "", editing) {
@@ -368,7 +368,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             channel.is_some(),
         ) && let Some(id) = channel
         {
-            emit(Intent::Editor(Act::Rename(id)));
+            emit(Intent::Editor(EditorAction::Rename(id)));
         }
         // D-179, D-185: the channel's volume curve on the Hit volume lane.
         if item(
@@ -378,7 +378,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             channel.is_some(),
         ) && let Some(id) = channel
         {
-            emit(Intent::Editor(Act::EditLevel(Some(id))));
+            emit(Intent::Editor(EditorAction::EditLevel(Some(id))));
         }
     });
 
@@ -386,28 +386,28 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         for panel in Panel::ALL {
             let on = editor.is_some_and(|status| status.open(panel));
             if check(ui, on, &panel.label(), panel.shortcut(), editing) {
-                emit(Intent::Editor(Act::Toggle(panel)));
+                emit(Intent::Editor(EditorAction::Toggle(panel)));
             }
         }
         ui.separator();
         if item(
             ui,
             &i18n::t("menu-zoom-in"),
-            &keys::t("menu-zoom-in-gesture"),
+            &shortcuts::t("menu-zoom-in-gesture"),
             editing,
         ) {
-            emit(Intent::Editor(Act::ZoomIn));
+            emit(Intent::Editor(EditorAction::ZoomIn));
         }
         if item(
             ui,
             &i18n::t("menu-zoom-out"),
-            &keys::t("menu-zoom-out-gesture"),
+            &shortcuts::t("menu-zoom-out-gesture"),
             editing,
         ) {
-            emit(Intent::Editor(Act::ZoomOut));
+            emit(Intent::Editor(EditorAction::ZoomOut));
         }
         if item(ui, &i18n::t("menu-fit-the-whole-song"), "", editing) {
-            emit(Intent::Editor(Act::Fit));
+            emit(Intent::Editor(EditorAction::Fit));
         }
         if check(
             ui,
@@ -416,7 +416,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing,
         ) {
-            emit(Intent::Editor(Act::Follow));
+            emit(Intent::Editor(EditorAction::Follow));
         }
         // D-122: the lanes scroll under a still playhead, as in the osu! editor.
         if check(
@@ -426,16 +426,16 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing && editor.is_some_and(|status| status.follow),
         ) {
-            emit(Intent::Editor(Act::KeepPlayhead));
+            emit(Intent::Editor(EditorAction::KeepPlayhead));
         }
         if check(
             ui,
             editor.is_some_and(|status| status.waveform),
             &i18n::t("menu-show-the-waveform"),
-            keys::label(Action::ToggleWaveform),
+            shortcuts::label(Shortcut::ToggleWaveform),
             editing,
         ) {
-            emit(Intent::Editor(Act::Waveform));
+            emit(Intent::Editor(EditorAction::Waveform));
         }
         // D-191: the Clips strip takes height on small windows; hide it here.
         let patterns = project.is_some_and(|p| !p.project.patterns.is_empty());
@@ -446,7 +446,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing && patterns,
         ) {
-            emit(Intent::Editor(Act::ClipsStrip));
+            emit(Intent::Editor(EditorAction::ClipsStrip));
         }
         ui.separator();
         // D-185: layout for every row at once.
@@ -457,7 +457,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing && groups.iter().any(|g| !g.folded),
         ) {
-            emit(Intent::Editor(Act::FoldGroups(true)));
+            emit(Intent::Editor(EditorAction::FoldGroups(true)));
         }
         if item(
             ui,
@@ -465,7 +465,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing && groups.iter().any(|g| g.folded),
         ) {
-            emit(Intent::Editor(Act::FoldGroups(false)));
+            emit(Intent::Editor(EditorAction::FoldGroups(false)));
         }
         let resized =
             project.is_some_and(|p| p.project.channels.iter().any(|c| c.row_height.is_some()));
@@ -475,7 +475,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             "",
             editing && resized,
         ) {
-            emit(Intent::Editor(Act::ResetRowHeights));
+            emit(Intent::Editor(EditorAction::ResetRowHeights));
         }
         ui.separator();
         ui.add_enabled_ui(editing, |ui| {
@@ -520,7 +520,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 if item(
                     ui,
                     &i18n::t("menu-larger"),
-                    keys::label(Action::ScaleUp),
+                    shortcuts::label(Shortcut::ScaleUp),
                     next.is_some(),
                 ) {
                     emit(Intent::Job(Job::UiScale(next)));
@@ -529,7 +529,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 if item(
                     ui,
                     &i18n::t("menu-smaller"),
-                    keys::label(Action::ScaleDown),
+                    shortcuts::label(Shortcut::ScaleDown),
                     next.is_some(),
                 ) {
                     emit(Intent::Job(Job::UiScale(next)));
@@ -537,7 +537,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 ui.separator();
                 for option in t::UI_SCALES {
                     let shortcut = if option == 1.0 {
-                        keys::label(Action::ScaleReset)
+                        shortcuts::label(Shortcut::ScaleReset)
                     } else {
                         ""
                     };
@@ -552,7 +552,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-command-palette"),
-            keys::label(Action::Palette),
+            shortcuts::label(Shortcut::Palette),
             true,
         ) {
             emit(Intent::Show(Dialog::Palette));
@@ -563,7 +563,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         for tool in Tool::ALL {
             let on = editor.is_some_and(|status| status.tool == tool);
             if check(ui, on, &tool.label(), tool.shortcut(), editing) {
-                emit(Intent::Editor(Act::Tool(tool)));
+                emit(Intent::Editor(EditorAction::Tool(tool)));
             }
         }
         ui.separator();
@@ -572,7 +572,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                 for divisor in DIVISORS {
                     let on = editor.is_some_and(|status| status.divisor == divisor);
                     if check(ui, on, &format!("1/{divisor}"), "", true) {
-                        emit(Intent::Editor(Act::Snap(divisor)));
+                        emit(Intent::Editor(EditorAction::Snap(divisor)));
                     }
                 }
             });
@@ -581,7 +581,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
                     return;
                 };
                 let stems = project.stem_ready && project.project.audio.monitor == Monitor::Stems;
-                let toggle = keys::label(Action::ToggleMonitor);
+                let toggle = shortcuts::label(Shortcut::ToggleMonitor);
                 if check(ui, !stems, &i18n::t("menu-song"), toggle, true) && stems {
                     emit(Intent::Job(Job::Monitor(Monitor::Original)));
                 }
@@ -651,7 +651,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-next-issue"),
-            keys::label(Action::NextIssue),
+            shortcuts::label(Shortcut::NextIssue),
             reviewing,
         ) {
             emit(Intent::StepIssue { backwards: false });
@@ -659,7 +659,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-previous-issue"),
-            keys::label(Action::PreviousIssue),
+            shortcuts::label(Shortcut::PreviousIssue),
             reviewing,
         ) {
             emit(Intent::StepIssue { backwards: true });
@@ -670,27 +670,27 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-previous-bookmark"),
-            keys::label(Action::PreviousBookmark),
+            shortcuts::label(Shortcut::PreviousBookmark),
             bookmarked,
         ) {
-            emit(Intent::Editor(Act::PreviousBookmark));
+            emit(Intent::Editor(EditorAction::PreviousBookmark));
         }
         if item(
             ui,
             &i18n::t("menu-next-bookmark"),
-            keys::label(Action::NextBookmark),
+            shortcuts::label(Shortcut::NextBookmark),
             bookmarked,
         ) {
-            emit(Intent::Editor(Act::NextBookmark));
+            emit(Intent::Editor(EditorAction::NextBookmark));
         }
         ui.separator();
         if item(
             ui,
             &i18n::t("menu-go-to-the-start"),
-            keys::label(Action::GoToStart),
+            shortcuts::label(Shortcut::GoToStart),
             editing,
         ) {
-            emit(Intent::Editor(Act::GoToStart));
+            emit(Intent::Editor(EditorAction::GoToStart));
         }
         if item(ui, &i18n::t("menu-refresh-from-the-mapset"), "", open) {
             emit(Intent::Job(Job::Refresh { automatic: false }));
@@ -712,7 +712,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-gestures-and-shortcuts"),
-            keys::label(Action::Help),
+            shortcuts::label(Shortcut::Help),
             true,
         ) {
             emit(Intent::Show(Dialog::Help));
@@ -720,7 +720,7 @@ pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
         if item(
             ui,
             &i18n::t("menu-command-palette"),
-            keys::label(Action::Palette),
+            shortcuts::label(Shortcut::Palette),
             true,
         ) {
             emit(Intent::Show(Dialog::Palette));

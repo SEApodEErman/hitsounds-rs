@@ -17,7 +17,7 @@ way to drop the difficulty.
 
 | ID | Decision |
 |---|---|
-| D-174 | **Left and Right step the playhead a snap, as in osu!'s editor** (user, 2026-12-12, from tester feedback; extends D-42). `Action::SeekBack` and `Action::SeekForward`, rebindable (D-92), in the Playback group, and they repeat while held. A press moves exactly as one wheel notch does: one snap of the current divisor while paused, a beat while playing, chained across quick presses (D-92), and the view follows when Follow is on. They work in the piano roll too, where Up and Down still transpose. Shift+arrows are left unbound (D-191 binds them to four snaps). |
+| D-174 | **Left and Right step the playhead a snap, as in osu!'s editor** (user, 2026-12-12, from tester feedback; extends D-42). `Shortcut::SeekBack` and `Shortcut::SeekForward`, rebindable (D-92), in the Playback group, and they repeat while held. A press moves exactly as one wheel notch does: one snap of the current divisor while paused, a beat while playing, chained across quick presses (D-92), and the view follows when Follow is on. They work in the piano roll too, where Up and Down still transpose. Shift+arrows are left unbound (D-191 binds them to four snaps). |
 
 ## Channel rows (2026-12-12)
 

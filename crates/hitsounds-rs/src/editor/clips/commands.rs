@@ -4,7 +4,7 @@ use super::{
     Clips,
     patterns::{put_clips, shifted},
 };
-use crate::editor::canvas::edit;
+use crate::editor::timeline::edit;
 use crate::{app::Intent, i18n, views::Emit, worker::ProjectView};
 use hs_core::{Clip, Edit, Ms, PatternId, pattern::TICKS_PER_BEAT};
 

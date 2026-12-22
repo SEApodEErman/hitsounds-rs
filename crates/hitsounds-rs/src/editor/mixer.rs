@@ -7,12 +7,12 @@
 //! Every fader here also turns with the wheel under the pointer (D-200).
 
 use super::{
-    canvas::{edit, envelope},
-    rail::{set_name, sound_name},
+    channel_rack::{set_name, sound_name},
+    timeline::{edit, envelope},
 };
 use crate::{
     app::Intent,
-    i18n, keys, theme as t,
+    i18n, shortcuts, theme as t,
     views::Emit,
     widgets::{self, Hint},
     worker::Job,
@@ -109,8 +109,8 @@ pub fn show(
                                 t::DIM,
                             );
                             // D-187: the channel's rule and volume curve, as on its row.
-                            let marks = super::rail::state_marks(channel);
-                            super::rail::paint_state_marks(
+                            let marks = super::channel_rack::state_marks(channel);
+                            super::channel_rack::paint_state_marks(
                                 &p,
                                 &marks,
                                 rect.right() - 4.0,
@@ -165,9 +165,9 @@ pub fn show(
                                         ],
                                     ))
                                     .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
-                                    .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
+                                    .key(shortcuts::t("key-shift-drag"), i18n::t("rail-do-fine"))
                                     .key(
-                                        keys::t("help-sheet-wheel-shift-wheel"),
+                                        shortcuts::t("help-sheet-wheel-shift-wheel"),
                                         i18n::t("rail-do-change"),
                                     )
                                     .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
@@ -469,9 +469,9 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
                     &[("volume", (shown * 100.0).round().into())],
                 ))
                 .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
-                .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
+                .key(shortcuts::t("key-shift-drag"), i18n::t("rail-do-fine"))
                 .key(
-                    keys::t("help-sheet-wheel-shift-wheel"),
+                    shortcuts::t("help-sheet-wheel-shift-wheel"),
                     i18n::t("rail-do-change"),
                 )
                 .key(i18n::t("key-double-click"), i18n::t("rail-do-reset")),

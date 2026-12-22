@@ -2,9 +2,9 @@
 
 use super::committed;
 use crate::editor::{
-    canvas::{Timeline, edit},
-    grid::timecode,
-    rail::{DragItem, set_name},
+    channel_rack::{DragItem, set_name},
+    ruler::timecode,
+    timeline::{Timeline, edit},
 };
 use crate::{
     app::Intent,

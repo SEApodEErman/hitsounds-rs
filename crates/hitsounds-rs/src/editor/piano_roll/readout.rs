@@ -6,11 +6,11 @@ use super::{
     layout::{Frame, key_name},
 };
 use crate::editor::{
-    canvas::{Timeline, Tool, edit},
-    grid,
+    ruler,
+    timeline::{Timeline, Tool, edit},
 };
 use crate::{
-    i18n, keys, theme as t,
+    i18n, shortcuts, theme as t,
     views::Emit,
     widgets::{self, Hint},
 };
@@ -56,7 +56,7 @@ impl PianoRoll {
                     "piano-note-velocity",
                     &[
                         ("note", key_name(channel, note.key).into()),
-                        ("time", grid::timecode(f64::from(note.time)).into()),
+                        ("time", ruler::timecode(f64::from(note.time)).into()),
                         ("velocity", (note.volume * 100.0).round().into()),
                     ],
                 ),
@@ -68,7 +68,7 @@ impl PianoRoll {
                 "piano-note",
                 &[
                     ("note", key_name(channel, note.key).into()),
-                    ("time", grid::timecode(f64::from(note.time)).into()),
+                    ("time", ruler::timecode(f64::from(note.time)).into()),
                     ("length", note.length.into()),
                     ("velocity", (note.volume * 100.0).round().into()),
                 ],
@@ -86,11 +86,11 @@ impl PianoRoll {
                     ("note", key_name(channel, key).into()),
                     (
                         "time",
-                        grid::timecode(f64::from(timeline.snap(frame.view, time))).into(),
+                        ruler::timecode(f64::from(timeline.snap(frame.view, time))).into(),
                     ),
                 ],
             ),
-            None => grid::timecode(time),
+            None => ruler::timecode(time),
         }
     }
 
@@ -144,7 +144,7 @@ impl PianoRoll {
             (_, Some(_)) => line
                 .key(i18n::t("key-drag"), i18n::t("canvas-do-move"))
                 .key(
-                    keys::t("key-ctrl-click"),
+                    shortcuts::t("key-ctrl-click"),
                     i18n::t("canvas-do-add-to-selection"),
                 )
                 .key(i18n::t("key-right-click"), i18n::t("canvas-do-delete")),

@@ -1,7 +1,7 @@
 //! The whole workspace at its smallest window, in every language (D-153), and the palette.
 
 use super::{Fixture, Workspace, clips::with_clip, roll::with_piano, workspace_at};
-use crate::editor::{Act, grid::BeatGrid, model::Layer};
+use crate::editor::{EditorAction, render_data::Layer, ruler::BeatGrid};
 use crate::theme;
 use eframe::egui;
 use egui_kittest::{Harness, kittest::Queryable};
@@ -37,8 +37,8 @@ pub(super) fn check_workspace(
 
 /// design.md §15.3, §15.6: a difficulty layer with Difficulty review open, under the
 /// title bar, fits in every language at the default window and the D-63 minimum: the
-/// toolbar folds its words by the room they need, the rail's Song / Stem switch and
-/// Use shared button keep to the rail, and nothing runs past its panel.
+/// toolbar folds its words by the room they need, the rack's Song / Stem switch and
+/// Use shared button keep to the rack, and nothing runs past its panel.
 #[test]
 fn difficulty_workspace_fits_in_every_language() {
     use crate::editor::{Panel, Words};
@@ -46,7 +46,7 @@ fn difficulty_workspace_fits_in_every_language() {
     layout_check::every_locale(|locale, size| {
         let mut problems = layout_check::Problems::new("Difficulty review", locale, size);
         let mut fixture = Fixture::new(2).diff();
-        // Its own hit volume, so the rail shows Use shared.
+        // Its own hit volume, so the rack shows Use shared.
         fixture.view.project.diffs[0].volume = Some(Default::default());
         let mut editor = crate::editor::Editor::new(None);
         editor.layer_changed(true);
@@ -225,28 +225,28 @@ fn the_palette_offers_patterns_groups_rows_and_the_volume_curve() {
         levels: Default::default(),
         editor: Some(editor.status(view)),
     };
-    let acts: Vec<Act> = crate::palette::editor_acts(&offer(&fixture.view, &editor))
+    let acts: Vec<EditorAction> = crate::palette::editor_acts(&offer(&fixture.view, &editor))
         .into_iter()
         .map(|(_, act)| act)
         .collect();
     for wanted in [
-        Act::MakePattern,
-        Act::NewPattern,
-        Act::FoldGroups(true),
-        Act::ResetRowHeights,
-        Act::EditLevel(Some(first)),
+        EditorAction::MakePattern,
+        EditorAction::NewPattern,
+        EditorAction::FoldGroups(true),
+        EditorAction::ResetRowHeights,
+        EditorAction::EditLevel(Some(first)),
     ] {
         assert!(acts.contains(&wanted), "{wanted:?} in {acts:?}");
     }
     assert!(
-        !acts.contains(&Act::FoldGroups(false)),
+        !acts.contains(&EditorAction::FoldGroups(false)),
         "nothing is collapsed"
     );
     // On a difficulty layer there are no patterns.
     let diff = Fixture::new(2).diff();
-    let acts: Vec<Act> = crate::palette::editor_acts(&offer(&diff.view, &editor))
+    let acts: Vec<EditorAction> = crate::palette::editor_acts(&offer(&diff.view, &editor))
         .into_iter()
         .map(|(_, act)| act)
         .collect();
-    assert!(!acts.contains(&Act::NewPattern));
+    assert!(!acts.contains(&EditorAction::NewPattern));
 }

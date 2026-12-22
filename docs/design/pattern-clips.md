@@ -129,7 +129,7 @@ Extends §23.1–§23.4 while keeping patterns **Base-only and sample-channel-on
   active pattern; Paint drag paints back-to-back copies; dragging a clip moves it (with
   edge auto-scroll, D-204); `Ctrl+click` toggles clip multi-selection (matching lanes);
   `Shift+drag` clones selected clip(s); box-select on empty Clips space multi-selects;
-  `Ctrl+B` (`Action::DuplicateClip`, rebindable per D-92) duplicates selected clip(s)
+  `Ctrl+B` (`Shortcut::DuplicateClip`, rebindable per D-92) duplicates selected clip(s)
   right after; `take_clipboard` routes `Ctrl+C`/`X`/`V` to clips when Clips owns the
   active selection (refusing clip paste on difficulty layers).
 - **True-to-osu! Pattern Loop & upgraded Pattern Editor:** `▶ Loop` plays the pattern

@@ -9,7 +9,7 @@ use super::{
 use crate::{
     app::Intent,
     i18n::{self, Locale},
-    keys, theme as t, widgets,
+    shortcuts, theme as t, widgets,
     worker::{Job, Snapshot},
 };
 use eframe::egui::{self, Button, Context, Id, Ui};
@@ -191,7 +191,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
                     ));
                 } else {
                     ui.label(t::meta(
-                        keys::t("settings-no-osu-install-was-found"),
+                        shortcuts::t("settings-no-osu-install-was-found"),
                         t::MUTED,
                     ));
                 }
@@ -208,8 +208,8 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             }
             if state.settings.songs_dir.is_some()
                 && ui
-                    .button(keys::t("settings-use-the-osu-install"))
-                    .on_hover_text(keys::t("settings-forget-this-folder-and-use"))
+                    .button(shortcuts::t("settings-use-the-osu-install"))
+                    .on_hover_text(shortcuts::t("settings-forget-this-folder-and-use"))
                     .clicked()
             {
                 emit(Intent::Job(Job::ClearSongs));
@@ -319,7 +319,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
         }
         if !state.runtime_ready {
             ui.label(t::meta(
-                keys::t("settings-onnx-runtime-onnxruntime-dll-is"),
+                shortcuts::t("settings-onnx-runtime-onnxruntime-dll-is"),
                 t::WARNING,
             ));
         }
@@ -330,7 +330,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             .filter(|made| state.settings.separation_model.as_ref() != Some(*made));
         if let Some(made) = made {
             ui.add_space(t::SMALL);
-            ui.label(keys::t("settings-make-drums-model-ps1-made"));
+            ui.label(shortcuts::t("settings-make-drums-model-ps1-made"));
             path_label(ui, made);
             if ui
                 .add_enabled(state.runtime_ready, |ui: &mut Ui| {
@@ -347,7 +347,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             ui.add_space(t::SMALL);
         } else if state.settings.separation_model.is_none() {
             ui.add_space(t::SMALL);
-            ui.label(keys::t("settings-1-write-the-script-explorer"));
+            ui.label(shortcuts::t("settings-1-write-the-script-explorer"));
             if ui
                 .button((
                     t::icon(icons::TERMINAL_WINDOW),
@@ -357,7 +357,7 @@ fn library_settings(ui: &mut Ui, state: &Snapshot, emit: Emit<'_>) {
             {
                 emit(Intent::Job(Job::MakeModelScript));
             }
-            ui.label(keys::t("settings-2-right-click-make-drums"));
+            ui.label(shortcuts::t("settings-2-right-click-make-drums"));
             widgets::help(ui, &i18n::t("settings-it-downloads-the-official-weights"));
             ui.label(i18n::t("settings-3-when-it-says-done"));
             ui.add_space(t::SMALL);
@@ -415,7 +415,7 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
     });
     // D-123: off by default, since stray clicks changed the curve (D-89).
     widgets::section(ui, &i18n::t("settings-hit-volume-lane"), |ui| {
-        widgets::help(ui, &keys::t("settings-adding-a-volume-point-takes"));
+        widgets::help(ui, &shortcuts::t("settings-adding-a-volume-point-takes"));
         let mut on = state.settings.plain_click_adds_volume();
         if ui
             .checkbox(&mut on, i18n::t("settings-add-volume-points-with-a"))
@@ -436,7 +436,7 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
         }
     });
     widgets::section(ui, &i18n::t("settings-interface-scale"), |ui| {
-        widgets::help(ui, &keys::t("settings-makes-text-and-controls-larger"));
+        widgets::help(ui, &shortcuts::t("settings-makes-text-and-controls-larger"));
         let current = state.settings.ui_scale.unwrap_or(1.0);
         ui.horizontal_wrapped(|ui| {
             for option in t::UI_SCALES {

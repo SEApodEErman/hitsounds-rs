@@ -150,7 +150,7 @@ impl Session {
         let name = self.link_name(index);
         let bytes = self.read_link(&path, &name)?;
         let sha256 = separation::sha256_bytes(&bytes);
-        let midi = hs_audio::guard::catch(&name, || Midi::parse(&bytes))?
+        let midi = hs_audio::catch_panic::catch(&name, || Midi::parse(&bytes))?
             .map_err(|e| format!("{name}: {e}"))?;
         let mapping: std::collections::BTreeMap<_, _> = link
             .mapping

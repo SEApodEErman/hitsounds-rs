@@ -138,16 +138,16 @@ fn channel_settings_show_an_instruments_kit_and_soundfont_preset() {
     h.run_steps(3);
     assert!(h.state().intents.iter().any(|i| matches!(
         i,
-        Intent::Editor(crate::editor::Act::PickPreset(
+        Intent::Editor(crate::editor::EditorAction::PickPreset(
             0,
-            crate::editor::presets::PresetFor::Channel(Some(2))
+            crate::editor::preset_picker::PresetFor::Channel(Some(2))
         ))
     )));
 }
 
 #[test]
 fn the_preset_picker_searches_and_uses_a_preset() {
-    use crate::editor::presets::{PresetFor, PresetPicker};
+    use crate::editor::preset_picker::{PresetFor, PresetPicker};
     use hs_session::keysounds::PresetInfo;
     struct Picker {
         picker: PresetPicker,
@@ -218,7 +218,7 @@ fn the_preset_picker_searches_and_uses_a_preset() {
 /// D-125: a merge of sample sets is listed on the merged channel, with words for why.
 #[test]
 fn the_issue_list_says_where_sample_sets_merge() {
-    use crate::editor::model::IssueKind;
+    use crate::editor::render_data::IssueKind;
     let mut fixture = Fixture::new(2).diff();
     fixture.view.project.channels[1].sample_set = SampleSet::Normal;
     let ids: Vec<_> = fixture.view.project.channels.iter().map(|c| c.id).collect();
@@ -256,7 +256,7 @@ fn the_issue_list_says_where_sample_sets_merge() {
 /// moments heard there, and the moments where a sample gets cut short.
 #[test]
 fn the_issue_list_shows_missing_keys_and_samples_cut_short() {
-    use crate::editor::model::IssueKind;
+    use crate::editor::render_data::IssueKind;
     let mut fixture = with_piano().diff();
     let missing = std::collections::BTreeMap::from([(2, vec![(500, 60), (500, 64), (9000, 61)])]);
     fixture.view.layer.add_sound_issues(&missing, &[1500]);
@@ -301,7 +301,7 @@ fn the_issue_list_shows_missing_keys_and_samples_cut_short() {
 /// a second click clears the filter.
 #[test]
 fn review_counts_toggle_the_issue_filter() {
-    use crate::editor::model::IssueKind;
+    use crate::editor::render_data::IssueKind;
     let fixture = Fixture::new(2).diff();
     let mut editor = crate::editor::Editor::new(None);
     editor.layer_changed(true);

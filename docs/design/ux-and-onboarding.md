@@ -126,12 +126,12 @@ Pure helper `hs_core::channel::infer_slot(path: &Path) -> (SampleSet, Hitsound)`
     number of the bar a red line starts, so the two never overlap. A label shows only when
     it fits before the next bar's tick, and only where the tempo changes: a red line with
     the same tempo as the one before (within 0.01 BPM) adds none.
-- **Bookmark navigation**: `Action::PreviousBookmark` (`[`) and `Action::NextBookmark` (`]`),
-  wired to `Act::PreviousBookmark` / `Act::NextBookmark`, in `Tools` menu, palette, and `Help`.
+- **Bookmark navigation**: `Shortcut::PreviousBookmark` (`[`) and `Shortcut::NextBookmark` (`]`),
+  wired to `EditorAction::PreviousBookmark` / `EditorAction::NextBookmark`, in `Tools` menu, palette, and `Help`.
 - **Clickable timecode**: clicking the toolbar `01:23.456 034:2` frame swaps it for an
   inline `TextEdit` of the same width, focused at once, so the toolbar doesn't shift.
   The click, its pointer cursor and its hint apply only while the editor is `ready`.
-  `grid::parse_jump_target` accepts, ignoring case and surrounding space:
+  `ruler::parse_jump_target` accepts, ignoring case and surrounding space:
   - `mm:ss`, `mm:ss.f` and `mm:ss.fff`, and osu!'s own `mm:ss:mmm`;
   - an osu! editor timestamp pasted with its selection, such as `00:11:272 (1,2) -`: only
     the first word counts;

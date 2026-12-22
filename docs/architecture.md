@@ -47,9 +47,9 @@ start with the [code tour](code-tour.md).
 |---|---|---|
 | `osu-format` | Line-preserving `.osu` document; typed timing points, hit objects, hit samples; greenline merge | `OsuDocument`, `TimingPoint`, `TimingPointChange`, `HitObject`, `HitSample` |
 | `hs-core` | Project file, channels (sample and instrument, with notes), diff profiles and overrides, projection, packing and index allocation, osu! playback resolution, the beat grid (`grid`), keysound kits (`kit`, `instrument`), and MIDI import: parsing, timing, grouping and the linked-reload difference (`midi`) | `Project`, `Channel`, `Note`, `InstrumentSource`, `DiffProfile`, `Override`, `DiffTimeline`, `Projection`, `CustomIndex`, `ResolvedPackage`, `midi::{Midi, ImportSettings, MidiLink}` |
-| `hs-audio` | PCM buffers, offline mix, transport state; real-time engine with stable's 8-playback limit per file and the *cut short* check (`mixer::cut_short`); SoundFont rendering (`soundfont`, rustysynth) | `AudioBuffer`, `mix`, `Transport`, `Scheduled`, `soundfont::Font` |
+| `hs-audio` | PCM buffers, offline mix, transport state; real-time engine with stable's 8-playback limit per file and the *cut short* check (`realtime_mixer::cut_short`); SoundFont rendering (`soundfont`, rustysynth) | `AudioBuffer`, `mix`, `Transport`, `Scheduled`, `soundfont::Font` |
 | `hs-export` | Apply hits to a diff, WAV and Ogg Vorbis encoding, backups and restore, ranking checks | `apply_hits`, `WrittenHit`, `blank_wav`, `encode`, `backup::{list_backups, restore_backup}`, `check_sample` |
-| `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, the pending hitsound import with its merges taken apart (`hs_import`, D-139), finding a hitsound diff's mapset (`import`), drum separation runs (stem write, reuse, out-of-date check), keysound kits and SoundFont renders (`keysounds`), the pending MIDI import and linked-file reload (`midi_import`, `Session::check_links`), app settings with saved MIDI mappings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `hs_import::PendingHitsounds`, `separation::Separation`, `keysounds::Keysounds`, `midi_import::PendingImport`, `songs::{SongIndex, Scan}` |
+| `hs-session` | Editor session: project + undo history, mapset reading and watching, playback, sample library scan, the pending hitsound import with its merges taken apart (`hitsound_import`, D-139), finding a hitsound diff's mapset (`import`), drum separation runs (stem write, reuse, out-of-date check), keysound kits and SoundFont renders (`keysounds`), the pending MIDI import and linked-file reload (`midi_import`, `Session::check_links`), app settings with saved MIDI mappings, the Songs folder list (D-82) | `Session`, `Playback`, `Settings`, `hs_import::PendingHitsounds`, `separation::Separation`, `keysounds::Keysounds`, `midi_import::PendingImport`, `songs::{SongIndex, Scan}` |
 | `hs-separate` | Drum stem separation (D-70 to D-73): HT-Demucs FT drums through ONNX Runtime on the CPU, torch-compatible STFT and chunked overlap-add. Pure: audio in, drum audio out; loads only ONNX Runtime and the model from given paths | `separate`, `DrumsModel`, `SegmentModel`, `Progress` |
 | `hitsounds-rs` | The app: egui views, the worker thread, and the code for each OS in `platform/` | `Studio`, `Intent`, `Worker`, `Job` |
 
@@ -112,7 +112,7 @@ The real-time stack uses the following components.
   block and loops sustained slider sounds through their scheduled end.
 - **Monitor toggle**: the original and the single stem are decoded and kept time-aligned. Switching
   changes which bus is audible, so it's instant and keeps the position.
-- **Listening levels** (D-77): `Command::SetVolumes` carries the music, hitsound and
+- **Listening levels** (D-77): `MixerCommand::SetVolumes` carries the music, hitsound and
   audition gains, applied while mixing so a change reaches voices already sounding.
   `hs_session::Levels` turns master, music, effects and the two mutes into those gains.
   Each session has its own engine, so the worker applies the saved levels when a project
@@ -121,7 +121,7 @@ The real-time stack uses the following components.
   `hs_audio::stretch`, a WSOLA time-stretcher that keeps the pitch and places each
   grain from the song clock, so the music stays on the hitsound clock. At 1x, or with
   *Keep the song's pitch when slowed down* off, the song is read directly as before.
-  `Command::SetKeepPitch` carries the setting; the worker applies it when a project opens.
+  `MixerCommand::SetKeepPitch` carries the setting; the worker applies it when a project opens.
 - **Seeks and the clock** (D-92): `Engine::send` shows a seek at once, dated one output
   latency ahead as the callback will report it, and counts it. A callback that rendered
   before handling every sent seek keeps that position instead of writing its older one.
@@ -138,7 +138,7 @@ own (`hs_session::separation::Separation`, D-72): the worker builds the request,
 shell polls its stage for the progress card, and the finished stem goes back through the
 worker as one undo step. `onnxruntime.dll` ships next to the exe (D-74). egui renders the latest workspace
 view and reads the playback clock with `try_lock`. A watcher requests repaint and
-the shell debounces refreshes. Keyboard shortcuts go through `keys.rs` (D-92): the
+the shell debounces refreshes. Keyboard shortcuts go through `shortcuts.rs` (D-92): the
 shell installs the keymap from `AppSettings::keybinds` each frame, and every shortcut
 check, menu label and tooltip reads it.
 
@@ -150,17 +150,17 @@ check, menu label and tooltip reads it.
   (D-45), listening levels (D-77), the Songs and projects folders (D-82) and UI
   preferences.
 - `hs-session/src/songs.rs` lists the osu! Songs folder for the mapset picker (D-82,
-  `hitsounds-rs/src/mapsets.rs`). It runs on its own thread (`songs::Scan`), caches the
+  `hitsounds-rs/src/mapset_picker.rs`). It runs on its own thread (`songs::Scan`), caches the
   list in `songs.json` next to `settings.json`, and seeds changed folders from osu!'s
   `osu!.db` (`hs-session/src/osudb.rs`) before falling back to `.osu` headers.
-- `hs-session/src/library.rs` lists library folders.
+- `hs-session/src/library_folders.rs` lists library folders.
 - `hitsounds-rs/src/views/title_bar.rs` draws the title bar. `platform/windows.rs` holds the
   Win32 window frame under it (D-57) and turns Alt+Space into play/pause (D-46).
 - The piano roll (`editor/piano_roll.rs`, D-97) is a bottom panel added after the side
   panels, so it spans the timeline's column; `Timeline::advance` moves the shared view
   before either draws (D-106 (8), D-108).
 - A pending MIDI import (D-101) lives in the session, which shows and plays the project
-  as if it were imported (`Session::shown`); the import tab is `editor/midi.rs`. Linked
+  as if it were imported (`Session::shown`); the import tab is `editor/midi_import_tab.rs`. Linked
   files (D-104) are watched through the same change callback as the mapset; the app
   tells them apart by extension and checks them 500 ms after the last change (D-110).
 - The session lock is always taken before the settings lock.

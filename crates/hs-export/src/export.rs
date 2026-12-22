@@ -5,9 +5,9 @@
 //! [`execute`] writes a plan that has no problems, after backing up what it replaces
 //! (D-19). See docs/architecture.md, "Export pipeline".
 
-use crate::checks::{SampleFix, SampleIssue};
-use crate::slider;
-pub use crate::write::write_atomic;
+pub use crate::safe_write::write_atomic;
+use crate::sample_checks::{SampleFix, SampleIssue};
+use crate::slider_sounds;
 use hs_core::packing::{CustomIndex, SourceMix};
 use hs_core::project::WriteMode;
 use hs_core::projection::Warning;
@@ -120,7 +120,7 @@ pub struct ExportPlan {
     pub problems: Vec<Notice>,
     pub warnings: Vec<Notice>,
     #[serde(skip)]
-    inputs: BTreeMap<String, crate::write::FileStamp>,
+    inputs: BTreeMap<String, crate::safe_write::FileStamp>,
     #[serde(skip)]
     retained: Vec<String>,
     /// The file each sample is written to, by the sample's name (direct export only).
@@ -128,7 +128,7 @@ pub struct ExportPlan {
     #[serde(skip)]
     targets: BTreeMap<String, String>,
     #[serde(skip)]
-    sliders: slider::History,
+    sliders: slider_sounds::History,
 }
 
 impl ExportPlan {

@@ -5,7 +5,7 @@ use super::{
     layout::{pack_rows, row_span},
     patterns::{put_clips, shift, shifted},
 };
-use crate::editor::canvas::{Canvas, Tool, Viewport, edit};
+use crate::editor::timeline::{Canvas, Tool, Viewport, edit};
 use crate::{app::Intent, i18n, views::Emit, worker::ProjectView};
 use eframe::egui::{self, Id, Pos2, Rect, Sense, Ui, WidgetInfo, WidgetType, pos2};
 use hs_core::{ChannelId, Clip, ClipId, Ms, pattern::TICKS_PER_BEAT};
@@ -256,7 +256,7 @@ impl Clips {
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
-            ui.memory_mut(|m| m.request_focus(crate::editor::canvas::surface_id()));
+            ui.memory_mut(|m| m.request_focus(crate::editor::timeline::surface_id()));
             self.focused = true;
             match self.at(view, viewport, g.plot, strip, origin) {
                 Some(_) if tool == Tool::Delete => {}

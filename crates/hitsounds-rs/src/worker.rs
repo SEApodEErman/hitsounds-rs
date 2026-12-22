@@ -96,7 +96,7 @@ pub enum Outcome {
     /// A SoundFont was added for this target: open the preset picker on it (D-116).
     PickPreset {
         path: PathBuf,
-        target: crate::editor::presets::PresetFor,
+        target: crate::editor::preset_picker::PresetFor,
     },
     /// This project's mapset folder is gone and the cached Songs list has no match;
     /// the shell asks where it is now (D-82).

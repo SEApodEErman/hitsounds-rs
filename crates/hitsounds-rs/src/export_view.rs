@@ -402,7 +402,7 @@ impl ExportPage {
                 if !plan.problems.is_empty() {
                     ui.label(t::display(i18n::t("export-blocked"), t::TITLE_SIZE).color(t::ERROR));
                     for problem in &plan.problems {
-                        ui.colored_label(t::ERROR, crate::notices::export(problem));
+                        ui.colored_label(t::ERROR, crate::notice_text::export(problem));
                     }
                 }
                 if !plan.warnings.is_empty() {
@@ -412,7 +412,7 @@ impl ExportPage {
                         .id_salt("export-warnings-list")
                         .show(ui, |ui| {
                             for warning in &plan.warnings {
-                                ui.colored_label(t::WARNING, crate::notices::export(warning));
+                                ui.colored_label(t::WARNING, crate::notice_text::export(warning));
                             }
                         });
                 }
@@ -502,8 +502,11 @@ impl ExportPage {
                             &[
                                 (
                                     "content",
-                                    crate::notices::sample_content(&sample.mixes, sample.copied)
-                                        .into(),
+                                    crate::notice_text::sample_content(
+                                        &sample.mixes,
+                                        sample.copied,
+                                    )
+                                    .into(),
                                 ),
                                 ("bytes", sample.size.into()),
                             ],
@@ -1057,7 +1060,7 @@ fn done(
         widgets::help(ui, &i18n::t("export-reload-hint"));
     }
     if let Some(warning) = &completed.warning {
-        ui.colored_label(t::WARNING, crate::notices::session(warning));
+        ui.colored_label(t::WARNING, crate::notice_text::session(warning));
     }
 }
 

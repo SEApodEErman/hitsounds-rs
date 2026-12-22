@@ -4,7 +4,7 @@ use super::Emit;
 use crate::{
     app::Intent,
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t, widgets,
     worker::Job,
 };
@@ -21,15 +21,15 @@ pub(super) fn note_id() -> Id {
     Id::new("keybind-note")
 }
 
-fn capturing(ui: &Ui) -> Option<Action> {
+fn capturing(ui: &Ui) -> Option<Shortcut> {
     let pass = ui.ctx().cumulative_pass_nr();
-    ui.data(|d| d.get_temp::<(Action, u64)>(capture_id()))
+    ui.data(|d| d.get_temp::<(Shortcut, u64)>(capture_id()))
         .filter(|&(_, seen)| seen + 1 >= pass)
         .map(|(action, _)| action)
 }
 
 pub(super) fn stop_capture(ui: &Ui) {
-    ui.data_mut(|d| d.remove::<(Action, u64)>(capture_id()));
+    ui.data_mut(|d| d.remove::<(Shortcut, u64)>(capture_id()));
 }
 
 /// While a row waits for a key, takes the next key press out of the frame's input and
@@ -74,8 +74,8 @@ pub(super) fn capture_key(ui: &mut Ui, emit: Emit<'_>) {
             stop_capture(ui);
             return;
         }
-        Some(Pressed::Key(key, modifiers)) => keys::Binding::from_press(key, modifiers),
-        Some(Pressed::Clipboard) => keys::Binding::ctrl(egui::Key::C),
+        Some(Pressed::Key(key, modifiers)) => shortcuts::Binding::from_press(key, modifiers),
+        Some(Pressed::Clipboard) => shortcuts::Binding::ctrl(egui::Key::C),
     };
     let note = if let Some(reason) = binding.reserved() {
         i18n::tf(
@@ -83,7 +83,7 @@ pub(super) fn capture_key(ui: &mut Ui, emit: Emit<'_>) {
             &[("key", binding.display().into()), ("reason", reason.into())],
         )
     } else {
-        let mut map = keys::current();
+        let mut map = shortcuts::current();
         let taken = map.assign(action, binding);
         stop_capture(ui);
         emit(Intent::Job(Job::Keybinds(map.overrides())));
@@ -103,7 +103,7 @@ pub(super) fn capture_key(ui: &mut Ui, emit: Emit<'_>) {
 
 /// D-92: every shortcut, rebindable. A key in use elsewhere moves to the new action.
 pub(super) fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
-    let map = keys::current();
+    let map = shortcuts::current();
     let waiting = capturing(ui);
     // D-161: a live filter over the action, its group and its key text.
     let search_id = Id::new("shortcut-search");
@@ -138,7 +138,7 @@ pub(super) fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
         ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
         let needle = query.trim().to_lowercase();
         // D-153: the active language's names and the English ones both match.
-        let matches = |action: Action| {
+        let matches = |action: Shortcut| {
             needle.is_empty()
                 || [
                     action.label(),
@@ -155,14 +155,14 @@ pub(super) fn keybinds_section(ui: &mut Ui, emit: Emit<'_>) {
                     .any(|binding| binding.matches_search(&needle))
         };
         ui.add_space(t::SMALL);
-        widgets::help(ui, &keys::t("settings-click-change-and-press-the"));
+        widgets::help(ui, &shortcuts::t("settings-click-change-and-press-the"));
         let note: String = ui.data(|d| d.get_temp(note_id())).unwrap_or_default();
         if !note.is_empty() {
             ui.label(t::meta(note, t::FALLBACK));
         }
         let mut group = String::new();
         let mut shown = 0;
-        for action in Action::ALL.into_iter().filter(|&action| matches(action)) {
+        for action in Shortcut::ALL.into_iter().filter(|&action| matches(action)) {
             shown += 1;
             if action.group() != group {
                 group = action.group();
@@ -196,9 +196,9 @@ const KEYBIND_LABEL_WIDTH: f32 = 196.0;
 
 fn keybind_row(
     ui: &mut Ui,
-    map: &keys::Keymap,
-    action: Action,
-    waiting: Option<Action>,
+    map: &shortcuts::Keymap,
+    action: Shortcut,
+    waiting: Option<Shortcut>,
     emit: Emit<'_>,
 ) {
     let bindings = map.get(action);
@@ -244,7 +244,7 @@ fn keybind_row(
             ui.data_mut(|d| {
                 d.remove::<String>(note_id());
                 if listening {
-                    d.remove::<(Action, u64)>(capture_id());
+                    d.remove::<(Shortcut, u64)>(capture_id());
                 } else {
                     d.insert_temp(capture_id(), (action, pass));
                 }

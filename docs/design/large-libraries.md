@@ -12,7 +12,7 @@ A tester's sample library holds more than 20,000 files, and they want the Browse
 show all of them. Today it can't:
 
 - **The listing stops at 20,000 files per library folder** (`MAX_FILES`,
-  `hs-session/src/library.rs`). The walk goes through the folders in alphabetical
+  `hs-session/src/library_folders.rs`). The walk goes through the folders in alphabetical
   order, so the files past that point aren't a random sample. Whole packs later in the
   alphabet are missing, with only a *Showing the first 20000 files* line to say so.
 - **The scan runs on the job worker**, which does one job at a time. While it walks
@@ -121,7 +121,7 @@ measured here (§24.4 sets the budget).
   (*kicks/hard*), as it does today.
 - **Show in folder.** On a search result, a Recent entry or a favourite, the
   right-click menu's *Show in folder* clears the search and selects the file in the
-  tree, so the rest of its pack is right there (`Library::show_file`). *Show in
+  tree, so the rest of its pack is right there (`Browser::show_file`). *Show in
   Explorer* (*Finder*, *file manager*) opens its folder in the OS.
 - **Counts on every folder.** Every folder row shows, dimmed and right-aligned, how
   many audio files are under it (subfolders included), not just the library folder.
@@ -179,8 +179,8 @@ The job worker used to build the listing and hand it out in its snapshot as
 `state.library`. That's read by the Browser, the rail's channel menu, the inspector,
 the piano roll, MIDI import and Home setup (`has_kits`). As built:
 
-- **The app owns a `Scanner`** (`src/scanner.rs`), polled every frame as the Songs list
-  is. It is the only owner of the listings (`hs_session::library::Libraries`, one
+- **The app owns a `Scanner`** (`src/library_scanner.rs`), polled every frame as the Songs list
+  is. It is the only owner of the listings (`hs_session::library_folders::Libraries`, one
   `Arc<LibraryFolder>` per library folder). Each frame the app writes them, with each
   folder's state, into `state.library` and `state.library_status`, so every view reads
   them where it did before. The worker never fills them. `Job::ScanLibrary`,
@@ -207,7 +207,7 @@ the root as the settings hold it: not canonical, which resolves symlinks (macOS'
 is `/private/var`) and on Windows adds the verbatim prefix (`\\?\C:\…`). The scanner
 strips that prefix too before matching library folders.
 
-**Folder states** (`scanner::RootState`): `Scanning(n)`, `Checking`, `Ready`,
+**Folder states** (`library_scanner::RootState`): `Scanning(n)`, `Checking`, `Ready`,
 `Stopped(n)`; an unreadable folder keeps its error on the listing. Kit detection runs on
 whatever is listed, a stopped listing included.
 
@@ -427,6 +427,6 @@ take away that server's trust.
 - **Tests:** the listing, walk, check, race window, case-only rename, links and
   Unicode names (`hs-session/src/library/tests.rs`); the index's round trip, damaged
   and crafted inputs and the size budget (`library/index/tests.rs`); the scanner's
-  load, refresh of nested folders, stop and forget (`scanner.rs`); search, narrowing,
-  scope, Recent, Favourites, subtrees and the arrows (`editor/library.rs`); the
+  load, refresh of nested folders, stop and forget (`library_scanner.rs`); search, narrowing,
+  scope, Recent, Favourites, subtrees and the arrows (`editor/browser.rs`); the
   keyboard in the real Browser (`editor/tests.rs`); Recent and Favourites in settings.

@@ -2,16 +2,15 @@
 
 use super::{Inspector, difficulty::diff_settings, empty, slider_bodies::selected_slider_bodies};
 use crate::editor::{
-    canvas::{Timeline, edit, seek},
-    grid::timecode,
-    model::{Issue, IssueKind},
-    paint::issue_color,
-    rail::set_name,
+    channel_rack::set_name,
+    render_data::{Issue, IssueKind},
+    ruler::timecode,
+    timeline::{Timeline, edit, paint::issue_color, seek},
 };
 use crate::{
     app::Intent,
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t,
     views::Emit,
     widgets,
@@ -266,13 +265,13 @@ impl Inspector {
                         (
                             icons::ARROW_UP,
                             i18n::t("review-previous"),
-                            keys::label(Action::PreviousIssue),
+                            shortcuts::label(Shortcut::PreviousIssue),
                             true,
                         ),
                         (
                             icons::ARROW_DOWN,
                             i18n::t("review-next"),
-                            keys::label(Action::NextIssue),
+                            shortcuts::label(Shortcut::NextIssue),
                             false,
                         ),
                     ] {
@@ -647,7 +646,7 @@ fn override_label(view: &ProjectView, value: &Override) -> (String, Ms) {
                     "sounds",
                     if *whistle { "slide-whistle" } else { "slide" }.into(),
                 ),
-                ("files", crate::notices::list(&details).into()),
+                ("files", crate::notice_text::list(&details).into()),
                 ("time", at(*slider_time).into()),
             ];
             let key = if details.is_empty() {

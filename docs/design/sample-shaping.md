@@ -53,7 +53,7 @@ view to see whether boosting clips too hard.
      doubled drum attacks.
 4. **Gain & Clip**: multiply by `gain`, record pre-clip peak, then hard-clip or
    soft-clip to `[-1.0, 1.0]`. Because per-sample clipping occurs before
-   `hs_audio::mix::mix`, single-source boosted samples are never pulled back down by
+   `hs_audio::offline_mix::mix`, single-source boosted samples are never pulled back down by
    `mix()`'s overflow normalization; multi-channel mixes still guard sums `> 1.0`.
 
 ## 26.4 In the editor

@@ -2,7 +2,7 @@
 
 use crate::Notice;
 use hs_audio::{
-    AudioBuffer, Command, Engine, FILE_VOICES, LoopRegion, MonitorSource, Mp3Trim,
+    AudioBuffer, Engine, FILE_VOICES, LoopRegion, MixerCommand, MonitorSource, Mp3Trim,
     SKIN_DEFAULT_VOICES, Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
 };
 use hs_core::packing::{Source, SourceMix};
@@ -225,7 +225,7 @@ impl Playback {
         if song_changed || stem_changed {
             self.waveform_version += 1;
             if let Ok(engine) = &self.engine {
-                engine.send(Command::SetMusic {
+                engine.send(MixerCommand::SetMusic {
                     original: self.original.audio.clone(),
                     stem: self.stem.audio.clone(),
                 });
@@ -240,7 +240,7 @@ impl Playback {
                 Monitor::Stems if self.stem.audio.is_some() => MonitorSource::Stems,
                 _ => MonitorSource::Original,
             };
-            engine.send(Command::SetMonitor(source));
+            engine.send(MixerCommand::SetMonitor(source));
         }
     }
 
@@ -333,7 +333,7 @@ impl Playback {
                 if self.loop_state().is_none()
                     && let Ok(engine) = &self.engine
                 {
-                    engine.send(Command::SetSchedule(Vec::new()));
+                    engine.send(MixerCommand::SetSchedule(Vec::new()));
                 }
                 return;
             }
@@ -352,7 +352,7 @@ impl Playback {
         if self.loop_state().is_none()
             && let Ok(engine) = &self.engine
         {
-            engine.send(Command::SetSchedule(schedule));
+            engine.send(MixerCommand::SetSchedule(schedule));
         }
     }
 
@@ -497,16 +497,16 @@ impl Playback {
     pub fn audition(&self, audio: &AudioBuffer, gain: f32) -> Result<(), String> {
         let engine = self.engine.as_ref().map_err(Clone::clone)?;
         let buffer = conform(audio, engine.sample_rate(), 2).map_err(|e| e.to_string())?;
-        engine.send(Command::OneShot {
+        engine.send(MixerCommand::OneShot {
             buffer: Arc::new(buffer),
             gain,
         });
         Ok(())
     }
 
-    /// Without an audio device only [`Command::Play`] fails: the playhead, the speed and
+    /// Without an audio device only [`MixerCommand::Play`] fails: the playhead, the speed and
     /// the levels must still work for editing in silence (D-209).
-    pub fn command(&self, command: Command) -> Result<(), String> {
+    pub fn command(&self, command: MixerCommand) -> Result<(), String> {
         let error = match &self.engine {
             Ok(engine) => {
                 engine.send(command);
@@ -516,9 +516,9 @@ impl Playback {
         };
         let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
         match command {
-            Command::Play => return Err(error.clone()),
-            Command::Seek(ms) => silent.position_ms = ms,
-            Command::SetRate(rate) => silent.rate = rate,
+            MixerCommand::Play => return Err(error.clone()),
+            MixerCommand::Seek(ms) => silent.position_ms = ms,
+            MixerCommand::SetRate(rate) => silent.rate = rate,
             _ => {}
         }
         Ok(())
@@ -574,7 +574,7 @@ fn loop_commands(
     schedule: Vec<Scheduled>,
     length_ms: f64,
     restart: Option<f64>,
-) -> Option<Vec<Command>> {
+) -> Option<Vec<MixerCommand>> {
     let resume_ms = match (*looping, restart) {
         (Some(l), _) => l.resume_ms,
         (None, Some(resume_ms)) => resume_ms,
@@ -585,15 +585,15 @@ fn loop_commands(
         length_ms,
     });
     let mut out = vec![
-        Command::SetSchedule(schedule),
-        Command::SetLoop(Some(LoopRegion {
+        MixerCommand::SetSchedule(schedule),
+        MixerCommand::SetLoop(Some(LoopRegion {
             start_ms: 0.0,
             end_ms: length_ms,
             music: false,
         })),
     ];
     if restart.is_some() {
-        out.extend([Command::Seek(0.0), Command::Play]);
+        out.extend([MixerCommand::Seek(0.0), MixerCommand::Play]);
     }
     Some(out)
 }
@@ -603,15 +603,15 @@ fn unloop_commands(
     looping: &mut Option<Looping>,
     song_schedule: &[Scheduled],
     resume: bool,
-) -> Option<Vec<Command>> {
+) -> Option<Vec<MixerCommand>> {
     let state = looping.take()?;
     let mut out = vec![
-        Command::SetLoop(None),
-        Command::Pause,
-        Command::SetSchedule(song_schedule.to_vec()),
+        MixerCommand::SetLoop(None),
+        MixerCommand::Pause,
+        MixerCommand::SetSchedule(song_schedule.to_vec()),
     ];
     if resume {
-        out.push(Command::Seek(state.resume_ms));
+        out.push(MixerCommand::Seek(state.resume_ms));
     }
     Some(out)
 }
@@ -620,13 +620,13 @@ fn unloop_commands(
 mod tests {
     use super::*;
 
-    fn names(commands: &[Command]) -> Vec<String> {
+    fn names(commands: &[MixerCommand]) -> Vec<String> {
         commands
             .iter()
             .map(|c| match c {
-                Command::Seek(ms) => format!("Seek({ms})"),
-                Command::SetLoop(Some(r)) => format!("Loop({})", r.end_ms),
-                Command::SetLoop(None) => "Unloop".into(),
+                MixerCommand::Seek(ms) => format!("Seek({ms})"),
+                MixerCommand::SetLoop(Some(r)) => format!("Loop({})", r.end_ms),
+                MixerCommand::SetLoop(None) => "Unloop".into(),
                 other => format!("{other:?}")
                     .split(['(', ' ', '{'])
                     .next()
@@ -683,16 +683,19 @@ mod tests {
                 .iter()
                 .any(|w| matches!(w, Notice::AudioOutput { detail } if detail == "no device"))
         );
-        playback.command(Command::Seek(1500.0)).unwrap();
-        playback.command(Command::SetRate(0.5)).unwrap();
-        playback.command(Command::Pause).unwrap();
-        playback.command(Command::SetKeepPitch(true)).unwrap();
-        assert_eq!(playback.command(Command::Play), Err("no device".into()));
+        playback.command(MixerCommand::Seek(1500.0)).unwrap();
+        playback.command(MixerCommand::SetRate(0.5)).unwrap();
+        playback.command(MixerCommand::Pause).unwrap();
+        playback.command(MixerCommand::SetKeepPitch(true)).unwrap();
+        assert_eq!(
+            playback.command(MixerCommand::Play),
+            Err("no device".into())
+        );
         let clock = playback.clock();
         assert_eq!((clock.position_ms, clock.rate), (1500.0, 0.5));
         assert!(!clock.playing);
         // Past the end stops at the end, as with a device.
-        playback.command(Command::Seek(9000.0)).unwrap();
+        playback.command(MixerCommand::Seek(9000.0)).unwrap();
         let clock = playback.clock();
         assert_eq!(clock.position_ms, clock.length_ms);
     }

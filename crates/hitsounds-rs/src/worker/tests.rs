@@ -8,7 +8,7 @@ use super::{
     run::{added_notice, as_library_has_it, free_project_path},
 };
 use hs_core::{ChannelProps, Edit, Project};
-use hs_session::library;
+use hs_session::library_folders;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -198,7 +198,7 @@ fn runtime_path_resolves_per_os_and_macos_bundle() {
 #[test]
 fn a_library_copy_says_what_it_did() {
     let folder = Path::new("lib").join("Drums");
-    let added = library::Added {
+    let added = library_folders::Added {
         copied: vec![folder.join("kick.wav")],
         present: vec![folder.join("hat.wav"), folder.join("clap.wav")],
         skipped: 1,
@@ -207,13 +207,13 @@ fn a_library_copy_says_what_it_did() {
         added_notice(&added, &folder),
         "Copied kick.wav into Drums · Already there: 2 samples · Skipped 1 file that isn't audio"
     );
-    let present = library::Added {
+    let present = library_folders::Added {
         present: vec![folder.join("hat.wav")],
         ..Default::default()
     };
     assert_eq!(added_notice(&present, &folder), "Already there: hat.wav");
     assert_eq!(
-        added_notice(&library::Added::default(), &folder),
+        added_notice(&library_folders::Added::default(), &folder),
         "Nothing to copy"
     );
 }

@@ -5,10 +5,10 @@
 //! This crate has no GUI dependency (D-48). The UI shell calls it directly and gets
 //! told about outside changes through callbacks. See docs/architecture.md#app-shell.
 
-pub mod hs_import;
+pub mod hitsound_import;
 pub mod import;
 pub mod keysounds;
-pub mod library;
+pub mod library_folders;
 pub mod mapset;
 pub mod midi_import;
 pub mod notice;
@@ -23,9 +23,9 @@ mod trim;
 pub mod wave;
 pub use trim::{Cut, Trimmed};
 
-pub use hs_audio::fx::ProcessStats;
 /// For the app's panic hook and its own file readers (D-130).
-pub use hs_audio::guard;
+pub use hs_audio::catch_panic;
+pub use hs_audio::fx::ProcessStats;
 pub use hs_audio::unmix;
 pub use mapset::AudioChoice;
 pub use notice::Notice;

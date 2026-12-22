@@ -1,7 +1,7 @@
 //! The channel rack: rows, their controls, groups (D-177), badges and the stem menu.
 
 use super::{Fixture, act, click, double_click, drag, drag_with, harness, pointer, type_value};
-use crate::editor::{Act, grid::BeatGrid, model::Layer, rail::DragItem};
+use crate::editor::{EditorAction, channel_rack::DragItem, render_data::Layer, ruler::BeatGrid};
 use crate::{
     app::Intent,
     theme,
@@ -36,7 +36,7 @@ fn a_tall_row_keeps_its_controls_and_its_menu_resets_it() {
     assert!(slot.height() < theme::ROW_HEIGHT, "{slot:?}");
     assert!(name.bottom() <= row.top() + theme::ROW_HEIGHT);
     // A drag from just below the seam still resizes the upper row.
-    let x = h.state().geometry().rail.center().x;
+    let x = h.state().geometry().rack.center().x;
     let edge = row.bottom() + 2.0;
     drag_with(&mut h, pos2(x, edge), pos2(x, edge + 10.0));
     assert_eq!(h.state().view.project.channels[0].row_height, Some(100));
@@ -59,7 +59,7 @@ fn a_rows_bottom_edge_drags_its_height_and_a_double_click_resets_it() {
     // lane's hits sit in the taller row's middle.
     let mut h = harness(Fixture::new(2));
     let g = h.state().geometry();
-    let x = g.rail.center().x;
+    let x = g.rack.center().x;
     let edge = g.row(0, 0.0).bottom() - 1.5;
     let below = g.row(1, 0.0);
     drag_with(&mut h, pos2(x, edge), pos2(x, edge + 30.0));
@@ -97,13 +97,13 @@ fn group_header(h: &Harness<'_, Fixture>) -> Rect {
         .layout
         .all()
         .iter()
-        .find(|row| matches!(row.slot, crate::editor::rows::Slot::Group(_)))
+        .find(|row| matches!(row.slot, crate::editor::timeline_rows::Slot::Group(_)))
         .copied()
         .expect("a group header");
     let lane = g.place(row, h.state().timeline.scroll);
     Rect::from_min_max(
-        pos2(g.rail.left(), lane.top()),
-        pos2(g.rail.right(), lane.bottom()),
+        pos2(g.rack.left(), lane.top()),
+        pos2(g.rack.right(), lane.bottom()),
     )
 }
 
@@ -112,7 +112,7 @@ fn a_channel_menu_makes_a_group_and_its_header_folds_it() {
     // D-177: New group from a channel, then a click on the header folds the members away.
     let mut h = harness(Fixture::new(3));
     let second = h.state().lane(1, 0.0);
-    let name = pos2(h.state().geometry().rail.center().x + 40.0, second.y);
+    let name = pos2(h.state().geometry().rack.center().x + 40.0, second.y);
     click(&mut h, name, PointerButton::Secondary, Modifiers::NONE);
     h.get_by_label("Put in new group").click();
     h.step();
@@ -268,12 +268,12 @@ fn files_dropped_from_explorer_load_into_a_row_or_become_channels() {
     let (kick, snare, notes) = (file("kick.wav"), file("snare.ogg"), file("notes.txt"));
     let mut h = harness(Fixture::new(2));
     let g = h.state().geometry();
-    let at = |row: usize| pos2(g.rail.center().x, g.row(row, 0.0).center().y);
+    let at = |row: usize| pos2(g.rack.center().x, g.row(row, 0.0).center().y);
     let drop = |h: &mut Harness<'_, Fixture>, pos: Pos2, files: Vec<PathBuf>| {
-        h.state_mut().timeline.rail.drop = Some(crate::editor::OsDrop { pos, files });
+        h.state_mut().timeline.rack.drop = Some(crate::editor::OsDrop { pos, files });
         h.step();
         assert!(
-            h.state().timeline.rail.drop.is_none(),
+            h.state().timeline.rack.drop.is_none(),
             "the row takes the drop"
         );
     };
@@ -309,7 +309,7 @@ fn files_dropped_from_explorer_load_into_a_row_or_become_channels() {
 }
 
 #[test]
-fn rail_name_mute_and_solo_edit_the_selected_channel() {
+fn rack_name_mute_and_solo_edit_the_selected_channel() {
     let mut h = harness(Fixture::new(2));
     let name = h.get_by_label("Track 1").rect().center();
     click(&mut h, name, PointerButton::Primary, Modifiers::NONE);
@@ -394,7 +394,7 @@ fn the_rack_marks_a_channel_whose_sample_set_merges() {
     h.get_by_label("2 hits of Track 2 merged into another sample set")
         .click();
     h.run_steps(2);
-    assert!(matches!(h.state().acts[..], [Act::NextMerge(id)] if id == ids[1]));
+    assert!(matches!(h.state().acts[..], [EditorAction::NextMerge(id)] if id == ids[1]));
 
     // The act steps through Track 2's merged hits after the playhead, wrapping round.
     let state = h.state_mut();
@@ -415,7 +415,7 @@ fn the_rack_marks_a_channel_whose_sample_set_merges() {
     assert_eq!(state.timeline.object, Some(Target::Edge(0)));
     assert_eq!(
         state.timeline.issue.map(|i| (i.time, i.kind)),
-        Some((500, crate::editor::model::IssueKind::SetsMerged))
+        Some((500, crate::editor::render_data::IssueKind::SetsMerged))
     );
 }
 
@@ -526,7 +526,7 @@ fn pending_import_rows_in_rack_are_non_interactive() {
     }));
     let mut h = harness(fixture);
     let row1 = h.state().geometry().row(1, 0.0);
-    let row_center = pos2(h.state().geometry().rail.center().x, row1.center().y);
+    let row_center = pos2(h.state().geometry().rack.center().x, row1.center().y);
     click(&mut h, row_center, PointerButton::Primary, Modifiers::NONE);
     assert_ne!(
         h.state().timeline.channel,
@@ -638,7 +638,7 @@ fn slot_sharers_are_the_other_channels_in_rack_order() {
         channel(3, "Hat", SampleSet::Soft, Hitsound::Whistle),
     ];
     let names = |on: &Channel, set, sound| -> Vec<String> {
-        crate::editor::rail::slot_sharers(&channels, on, set, sound)
+        crate::editor::channel_rack::slot_sharers(&channels, on, set, sound)
             .iter()
             .map(|c| c.name.clone())
             .collect()
@@ -658,7 +658,7 @@ fn slot_sharers_are_the_other_channels_in_rack_order() {
         (SampleSet::Soft, Hitsound::Whistle, "S·W"),
         (SampleSet::Soft, Hitsound::Finish, "S·F"),
     ] {
-        assert_eq!(crate::editor::rail::slot_code(set, sound), code);
+        assert_eq!(crate::editor::channel_rack::slot_code(set, sound), code);
     }
 }
 
@@ -685,12 +685,12 @@ fn groups_collapse_and_rows_reset_all_at_once() {
         fixture.apply(&edit);
     }
     let mut editor = crate::editor::Editor::new(None);
-    let intents = act(&mut fixture, &mut editor, Act::FoldGroups(true));
+    let intents = act(&mut fixture, &mut editor, EditorAction::FoldGroups(true));
     assert_eq!(intents.len(), 1, "one edit");
     assert!(fixture.view.project.groups.iter().all(|g| g.folded));
-    act(&mut fixture, &mut editor, Act::FoldGroups(false));
+    act(&mut fixture, &mut editor, EditorAction::FoldGroups(false));
     assert!(fixture.view.project.groups.iter().all(|g| !g.folded));
-    act(&mut fixture, &mut editor, Act::ResetRowHeights);
+    act(&mut fixture, &mut editor, EditorAction::ResetRowHeights);
     assert!(
         fixture
             .view
@@ -700,7 +700,7 @@ fn groups_collapse_and_rows_reset_all_at_once() {
             .all(|c| c.row_height.is_none())
     );
     // Nothing left to change sends nothing.
-    assert!(act(&mut fixture, &mut editor, Act::ResetRowHeights).is_empty());
+    assert!(act(&mut fixture, &mut editor, EditorAction::ResetRowHeights).is_empty());
 }
 
 /// D-187: a channel on Drop or Mix in, or with a volume curve, shows it on its row; a
@@ -717,7 +717,7 @@ fn rows_show_rules_curves_and_a_collapsed_groups_solo() {
             curve: Curve::Linear,
         }]);
     let third = fixture.view.project.channels[2].id;
-    let marks = crate::editor::rail::state_marks(&fixture.view.project.channels[0]);
+    let marks = crate::editor::channel_rack::state_marks(&fixture.view.project.channels[0]);
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].1, "On shared hits: Mix in");
     let mut h = harness(fixture);
@@ -768,7 +768,7 @@ fn rows_show_rules_curves_and_a_collapsed_groups_solo() {
 fn a_new_group_opens_its_name_for_typing() {
     let mut h = harness(Fixture::new(3));
     let second = h.state().lane(1, 0.0);
-    let name = pos2(h.state().geometry().rail.center().x + 40.0, second.y);
+    let name = pos2(h.state().geometry().rack.center().x + 40.0, second.y);
     click(&mut h, name, PointerButton::Secondary, Modifiers::NONE);
     h.get_by_label("Put in new group").click();
     h.run_steps(3);

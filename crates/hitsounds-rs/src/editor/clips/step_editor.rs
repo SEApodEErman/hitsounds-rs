@@ -7,8 +7,8 @@ use super::{
     paint::swatch,
     patterns::{doubled_pattern, relaid},
 };
-use crate::editor::canvas::edit;
-use crate::editor::grid::DIVISORS;
+use crate::editor::ruler::DIVISORS;
+use crate::editor::timeline::edit;
 use crate::{
     app::Intent,
     i18n, theme as t,

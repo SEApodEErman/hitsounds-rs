@@ -10,33 +10,33 @@
 //!
 //! This is the only crate that writes into a mapset.
 
-pub mod apply;
 pub mod backup;
-pub mod checks;
-mod disk;
+pub mod diff_plan;
 pub mod encode;
 pub mod export;
-pub mod library;
-pub mod lookup;
-pub mod names;
+pub mod file_lookup;
 pub mod notice;
-pub mod plan;
+mod safe_write;
+mod same_file;
+pub mod sample_checks;
+pub mod sample_library;
+pub mod sample_names;
 pub mod simulate;
-mod slider;
+mod slider_sounds;
 pub mod wav;
-mod write;
+pub mod write_hits;
 
-pub use apply::{WrittenHit, apply_hits, apply_hits_with_default};
 pub use backup::{BackupEntry, RestoreReport, list_backups, restore_backup};
-pub use checks::{
-    SampleFix, SampleIssue, auto_fix, auto_fix_with, check_sample, check_sample_with,
-    is_sustained_stem,
-};
-pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
-pub use library::{RenderError, SampleLibrary};
-pub use notice::Notice;
-pub use plan::{
+pub use diff_plan::{
     DiffPlan, PreviewDiff, PreviewHit, PreviewSound, ResolvedSliderSample, SliderBodyPlay,
     SliderSampleOrigin, custom_index_count, preview, preview_in_project,
     preview_in_project_with_sliders,
 };
+pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
+pub use notice::Notice;
+pub use sample_checks::{
+    SampleFix, SampleIssue, auto_fix, auto_fix_with, check_sample, check_sample_with,
+    is_sustained_stem,
+};
+pub use sample_library::{RenderError, SampleLibrary};
+pub use write_hits::{WrittenHit, apply_hits, apply_hits_with_default};

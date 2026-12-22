@@ -10,7 +10,7 @@
 //! * which edges got nothing: muted slider ends, or the fallback,
 //! * which events have no object (orphaned) or land on a slider tick.
 
-use crate::diff::TickPolicy;
+use crate::diff_profile::TickPolicy;
 use crate::{ChannelId, DiffProfile, FallbackTarget, Ms, Project};
 use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point_sorted};
 use osu_format::{HitObject, HitObjectKind, OsuDocument, SampleSet, TimingPoint};
@@ -574,7 +574,7 @@ pub fn project(project: &Project, diff: &DiffProfile, timeline: &DiffTimeline) -
 mod tests {
     use super::*;
     use crate::Channel;
-    use crate::mute::SliderEndMute;
+    use crate::slider_end_mute::SliderEndMute;
     use osu_format::{Hitsound, SampleSet};
 
     fn circle(i: usize, time: Ms) -> Edge {

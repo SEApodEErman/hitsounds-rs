@@ -62,7 +62,7 @@ notes by pitch and make a busy channel easier to hit; they never change export.
   it. The high end is four default rows.
 - **Layout only, like monitoring (D-14a)**: the edit is not undoable, and undo and
   redo keep the rows' current heights, as they keep mute and solo.
-- Everything that lays rows out reads one `editor::rows::Rows` per frame, so the rack,
+- Everything that lays rows out reads one `editor::timeline_rows::Rows` per frame, so the rack,
   the lanes, the pads, hit-testing, scrolling and dragging hits to another channel
   (now the channel under the pointer, not a count of fixed-height rows) agree. Pads
   and lit hits fill the row's height less the usual inset.

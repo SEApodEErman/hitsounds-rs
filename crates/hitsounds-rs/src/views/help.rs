@@ -4,7 +4,7 @@ use super::{Emit, dialogs::tab_bar};
 use crate::{
     app::Intent,
     i18n,
-    keys::{self, Action},
+    shortcuts::{self, Shortcut},
     theme as t, widgets,
 };
 use eframe::egui::{self, Id, Ui};
@@ -55,8 +55,8 @@ fn how_it_works(ui: &mut Ui, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("help-base-vs-difficulty-layers"), |ui| {
         // D-92: the keys come from the keymap.
         let (next, previous) = (
-            keys::label(Action::NextIssue),
-            keys::label(Action::PreviousIssue),
+            shortcuts::label(Shortcut::NextIssue),
+            shortcuts::label(Shortcut::PreviousIssue),
         );
         let text = if next.is_empty() || previous.is_empty() {
             i18n::t("help-layers-body")
@@ -91,9 +91,9 @@ fn how_it_works(ui: &mut Ui, emit: Emit<'_>) {
 fn shortcut_sheet(ui: &mut Ui) {
     // D-92: keys come from the keymap, so the sheet shows the user's own bindings.
     // (what to show, whether it is key notation).
-    let k = |action| (keys::label(action).to_owned(), true);
-    let both = |a: Action, b: Action| {
-        let (a, b) = (keys::label(a), keys::label(b));
+    let k = |action| (shortcuts::label(action).to_owned(), true);
+    let both = |a: Shortcut, b: Shortcut| {
+        let (a, b) = (shortcuts::label(a), shortcuts::label(b));
         let keys = match (a.is_empty(), b.is_empty()) {
             (false, false) => format!("{a} / {b}"),
             _ => format!("{a}{b}"),
@@ -104,7 +104,7 @@ fn shortcut_sheet(ui: &mut Ui) {
     let keycap = |s: &str| (s.to_owned(), true);
     // A mouse gesture with a key, such as Ctrl+click: shown as a keycap, but its words
     // translate.
-    let gesture = |key: &str| (keys::t(key), true);
+    let gesture = |key: &str| (shortcuts::t(key), true);
     for (group, shortcuts) in [
         (
             i18n::t("help-sheet-placing-hits"),
@@ -131,21 +131,25 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 (
                     i18n::t("help-sheet-place-at-the-playhead"),
-                    k(Action::PlaceHit),
+                    k(Shortcut::PlaceHit),
                 ),
                 (
                     i18n::t("help-sheet-delete-the-selection"),
-                    k(Action::DeleteSelection),
+                    k(Shortcut::DeleteSelection),
                 ),
-                (i18n::t("help-sheet-select-all"), k(Action::SelectAll)),
+                (i18n::t("help-sheet-select-all"), k(Shortcut::SelectAll)),
                 (i18n::t("help-sheet-clear-the-selection"), keycap("Esc")),
                 (
                     i18n::t("help-sheet-copy-cut-the-selection"),
-                    keycap(&format!("{} / {}", keys::copy_label(), keys::cut_label())),
+                    keycap(&format!(
+                        "{} / {}",
+                        shortcuts::copy_label(),
+                        shortcuts::cut_label()
+                    )),
                 ),
                 (
                     i18n::t("help-sheet-paste-at-the-playhead"),
-                    keycap(keys::paste_label()),
+                    keycap(shortcuts::paste_label()),
                 ),
             ],
         ),
@@ -154,41 +158,44 @@ fn shortcut_sheet(ui: &mut Ui) {
             vec![
                 (
                     i18n::t("help-sheet-select-box-select-only"),
-                    k(Action::ToolSelect),
+                    k(Shortcut::ToolSelect),
                 ),
                 (
                     i18n::t("help-sheet-draw-place-and-move"),
-                    k(Action::ToolDraw),
+                    k(Shortcut::ToolDraw),
                 ),
                 (
                     i18n::t("help-sheet-paint-drag-to-fill-every"),
-                    k(Action::ToolPaint),
+                    k(Shortcut::ToolPaint),
                 ),
                 (
                     i18n::t("help-sheet-delete-click-or-drag-over"),
-                    k(Action::ToolDelete),
+                    k(Shortcut::ToolDelete),
                 ),
             ],
         ),
         (
             i18n::t("help-sheet-listening"),
             vec![
-                (i18n::t("help-sheet-play-pause"), k(Action::PlayPause)),
-                (i18n::t("help-sheet-go-to-the-start"), k(Action::GoToStart)),
+                (i18n::t("help-sheet-play-pause"), k(Shortcut::PlayPause)),
+                (
+                    i18n::t("help-sheet-go-to-the-start"),
+                    k(Shortcut::GoToStart),
+                ),
                 // D-174
                 (
                     i18n::t("help-sheet-step-one-snap"),
-                    both(Action::SeekBack, Action::SeekForward),
+                    both(Shortcut::SeekBack, Shortcut::SeekForward),
                 ),
                 // D-191
                 (
                     i18n::t("help-sheet-step-four-snaps"),
-                    both(Action::SeekBackFar, Action::SeekForwardFar),
+                    both(Shortcut::SeekBackFar, Shortcut::SeekForwardFar),
                 ),
                 // D-159
                 (
                     i18n::t("help-sheet-previous-next-bookmark"),
-                    both(Action::PreviousBookmark, Action::NextBookmark),
+                    both(Shortcut::PreviousBookmark, Shortcut::NextBookmark),
                 ),
                 (
                     i18n::t("help-sheet-bookmark-keys-on-another-keyboard"),
@@ -196,7 +203,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 (
                     i18n::t("help-sheet-song-or-drum-stem"),
-                    k(Action::ToggleMonitor),
+                    k(Shortcut::ToggleMonitor),
                 ),
                 (
                     i18n::t("help-sheet-seek"),
@@ -204,7 +211,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 (
                     i18n::t("help-sheet-step-by-snap-four-steps"),
-                    text(keys::t("help-sheet-wheel-shift-wheel")),
+                    text(shortcuts::t("help-sheet-wheel-shift-wheel")),
                 ),
                 (
                     i18n::t("help-sheet-zoom-at-the-pointer"),
@@ -234,11 +241,11 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 (
                     i18n::t("help-sheet-volume-steps"),
-                    text(keys::t("help-sheet-fine-volume")),
+                    text(shortcuts::t("help-sheet-fine-volume")),
                 ),
                 (
                     i18n::t("help-sheet-nudge-a-mixer-level"),
-                    text(keys::t("help-sheet-wheel-over-a-fader")),
+                    text(shortcuts::t("help-sheet-wheel-over-a-fader")),
                 ),
                 (
                     i18n::t("help-sheet-rename"),
@@ -321,18 +328,18 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
                 (
                     i18n::t("clips-do-box"),
-                    text(keys::t("help-sheet-clip-select")),
+                    text(shortcuts::t("help-sheet-clip-select")),
                 ),
                 (
                     i18n::t("help-sheet-clip-clipboard"),
                     keycap(&format!(
                         "{} / {} / {}",
-                        keys::copy_label(),
-                        keys::cut_label(),
-                        keys::paste_label()
+                        shortcuts::copy_label(),
+                        shortcuts::cut_label(),
+                        shortcuts::paste_label()
                     )),
                 ),
-                (i18n::t("menu-delete-clips"), k(Action::DeleteSelection)),
+                (i18n::t("menu-delete-clips"), k(Shortcut::DeleteSelection)),
                 (i18n::t("pattern-loop"), text(i18n::t("pattern-loop-hint"))),
                 (
                     i18n::t("clips-edit-in-place"),
@@ -374,7 +381,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                 (i18n::t("help-sheet-clone-clip"), gesture("key-shift-drag")),
                 (
                     i18n::t("help-sheet-duplicate-clip"),
-                    k(Action::DuplicateClip),
+                    k(Shortcut::DuplicateClip),
                 ),
                 (
                     i18n::t("help-sheet-trim-clip"),
@@ -418,7 +425,7 @@ fn shortcut_sheet(ui: &mut Ui) {
             vec![
                 (
                     i18n::t("help-sheet-next-previous-issue"),
-                    both(Action::NextIssue, Action::PreviousIssue),
+                    both(Shortcut::NextIssue, Shortcut::PreviousIssue),
                 ),
                 (
                     i18n::t("help-sheet-add-a-hit-on-an"),
@@ -435,43 +442,43 @@ fn shortcut_sheet(ui: &mut Ui) {
             vec![
                 (
                     i18n::t("help-sheet-channel-settings"),
-                    k(Action::PanelChannel),
+                    k(Shortcut::PanelChannel),
                 ),
                 (
                     i18n::t("help-sheet-difficulty-review"),
-                    k(Action::PanelReview),
+                    k(Shortcut::PanelReview),
                 ),
-                (i18n::t("help-sheet-browser"), k(Action::PanelBrowser)),
-                (i18n::t("help-sheet-mixer"), k(Action::PanelMixer)),
-                (i18n::t("help-sheet-piano-roll"), k(Action::PanelPiano)),
+                (i18n::t("help-sheet-browser"), k(Shortcut::PanelBrowser)),
+                (i18n::t("help-sheet-mixer"), k(Shortcut::PanelMixer)),
+                (i18n::t("help-sheet-piano-roll"), k(Shortcut::PanelPiano)),
                 (
                     i18n::t("help-sheet-show-or-hide-the-waveform"),
-                    k(Action::ToggleWaveform),
+                    k(Shortcut::ToggleWaveform),
                 ),
-                (i18n::t("help-sheet-export"), k(Action::Export)),
-                (i18n::t("help-sheet-command-palette"), k(Action::Palette)),
+                (i18n::t("help-sheet-export"), k(Shortcut::Export)),
+                (i18n::t("help-sheet-command-palette"), k(Shortcut::Palette)),
                 (
                     i18n::t("help-sheet-new-open-project"),
-                    both(Action::NewProject, Action::OpenProject),
+                    both(Shortcut::NewProject, Shortcut::OpenProject),
                 ),
                 (
                     i18n::t("help-sheet-save-close-project"),
-                    both(Action::Save, Action::CloseProject),
+                    both(Shortcut::Save, Shortcut::CloseProject),
                 ),
                 (
                     i18n::t("help-sheet-undo-redo"),
-                    both(Action::Undo, Action::Redo),
+                    both(Shortcut::Undo, Shortcut::Redo),
                 ),
-                (i18n::t("help-sheet-app-settings"), k(Action::Settings)),
+                (i18n::t("help-sheet-app-settings"), k(Shortcut::Settings)),
                 (
                     i18n::t("help-sheet-interface-scale-larger-smaller"),
-                    both(Action::ScaleUp, Action::ScaleDown),
+                    both(Shortcut::ScaleUp, Shortcut::ScaleDown),
                 ),
                 (
                     i18n::t("help-sheet-interface-scale-100"),
-                    k(Action::ScaleReset),
+                    k(Shortcut::ScaleReset),
                 ),
-                (i18n::t("help-sheet-this-sheet"), k(Action::Help)),
+                (i18n::t("help-sheet-this-sheet"), k(Shortcut::Help)),
             ],
         ),
     ] {
