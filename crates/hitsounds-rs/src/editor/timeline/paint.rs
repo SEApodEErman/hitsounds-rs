@@ -929,13 +929,34 @@ fn object_lane(
 ) {
     let editable = look.editable();
     let p = painter.with_clip_rect(g.objects);
+    slider_bodies(&p, g, state, objects, (from, until), editable);
+    object_nodes(&p, g, state, objects, (from, until), look);
+
+    // The box that selects several slider bodies (D-148).
+    if editable && let Some(rect) = state.object_box() {
+        p.rect(
+            rect,
+            2,
+            t::DIFFICULTY.gamma_multiply(0.18),
+            Stroke::new(1.0_f32, t::DIFFICULTY),
+            StrokeKind::Inside,
+        );
+    }
+}
+
+/// The bodies, under the ticks and nodes. Zoomed out, small ones share one mesh, to avoid
+/// tessellating hundreds of rounded rectangles per frame (D-55, D-147).
+fn slider_bodies(
+    p: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    objects: &Objects,
+    (from, until): (f64, f64),
+    editable: bool,
+) {
     let y = g.objects.center().y;
     let x = |ms| state.viewport.x(g.plot, f64::from(ms));
     let dense_view = state.viewport.scale < 0.045;
-
-    // 1. Slider body capsules (drawn underneath ticks and object nodes).
-    // At zoomed-out scales, batch compact slider bodies into one Mesh to avoid
-    // tessellating hundreds of rounded rectangles per frame (D-55, D-147).
     let body_slot = p.add(Shape::Noop);
     let mut body_mesh = Mesh::default();
     let capsule_half = 8.5_f32;
@@ -1069,8 +1090,22 @@ fn object_lane(
     if !body_mesh.is_empty() {
         p.set(body_slot, Shape::mesh(body_mesh));
     }
+}
 
-    // 2. Slider ticks along the body.
+/// Slider ticks, then circles and the heads, repeats and tails of sliders: combo numbers
+/// inside, and what happened to the hit on the ring.
+fn object_nodes(
+    p: &Painter,
+    g: Geometry,
+    state: &Timeline,
+    objects: &Objects,
+    (from, until): (f64, f64),
+    look: LaneLook<'_>,
+) {
+    let editable = look.editable();
+    let y = g.objects.center().y;
+    let x = |ms| state.viewport.x(g.plot, f64::from(ms));
+    let dense_view = state.viewport.scale < 0.045;
     let node_slot = p.add(Shape::Noop);
     let mut node_mesh = Mesh::default();
     let mut last_x = f32::NEG_INFINITY;
@@ -1182,17 +1217,6 @@ fn object_lane(
     }
     if !node_mesh.is_empty() {
         p.set(node_slot, Shape::mesh(node_mesh));
-    }
-
-    // 4. Objects-lane box selection marquee for multi-selecting slider bodies (D-147).
-    if editable && let Some(rect) = state.object_box() {
-        p.rect(
-            rect,
-            2,
-            t::DIFFICULTY.gamma_multiply(0.18),
-            Stroke::new(1.0_f32, t::DIFFICULTY),
-            StrokeKind::Inside,
-        );
     }
 }
 

@@ -54,9 +54,6 @@ impl Clips {
         let mut next = pattern.clone();
         let mut remove = false;
         let mut audition = None;
-        let mut switch = None;
-        let mut job = None;
-        let mut in_place = false;
         let mut monitor = None;
         let looping = self.looping.filter(|(looped, _)| *looped == id);
         let live = looping.map(|(_, beat)| (beat.max(0.0) * f64::from(TICKS_PER_BEAT)) as u32);
@@ -74,6 +71,7 @@ impl Clips {
         // A drag ends when every button is up.
         let up = !ctx.input(|i| i.pointer.any_down());
         let stroke = &mut self.stroke;
+        let mut asked = Asked::default();
         egui::Window::new(i18n::t("pattern-title"))
             .id(Id::new("pattern-editor"))
             .open(&mut open)
@@ -83,128 +81,17 @@ impl Clips {
             .min_width(t::MODAL_WIDTH * 0.75)
             .show(ctx, |ui| {
                 ui.add_enabled_ui(ready, |ui| {
-                    ui.horizontal(|ui| {
-                        // D-206: jump between patterns without closing the window.
-                        let label = i18n::t("pattern-switch");
-                        let combo = ComboBox::from_id_salt("pattern-switch")
-                            .selected_text(RichText::new(&pattern.name).color(pattern_color(id)))
-                            .width(160.0)
-                            .show_ui(ui, |ui| {
-                                for other in &view.project.patterns {
-                                    if ui
-                                        .add(Button::selectable(
-                                            other.id == id,
-                                            (swatch(other.id), RichText::new(&other.name)),
-                                        ))
-                                        .clicked()
-                                    {
-                                        switch = Some(other.clone());
-                                    }
-                                }
-                            });
-                        combo.response.widget_info(|| {
-                            WidgetInfo::labeled(WidgetType::ComboBox, true, &label)
-                        });
-                        let (glyph, text) = if looping.is_some() {
-                            (egui_phosphor::regular::STOP, i18n::t("pattern-stop-loop"))
-                        } else {
-                            (egui_phosphor::regular::PLAY, i18n::t("pattern-loop"))
-                        };
-                        if widgets::describe(
-                            ui.button((t::icon(glyph), text)),
-                            &i18n::t("pattern-loop-hint"),
-                            "",
-                        )
-                        .clicked()
-                        {
-                            job = Some(if looping.is_some() {
-                                Job::StopPatternLoop
-                            } else {
-                                Job::StartPatternLoop(id, playhead)
-                            });
-                        }
-                        if widgets::describe(
-                            ui.add_enabled(
-                                uses > 0 && view.layer.file.is_none(),
-                                Button::new(i18n::t("clips-edit-in-place")),
-                            ),
-                            &i18n::t("pattern-in-place-hint"),
-                            "",
-                        )
-                        .clicked()
-                        {
-                            in_place = true;
-                        }
-                        let doubled = pattern.length.saturating_mul(2);
-                        if widgets::describe(
-                            ui.add_enabled(
-                                doubled <= MAX_BEATS * TICKS_PER_BEAT,
-                                Button::new(i18n::t("pattern-double")),
-                            ),
-                            &i18n::t("pattern-double-hint"),
-                            "",
-                        )
-                        .clicked()
-                        {
-                            next = doubled_pattern(pattern);
-                        }
-                        if widgets::describe(
-                            ui.add_enabled(
-                                !pattern.steps.is_empty(),
-                                Button::new(i18n::t("pattern-clear")),
-                            ),
-                            &i18n::t("pattern-clear-hint"),
-                            "",
-                        )
-                        .clicked()
-                        {
-                            next.steps.clear();
-                        }
-                    });
-                    ui.add_space(t::SMALL);
-                    if let Some(name) = crate::editor::inspector::text_field(
+                    asked = header(
                         ui,
-                        "pattern-name",
-                        &i18n::t("pattern-name"),
-                        &pattern.name,
-                    ) {
-                        let name = name.trim();
-                        if !name.is_empty() {
-                            next.name = name.to_owned();
-                        }
-                    }
-                    let length_label = i18n::t("pattern-length");
-                    widgets::field(ui, &length_label, |ui| {
-                        // Applied once typing ends or a drag lets go: a shorter pattern
-                        // drops the steps past its end, so typing `16` must not pass
-                        // through `1` on the way, and one drag is one undo step.
-                        let beats = (pattern.length / TICKS_PER_BEAT).max(1);
-                        let committed = crate::editor::inspector::committed(
-                            ui,
-                            "pattern-length",
-                            beats,
-                            |ui, beats| {
-                                let response = ui.add(
-                                    DragValue::new(beats)
-                                        .range(1..=MAX_BEATS)
-                                        .update_while_editing(false)
-                                        .custom_formatter(|n, _| {
-                                            i18n::tf(
-                                                "pattern-beats",
-                                                &[("count", (n as u32).into())],
-                                            )
-                                        }),
-                                );
-                                response.widget_info(|| {
-                                    WidgetInfo::labeled(WidgetType::DragValue, true, &length_label)
-                                });
-                                response
-                            },
-                        );
-                        if let Some(beats) = committed {
-                            next.length = beats * TICKS_PER_BEAT;
-                        }
-                    });
+                        view,
+                        pattern,
+                        uses,
+                        looping.is_some(),
+                        playhead,
+                        &mut next,
+                    );
+                    ui.add_space(t::SMALL);
+                    name_and_length(ui, pattern, &mut next);
                     let snap_label = i18n::t("pattern-snap");
                     widgets::field(ui, &snap_label, |ui| {
                         let combo = ComboBox::from_id_salt("pattern-snap")
@@ -283,6 +170,11 @@ impl Clips {
             self.stroke = Stroke::default();
             return;
         }
+        let Asked {
+            switch,
+            job,
+            in_place,
+        } = asked;
         if let Some(other) = switch {
             self.stroke = Stroke::default();
             self.open(&other);
@@ -625,4 +517,145 @@ fn set_step(steps: &mut Vec<hs_core::Step>, step: hs_core::Step, on: bool) -> bo
         }
         false
     }
+}
+
+/// What the pattern editor's header was asked for, done once the window is drawn.
+#[derive(Default)]
+struct Asked {
+    /// Another pattern to edit.
+    switch: Option<Pattern>,
+    job: Option<Job>,
+    in_place: bool,
+}
+
+/// The pattern switcher and the buttons: loop, edit in place, ×2 and clear.
+fn header(
+    ui: &mut Ui,
+    view: &ProjectView,
+    pattern: &Pattern,
+    uses: usize,
+    looping: bool,
+    playhead: f64,
+    next: &mut Pattern,
+) -> Asked {
+    let id = pattern.id;
+    let mut asked = Asked::default();
+    ui.horizontal(|ui| {
+        // D-206: jump between patterns without closing the window.
+        let label = i18n::t("pattern-switch");
+        let combo = ComboBox::from_id_salt("pattern-switch")
+            .selected_text(RichText::new(&pattern.name).color(pattern_color(id)))
+            .width(160.0)
+            .show_ui(ui, |ui| {
+                for other in &view.project.patterns {
+                    if ui
+                        .add(Button::selectable(
+                            other.id == id,
+                            (swatch(other.id), RichText::new(&other.name)),
+                        ))
+                        .clicked()
+                    {
+                        asked.switch = Some(other.clone());
+                    }
+                }
+            });
+        combo
+            .response
+            .widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, &label));
+        let (glyph, text) = if looping {
+            (egui_phosphor::regular::STOP, i18n::t("pattern-stop-loop"))
+        } else {
+            (egui_phosphor::regular::PLAY, i18n::t("pattern-loop"))
+        };
+        if widgets::describe(
+            ui.button((t::icon(glyph), text)),
+            &i18n::t("pattern-loop-hint"),
+            "",
+        )
+        .clicked()
+        {
+            asked.job = Some(if looping {
+                Job::StopPatternLoop
+            } else {
+                Job::StartPatternLoop(id, playhead)
+            });
+        }
+        if widgets::describe(
+            ui.add_enabled(
+                uses > 0 && view.layer.file.is_none(),
+                Button::new(i18n::t("clips-edit-in-place")),
+            ),
+            &i18n::t("pattern-in-place-hint"),
+            "",
+        )
+        .clicked()
+        {
+            asked.in_place = true;
+        }
+        let doubled = pattern.length.saturating_mul(2);
+        if widgets::describe(
+            ui.add_enabled(
+                doubled <= MAX_BEATS * TICKS_PER_BEAT,
+                Button::new(i18n::t("pattern-double")),
+            ),
+            &i18n::t("pattern-double-hint"),
+            "",
+        )
+        .clicked()
+        {
+            *next = doubled_pattern(pattern);
+        }
+        if widgets::describe(
+            ui.add_enabled(
+                !pattern.steps.is_empty(),
+                Button::new(i18n::t("pattern-clear")),
+            ),
+            &i18n::t("pattern-clear-hint"),
+            "",
+        )
+        .clicked()
+        {
+            next.steps.clear();
+        }
+    });
+    asked
+}
+
+fn name_and_length(ui: &mut Ui, pattern: &Pattern, next: &mut Pattern) {
+    if let Some(name) = crate::editor::inspector::text_field(
+        ui,
+        "pattern-name",
+        &i18n::t("pattern-name"),
+        &pattern.name,
+    ) {
+        let name = name.trim();
+        if !name.is_empty() {
+            next.name = name.to_owned();
+        }
+    }
+    let length_label = i18n::t("pattern-length");
+    widgets::field(ui, &length_label, |ui| {
+        // Applied once typing ends or a drag lets go: a shorter pattern
+        // drops the steps past its end, so typing `16` must not pass
+        // through `1` on the way, and one drag is one undo step.
+        let beats = (pattern.length / TICKS_PER_BEAT).max(1);
+        let committed =
+            crate::editor::inspector::committed(ui, "pattern-length", beats, |ui, beats| {
+                let response = ui.add(
+                    DragValue::new(beats)
+                        .range(1..=MAX_BEATS)
+                        .update_while_editing(false)
+                        .custom_formatter(|n, _| {
+                            i18n::tf("pattern-beats", &[("count", (n as u32).into())])
+                        }),
+                );
+                response.widget_info(|| {
+                    WidgetInfo::labeled(WidgetType::DragValue, true, &length_label)
+                });
+                response
+            });
+        if let Some(beats) = committed {
+            next.length = beats * TICKS_PER_BEAT;
+        }
+    });
 }

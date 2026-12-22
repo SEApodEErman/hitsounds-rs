@@ -187,143 +187,14 @@ impl Timeline {
         } else if g.volume.contains(point) {
             self.begin_volume(view, g, point, time, ctrl);
         } else if g.lanes.contains(point) {
-            let row = g.row_at(point.y, self.scroll).unwrap_or(usize::MAX);
-            let Some(channel) = view.project.channels.get(row).map(|c| c.id) else {
-                if !mods.shift && !ctrl {
-                    self.selection.clear();
-                }
-                return;
-            };
-            self.channel = Some(channel);
-            emit(Intent::SelectChannel(channel));
-            let hit = self.hit_at(canvas, point);
-            // Draw and Paint place nothing on an instrument lane; they select there.
-            let instrument = view.project.channels[row].is_instrument();
-            match self.tool {
-                Tool::Paint if !ctrl && !mods.shift && !instrument => {
-                    self.selection.clear();
-                    let first = hit.map_or_else(|| self.snap(view, time), |hit| hit.1);
-                    self.gesture = Some(Gesture::Paint {
-                        channel,
-                        row,
-                        times: BTreeSet::from([first]),
-                        last: time,
-                        press: point,
-                    });
-                    return;
-                }
-                Tool::Delete if !ctrl && !mods.shift => {
-                    self.selection.clear();
-                    self.gesture = Some(Gesture::Erase {
-                        hits: hit.into_iter().collect(),
-                        last_time: time,
-                        press: point,
-                    });
-                    return;
-                }
-                _ => {}
-            }
-            if let Some(hit) = hit
-                && ctrl
-            {
-                if !self.selection.remove(&hit) {
-                    self.selection.insert(hit);
-                }
-            } else if let Some(hit) = hit
-                && !mods.shift
-            {
-                if !self.selection.contains(&hit) {
-                    self.selection = BTreeSet::from([hit]);
-                }
-                self.gesture = Some(Gesture::Move {
-                    start_screen: point,
-                    grab_offset_ms: time - f64::from(hit.1),
-                    anchor: hit,
-                    delta: 0,
-                    rows: 0,
-                });
-            } else {
-                self.gesture = Some(Gesture::Box {
-                    start_time: time,
-                    start_content_y: point.y - g.lanes.top() + self.scroll,
-                    start_screen: point,
-                    start: point,
-                    end: point,
-                    dragged: false,
-                    channel,
-                    time: self.snap(view, time),
-                    additive: mods.shift || ctrl,
-                    place: self.tool == Tool::Draw,
-                });
-            }
+            self.begin_on_lane(canvas, point, time, mods, emit);
         } else if g.objects.contains(point) && view.layer.file.is_none() {
             // D-154: the Base layer's Guide is read-only. A click on a tick seeks to it.
             if let Some((_, edge)) = self.guide_tick_at(canvas, point) {
                 seek(emit, f64::from(edge.time));
             }
         } else if g.objects.contains(point) {
-            self.issue = None;
-            let edge_target = self.object_at(canvas, point);
-            let slider_hit = self.slider_body_at(canvas, point);
-            if (ctrl || mods.shift)
-                && let Some(slider_time) = slider_hit.or_else(|| {
-                    if let Some(Target::Edge(idx)) = edge_target {
-                        view.layer
-                            .objects
-                            .as_ref()?
-                            .slider_at_edge(idx)
-                            .map(|s| s.start)
-                    } else {
-                        None
-                    }
-                })
-            {
-                if !self.slider_bodies.remove(&slider_time) {
-                    self.slider_bodies.insert(slider_time);
-                }
-                self.object = None;
-                emit(Intent::ShowDifficulty);
-            } else if let Some(target) = edge_target {
-                self.object = Some(target);
-                self.slider_bodies.clear();
-                if let Target::Edge(idx) = target
-                    && let Some(span) = view
-                        .layer
-                        .objects
-                        .as_ref()
-                        .and_then(|o| o.slider_at_edge(idx))
-                {
-                    // Short sliders: clicking the head/repeat/tail also opens Selected slider body (D-147).
-                    self.slider_bodies.insert(span.start);
-                }
-                emit(Intent::ShowDifficulty);
-                seek(
-                    emit,
-                    f64::from(
-                        view.layer
-                            .objects
-                            .as_ref()
-                            .and_then(|o| o.time(target))
-                            .unwrap_or_default(),
-                    ),
-                );
-            } else if let Some(slider_time) = slider_hit {
-                self.object = None;
-                self.slider_bodies = BTreeSet::from([slider_time]);
-                emit(Intent::ShowDifficulty);
-                seek(emit, f64::from(slider_time));
-            } else {
-                // Drag across empty Objects lane space to multi-select slider bodies (D-147).
-                self.gesture = Some(Gesture::ObjectBox {
-                    start_time: time,
-                    start_y: point.y,
-                    start_screen: point,
-                    start: point,
-                    end: point,
-                    dragged: false,
-                    additive: mods.shift || ctrl,
-                });
-            }
+            self.begin_on_object(canvas, point, time, mods, emit);
         } else if let Some(mark) = self.bookmark_at(canvas, point) {
             // D-159: a click on a bookmark's ruler tick seeks to its exact time.
             seek(emit, f64::from(mark));
@@ -342,6 +213,164 @@ impl Timeline {
                 hold: None,
             });
             seek(emit, time);
+        }
+    }
+
+    /// A press on a channel's lane: paint, erase, move, select or start a box.
+    fn begin_on_lane(
+        &mut self,
+        canvas: &Canvas<'_>,
+        point: Pos2,
+        time: f64,
+        mods: Modifiers,
+        emit: Emit<'_>,
+    ) {
+        let view = canvas.view;
+        let g = canvas.geometry;
+        let ctrl = mods.ctrl || mods.command;
+        let row = g.row_at(point.y, self.scroll).unwrap_or(usize::MAX);
+        let Some(channel) = view.project.channels.get(row).map(|c| c.id) else {
+            if !mods.shift && !ctrl {
+                self.selection.clear();
+            }
+            return;
+        };
+        self.channel = Some(channel);
+        emit(Intent::SelectChannel(channel));
+        let hit = self.hit_at(canvas, point);
+        // Draw and Paint place nothing on an instrument lane; they select there.
+        let instrument = view.project.channels[row].is_instrument();
+        match self.tool {
+            Tool::Paint if !ctrl && !mods.shift && !instrument => {
+                self.selection.clear();
+                let first = hit.map_or_else(|| self.snap(view, time), |hit| hit.1);
+                self.gesture = Some(Gesture::Paint {
+                    channel,
+                    row,
+                    times: BTreeSet::from([first]),
+                    last: time,
+                    press: point,
+                });
+                return;
+            }
+            Tool::Delete if !ctrl && !mods.shift => {
+                self.selection.clear();
+                self.gesture = Some(Gesture::Erase {
+                    hits: hit.into_iter().collect(),
+                    last_time: time,
+                    press: point,
+                });
+                return;
+            }
+            _ => {}
+        }
+        if let Some(hit) = hit
+            && ctrl
+        {
+            if !self.selection.remove(&hit) {
+                self.selection.insert(hit);
+            }
+        } else if let Some(hit) = hit
+            && !mods.shift
+        {
+            if !self.selection.contains(&hit) {
+                self.selection = BTreeSet::from([hit]);
+            }
+            self.gesture = Some(Gesture::Move {
+                start_screen: point,
+                grab_offset_ms: time - f64::from(hit.1),
+                anchor: hit,
+                delta: 0,
+                rows: 0,
+            });
+        } else {
+            self.gesture = Some(Gesture::Box {
+                start_time: time,
+                start_content_y: point.y - g.lanes.top() + self.scroll,
+                start_screen: point,
+                start: point,
+                end: point,
+                dragged: false,
+                channel,
+                time: self.snap(view, time),
+                additive: mods.shift || ctrl,
+                place: self.tool == Tool::Draw,
+            });
+        }
+    }
+
+    /// A press on the Objects lane of a difficulty: select an object or slider bodies.
+    fn begin_on_object(
+        &mut self,
+        canvas: &Canvas<'_>,
+        point: Pos2,
+        time: f64,
+        mods: Modifiers,
+        emit: Emit<'_>,
+    ) {
+        let view = canvas.view;
+        let ctrl = mods.ctrl || mods.command;
+        self.issue = None;
+        let edge_target = self.object_at(canvas, point);
+        let slider_hit = self.slider_body_at(canvas, point);
+        if (ctrl || mods.shift)
+            && let Some(slider_time) = slider_hit.or_else(|| {
+                if let Some(Target::Edge(idx)) = edge_target {
+                    view.layer
+                        .objects
+                        .as_ref()?
+                        .slider_at_edge(idx)
+                        .map(|s| s.start)
+                } else {
+                    None
+                }
+            })
+        {
+            if !self.slider_bodies.remove(&slider_time) {
+                self.slider_bodies.insert(slider_time);
+            }
+            self.object = None;
+            emit(Intent::ShowDifficulty);
+        } else if let Some(target) = edge_target {
+            self.object = Some(target);
+            self.slider_bodies.clear();
+            if let Target::Edge(idx) = target
+                && let Some(span) = view
+                    .layer
+                    .objects
+                    .as_ref()
+                    .and_then(|o| o.slider_at_edge(idx))
+            {
+                // Short sliders: clicking the head/repeat/tail also opens Selected slider body (D-147).
+                self.slider_bodies.insert(span.start);
+            }
+            emit(Intent::ShowDifficulty);
+            seek(
+                emit,
+                f64::from(
+                    view.layer
+                        .objects
+                        .as_ref()
+                        .and_then(|o| o.time(target))
+                        .unwrap_or_default(),
+                ),
+            );
+        } else if let Some(slider_time) = slider_hit {
+            self.object = None;
+            self.slider_bodies = BTreeSet::from([slider_time]);
+            emit(Intent::ShowDifficulty);
+            seek(emit, f64::from(slider_time));
+        } else {
+            // Drag across empty Objects lane space to multi-select slider bodies (D-147).
+            self.gesture = Some(Gesture::ObjectBox {
+                start_time: time,
+                start_y: point.y,
+                start_screen: point,
+                start: point,
+                end: point,
+                dragged: false,
+                additive: mods.shift || ctrl,
+            });
         }
     }
 

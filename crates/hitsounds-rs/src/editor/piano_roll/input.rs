@@ -188,83 +188,8 @@ impl PianoRoll {
                 )
             });
         }
-        let hover = ui.input(|i| i.pointer.hover_pos());
-        let inside = hover.filter(|p| layout.body.contains(*p));
-        if let Some(point) = inside
-            && !egui::Popup::is_any_open(ui.ctx())
-            && self.gesture.is_none()
-        {
-            let page = layout.notes.height();
-            if layout.keys.contains(point) || layout.vscroll.contains(point) {
-                let turned: f32 = ui.input(|i| {
-                    i.events
-                        .iter()
-                        .filter_map(|e| match e {
-                            egui::Event::MouseWheel {
-                                unit,
-                                delta,
-                                modifiers,
-                            } if !modifiers.alt => Some(
-                                delta.y
-                                    * match unit {
-                                        egui::MouseWheelUnit::Point => 1.0,
-                                        egui::MouseWheelUnit::Line => 40.0,
-                                        egui::MouseWheelUnit::Page => page,
-                                    },
-                            ),
-                            _ => None,
-                        })
-                        .sum()
-                });
-                self.scroll = (self.scroll - turned).clamp(0.0, frame.max_scroll());
-            } else {
-                timeline.wheel_over(
-                    ui,
-                    WheelArea {
-                        view: frame.view,
-                        clock: frame.clock,
-                        reduced,
-                        plot: layout.notes,
-                        page,
-                        rack: None,
-                    },
-                    now,
-                    emit,
-                );
-            }
-        }
-        if keys.clicked()
-            && let Some(point) = keys.interact_pointer_pos()
-            && let Some(key) = frame.key_at(point.y, self.scroll)
-        {
-            timeline.editing_notes = true;
-            response.request_focus();
-            self.hear(frame.channel.id, key, AUDITION_MS);
-        }
-        if let Some(point) = keys.hover_pos()
-            && let Some(key) = frame.key_at(point.y, self.scroll)
-        {
-            let name = key_name(frame.channel, key);
-            self.hover = if frame
-                .channel
-                .instrument
-                .as_ref()
-                .is_some_and(|s| s.has_key(key))
-            {
-                i18n::tf("piano-key", &[("note", name.into()), ("key", key.into())])
-            } else {
-                i18n::tf(
-                    "piano-key-no-sample",
-                    &[("note", name.into()), ("key", key.into())],
-                )
-            };
-            widgets::hint(
-                ui.ctx(),
-                Hint::new(self.hover.clone())
-                    .key(i18n::t("key-click"), i18n::t("piano-do-play"))
-                    .key(i18n::t("key-wheel"), i18n::t("piano-do-scroll-keys")),
-            );
-        }
+        self.wheel(ui, frame, timeline, reduced, now, emit);
+        self.press_keys(ui, frame, timeline, &keys, &response);
         self.scrollbar(&bar, frame);
 
         let pointer = ui.input(|i| {
@@ -330,38 +255,7 @@ impl PianoRoll {
             }
         }
         if self.menu {
-            let channel = frame.channel;
-            let view = frame.view;
-            response.context_menu(|ui| {
-                ui.set_min_width(t::MENU_WIDTH - 40.0);
-                let base = view.layer.file.is_none();
-                let group = ui.add_enabled(
-                    base && self.selection.len() >= 2,
-                    egui::Button::new(i18n::t("piano-group"))
-                        .shortcut_text(shortcuts::label(Shortcut::GroupNotes)),
-                );
-                if group.clicked() {
-                    self.group(view, channel, emit);
-                    ui.close();
-                }
-                let delete = ui.add_enabled(
-                    !self.selection.is_empty(),
-                    egui::Button::new(i18n::t(if base {
-                        "piano-delete-selected"
-                    } else {
-                        "piano-remove-moments"
-                    }))
-                    .shortcut_text(shortcuts::label(Shortcut::DeleteSelection)),
-                );
-                if delete.clicked() {
-                    self.delete_selection(view, channel, emit);
-                    ui.close();
-                }
-                if ui.button(i18n::t("piano-select-all")).clicked() {
-                    self.select_all(view, channel);
-                    ui.close();
-                }
-            });
+            self.notes_menu(&response, frame, emit);
         }
         let hovered = response.hover_pos();
         if let Some(point) = hovered {
@@ -384,6 +278,143 @@ impl PianoRoll {
             widgets::hint(ui.ctx(), self.hint(timeline, frame, point, on, edge));
         }
         hovered
+    }
+
+    /// The wheel scrolls the keys over the keyboard, and the shared view over the notes.
+    fn wheel(
+        &mut self,
+        ui: &Ui,
+        frame: &Frame<'_>,
+        timeline: &mut Timeline,
+        reduced: bool,
+        now: f64,
+        emit: Emit<'_>,
+    ) {
+        let layout = frame.layout;
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        let inside = hover.filter(|p| layout.body.contains(*p));
+        if let Some(point) = inside
+            && !egui::Popup::is_any_open(ui.ctx())
+            && self.gesture.is_none()
+        {
+            let page = layout.notes.height();
+            if layout.keys.contains(point) || layout.vscroll.contains(point) {
+                let turned: f32 = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|e| match e {
+                            egui::Event::MouseWheel {
+                                unit,
+                                delta,
+                                modifiers,
+                            } if !modifiers.alt => Some(
+                                delta.y
+                                    * match unit {
+                                        egui::MouseWheelUnit::Point => 1.0,
+                                        egui::MouseWheelUnit::Line => 40.0,
+                                        egui::MouseWheelUnit::Page => page,
+                                    },
+                            ),
+                            _ => None,
+                        })
+                        .sum()
+                });
+                self.scroll = (self.scroll - turned).clamp(0.0, frame.max_scroll());
+            } else {
+                timeline.wheel_over(
+                    ui,
+                    WheelArea {
+                        view: frame.view,
+                        clock: frame.clock,
+                        reduced,
+                        plot: layout.notes,
+                        page,
+                        rack: None,
+                    },
+                    now,
+                    emit,
+                );
+            }
+        }
+    }
+
+    /// A click on the keyboard plays the key.
+    fn press_keys(
+        &mut self,
+        ui: &Ui,
+        frame: &Frame<'_>,
+        timeline: &mut Timeline,
+        keys: &egui::Response,
+        response: &egui::Response,
+    ) {
+        if keys.clicked()
+            && let Some(point) = keys.interact_pointer_pos()
+            && let Some(key) = frame.key_at(point.y, self.scroll)
+        {
+            timeline.editing_notes = true;
+            response.request_focus();
+            self.hear(frame.channel.id, key, AUDITION_MS);
+        }
+        if let Some(point) = keys.hover_pos()
+            && let Some(key) = frame.key_at(point.y, self.scroll)
+        {
+            let name = key_name(frame.channel, key);
+            self.hover = if frame
+                .channel
+                .instrument
+                .as_ref()
+                .is_some_and(|s| s.has_key(key))
+            {
+                i18n::tf("piano-key", &[("note", name.into()), ("key", key.into())])
+            } else {
+                i18n::tf(
+                    "piano-key-no-sample",
+                    &[("note", name.into()), ("key", key.into())],
+                )
+            };
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(self.hover.clone())
+                    .key(i18n::t("key-click"), i18n::t("piano-do-play"))
+                    .key(i18n::t("key-wheel"), i18n::t("piano-do-scroll-keys")),
+            );
+        }
+    }
+
+    /// The menu of the selected notes (§12.5).
+    fn notes_menu(&mut self, response: &egui::Response, frame: &Frame<'_>, emit: Emit<'_>) {
+        let channel = frame.channel;
+        let view = frame.view;
+        response.context_menu(|ui| {
+            ui.set_min_width(t::MENU_WIDTH - 40.0);
+            let base = view.layer.file.is_none();
+            let group = ui.add_enabled(
+                base && self.selection.len() >= 2,
+                egui::Button::new(i18n::t("piano-group"))
+                    .shortcut_text(shortcuts::label(Shortcut::GroupNotes)),
+            );
+            if group.clicked() {
+                self.group(view, channel, emit);
+                ui.close();
+            }
+            let delete = ui.add_enabled(
+                !self.selection.is_empty(),
+                egui::Button::new(i18n::t(if base {
+                    "piano-delete-selected"
+                } else {
+                    "piano-remove-moments"
+                }))
+                .shortcut_text(shortcuts::label(Shortcut::DeleteSelection)),
+            );
+            if delete.clicked() {
+                self.delete_selection(view, channel, emit);
+                ui.close();
+            }
+            if ui.button(i18n::t("piano-select-all")).clicked() {
+                self.select_all(view, channel);
+                ui.close();
+            }
+        });
     }
 
     /// Whether `point` grabs `note`'s end: from EDGE_GRAB inside it, or its right half

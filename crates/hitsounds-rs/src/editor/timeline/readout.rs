@@ -230,113 +230,9 @@ impl Timeline {
         }
         if g.objects.contains(point)
             && let Some(objects) = &view.layer.objects
+            && let Some(text) = self.object_readout(canvas, objects, point)
         {
-            if let Some(target) = self.object_at(canvas, point) {
-                let label = match target {
-                    Target::Edge(i) => crate::editor::edge_name(objects.timeline.edges[i].kind),
-                    Target::Tick(_) => i18n::t("edge-slider-tick"),
-                };
-                return i18n::tf(
-                    "canvas-object-at",
-                    &[
-                        ("object", label.into()),
-                        (
-                            "time",
-                            ruler::timecode(f64::from(objects.time(target).unwrap_or_default()))
-                                .into(),
-                        ),
-                    ],
-                );
-            }
-            if let Some(slider_time) = self.slider_body_at(canvas, point)
-                && let Some(span) = objects.slider_by_time(slider_time)
-            {
-                let dur = span.end.saturating_sub(span.start);
-                let detail = objects
-                    .slider_plays
-                    .get(&slider_time)
-                    .map(|play| {
-                        let label = |s: &hs_export::ResolvedSliderSample| match s {
-                            hs_export::ResolvedSliderSample::Skin => i18n::t("canvas-body-skin"),
-                            hs_export::ResolvedSliderSample::Silent { .. } => {
-                                i18n::t("canvas-body-silent")
-                            }
-                            hs_export::ResolvedSliderSample::File {
-                                path, volume_pct, ..
-                            } => {
-                                let name = path.file_name().map_or_else(
-                                    || i18n::t("canvas-body-file"),
-                                    |n| n.to_string_lossy().into_owned(),
-                                );
-                                if *volume_pct < 100 {
-                                    file_gain(name, u32::from(*volume_pct))
-                                } else {
-                                    name
-                                }
-                            }
-                        };
-                        body_sounds(
-                            channel_rack::set_name(play.set),
-                            label(&play.slide),
-                            play.whistle_sample.as_ref().map(label),
-                        )
-                    })
-                    .or_else(|| {
-                        view.layer
-                            .file
-                            .as_deref()
-                            .and_then(|f| view.project.diff(f))
-                            .and_then(|d| {
-                                d.overrides.iter().rev().find_map(|o| match o {
-                                    Override::SliderBody {
-                                        slider_time: t,
-                                        sample_set,
-                                        whistle,
-                                        slide,
-                                        whistle_sample,
-                                    } if *t == slider_time => {
-                                        let name = |s: &Option<SliderSample>| match s {
-                                            Some(SliderSample::File { path, volume }) => file_gain(
-                                                path.file_name().map_or_else(
-                                                    || i18n::t("canvas-body-file"),
-                                                    |n| n.to_string_lossy().into_owned(),
-                                                ),
-                                                (volume * 100.0).round() as u32,
-                                            ),
-                                            Some(SliderSample::Silent) => {
-                                                i18n::t("canvas-body-silent")
-                                            }
-                                            Some(SliderSample::SkinDefault) => {
-                                                i18n::t("canvas-body-skin")
-                                            }
-                                            None => i18n::t("canvas-body-default"),
-                                        };
-                                        Some(body_sounds(
-                                            channel_rack::set_name(*sample_set),
-                                            name(slide),
-                                            whistle.then(|| name(whistle_sample)),
-                                        ))
-                                    }
-                                    _ => None,
-                                })
-                            })
-                    });
-                let at = ruler::timecode(f64::from(slider_time));
-                return match detail {
-                    Some(desc) => i18n::tf(
-                        "canvas-slider-body-sounds",
-                        &[
-                            ("time", at.into()),
-                            ("duration", dur.into()),
-                            ("sounds", desc.into()),
-                        ],
-                    ),
-                    None => i18n::tf(
-                        "canvas-slider-body",
-                        &[("time", at.into()), ("duration", dur.into())],
-                    ),
-                };
-            }
+            return text;
         }
         if let Some(row) = g.row_at(point.y, self.scroll)
             && let Some(channel) = view.project.channels.get(row)
@@ -380,6 +276,121 @@ impl Timeline {
             };
         }
         ruler::timecode(time)
+    }
+
+    /// What is under the pointer on the Objects lane: an object and what happened to its
+    /// hit, or a slider's body and what it plays.
+    fn object_readout(
+        &self,
+        canvas: &Canvas<'_>,
+        objects: &crate::editor::render_data::Objects,
+        point: Pos2,
+    ) -> Option<String> {
+        let view = canvas.view;
+        if let Some(target) = self.object_at(canvas, point) {
+            let label = match target {
+                Target::Edge(i) => crate::editor::edge_name(objects.timeline.edges[i].kind),
+                Target::Tick(_) => i18n::t("edge-slider-tick"),
+            };
+            return Some(i18n::tf(
+                "canvas-object-at",
+                &[
+                    ("object", label.into()),
+                    (
+                        "time",
+                        ruler::timecode(f64::from(objects.time(target).unwrap_or_default())).into(),
+                    ),
+                ],
+            ));
+        }
+        if let Some(slider_time) = self.slider_body_at(canvas, point)
+            && let Some(span) = objects.slider_by_time(slider_time)
+        {
+            let dur = span.end.saturating_sub(span.start);
+            let detail = objects
+                .slider_plays
+                .get(&slider_time)
+                .map(|play| {
+                    let label = |s: &hs_export::ResolvedSliderSample| match s {
+                        hs_export::ResolvedSliderSample::Skin => i18n::t("canvas-body-skin"),
+                        hs_export::ResolvedSliderSample::Silent { .. } => {
+                            i18n::t("canvas-body-silent")
+                        }
+                        hs_export::ResolvedSliderSample::File {
+                            path, volume_pct, ..
+                        } => {
+                            let name = path.file_name().map_or_else(
+                                || i18n::t("canvas-body-file"),
+                                |n| n.to_string_lossy().into_owned(),
+                            );
+                            if *volume_pct < 100 {
+                                file_gain(name, u32::from(*volume_pct))
+                            } else {
+                                name
+                            }
+                        }
+                    };
+                    body_sounds(
+                        channel_rack::set_name(play.set),
+                        label(&play.slide),
+                        play.whistle_sample.as_ref().map(label),
+                    )
+                })
+                .or_else(|| {
+                    view.layer
+                        .file
+                        .as_deref()
+                        .and_then(|f| view.project.diff(f))
+                        .and_then(|d| {
+                            d.overrides.iter().rev().find_map(|o| match o {
+                                Override::SliderBody {
+                                    slider_time: t,
+                                    sample_set,
+                                    whistle,
+                                    slide,
+                                    whistle_sample,
+                                } if *t == slider_time => {
+                                    let name = |s: &Option<SliderSample>| match s {
+                                        Some(SliderSample::File { path, volume }) => file_gain(
+                                            path.file_name().map_or_else(
+                                                || i18n::t("canvas-body-file"),
+                                                |n| n.to_string_lossy().into_owned(),
+                                            ),
+                                            (volume * 100.0).round() as u32,
+                                        ),
+                                        Some(SliderSample::Silent) => i18n::t("canvas-body-silent"),
+                                        Some(SliderSample::SkinDefault) => {
+                                            i18n::t("canvas-body-skin")
+                                        }
+                                        None => i18n::t("canvas-body-default"),
+                                    };
+                                    Some(body_sounds(
+                                        channel_rack::set_name(*sample_set),
+                                        name(slide),
+                                        whistle.then(|| name(whistle_sample)),
+                                    ))
+                                }
+                                _ => None,
+                            })
+                        })
+                });
+            let at = ruler::timecode(f64::from(slider_time));
+            return Some(match detail {
+                Some(desc) => i18n::tf(
+                    "canvas-slider-body-sounds",
+                    &[
+                        ("time", at.into()),
+                        ("duration", dur.into()),
+                        ("sounds", desc.into()),
+                    ],
+                ),
+                None => i18n::tf(
+                    "canvas-slider-body",
+                    &[("time", at.into()), ("duration", dur.into())],
+                ),
+            });
+        }
+        None
     }
 }
 

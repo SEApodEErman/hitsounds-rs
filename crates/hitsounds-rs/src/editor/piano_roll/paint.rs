@@ -7,11 +7,12 @@ use super::{
 };
 use crate::editor::{
     ruler::{self, Ticks},
-    timeline::{Timeline, Tool},
+    timeline::{Timeline, Tool, Viewport},
 };
 use crate::{i18n, theme as t};
 use eframe::egui::{
-    self, Align2, Color32, FontId, Id, Mesh, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use hs_core::{Ms, Note, NoteKey};
 use std::collections::BTreeSet;
@@ -30,9 +31,138 @@ pub(super) fn paint(
     let viewport = timeline.viewport;
     let from = viewport.time(layout.notes, layout.notes.left());
     let until = viewport.time(layout.notes, layout.notes.right());
-
-    // Key rows.
+    let view = frame.view;
     let notes_p = painter.with_clip_rect(layout.notes);
+    let color = t::channel_color(&channel.color);
+
+    key_rows(painter, &notes_p, roll, frame, hover);
+    // Beat lines, as on the timeline.
+    view.layer
+        .grid
+        .colored_ticks(from, until, viewport.scale, timeline.divisor, |tick| {
+            let x = viewport.x(layout.notes, tick.time);
+            let color = if tick.bar.is_some() {
+                t::EDGE_STRONG.gamma_multiply(0.75)
+            } else if tick.beat {
+                t::EDGE.gamma_multiply(0.7)
+            } else {
+                tick.color.gamma_multiply(0.07)
+            };
+            painter.vline(
+                x,
+                layout.notes.top()..=layout.velocity.bottom(),
+                t::stroke(color),
+            );
+        });
+    let guides = roll.guides(view);
+    if let Some((times, _)) = &guides {
+        guide_lines(
+            &notes_p,
+            frame,
+            &viewport,
+            &times[ruler::visible(times, from, until, |t| *t)],
+        );
+    }
+    let heard = |time: Ms| -> bool {
+        if view.layer.file.is_some() {
+            return !view.layer.orphans.contains(&(channel.id, time));
+        }
+        let Some((times, leniency)) = &guides else {
+            return true;
+        };
+        ruler::nearest(times, f64::from(time), |t| *t, leniency.max(0.5)).is_some()
+    };
+    let hovered = hover.and_then(|p| roll.note_at(timeline, frame, p));
+    notes(
+        &notes_p,
+        roll,
+        timeline,
+        frame,
+        hovered,
+        (from, until),
+        heard,
+        reduced,
+    );
+    drafts(&notes_p, roll, timeline, frame, color);
+    // A preview of where a click would place a note (Draw).
+    if frame.editable
+        && roll.gesture.is_none()
+        && timeline.tool == Tool::Draw
+        && let Some(point) = hover.filter(|p| layout.notes.contains(*p))
+        && hovered.is_none()
+        && let Some(key) = frame.key_at(point.y, roll.scroll)
+    {
+        let time = timeline.snap(view, viewport.time(layout.notes, point.x));
+        let note = Note {
+            time,
+            key,
+            length: roll.length(view, time),
+            volume: 1.0,
+        };
+        if let Some(rect) = roll.note_rect(timeline, frame, &note) {
+            // Amber where the sound has no sample, before the click makes a silent note.
+            let has_sample = channel.instrument.as_ref().is_some_and(|s| s.has_key(key));
+            let outline = if has_sample {
+                color.gamma_multiply(0.55)
+            } else {
+                t::WARNING
+            };
+            notes_p.rect_stroke(rect, 2, t::stroke(outline), StrokeKind::Inside);
+        }
+    }
+    if channel.notes.is_empty() {
+        empty_hint(&notes_p, frame);
+    }
+    // D-117: in a difficulty, say what can be done here in a tinted strip over the
+    // notes, where it has room, rather than cut short in the header.
+    if let Some(file) = view.layer.file.as_deref() {
+        difficulty_strip(ui, &notes_p, frame, file);
+    }
+
+    velocity(ui, roll, timeline, frame, hover, color);
+
+    // Scrollbar and playhead.
+    let max = frame.max_scroll();
+    painter.rect_filled(layout.vscroll, 0, t::STAGE);
+    if max > 0.0 {
+        let rect = layout.vscroll;
+        let height = (rect.height() / (rect.height() + max)).clamp(0.08, 1.0) * rect.height();
+        let top = rect.top() + roll.scroll / max * (rect.height() - height).max(1.0);
+        let grabbed = matches!(roll.gesture, Some(Gesture::Scroll { .. }));
+        painter.rect_filled(
+            Rect::from_min_size(
+                pos2(rect.left() + 2.0, top),
+                vec2(rect.width() - 4.0, height),
+            ),
+            t::SMALL,
+            if grabbed { t::DIM } else { t::EDGE },
+        );
+    }
+    let accent = if view.layer.file.is_some() {
+        t::DIFFICULTY
+    } else {
+        t::ACCENT
+    };
+    let x = viewport.x(layout.notes, frame.clock.position_ms);
+    if layout.notes.x_range().contains(x) {
+        painter.vline(
+            x,
+            layout.notes.top()..=layout.velocity.bottom(),
+            t::stroke(accent),
+        );
+    }
+}
+
+/// The keyboard and the rows of its keys. A key the sound has no sample for is marked.
+fn key_rows(
+    painter: &Painter,
+    notes_p: &Painter,
+    roll: &PianoRoll,
+    frame: &Frame<'_>,
+    hover: Option<Pos2>,
+) {
+    let layout = frame.layout;
+    let channel = frame.channel;
     let keys_p = painter.with_clip_rect(layout.keys);
     notes_p.rect_filled(layout.notes, 0, t::BASE);
     keys_p.rect_filled(layout.keys, 0, t::CHROME);
@@ -124,59 +254,46 @@ pub(super) fn paint(
         layout.keys.y_range(),
         t::stroke(t::EDGE),
     );
+}
 
-    // Beat lines, as on the timeline.
-    let view = frame.view;
-    view.layer
-        .grid
-        .colored_ticks(from, until, viewport.scale, timeline.divisor, |tick| {
-            let x = viewport.x(layout.notes, tick.time);
-            let color = if tick.bar.is_some() {
-                t::EDGE_STRONG.gamma_multiply(0.75)
-            } else if tick.beat {
-                t::EDGE.gamma_multiply(0.7)
-            } else {
-                tick.color.gamma_multiply(0.07)
-            };
-            painter.vline(
+/// The times of the objects behind the notes (§12.5).
+fn guide_lines(notes_p: &Painter, frame: &Frame<'_>, viewport: &Viewport, times: &[Ms]) {
+    let layout = frame.layout;
+    let tint = if frame.view.layer.file.is_some() {
+        t::DIFFICULTY
+    } else {
+        t::MATCHED
+    };
+    let mut last_x = f32::NEG_INFINITY;
+    for &time in times {
+        let x = viewport.x(layout.notes, f64::from(time));
+        if x - last_x >= 2.0 {
+            notes_p.vline(
                 x,
-                layout.notes.top()..=layout.velocity.bottom(),
-                t::stroke(color),
+                layout.notes.y_range(),
+                Stroke::new(1.0_f32, tint.gamma_multiply(0.22)),
             );
-        });
-
-    // Object guides (§12.5).
-    let guides = roll.guides(view);
-    if let Some((times, _)) = &guides {
-        let tint = if view.layer.file.is_some() {
-            t::DIFFICULTY
-        } else {
-            t::MATCHED
-        };
-        let mut last_x = f32::NEG_INFINITY;
-        for &time in &times[ruler::visible(times, from, until, |t| *t)] {
-            let x = viewport.x(layout.notes, f64::from(time));
-            if x - last_x >= 2.0 {
-                notes_p.vline(
-                    x,
-                    layout.notes.y_range(),
-                    Stroke::new(1.0_f32, tint.gamma_multiply(0.22)),
-                );
-                last_x = x;
-            }
+            last_x = x;
         }
     }
-    let heard = |time: Ms| -> bool {
-        if view.layer.file.is_some() {
-            return !view.layer.orphans.contains(&(channel.id, time));
-        }
-        let Some((times, leniency)) = &guides else {
-            return true;
-        };
-        ruler::nearest(times, f64::from(time), |t| *t, leniency.max(0.5)).is_some()
-    };
+}
 
-    // Notes.
+/// The notes in view. `heard` says whether a note lands on an object.
+#[allow(clippy::too_many_arguments)] // Frame inputs are passed flat, as in the other views.
+fn notes(
+    notes_p: &Painter,
+    roll: &PianoRoll,
+    timeline: &Timeline,
+    frame: &Frame<'_>,
+    hovered: Option<Note>,
+    (from, until): (f64, f64),
+    heard: impl Fn(Ms) -> bool,
+    reduced: bool,
+) {
+    let layout = frame.layout;
+    let viewport = timeline.viewport;
+    let view = frame.view;
+    let channel = frame.channel;
     let color = t::channel_color(&channel.color);
     let missing: BTreeSet<NoteKey> = view
         .missing_keys
@@ -190,7 +307,6 @@ pub(super) fn paint(
         Some(Gesture::Erase { notes, .. }) => notes.clone(),
         _ => BTreeSet::new(),
     };
-    let hovered = hover.and_then(|p| roll.note_at(timeline, frame, p));
     let mut mesh = Mesh::default();
     let mut outlines = Vec::new();
     let mut missing_marks = Vec::new();
@@ -261,7 +377,19 @@ pub(super) fn paint(
             t::WARNING,
         );
     }
-    if let Some((delta, keys)) = moving {
+}
+
+/// What the gesture in progress would do: the moved notes, the painted ones, or the box.
+fn drafts(
+    notes_p: &Painter,
+    roll: &PianoRoll,
+    timeline: &Timeline,
+    frame: &Frame<'_>,
+    color: Color32,
+) {
+    let view = frame.view;
+    let channel = frame.channel;
+    if let Some((delta, keys)) = roll.move_draft() {
         for &(time, key) in &roll.selection {
             let Some(note) = channel.note((time, key)) else {
                 continue;
@@ -315,107 +443,56 @@ pub(super) fn paint(
             StrokeKind::Inside,
         );
     }
-    // A preview of where a click would place a note (Draw).
-    if frame.editable
-        && roll.gesture.is_none()
-        && timeline.tool == Tool::Draw
-        && let Some(point) = hover.filter(|p| layout.notes.contains(*p))
-        && hovered.is_none()
-        && let Some(key) = frame.key_at(point.y, roll.scroll)
-    {
-        let time = timeline.snap(view, viewport.time(layout.notes, point.x));
-        let note = Note {
-            time,
-            key,
-            length: roll.length(view, time),
-            volume: 1.0,
-        };
-        if let Some(rect) = roll.note_rect(timeline, frame, &note) {
-            // Amber where the sound has no sample, before the click makes a silent note.
-            let outline = if has(key) {
-                color.gamma_multiply(0.55)
-            } else {
-                t::WARNING
-            };
-            notes_p.rect_stroke(rect, 2, t::stroke(outline), StrokeKind::Inside);
-        }
-    }
-    if channel.notes.is_empty() {
-        let text = i18n::t(if frame.editable {
-            "piano-no-notes"
-        } else {
-            "piano-no-notes-diff"
-        });
-        notes_p.text(
-            pos2(
-                layout.notes.left() + t::SPACE,
-                layout.notes.top() + t::SPACE,
-            ),
-            Align2::LEFT_TOP,
-            text,
-            FontId::proportional(t::BODY_SIZE),
-            t::MUTED,
-        );
-    }
-    // D-117: in a difficulty, say what can be done here in a tinted strip over the
-    // notes, where it has room, rather than cut short in the header.
-    if let Some(file) = view.layer.file.as_deref() {
-        let label = view.project.diff(file).map_or(file, |d| d.label.as_str());
-        let strip = Rect::from_min_size(
-            layout.notes.left_bottom() - vec2(0.0, 22.0),
-            vec2(layout.notes.width(), 22.0),
-        );
-        notes_p.rect_filled(strip, 0, t::DIFFICULTY.gamma_multiply(0.14));
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            i18n::tf("piano-diff-strip", &[("difficulty", label.into())]),
-            FontId::proportional(t::META_SIZE),
-            t::DIFFICULTY,
-        );
-        job.wrap =
-            egui::text::TextWrapping::truncate_at_width((strip.width() - 2.0 * t::SPACE).max(0.0));
-        let galley = ui.fonts_mut(|f| f.layout_job(job));
-        notes_p.galley(
-            pos2(
-                strip.left() + t::SPACE,
-                strip.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            t::DIFFICULTY,
-        );
-    }
+}
 
-    velocity(ui, roll, timeline, frame, hover, color);
-
-    // Scrollbar and playhead.
-    let max = frame.max_scroll();
-    painter.rect_filled(layout.vscroll, 0, t::STAGE);
-    if max > 0.0 {
-        let rect = layout.vscroll;
-        let height = (rect.height() / (rect.height() + max)).clamp(0.08, 1.0) * rect.height();
-        let top = rect.top() + roll.scroll / max * (rect.height() - height).max(1.0);
-        let grabbed = matches!(roll.gesture, Some(Gesture::Scroll { .. }));
-        painter.rect_filled(
-            Rect::from_min_size(
-                pos2(rect.left() + 2.0, top),
-                vec2(rect.width() - 4.0, height),
-            ),
-            t::SMALL,
-            if grabbed { t::DIM } else { t::EDGE },
-        );
-    }
-    let accent = if view.layer.file.is_some() {
-        t::DIFFICULTY
+fn empty_hint(notes_p: &Painter, frame: &Frame<'_>) {
+    let layout = frame.layout;
+    let text = i18n::t(if frame.editable {
+        "piano-no-notes"
     } else {
-        t::ACCENT
-    };
-    let x = viewport.x(layout.notes, frame.clock.position_ms);
-    if layout.notes.x_range().contains(x) {
-        painter.vline(
-            x,
-            layout.notes.top()..=layout.velocity.bottom(),
-            t::stroke(accent),
-        );
-    }
+        "piano-no-notes-diff"
+    });
+    notes_p.text(
+        pos2(
+            layout.notes.left() + t::SPACE,
+            layout.notes.top() + t::SPACE,
+        ),
+        Align2::LEFT_TOP,
+        text,
+        FontId::proportional(t::BODY_SIZE),
+        t::MUTED,
+    );
+}
+
+/// Says over the notes what can be done to them in a difficulty (D-117).
+fn difficulty_strip(ui: &Ui, notes_p: &Painter, frame: &Frame<'_>, file: &str) {
+    let layout = frame.layout;
+    let label = frame
+        .view
+        .project
+        .diff(file)
+        .map_or(file, |d| d.label.as_str());
+    let strip = Rect::from_min_size(
+        layout.notes.left_bottom() - vec2(0.0, 22.0),
+        vec2(layout.notes.width(), 22.0),
+    );
+    notes_p.rect_filled(strip, 0, t::DIFFICULTY.gamma_multiply(0.14));
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        i18n::tf("piano-diff-strip", &[("difficulty", label.into())]),
+        FontId::proportional(t::META_SIZE),
+        t::DIFFICULTY,
+    );
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width((strip.width() - 2.0 * t::SPACE).max(0.0));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    notes_p.galley(
+        pos2(
+            strip.left() + t::SPACE,
+            strip.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        t::DIFFICULTY,
+    );
 }
 
 pub(super) fn velocity(
