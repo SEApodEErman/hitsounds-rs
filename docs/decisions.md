@@ -1,9 +1,12 @@
 # Decisions
 
+To look up a `D-xx` from a comment, open [one-line.md](decisions/one-line.md): every
+decision in one line, newest first, with a link to the whole of it.
+
 Planning and design decisions are grouped by topic in [`decisions/`](decisions/) so
-agents and contributors can read only the area they are working on, or grep `D-xx` across
-`docs/decisions/`. Cite decision IDs (`D-09`) in code comments where a rule comes from one.
-New features add a new file in `docs/decisions/` and one row below.
+agents and contributors can read only the area they are working on. New features add a new
+file in `docs/decisions/` and one row below. After adding a decision, run
+`python tools/decision-list.py`.
 
 ## Decision files
 

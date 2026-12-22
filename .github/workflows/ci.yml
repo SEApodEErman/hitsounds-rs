@@ -117,6 +117,8 @@ jobs:
         run: cargo audit
       - name: Check the third-party licences (D-208)
         run: python3 tools/third-party-licenses.py --check
+      - name: Check the one-line list of decisions
+        run: python3 tools/decision-list.py --check
 
   release:
     needs: [check, audit]

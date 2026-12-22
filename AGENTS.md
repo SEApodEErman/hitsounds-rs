@@ -33,7 +33,7 @@ Docs are split by topic behind short index files. Open the index, then only the 
 file you need.
 
 - `docs/decisions.md` → `docs/decisions/<topic>.md`: why things behave as they do.
-  Check before changing behaviour, or grep `D-xx` in `docs/decisions/`.
+  Check before changing behaviour. `docs/decisions/one-line.md` has each in one line.
 - `docs/design.md` → `docs/design/<topic>.md`: UI and feature specs (for example
   `keysounds.md`, `hitsound-import.md`, `custom-sliders.md`, `localization.md`). Start at
   `docs/design/handoff.md` for the workspace in general. Each spec ends with a
@@ -49,7 +49,12 @@ The UI bar is flagship polish (D-55).
 
 ## Rules
 
-- Cite decision IDs in code comments where a rule comes from one, e.g. `// D-09`.
+- Write comments that make sense without looking anything up: say the reason, then cite
+  the decision it comes from. `// Steps chain from the last wheel seek (D-92).`, not
+  `// D-92`. Name the spec of a section: `keysounds.md §12.9`, not `§12.9`.
+- Start a decision with a bold sentence that says what was decided, then run
+  `python tools/decision-list.py`, which lists them all in `docs/decisions/one-line.md`.
+  CI fails if the list is out of date.
 - A new feature gets its own file under `docs/decisions/`, `docs/design/` and
   `docs/roadmap/`, with one row in each index.
 - If you change an osu! rule, update `docs/findings.md`. Mark anything not checked in
@@ -70,6 +75,10 @@ The UI bar is flagship polish (D-55).
 - Keep files findable by hand. Past about 1,000 lines, split a file by what it is for:
   `foo.rs` keeps the main types, `foo/<part>.rs` holds the parts, each with a `//!` line
   saying what it is for, and inline tests move to `foo/tests.rs`.
+- Give the steps of a long function names of their own. Past about 150 lines, split it,
+  unless it is a flat list or a `match` with short arms.
+- Name a file after what the app calls the thing on screen, or what it does. Two files
+  for different things don't share a name.
 - Never commit copyrighted test material (mapsets, songs, skins, samples). Use synthetic
   fixtures.
 - Never commit model weights or `.onnx` files (D-71).

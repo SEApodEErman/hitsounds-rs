@@ -17,12 +17,12 @@ every frame.
 |---|---|---|
 | 1 | [`editor/channel_rack/row.rs`](../crates/hitsounds-rs/src/editor/channel_rack/row.rs) `ChannelRack::row` | Draws the knob, sees the drag, and calls `edit(emit, Edit::SetChannel { .. })` |
 | 2 | [`editor/timeline.rs`](../crates/hitsounds-rs/src/editor/timeline.rs) `edit` | Wraps it as `Intent::Job(Job::Edit(..))` |
-| 3 | [`app.rs`](../crates/hitsounds-rs/src/app.rs) `Studio::dispatch` | Runs every `Intent` at the end of the frame. A `Job` goes to the worker thread through `Studio::start` |
+| 3 | [`app/dispatch.rs`](../crates/hitsounds-rs/src/app/dispatch.rs) `Studio::dispatch` | Runs every `Intent` at the end of the frame. A `Job` goes to the worker thread through `Studio::start` |
 | 4 | [`worker/run.rs`](../crates/hitsounds-rs/src/worker/run.rs) `State::run` | One `match` arm for each `Job`. This one calls `Session::edit` |
 | 5 | [`session.rs`](../crates/hs-session/src/session.rs) `Session::edit` | Applies the edit, records an undo step, and rebuilds what the preview plays |
-| 6 | [`edit.rs`](../crates/hs-core/src/edit.rs) `Project::apply` | Changes the data. If the edit is refused, nothing changes |
+| 6 | [`edit/apply.rs`](../crates/hs-core/src/edit/apply.rs) `Project::apply_in_place` | Changes the data. If the edit is refused, nothing changes |
 | 7 | [`worker/state.rs`](../crates/hitsounds-rs/src/worker/state.rs) `State::reply` | Builds a new `ProjectView` and sends it back in a `Snapshot` |
-| 8 | [`app.rs`](../crates/hitsounds-rs/src/app.rs) `Studio::poll` | Picks up the reply. The next frame draws it |
+| 8 | [`app/replies.rs`](../crates/hitsounds-rs/src/app/replies.rs) `Studio::poll` | Picks up the reply. The next frame draws it |
 
 Almost every change to a project takes this path. Play, pause, seek and a fader being
 dragged don't: they go straight to the audio engine (`Studio::transport`,
@@ -71,7 +71,8 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 
 | Behaviour | Open |
 |---|---|
-| What an edit does to the project | [`hs-core/src/edit.rs`](../crates/hs-core/src/edit.rs) |
+| What an edit does to the project | [`hs-core/src/edit/apply.rs`](../crates/hs-core/src/edit/apply.rs) |
+| What a job does (open, import, export …) | [`worker/run.rs`](../crates/hitsounds-rs/src/worker/run.rs), and `worker/run/` for the long ones |
 | Which hits land on which objects | [`hs-core/src/projection.rs`](../crates/hs-core/src/projection.rs) |
 | How channels merge into sample files and custom indices | [`hs-core/src/packing.rs`](../crates/hs-core/src/packing.rs) |
 | What osu! would play | [`hs-core/src/resolve.rs`](../crates/hs-core/src/resolve.rs) |
@@ -83,7 +84,7 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Sound output, decoding, effects | [`hs-audio/src/`](../crates/hs-audio/src) |
 
 To add a new project change from scratch: add an `Edit` variant in `edit.rs` and handle
-it in `apply_in_place`, then send it from the view with `edit(emit, ..)`. Undo, saving
+it in `edit/apply.rs`, then send it from the view with `edit(emit, ..)`. Undo, saving
 and the preview need nothing more.
 
 ## From a hit to a sound file
@@ -104,8 +105,9 @@ both go through it, so what you hear is what gets written.
    makes the files.
 
 Export plans and checks all of it in memory
-([`export/planning.rs`](../crates/hs-export/src/export/planning.rs)) before it writes
-anything ([`export/write.rs`](../crates/hs-export/src/export/write.rs)).
+([`export/planning.rs`](../crates/hs-export/src/export/planning.rs), and
+[`export/difficulty.rs`](../crates/hs-export/src/export/difficulty.rs) for each difficulty)
+before it writes anything ([`export/write.rs`](../crates/hs-export/src/export/write.rs)).
 
 ## Words in the code
 
@@ -123,12 +125,11 @@ The mapping words (channel, base layer, projection, package, custom index) are i
 - **Schema**: which sounds each custom index holds, for the whole mapset.
 - **Slot**: one of the 12 sounds in a custom index, such as `soft-hitclap`.
 
-## Following `D-206` and `§12.9` in comments
+## Following `D-206` and `keysounds.md §12.9` in comments
 
 - **`D-206`** is a decision: why something works the way it does.
-  `git grep "^| D-206 " docs/decisions` prints it.
-- **`§12.9`** is a section of a design spec. The number before the dot picks the file, in
-  the table in [design.md](design.md).
+  [one-line.md](decisions/one-line.md) has each in one line, with a link to the whole.
+- **`keysounds.md §12.9`** is a section of a design spec, in [`design/`](design).
 - **`findings §5`** is about osu! itself, in [findings.md](findings.md).
 
 The comment should make sense without looking it up. If it doesn't, fix the comment.
