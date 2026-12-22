@@ -1,0 +1,741 @@
+//! The File, Edit, View and other menus of the title bar, and the rows they are made of.
+
+use super::{Emit, Shell};
+use crate::{
+    app::{Dialog, Intent},
+    editor::{Act, Panel, Tool, grid::DIVISORS},
+    i18n,
+    keys::{self, Action},
+    theme as t,
+    worker::Job,
+};
+use eframe::egui::{Button, Color32, Ui, containers::menu::MenuButton};
+use egui_phosphor::regular as icons;
+use hs_core::project::Monitor;
+
+/// A hover text with the action's current key, if it has one (D-92).
+pub(super) fn shortcut_hint(text: &str, action: Action) -> String {
+    match keys::label(action) {
+        "" => text.to_owned(),
+        key => format!("{text} ({key})"),
+    }
+}
+
+/// One menu row. Closes the menu when chosen.
+pub(super) fn item(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
+    row(ui, false, label, shortcut, enabled)
+}
+
+/// A menu row with a check mark for a setting that is on.
+fn check(ui: &mut Ui, on: bool, label: &str, shortcut: &str, enabled: bool) -> bool {
+    row(ui, on, label, shortcut, enabled)
+}
+
+/// Every row keeps the check column, so labels line up whether or not a menu has checks.
+pub(super) fn row(ui: &mut Ui, on: bool, label: &str, shortcut: &str, enabled: bool) -> bool {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let mark =
+        t::icon(icons::CHECK)
+            .size(12.0)
+            .color(if on { t::ACCENT } else { Color32::TRANSPARENT });
+    let clicked = ui
+        .add_enabled(
+            enabled,
+            Button::new((mark, label)).shortcut_text(t::meta(shortcut, t::DIM)),
+        )
+        .clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// A nested menu, indented like the rows around it.
+fn submenu(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    let blank = t::icon(icons::CHECK).size(12.0).color(Color32::TRANSPARENT);
+    ui.menu_button((blank, label), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(ui);
+    });
+}
+
+fn menu(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    MenuButton::from_button(Button::new(title).frame_when_inactive(false)).ui(ui, |ui| {
+        ui.set_min_width(t::MENU_WIDTH);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(ui);
+    });
+}
+
+/// File, Edit, View, Tools, Help. Every action in the app is listed here by name, with
+/// its shortcut, so nothing depends on knowing an icon (D-61).
+pub(super) fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
+    let ok = shell.available;
+    let project = shell.project();
+    let open = ok && project.is_some();
+    let editor = shell.editor.filter(|_| open);
+    let editing = editor.is_some();
+
+    menu(ui, &i18n::t("menu-file"), |ui| {
+        if item(
+            ui,
+            &i18n::t("menu-new-project-from-mapset"),
+            keys::label(Action::NewProject),
+            ok,
+        ) {
+            emit(Intent::Job(Job::Create));
+        }
+        if item(ui, &i18n::t("menu-new-project-from-a-hitsounded"), "", ok) {
+            emit(Intent::Job(Job::ImportHitsounds(None)));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-open-project"),
+            keys::label(Action::OpenProject),
+            ok,
+        ) {
+            emit(Intent::Job(Job::Open));
+        }
+        let recent = shell
+            .state
+            .map(|state| (&state.settings.recent, &state.recent_exists));
+        ui.add_enabled_ui(
+            ok && recent.is_some_and(|(list, _)| !list.is_empty()),
+            |ui| {
+                submenu(ui, &i18n::t("menu-open-recent"), |ui| {
+                    ui.set_min_width(t::MENU_WIDTH);
+                    let Some((list, exists)) = recent else {
+                        return;
+                    };
+                    for (recent, exists) in list.iter().zip(exists) {
+                        let row = ui
+                            .add_enabled(*exists, Button::new(recent.name.as_str()).truncate())
+                            .on_disabled_hover_text(i18n::t("menu-the-project-file-could-not"));
+                        if row.clicked() {
+                            emit(Intent::Job(Job::OpenRecent(recent.file.clone())));
+                            ui.close();
+                        }
+                    }
+                });
+            },
+        );
+        ui.separator();
+        if item(
+            ui,
+            &i18n::t("menu-save-project"),
+            keys::label(Action::Save),
+            open,
+        ) {
+            emit(Intent::Job(Job::Save));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-close-project"),
+            keys::label(Action::CloseProject),
+            open,
+        ) {
+            emit(Intent::Job(Job::Close));
+        }
+        ui.separator();
+        if shell.exporting {
+            if item(ui, &i18n::t("menu-back-to-the-editor"), "Esc", true) {
+                emit(Intent::CloseExport);
+            }
+        } else if item(
+            ui,
+            &i18n::t("menu-export"),
+            keys::label(Action::Export),
+            editing,
+        ) {
+            emit(Intent::OpenExport);
+        }
+        // §12.9: a MIDI file imports into the open project, on the open layer.
+        if item(ui, &i18n::t("menu-import-midi"), "", editing) {
+            emit(Intent::Job(Job::ImportMidi(None)));
+        }
+        // §13.4: a hitsounded difficulty imports into the open project's base layer.
+        if item(
+            ui,
+            &i18n::t("menu-import-hitsounds-from-a-difficulty"),
+            "",
+            editing,
+        ) {
+            emit(Intent::Job(Job::HitsoundImport(None)));
+        }
+        // §12.12: reload, edit and unlink linked MIDI files.
+        let links = project.map(|p| p.links.as_slice()).unwrap_or_default();
+        if item(
+            ui,
+            &i18n::t("menu-reload-midi"),
+            "",
+            editing && !links.is_empty(),
+        ) {
+            emit(Intent::Job(Job::ReloadMidi(None)));
+        }
+        if !links.is_empty() {
+            ui.add_enabled_ui(editing, |ui| {
+                submenu(ui, &i18n::t("menu-linked-midi"), |ui| {
+                    for (index, name) in links.iter().enumerate() {
+                        submenu(ui, name, |ui| {
+                            if item(ui, &i18n::t("menu-reload"), "", true) {
+                                emit(Intent::Job(Job::ReloadMidi(Some(index))));
+                            }
+                            if item(ui, &i18n::t("menu-edit-link-settings"), "", true) {
+                                emit(Intent::Job(Job::EditMidiLink(index)));
+                            }
+                            if item(ui, &i18n::t("menu-unlink"), "", true) {
+                                emit(Intent::Job(Job::UnlinkMidi(index)));
+                            }
+                        });
+                    }
+                });
+            });
+        }
+        ui.separator();
+        if item(ui, &i18n::t("menu-project-settings"), "", project.is_some()) {
+            emit(Intent::Show(Dialog::Project));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-change-mapset"),
+            "",
+            open && !shell.exporting,
+        ) {
+            emit(Intent::Job(Job::ChangeMapset));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-app-settings"),
+            keys::label(Action::Settings),
+            true,
+        ) {
+            emit(Intent::Show(Dialog::Settings));
+        }
+        ui.separator();
+        if item(ui, &i18n::t("menu-exit"), keys::exit_label(), true) {
+            emit(Intent::Exit);
+        }
+    });
+
+    menu(ui, &i18n::t("menu-edit"), |ui| {
+        if item(
+            ui,
+            &i18n::t("menu-undo"),
+            keys::label(Action::Undo),
+            open && project.is_some_and(|p| p.can_undo),
+        ) {
+            emit(Intent::Job(Job::History { redo: false }));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-redo"),
+            keys::label(Action::Redo),
+            open && project.is_some_and(|p| p.can_redo),
+        ) {
+            emit(Intent::Job(Job::History { redo: true }));
+        }
+        ui.separator();
+        let base = editing && project.is_some_and(|p| p.layer.file.is_none());
+        let selected = editor.is_some_and(|status| status.selected() > 0);
+        let clips = editor.is_some_and(|s| !s.editing_notes && s.selected_clips > 0);
+        let editing_notes = editor.is_some_and(|status| status.editing_notes);
+        let label = |hits, notes| i18n::t(if editing_notes { notes } else { hits });
+        if item(
+            ui,
+            &label("menu-select-all-hits", "piano-select-all"),
+            keys::label(Action::SelectAll),
+            editing,
+        ) {
+            emit(Intent::Editor(Act::SelectAll));
+        }
+        if item(ui, &i18n::t("menu-deselect"), "Esc", selected) {
+            emit(Intent::Editor(Act::Deselect));
+        }
+        let delete_label = if clips {
+            i18n::t("menu-delete-clips")
+        } else if editing_notes && !base {
+            i18n::t("piano-remove-moments")
+        } else {
+            label("menu-delete-selected-hits", "piano-delete-selected")
+        };
+        if item(
+            ui,
+            &delete_label,
+            keys::label(Action::DeleteSelection),
+            selected,
+        ) {
+            emit(Intent::Editor(Act::DeleteSelection));
+        }
+        ui.separator();
+        if item(
+            ui,
+            &if clips {
+                i18n::t("menu-cut-clips")
+            } else {
+                label("menu-cut-selected-hits", "piano-cut-selected")
+            },
+            keys::cut_label(),
+            selected,
+        ) {
+            emit(Intent::Editor(Act::Cut));
+        }
+        if item(
+            ui,
+            &if clips {
+                i18n::t("menu-copy-clips")
+            } else {
+                label("menu-copy-selected-hits", "piano-copy-selected")
+            },
+            keys::copy_label(),
+            selected,
+        ) {
+            emit(Intent::Editor(Act::Copy));
+        }
+        let copied = editor.is_some_and(|status| status.copied > 0);
+        if item(
+            ui,
+            &i18n::t("menu-paste-at-the-playhead"),
+            keys::paste_label(),
+            editing && copied,
+        ) {
+            emit(Intent::Editor(Act::Paste));
+        }
+        ui.separator();
+        let channel = editor.and_then(|status| status.channel);
+        if item(
+            ui,
+            &label("menu-place-hit-at-the-playhead", "piano-place-at-playhead"),
+            keys::label(Action::PlaceHit),
+            channel.is_some() && (!editing_notes || base),
+        ) {
+            emit(Intent::Editor(Act::PlaceAtPlayhead));
+        }
+        // §12.5: Group selection sits in the Edit menu while the piano roll is open.
+        if editor.is_some_and(|status| status.piano) {
+            let notes = editor.map_or(0, |status| status.notes);
+            if item(
+                ui,
+                &i18n::t("menu-group-selected-notes-into-moments"),
+                keys::label(Action::GroupNotes),
+                base && notes >= 2,
+            ) {
+                emit(Intent::Editor(Act::GroupNotes));
+            }
+        }
+        ui.separator();
+        // D-183: patterns are found by name, not only by a right-click on empty lane.
+        let hits = editor.is_some_and(|status| status.selected_hits > 0);
+        if item(ui, &i18n::t("menu-make-pattern"), "", base && hits) {
+            emit(Intent::Editor(Act::MakePattern));
+        }
+        if item(ui, &i18n::t("menu-new-pattern"), "", base) {
+            emit(Intent::Editor(Act::NewPattern));
+        }
+        // D-206
+        if item(
+            ui,
+            &i18n::t("menu-duplicate-clip"),
+            keys::label(Action::DuplicateClip),
+            base && clips,
+        ) {
+            emit(Intent::Editor(Act::DuplicateClip));
+        }
+        let looping = editor.is_some_and(|s| s.looping);
+        if item(
+            ui,
+            &i18n::t(if looping {
+                "palette-stop-pattern-loop"
+            } else {
+                "palette-loop-pattern"
+            }),
+            "",
+            editing && (looping || project.is_some_and(|p| !p.project.patterns.is_empty())),
+        ) {
+            emit(Intent::Editor(Act::LoopPattern));
+        }
+        ui.separator();
+        if item(ui, &i18n::t("menu-add-channel"), "", editing) {
+            emit(Intent::Job(Job::AddChannel));
+        }
+        // D-155: four skin-default channels in one undo step.
+        if item(ui, &i18n::t("menu-add-starter-drum-kit"), "", editing) {
+            emit(Intent::Job(Job::AddStarterKit));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-rename-selected-channel"),
+            "",
+            channel.is_some(),
+        ) && let Some(id) = channel
+        {
+            emit(Intent::Editor(Act::Rename(id)));
+        }
+        // D-179, D-185: the channel's volume curve on the Hit volume lane.
+        if item(
+            ui,
+            &i18n::t("menu-edit-volume-curve"),
+            "",
+            channel.is_some(),
+        ) && let Some(id) = channel
+        {
+            emit(Intent::Editor(Act::EditLevel(Some(id))));
+        }
+    });
+
+    menu(ui, &i18n::t("menu-view"), |ui| {
+        for panel in Panel::ALL {
+            let on = editor.is_some_and(|status| status.open(panel));
+            if check(ui, on, &panel.label(), panel.shortcut(), editing) {
+                emit(Intent::Editor(Act::Toggle(panel)));
+            }
+        }
+        ui.separator();
+        if item(
+            ui,
+            &i18n::t("menu-zoom-in"),
+            &keys::t("menu-zoom-in-gesture"),
+            editing,
+        ) {
+            emit(Intent::Editor(Act::ZoomIn));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-zoom-out"),
+            &keys::t("menu-zoom-out-gesture"),
+            editing,
+        ) {
+            emit(Intent::Editor(Act::ZoomOut));
+        }
+        if item(ui, &i18n::t("menu-fit-the-whole-song"), "", editing) {
+            emit(Intent::Editor(Act::Fit));
+        }
+        if check(
+            ui,
+            editor.is_some_and(|status| status.follow),
+            &i18n::t("menu-follow-the-playhead"),
+            "",
+            editing,
+        ) {
+            emit(Intent::Editor(Act::Follow));
+        }
+        // D-122: the lanes scroll under a still playhead, as in the osu! editor.
+        if check(
+            ui,
+            editor.is_some_and(|status| status.keep_playhead),
+            &i18n::t("menu-keep-the-playhead-in-place"),
+            "",
+            editing && editor.is_some_and(|status| status.follow),
+        ) {
+            emit(Intent::Editor(Act::KeepPlayhead));
+        }
+        if check(
+            ui,
+            editor.is_some_and(|status| status.waveform),
+            &i18n::t("menu-show-the-waveform"),
+            keys::label(Action::ToggleWaveform),
+            editing,
+        ) {
+            emit(Intent::Editor(Act::Waveform));
+        }
+        // D-191: the Clips strip takes height on small windows; hide it here.
+        let patterns = project.is_some_and(|p| !p.project.patterns.is_empty());
+        if check(
+            ui,
+            editor.is_some_and(|status| status.clips),
+            &i18n::t("menu-show-clips-strip"),
+            "",
+            editing && patterns,
+        ) {
+            emit(Intent::Editor(Act::ClipsStrip));
+        }
+        ui.separator();
+        // D-185: layout for every row at once.
+        let groups = project.map_or(&[][..], |p| p.project.groups.as_slice());
+        if item(
+            ui,
+            &i18n::t("menu-collapse-all-groups"),
+            "",
+            editing && groups.iter().any(|g| !g.folded),
+        ) {
+            emit(Intent::Editor(Act::FoldGroups(true)));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-expand-all-groups"),
+            "",
+            editing && groups.iter().any(|g| g.folded),
+        ) {
+            emit(Intent::Editor(Act::FoldGroups(false)));
+        }
+        let resized =
+            project.is_some_and(|p| p.project.channels.iter().any(|c| c.row_height.is_some()));
+        if item(
+            ui,
+            &i18n::t("menu-reset-all-row-heights"),
+            "",
+            editing && resized,
+        ) {
+            emit(Intent::Editor(Act::ResetRowHeights));
+        }
+        ui.separator();
+        ui.add_enabled_ui(editing, |ui| {
+            submenu(ui, &i18n::t("menu-layer"), |ui| {
+                ui.set_min_width(t::MENU_WIDTH - 40.0);
+                let Some(project) = project else {
+                    return;
+                };
+                let layer = project.layer.file.as_deref();
+                if check(
+                    ui,
+                    layer.is_none(),
+                    &i18n::t("menu-base-all-difficulties"),
+                    "",
+                    true,
+                ) {
+                    emit(Intent::Job(Job::SelectLayer(None)));
+                }
+                for diff in &project.project.diffs {
+                    let exists = project.available_diffs.contains(&diff.file);
+                    if check(
+                        ui,
+                        layer == Some(diff.file.as_str()),
+                        &diff.label,
+                        "",
+                        exists,
+                    ) {
+                        emit(Intent::Job(Job::SelectLayer(Some(diff.file.clone()))));
+                    }
+                }
+            });
+        });
+        ui.separator();
+        let scale = shell
+            .state
+            .and_then(|state| state.settings.ui_scale)
+            .unwrap_or(1.0);
+        ui.add_enabled_ui(ok, |ui| {
+            submenu(ui, &i18n::t("menu-interface-scale"), |ui| {
+                ui.set_min_width(t::MENU_WIDTH - 40.0);
+                let next = t::step_scale(ui.ctx(), scale, true);
+                if item(
+                    ui,
+                    &i18n::t("menu-larger"),
+                    keys::label(Action::ScaleUp),
+                    next.is_some(),
+                ) {
+                    emit(Intent::Job(Job::UiScale(next)));
+                }
+                let next = t::step_scale(ui.ctx(), scale, false);
+                if item(
+                    ui,
+                    &i18n::t("menu-smaller"),
+                    keys::label(Action::ScaleDown),
+                    next.is_some(),
+                ) {
+                    emit(Intent::Job(Job::UiScale(next)));
+                }
+                ui.separator();
+                for option in t::UI_SCALES {
+                    let shortcut = if option == 1.0 {
+                        keys::label(Action::ScaleReset)
+                    } else {
+                        ""
+                    };
+                    let fits = t::scale_fits(ui.ctx(), option);
+                    if check(ui, scale == option, &t::scale_label(option), shortcut, fits) {
+                        emit(Intent::Job(Job::UiScale(Some(option))));
+                    }
+                }
+            });
+        });
+        ui.separator();
+        if item(
+            ui,
+            &i18n::t("menu-command-palette"),
+            keys::label(Action::Palette),
+            true,
+        ) {
+            emit(Intent::Show(Dialog::Palette));
+        }
+    });
+
+    menu(ui, &i18n::t("menu-tools"), |ui| {
+        for tool in Tool::ALL {
+            let on = editor.is_some_and(|status| status.tool == tool);
+            if check(ui, on, &tool.label(), tool.shortcut(), editing) {
+                emit(Intent::Editor(Act::Tool(tool)));
+            }
+        }
+        ui.separator();
+        ui.add_enabled_ui(editing, |ui| {
+            submenu(ui, &i18n::t("menu-snap"), |ui| {
+                for divisor in DIVISORS {
+                    let on = editor.is_some_and(|status| status.divisor == divisor);
+                    if check(ui, on, &format!("1/{divisor}"), "", true) {
+                        emit(Intent::Editor(Act::Snap(divisor)));
+                    }
+                }
+            });
+            submenu(ui, &i18n::t("menu-listen-to"), |ui| {
+                let Some(project) = project else {
+                    return;
+                };
+                let stems = project.stem_ready && project.project.audio.monitor == Monitor::Stems;
+                let toggle = keys::label(Action::ToggleMonitor);
+                if check(ui, !stems, &i18n::t("menu-song"), toggle, true) && stems {
+                    emit(Intent::Job(Job::Monitor(Monitor::Original)));
+                }
+                if check(
+                    ui,
+                    stems,
+                    &i18n::t("menu-drum-stem"),
+                    toggle,
+                    project.stem_ready,
+                ) && !stems
+                {
+                    emit(Intent::Job(Job::Monitor(Monitor::Stems)));
+                }
+                if !project.stem_ready {
+                    let note = if project.active_audio_differs {
+                        i18n::tf(
+                            "project-stem-inactive-on-diff",
+                            &[
+                                (
+                                    "ref",
+                                    project.reference_audio_name.as_deref().unwrap_or("").into(),
+                                ),
+                                (
+                                    "diff",
+                                    project.active_audio_name.as_deref().unwrap_or("").into(),
+                                ),
+                            ],
+                        )
+                    } else {
+                        i18n::t("menu-no-stem-yet-separate-or")
+                    };
+                    ui.label(t::meta(note, t::DIM));
+                }
+                // Listening mutes (D-77); the levels themselves are in the mixer (F9).
+                if let Some(state) = shell.state {
+                    ui.separator();
+                    let levels = state.settings.levels;
+                    if check(
+                        ui,
+                        levels.music_muted,
+                        &i18n::t("menu-mute-music"),
+                        "",
+                        true,
+                    ) {
+                        emit(Intent::Job(Job::Levels(hs_session::Levels {
+                            music_muted: !levels.music_muted,
+                            ..levels
+                        })));
+                    }
+                    if check(
+                        ui,
+                        levels.hits_muted,
+                        &i18n::t("menu-mute-all-channels"),
+                        "",
+                        true,
+                    ) {
+                        emit(Intent::Job(Job::Levels(hs_session::Levels {
+                            hits_muted: !levels.hits_muted,
+                            ..levels
+                        })));
+                    }
+                }
+            });
+        });
+        ui.separator();
+        let reviewing = editing && project.is_some_and(|p| p.layer.file.is_some());
+        if item(
+            ui,
+            &i18n::t("menu-next-issue"),
+            keys::label(Action::NextIssue),
+            reviewing,
+        ) {
+            emit(Intent::StepIssue { backwards: false });
+        }
+        if item(
+            ui,
+            &i18n::t("menu-previous-issue"),
+            keys::label(Action::PreviousIssue),
+            reviewing,
+        ) {
+            emit(Intent::StepIssue { backwards: true });
+        }
+        ui.separator();
+        // D-159: jump between the osu! editor bookmarks of the shown difficulty.
+        let bookmarked = editing && project.is_some_and(|p| !p.bookmarks.is_empty());
+        if item(
+            ui,
+            &i18n::t("menu-previous-bookmark"),
+            keys::label(Action::PreviousBookmark),
+            bookmarked,
+        ) {
+            emit(Intent::Editor(Act::PreviousBookmark));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-next-bookmark"),
+            keys::label(Action::NextBookmark),
+            bookmarked,
+        ) {
+            emit(Intent::Editor(Act::NextBookmark));
+        }
+        ui.separator();
+        if item(
+            ui,
+            &i18n::t("menu-go-to-the-start"),
+            keys::label(Action::GoToStart),
+            editing,
+        ) {
+            emit(Intent::Editor(Act::GoToStart));
+        }
+        if item(ui, &i18n::t("menu-refresh-from-the-mapset"), "", open) {
+            emit(Intent::Job(Job::Refresh { automatic: false }));
+        }
+        ui.separator();
+        if shell.separating {
+            if item(ui, &i18n::t("menu-cancel-drum-separation"), "", true) {
+                emit(Intent::CancelSeparation);
+            }
+        } else if item(ui, &i18n::t("menu-separate-drum-stem-from-the"), "", open) {
+            emit(Intent::Job(Job::Separate));
+        }
+        if item(ui, &i18n::t("menu-import-drum-stem"), "", open) {
+            emit(Intent::Job(Job::ImportStem));
+        }
+    });
+
+    menu(ui, &i18n::t("menu-help"), |ui| {
+        if item(
+            ui,
+            &i18n::t("menu-gestures-and-shortcuts"),
+            keys::label(Action::Help),
+            true,
+        ) {
+            emit(Intent::Show(Dialog::Help));
+        }
+        if item(
+            ui,
+            &i18n::t("menu-command-palette"),
+            keys::label(Action::Palette),
+            true,
+        ) {
+            emit(Intent::Show(Dialog::Palette));
+        }
+        let warnings = shell.state.map_or(0, |state| {
+            usize::from(state.warning.is_some())
+                + state.active.as_ref().map_or(0, |p| p.warnings.len())
+        });
+        let label = i18n::tf("menu-warnings", &[("count", warnings.into())]);
+        if item(ui, &label, "", warnings > 0) {
+            emit(Intent::Show(Dialog::Warnings));
+        }
+        ui.separator();
+        if item(ui, &i18n::t("menu-about-hitsounds-rs"), "", true) {
+            emit(Intent::Show(Dialog::About));
+        }
+    });
+}
