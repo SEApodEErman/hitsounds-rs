@@ -5,7 +5,7 @@
 //!   each of its edges plays (D-135).
 //! * [`plan`]: the merges taken apart: each part on its home slot, the rack order
 //!   rebuilt from the merges, one channel per part, and a check against the source
-//!   (D-136 to D-138, design.md §13).
+//!   (D-136 to D-138, hitsound-import.md §13).
 
 pub mod mania;
 pub mod overrides;

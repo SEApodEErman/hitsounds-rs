@@ -10,7 +10,7 @@ use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// What reloading one linked MIDI file does or did (§12.12), for the toast.
+/// What reloading one linked MIDI file does or did (keysounds.md §12.12), for the toast.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LinkReport {
     pub index: usize,
@@ -56,7 +56,7 @@ impl Session {
     }
 
     /// How a link stores `path`: relative to the project folder when inside it, else
-    /// absolute, as `mapset_dir` is (§12.12).
+    /// absolute, as `mapset_dir` is (keysounds.md §12.12).
     pub(super) fn link_store_path(&self, path: &Path) -> PathBuf {
         path.strip_prefix(self.root())
             .map_or_else(|_| path.to_path_buf(), Path::to_path_buf)
@@ -138,7 +138,7 @@ impl Session {
     }
 
     /// Runs link `index`'s file through its stored settings and mapping, and works
-    /// out what a reload changes (§12.12).
+    /// out what a reload changes (keysounds.md §12.12).
     fn run_link(&self, index: usize) -> Result<LinkRun, String> {
         use hs_core::midi::{self, Dest, Midi, Produced, Target};
         let link = self
@@ -219,8 +219,9 @@ impl Session {
     }
 
     /// Looks at every linked file and reports those that changed since they were last
-    /// imported (§12.12). A file whose hash is unchanged is ignored; one that is gone
-    /// or doesn't parse leaves a warning and is tried again on its next change.
+    /// imported (keysounds.md §12.12). A file whose hash is unchanged is ignored; one
+    /// that is gone or doesn't parse leaves a warning and is tried again on its next
+    /// change.
     pub fn check_links(&mut self) -> Vec<LinkReport> {
         let mut changed = Vec::new();
         for index in 0..self.project.midi_links.len() {
@@ -266,8 +267,8 @@ impl Session {
         changed
     }
 
-    /// Reloads link `index` (§12.12): applies only what changed in its file, as one
-    /// undo step with the updated link.
+    /// Reloads link `index` (keysounds.md §12.12): applies only what changed in its file,
+    /// as one undo step with the updated link.
     pub fn reload_link(&mut self, index: usize) -> Result<LinkReport, String> {
         let run = self.run_link(index)?;
         let report = self.report(index, &run);
@@ -286,7 +287,7 @@ impl Session {
 
     /// Opens the import tab on link `index` with its stored settings (*Edit link
     /// settings*, and *Review* from the change toast). Applying it is a reload with the
-    /// settings as they are then (§12.12).
+    /// settings as they are then (keysounds.md §12.12).
     pub fn edit_link(&mut self, index: usize, colour: ColourFor) -> Result<(), String> {
         if self.hs_import.is_some() {
             return Err("Finish or cancel the hitsound import first.".into());
@@ -309,7 +310,7 @@ impl Session {
         Ok(())
     }
 
-    /// Drops link `index`, keeping everything it imported (§12.12).
+    /// Drops link `index`, keeping everything it imported (keysounds.md §12.12).
     pub fn unlink(&mut self, index: usize) -> Result<(), String> {
         self.edit(&Edit::SetMidiLink {
             index: Some(index),

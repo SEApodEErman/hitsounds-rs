@@ -444,7 +444,8 @@ fn type_value(h: &mut Harness<'_, Fixture>, text: &str, key: Key) {
     h.run_steps(3);
 }
 
-// Piano roll (design.md §12.5): one test per gesture, the keys, and the difficulty limits.
+// Piano roll (keysounds.md §12.5): one test per gesture, the keys, and the difficulty
+// limits.
 
 impl Fixture {
     fn roll(&self) -> &PianoRoll {

@@ -1,10 +1,10 @@
 //! Reading a hitsounded difficulty into what each of its edges plays (D-135,
-//! design.md §13.3).
+//! hitsound-import.md §13.3).
 //!
 //! Standard and catch edges resolve the way export verification reads a written
 //! difficulty ([`crate::resolve::edge_sounds`]). A mania note is one edge of its own,
-//! read as D-66 reads it. The module stays pure: the caller lists the mapset folder's
-//! files and their sizes in a [`Folder`].
+//! read the way stable plays mania (D-66, findings §10). The module stays pure: the
+//! caller lists the mapset folder's files and their sizes in a [`Folder`].
 
 use super::mania::{self, LayerSample};
 use crate::Ms;
@@ -142,8 +142,8 @@ pub struct SourceDiff {
     /// Empty when every hit is at 100 %.
     pub volume: VolumeEnvelope,
     pub bodies: SliderBodies,
-    /// The difficulty's objects, for the check (§13.3). `None` for mania, whose
-    /// notes aren't objects a re-export plays.
+    /// The difficulty's objects, for the check (hitsound-import.md §13.3). `None` for
+    /// mania, whose notes aren't objects a re-export plays.
     pub timeline: Option<DiffTimeline>,
 }
 

@@ -373,8 +373,6 @@ impl Browser {
         self.has_focus
     }
 
-    /// Closes every folder but the library folders themselves, favourites' included
-    /// (D-198).
     /// The `Samples | Patterns` switch at the top of the Browser (D-206), and the list
     /// it shows.
     pub(crate) fn tabs(&mut self, ui: &mut Ui) -> BrowserTab {
@@ -412,6 +410,8 @@ impl Browser {
         self.tab
     }
 
+    /// Closes every folder but the library folders themselves, favourites' included
+    /// (D-198).
     pub fn collapse_all(&mut self) {
         self.expanded
             .retain(|(section, _, folder)| *section == Section::Tree && *folder == 0);

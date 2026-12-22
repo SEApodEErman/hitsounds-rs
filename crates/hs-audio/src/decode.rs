@@ -318,7 +318,8 @@ mod tests {
 
     #[test]
     fn audio_past_the_sample_limit_is_an_error() {
-        // D-130, with a small limit standing in for MAX_SAMPLES.
+        // A huge file is refused before it fills the memory (D-130). A small limit stands
+        // in for MAX_SAMPLES.
         let samples = vec![1000_i16; 20_000];
         let stream = |bytes: Vec<u8>| {
             MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default())

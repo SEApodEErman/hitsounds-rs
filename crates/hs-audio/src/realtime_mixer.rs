@@ -509,7 +509,7 @@ fn is_stereo(buf: &Arc<AudioBuffer>) -> bool {
 /// hears something cut short. The schedule must be sorted by time. It follows the
 /// mixer's rule: looped slider bodies and unlimited sounds never count, and the voice
 /// that has played longest is the one stopped. The Difficulty review lists these as
-/// *cut short* (design.md §12.8).
+/// *cut short* (keysounds.md §12.8).
 pub fn cut_short(schedule: &[Scheduled]) -> Vec<f64> {
     let mut ringing: std::collections::HashMap<*const AudioBuffer, Vec<f64>> =
         std::collections::HashMap::new();
@@ -763,7 +763,8 @@ mod tests {
 
     #[test]
     fn slowed_song_keeps_its_pitch_unless_turned_off() {
-        // D-90. 441 Hz has 882 zero crossings a second; tape-style 0.5x halves that.
+        // Slowing the song keeps its pitch (D-90). 441 Hz has 882 zero crossings a
+        // second; slowing it like a tape to 0.5x would halve that.
         const HZ: u32 = 48_000;
         let samples = (0..HZ as usize * 2)
             .flat_map(|i| {

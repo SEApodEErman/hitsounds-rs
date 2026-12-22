@@ -150,7 +150,8 @@ pub enum Job {
         import_osu: Option<PathBuf>,
     },
     /// A new project from a hitsounded difficulty (D-139): this `.osu`, or one asked
-    /// for, its mapset found as D-66 does, and the hitsound import tab open on it.
+    /// for, with the hitsound import tab open on it. Its mapset is the folder it is in,
+    /// or the one folder beside it with the same set number (D-66).
     ImportHitsounds(Option<PathBuf>),
     /// Read a hitsounded difficulty into the open project's hitsound import tab
     /// (D-139); `None` asks for it.
@@ -314,7 +315,7 @@ pub enum Job {
     ImportMidi(Option<PathBuf>),
     /// A change made in the MIDI import tab.
     MidiImport(ImportChange),
-    /// Use a library sample for a drum source of the pending import (§12.9).
+    /// Use a library sample for a drum source of the pending import (keysounds.md §12.9).
     MidiSample {
         source: SourceKey,
         path: PathBuf,
@@ -331,15 +332,16 @@ pub enum Job {
         bank: u16,
         preset: u8,
     },
-    /// Save the import's mapping under a name, for the next imports (§12.9).
+    /// Save the import's mapping under a name, for the next imports (keysounds.md §12.9).
     SaveMidiMap(String),
     /// Start the import's rows from a saved mapping, or from the defaults with `None`.
     UseMidiMap(Option<String>),
     /// See which linked MIDI files changed since they were imported (D-104).
     CheckMidiLinks,
-    /// Reload one linked MIDI file, or every changed one with `None` (§12.12).
+    /// Reload one linked MIDI file, or every changed one with `None` (keysounds.md
+    /// keysounds.md §12.12).
     ReloadMidi(Option<usize>),
-    /// Open the import tab on a link's stored settings (§12.12).
+    /// Open the import tab on a link's stored settings (keysounds.md §12.12).
     EditMidiLink(usize),
     /// Drop a link and keep what it imported.
     UnlinkMidi(usize),
@@ -353,7 +355,8 @@ pub enum Job {
         set: Option<SampleSet>,
         path: Option<PathBuf>,
     },
-    /// Sets a custom slide or whistle file on one or more sliders in a difficulty (D-144, D-147).
+    /// Sets a custom slide or whistle file on one or more sliders in a difficulty (D-144,
+    /// D-147).
     UseSliderBodySample {
         file: String,
         slider_times: Vec<hs_core::Ms>,

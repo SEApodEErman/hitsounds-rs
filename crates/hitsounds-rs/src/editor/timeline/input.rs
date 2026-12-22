@@ -103,7 +103,8 @@ impl Timeline {
         {
             edit(emit, Edit::FoldGroup { id, folded: false });
         }
-        // design.md §12.4: a double-click on an instrument lane opens the piano roll there.
+        // keysounds.md §12.4: a double-click on an instrument lane opens the piano roll
+        // there.
         if !opened_piano
             && response.double_clicked()
             && let Some(point) = pointer.3
@@ -134,7 +135,8 @@ impl Timeline {
                         self.place(view, hit, emit);
                         ui.close();
                     }
-                    // D-181: the selected hits become a pattern with a clip where they are.
+                    // D-181: the selected hits become a pattern with a clip where they
+                    // are.
                     let selected: Vec<Hit> = self.selection.iter().copied().collect();
                     if crate::editor::clips::from_selection(view, &selected).is_some()
                         && widgets::describe(
@@ -233,7 +235,7 @@ impl Timeline {
         let index =
             ruler::nearest(hits, time, |t| *t, self.reach(canvas.view, time)).or_else(|| {
                 // On an instrument lane a moment also reaches along its notes' dashes,
-                // to the end of its longest note (design.md §12.4).
+                // to the end of its longest note (keysounds.md §12.4).
                 if !channel.is_instrument() {
                     return None;
                 }
@@ -298,7 +300,8 @@ impl Timeline {
             return None;
         }
         if let Some(hit) = self.hit_at(canvas, point) {
-            // D-51: a hit's secondary click deletes it; context menus are for the lane and objects.
+            // D-51: a hit's secondary click deletes it; context menus are for the lane
+            // and objects.
             edit(
                 emit,
                 Edit::RemoveEvents {

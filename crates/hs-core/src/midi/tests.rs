@@ -264,7 +264,7 @@ fn sources_split_drums_by_key_and_instruments_by_program() {
     let rows = midi.sources(&BTreeSet::from([2]));
     assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|r| r.key.is_drum()));
-    // Source keys are stored in links as the draft's plain objects (§12.15).
+    // Source keys are stored in links as the draft's plain objects (keysounds.md §12.15).
     let json = serde_json::to_value(SourceKey::Drum {
         track: 1,
         channel: 10,

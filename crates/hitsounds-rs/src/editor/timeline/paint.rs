@@ -1324,7 +1324,8 @@ fn hit_row(
             let pad = Rect::from_center_size(pos2(x, y), vec2(width(time), pad_height));
             stacked_mark(painter, view, pad, rule, under);
         }
-        // A pending MIDI or hitsound import's hits (§12.9, §13.5).
+        // A pending MIDI or hitsound import's hits (keysounds.md §12.9,
+        // hitsound-import.md §13.5).
         if let Some(grouped) = view.ghost(&key) {
             let rect = Rect::from_center_size(pos2(x, y), vec2(width(time).max(3.0), pad_height));
             ghost(painter, rect, color, grouped);
@@ -1386,8 +1387,8 @@ fn merge_mark(painter: &Painter, center: Pos2) {
     );
 }
 
-/// A hit or moment a pending MIDI import adds (§12.9): a diagonal hatch over it in the
-/// channel colour, and a dot when grouping moved it (§12.11).
+/// A hit or moment a pending MIDI import adds (keysounds.md §12.9): a diagonal hatch over
+/// it in the channel colour, and a dot when grouping moved it (keysounds.md §12.11).
 fn ghost(painter: &Painter, rect: Rect, color: Color32, grouped: bool) {
     let visible = rect.intersect(painter.clip_rect());
     if !visible.is_positive() {
@@ -1418,7 +1419,7 @@ fn ghost(painter: &Painter, rect: Rect, color: Color32, grouped: bool) {
 const LONGEST_NOTE_MS: f64 = 4000.0;
 
 /// An instrument lane: a mini piano roll with one dash per note, by pitch over the
-/// channel's key range, in the channel colour (design.md §12.4). The tools act on
+/// channel's key range, in the channel colour (keysounds.md §12.4). The tools act on
 /// moments, so selection, deletion and the playhead flash show on a moment as a whole.
 fn note_row(
     painter: &Painter,
@@ -1453,7 +1454,8 @@ fn note_row(
     let x = |ms: Ms| state.viewport.x(g.plot, f64::from(ms));
     let erasing = state.erasing();
     let moving = state.move_delta().is_some();
-    // Reserve the mesh slot before outlines/ghosts/markers so note dashes paint underneath.
+    // Reserve the mesh slot before outlines/ghosts/markers so note dashes paint
+    // underneath.
     let mesh_slot = painter.add(Shape::Noop);
     let mut mesh = Mesh::default();
     let dashes = |mesh: &mut Mesh, time: Ms, color: Color32, hollow: bool| {

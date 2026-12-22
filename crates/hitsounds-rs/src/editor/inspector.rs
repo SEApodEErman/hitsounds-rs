@@ -31,16 +31,16 @@ pub enum Tab {
     #[default]
     Channel,
     Review,
-    /// The MIDI import, only while one is pending (§12.9).
+    /// The MIDI import, only while one is pending (keysounds.md §12.9).
     Midi,
-    /// The hitsound import, only while one is pending (§13.5).
+    /// The hitsound import, only while one is pending (hitsound-import.md §13.5).
     Hitsounds,
 }
 
 #[derive(Default)]
 pub struct Inspector {
     pub tab: Tab,
-    /// The names of the saved MIDI mappings in App settings (§12.9).
+    /// The names of the saved MIDI mappings in App settings (keysounds.md §12.9).
     pub midi_maps: Vec<String>,
     pub(super) filter: Option<IssueKind>,
 }

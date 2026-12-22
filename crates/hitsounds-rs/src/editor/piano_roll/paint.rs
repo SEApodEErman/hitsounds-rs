@@ -191,7 +191,7 @@ fn key_rows(
         notes_p.hline(row.x_range(), row.bottom() - t::HAIRLINE, t::stroke(line));
         // The keyboard column: a strip of white and black keys at its right edge, with
         // each key's name in the source's convention beside it, greyed where the source
-        // has no sample (§12.5).
+        // has no sample (keysounds.md §12.5).
         let strip = Rect::from_min_max(
             pos2(
                 (layout.keys.right() - KEYBOARD_WIDTH).max(layout.keys.left()),
@@ -256,7 +256,7 @@ fn key_rows(
     );
 }
 
-/// The times of the objects behind the notes (§12.5).
+/// The times of the objects behind the notes (keysounds.md §12.5).
 fn guide_lines(notes_p: &Painter, frame: &Frame<'_>, viewport: &Viewport, times: &[Ms]) {
     let layout = frame.layout;
     let tint = if frame.view.layer.file.is_some() {
@@ -334,7 +334,8 @@ fn notes(
         } else if selected && moving.is_some() || doomed {
             Some(color.gamma_multiply(0.3))
         } else if !heard(note.time) {
-            // Orphaned: no object under it, so it's never heard there (§5.3).
+            // Orphaned: no object under it, so it's never heard there (workspace.md
+            // workspace.md §5.3).
             None
         } else {
             Some(color.gamma_multiply(level))

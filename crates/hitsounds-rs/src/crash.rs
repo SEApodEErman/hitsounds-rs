@@ -2,7 +2,7 @@
 //! panic on any thread used to close the app without a word. The hook appends the
 //! panic to `crash.log` in the config folder, then says so before the process ends:
 //! in a dialog on Windows, on stderr elsewhere, where the next start also tells the
-//! user once where the log is (§17.9).
+//! user once where the log is (cross-platform.md §17.9).
 
 use std::{
     backtrace::Backtrace,
@@ -22,9 +22,9 @@ const ROTATE_BYTES: u64 = 256 * 1024;
 /// Installs the hook. The default hook still runs after it, so dev builds print the
 /// panic to the console as before.
 ///
-/// D-130: release builds unwind, so a decoder that panics on a bad file can be caught
-/// by [`hs_session::guard`]. Such a panic is logged and left to the guard, which turns
-/// it into an error. Any other panic is reported, and in a release build ends the
+/// Release builds unwind too (D-130), so a decoder that panics on a bad file can be
+/// caught by [`hs_session::guard`]. Such a panic is logged and left to the guard, which
+/// turns it into an error. Any other panic is reported, and in a release build ends the
 /// app as `panic = "abort"` did.
 pub fn install() {
     let default = std::panic::take_hook();
@@ -49,7 +49,8 @@ const ENDS_APP: bool = !cfg!(debug_assertions);
 /// Off Windows nobody sees stderr when the app starts from Finder or a launcher, so a
 /// crash that ends the app leaves this marker in the config folder. Its text is the
 /// path of `crash.log`. The next start reads it, tells the user once where the log is
-/// (`app.rs`), and removes it (§17.9). Windows shows a dialog at the crash instead.
+/// (`app.rs`), and removes it (cross-platform.md §17.9). Windows shows a dialog at the
+/// crash instead.
 pub(crate) const NOTICE: &str = "crash.notice";
 
 /// A crash that ended an earlier run, which the user has not been told about yet.
@@ -154,8 +155,8 @@ fn save(report: &str) -> Option<PathBuf> {
 /// Off Windows the report goes to stderr only. A native dialog can't be shown safely
 /// from a panic: on macOS AppKit runs it on the main thread, which may be the thread
 /// that panicked or one waiting on it, so it could hang; on Linux it needs zenity
-/// (§17.9). `crash.log` is already written, and the recovery copy stays because the
-/// worker is never shut down (D-131).
+/// (cross-platform.md §17.9). `crash.log` is already written, and the recovery copy stays
+/// because the worker is never shut down (D-131).
 #[cfg(not(windows))]
 fn tell_user(message: &str, saved: Option<PathBuf>) {
     let ending = if ENDS_APP {
@@ -280,9 +281,9 @@ mod tests {
 
     const CHILD: &str = "HITSOUNDS_RS_CRASH_TEST_CHILD";
 
-    /// D-75, §17.9: a panic on a worker thread is written to `crash.log` and said on
-    /// stderr, and the hook returns: no dialog to wait on, no second panic. Runs in a
-    /// child process, since the hook is process-wide.
+    /// D-75, cross-platform.md §17.9: a panic on a worker thread is written to
+    /// `crash.log` and said on stderr, and the hook returns: no dialog to wait on, no
+    /// second panic. Runs in a child process, since the hook is process-wide.
     #[test]
     fn a_panic_on_a_thread_is_logged_without_hanging() {
         if std::env::var_os(CHILD).is_some() {

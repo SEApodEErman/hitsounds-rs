@@ -7,7 +7,7 @@ use eframe::egui;
 use egui_kittest::{Harness, kittest::Queryable};
 use hs_core::{DiffProfile, Edit};
 
-/// Checks one workspace for design.md §15.3: everything on screen, no control over
+/// Checks one workspace for localization.md §15.3: everything on screen, no control over
 /// another, and every docked panel's controls inside that panel.
 pub(super) fn check_workspace(
     problems: &mut crate::layout_check::Problems,
@@ -35,10 +35,10 @@ pub(super) fn check_workspace(
     }
 }
 
-/// design.md §15.3, §15.6: a difficulty layer with Difficulty review open, under the
-/// title bar, fits in every language at the default window and the D-63 minimum: the
-/// toolbar folds its words by the room they need, the rack's Song / Stem switch and
-/// Use shared button keep to the rack, and nothing runs past its panel.
+/// localization.md §15.3, §15.6: a difficulty layer with Difficulty review open, under
+/// the title bar, fits in every language at the default window and the smallest window
+/// (D-63): the toolbar folds its words by the room they need, the rack's Song / Stem
+/// switch and Use shared button keep to the rack, and nothing runs past its panel.
 #[test]
 fn difficulty_workspace_fits_in_every_language() {
     use crate::editor::{Panel, Words};
@@ -70,7 +70,7 @@ fn difficulty_workspace_fits_in_every_language() {
     });
 }
 
-/// design.md §15.3, §15.6: the Base layer with Channel settings and the piano roll
+/// localization.md §15.3, §15.6: the Base layer with Channel settings and the piano roll
 /// open on an instrument fits in every language at both window sizes.
 #[test]
 fn piano_roll_workspace_fits_in_every_language() {
@@ -110,8 +110,8 @@ fn piano_roll_workspace_fits_in_every_language() {
     });
 }
 
-/// design.md §15.3: a rack with a group header, and Channel settings on a channel whose
-/// *when stacked* rule is Mix in, fit in every language (D-177, D-178).
+/// localization.md §15.3: a rack with a group header, and Channel settings on a channel
+/// whose *when stacked* rule is Mix in, fit in every language (D-177, D-178).
 #[test]
 fn groups_and_the_stacked_rule_fit_in_every_language() {
     use crate::editor::Panel;
@@ -159,7 +159,7 @@ fn groups_and_the_stacked_rule_fit_in_every_language() {
     });
 }
 
-/// design.md §15.3: the Clips strip and the pattern editor fit in every language at
+/// localization.md §15.3: the Clips strip and the pattern editor fit in every language at
 /// both window sizes (D-181).
 #[test]
 fn clips_and_the_pattern_editor_fit_in_every_language() {

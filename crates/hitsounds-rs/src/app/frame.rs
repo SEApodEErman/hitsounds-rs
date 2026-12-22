@@ -16,7 +16,7 @@ impl Studio {
     /// Files dropped on the window: a MIDI file or a difficulty is imported, and the rest
     /// go to whatever they were dropped on.
     pub(super) fn take_drops(&mut self, ctx: &Context, now: f64) {
-        // §12.9: a .mid dropped on the window opens the import tab.
+        // keysounds.md §12.9: a .mid dropped on the window opens the import tab.
         let (hovering, dropped) = ctx.input(|i| {
             (
                 !i.raw.hovered_files.is_empty(),
@@ -33,8 +33,8 @@ impl Studio {
                 .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
         };
         let (midi, others): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| is_midi(p));
-        // §13.4: a dropped .osu imports its hitsounds into the open project, or starts
-        // a new project from it when none is open.
+        // hitsound-import.md §13.4: a dropped .osu imports its hitsounds into the open
+        // project, or starts a new project from it when none is open.
         let is_osu = |path: &std::path::Path| {
             path.extension()
                 .and_then(|e| e.to_str())

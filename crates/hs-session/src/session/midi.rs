@@ -9,7 +9,7 @@ use hs_core::projection::project;
 use hs_core::{Ms, Project, SampleSource};
 use std::path::Path;
 
-/// The parts of the import summary (§12.9) that need the project and mapset.
+/// The parts of the import summary (keysounds.md §12.9) that need the project and mapset.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImportStatus {
     /// Notes on keys their channel's kit has no sample for.
@@ -24,7 +24,7 @@ pub struct ImportStatus {
 impl Session {
     /// The object times of every difficulty, for the piano roll's guide lines (D-97).
     /// Reads a MIDI file into the import tab (D-101). It lands on the open layer; in a
-    /// difficulty only drums import, as that difficulty's hits (§12.13).
+    /// difficulty only drums import, as that difficulty's hits (keysounds.md §12.13).
     pub fn begin_import(&mut self, path: &Path, colour: ColourFor) -> Result<(), String> {
         if self.hs_import.is_some() {
             return Err("Finish or cancel the hitsound import first.".into());
@@ -50,9 +50,10 @@ impl Session {
     }
 
     /// Applies a saved mapping to the rows whose drum key or program it names
-    /// (§12.9). A channel of the right kind with the mapping's name is used as it is;
-    /// otherwise a new one gets the mapping's slot and sound. Returns what couldn't be
-    /// used, such as a library file that's gone; those rows keep a sound-less channel.
+    /// (keysounds.md §12.9). A channel of the right kind with the mapping's name is used
+    /// as it is; otherwise a new one gets the mapping's slot and sound. Returns what
+    /// couldn't be used, such as a library file that's gone; those rows keep a sound-less
+    /// channel.
     pub fn apply_midi_map(
         &mut self,
         map: &MidiMap,

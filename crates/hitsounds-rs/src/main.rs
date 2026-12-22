@@ -66,7 +66,7 @@ fn main() {
         Ok(()) => update::apply_on_exit(),
         Err(error) => {
             // A message dialog needs zenity or kdialog on Linux, so say it on stderr
-            // too (§17.11).
+            // too (cross-platform.md §17.11).
             eprintln!("{}: {error}", i18n::t("startup-error-title"));
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
@@ -126,9 +126,10 @@ mod runtime_tests {
 
     #[test]
     fn onnx_runtime_loads_from_the_bundled_path() {
-        // D-132, D-168. build.rs copies the OS runtime into target/<profile>/, one folder
-        // above deps/. On Windows this also verifies System32-only DLL search stays
-        // intact when loading ONNX Runtime by full path.
+        // The runtime ships beside the app (D-168), loaded by full path so no DLL of that
+        // name from elsewhere is used (D-132). build.rs copies the OS runtime into
+        // target/<profile>/, one folder above deps/. On Windows this also verifies
+        // System32-only DLL search stays intact when loading ONNX Runtime by full path.
         crate::platform::harden_dll_search();
         let exe = std::env::current_exe().unwrap();
         let lib_name = crate::worker::runtime_lib_name(std::env::consts::OS);

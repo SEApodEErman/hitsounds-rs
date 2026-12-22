@@ -17,13 +17,15 @@ use egui_phosphor::regular as icons;
 use hs_core::{Channel, NoteKey};
 use std::collections::BTreeSet;
 
-/// The fewest points a channel's name or sound is cut to in the header (§15.3).
+/// The fewest points a channel's name or sound is cut to in the header (localization.md
+/// localization.md §15.3).
 const SHORTEST_NAME: f32 = 48.0;
 
 /// How much of the piano roll header's right-hand group is folded away, fewest words
 /// first: the hollow-note legend, then the *Check against* caption, then the Fold
 /// button's word. Like the toolbar, it folds by the room the words need in the language
-/// in use, so a long translation never runs into the panel beside it (design.md §15.3).
+/// in use, so a long translation never runs into the panel beside it (localization.md
+/// localization.md §15.3).
 pub(super) struct HeaderFit {
     /// What the widths in `seen` were measured for ([`HeaderKey`]).
     key: HeaderKey,
@@ -324,7 +326,8 @@ pub(super) fn toggle(selection: &mut BTreeSet<NoteKey>, id: NoteKey) {
 }
 
 /// The body when the selected channel isn't an instrument: it says so and lists the
-/// instrument channels to pick from (§12.5). Returns whether an instrument was picked.
+/// instrument channels to pick from (keysounds.md §12.5). Returns whether an instrument
+/// was picked.
 pub(super) fn choose_channel(
     ui: &mut Ui,
     body: Rect,

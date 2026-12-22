@@ -1,4 +1,4 @@
-//! MIDI import (D-101 to D-104, design.md §12.9 to §12.12): reading a Standard MIDI
+//! MIDI import (D-101 to D-104, keysounds.md §12.9 to §12.12): reading a Standard MIDI
 //! File into notes and a tempo map, turning them into project times, and grouping,
 //! snapping and mapping them onto channels. Pure: it parses bytes it is given and
 //! never touches the file system.
@@ -23,7 +23,7 @@ use thiserror::Error;
 /// A note waiting for its note-off: start tick, velocity, bank and program.
 type Open = (u64, u8, u16, u8);
 
-/// 120 BPM, the tempo before a file's first tempo event (§12.10).
+/// 120 BPM, the tempo before a file's first tempo event (keysounds.md §12.10).
 pub const DEFAULT_TEMPO: u32 = 500_000;
 
 #[derive(Debug, Error, PartialEq)]
@@ -88,7 +88,8 @@ pub struct Midi {
     pub end_tick: u64,
 }
 
-/// What a group of MIDI notes is imported as: one row of the import tab (§12.9).
+/// What a group of MIDI notes is imported as: one row of the import tab (keysounds.md
+/// keysounds.md §12.9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SourceKey {
@@ -115,7 +116,7 @@ impl SourceKey {
     }
 }
 
-/// A mapping row's facts (§12.9).
+/// A mapping row's facts (keysounds.md §12.9).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceInfo {
     pub key: SourceKey,
@@ -127,8 +128,8 @@ pub struct SourceInfo {
 }
 
 impl Midi {
-    /// Reads a Standard MIDI File (§12.10). Formats 0 and 1; running status and
-    /// note-on with velocity 0 are note-offs; notes pair first in, first out per
+    /// Reads a Standard MIDI File (keysounds.md §12.10). Formats 0 and 1; running status
+    /// and note-on with velocity 0 are note-offs; notes pair first in, first out per
     /// track, channel and key; a note never released ends at its track's end.
     pub fn parse(bytes: &[u8]) -> Result<Self, MidiError> {
         let smf = Smf::parse(bytes).map_err(|e| MidiError::Parse(e.to_string()))?;
@@ -214,7 +215,7 @@ impl Midi {
                     _ => {}
                 }
             }
-            // Notes never released end with their track (§12.10).
+            // Notes never released end with their track (keysounds.md §12.10).
             for ((channel, key), starts) in open {
                 for (start, velocity, bank, program) in starts {
                     notes.push(MidiNote {
@@ -364,7 +365,8 @@ impl Midi {
         }
     }
 
-    /// The mapping rows (§12.9): drum sources by key, then instruments, in file order.
+    /// The mapping rows (keysounds.md §12.9): drum sources by key, then instruments, in
+    /// file order.
     pub fn sources(&self, drum_tracks: &BTreeSet<u16>) -> Vec<SourceInfo> {
         let mut rows: BTreeMap<SourceKey, SourceInfo> = BTreeMap::new();
         for note in &self.notes {

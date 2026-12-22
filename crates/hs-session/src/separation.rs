@@ -212,8 +212,8 @@ fn limit_peak(buf: &mut AudioBuffer) -> Option<f32> {
     Some(20.0 * gain.log10())
 }
 
-/// Encodes with the D-69 Vorbis encoder, then checks the decoded format and
-/// waveform alignment (D-73).
+/// Encodes with the Vorbis encoder that exports use (D-69), then checks the decoded
+/// format and waveform alignment (D-73).
 fn encode_checked(stem: &AudioBuffer) -> Result<Vec<u8>, String> {
     let bytes = hs_export::encode::encode_vorbis(stem)
         .map_err(|e| format!("Ogg Vorbis encoding failed: {e}"))?;

@@ -157,7 +157,8 @@ impl ChannelRack {
         for (channel, rect) in edges {
             self.resize_edge(ui, channel, rect, bounds, emit);
         }
-        // §12.9, §13.5: channels a pending import would create are dimmed and marked new.
+        // keysounds.md §12.9, hitsound-import.md §13.5: channels a pending import would
+        // create are dimmed and marked new.
         if view.import.is_some() || view.hs_import.is_some() {
             mark_pending(ui, canvas, state, bounds);
         }

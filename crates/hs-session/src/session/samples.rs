@@ -101,8 +101,8 @@ impl Session {
         Ok(rel)
     }
 
-    /// Plays a library sample on a drum row's new channel (§12.9). Like any channel
-    /// sample it is copied into the project once used (D-45).
+    /// Plays a library sample on a drum row's new channel (keysounds.md §12.9). Like any
+    /// channel sample it is copied into the project once used (D-45).
     pub fn import_sample(&mut self, source: SourceKey, library: &Path) -> Result<(), String> {
         // Validate before copying into `samples/` so invalid drops never leak orphan files.
         let pending = self.import.as_ref().ok_or("There's no MIDI import open.")?;

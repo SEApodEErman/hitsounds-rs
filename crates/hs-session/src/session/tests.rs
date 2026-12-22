@@ -536,7 +536,7 @@ fn a_moved_mapset_is_reported_and_opens_at_its_new_folder_as_a_change() {
 
 #[test]
 fn a_restored_project_is_an_unsaved_change_on_its_mapset() {
-    // D-131.
+    // Unsaved work comes back after a crash, and still has to be saved (D-131).
     let root = tempfile::tempdir().unwrap();
     let dir = mapset(root.path(), "1 A - B", &["Hard"]);
     let mut session =

@@ -448,7 +448,8 @@ fn editor_settings(ui: &mut Ui, state: &Snapshot, reduced: bool, emit: Emit<'_>)
             emit(Intent::Job(Job::PlainClickVolume(on)));
         }
     });
-    // D-194 (issue #4): off by default, so the bar seeks as D-172 built it.
+    // Off by default: a click on the song overview seeks (D-172). On, it only moves the
+    // view (D-194, issue #4).
     widgets::section(ui, &i18n::t("canvas-song-overview"), |ui| {
         widgets::help(ui, &i18n::t("settings-overview-lock-help"));
         let mut on = state.settings.locks_overview_playhead();

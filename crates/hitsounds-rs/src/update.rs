@@ -627,7 +627,7 @@ fn tidy_in(
     exe_dir: Option<PathBuf>,
     windows: bool,
 ) {
-    // Before D-128 downloads went to the roaming config folder.
+    // Older versions put downloads in the roaming config folder, not the cache (D-128).
     if let Some(old) = config.map(|d| d.join("updates"))
         && Some(&old) != cache.as_ref()
     {
@@ -1458,7 +1458,7 @@ mod tests {
 
     #[test]
     fn only_a_list_signed_for_this_version_is_trusted() {
-        // D-128.
+        // Updates are signed, and the signature names the version it is for (D-128).
         let v = |s: &str| Version::parse(s).unwrap();
         assert!(verify_sums(TEST_SUMS, TEST_SIGNATURE, &v("0.2.0"), TEST_KEY).is_ok());
         // The same signature on another release, a changed list, or another key.

@@ -7,7 +7,7 @@ use hs_session::midi_import::PendingImport;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// What the MIDI import tab shows (design.md §12.9).
+/// What the MIDI import tab shows (keysounds.md §12.9).
 pub struct ImportView {
     pub file_name: String,
     pub format: u8,
@@ -25,15 +25,16 @@ pub struct ImportView {
     pub keep_linked: bool,
     /// The difficulty it lands in, or `None` for the base layer.
     pub layer: Option<String>,
-    /// The saved mapping its rows started from, if any (§12.9).
+    /// The saved mapping its rows started from, if any (keysounds.md §12.9).
     pub map: Option<String>,
-    /// The link whose settings are being edited; applying reloads it (§12.12).
+    /// The link whose settings are being edited; applying reloads it (keysounds.md
+    /// keysounds.md §12.12).
     pub link: Option<usize>,
     /// Channels that exist only once the import is done.
     pub new_ids: BTreeSet<ChannelId>,
     /// The hits and note moments it adds, drawn as ghosts.
     pub ghosts: BTreeSet<(ChannelId, hs_core::Ms)>,
-    /// Those of them grouping moved (§12.11).
+    /// Those of them grouping moved (keysounds.md §12.11).
     pub grouped: BTreeSet<(ChannelId, hs_core::Ms)>,
 }
 
@@ -87,7 +88,7 @@ impl ImportView {
     }
 }
 
-/// One row of the hitsound import tab (design.md §13.5).
+/// One row of the hitsound import tab (hitsound-import.md §13.5).
 #[derive(Debug, Clone)]
 pub struct HsRowView {
     pub row: hs_core::import::plan::Row,
@@ -121,7 +122,7 @@ impl From<&str> for PartName {
     }
 }
 
-/// What the hitsound import tab shows (design.md §13.5).
+/// What the hitsound import tab shows (hitsound-import.md §13.5).
 pub struct HsImportView {
     pub file_name: String,
     pub path: PathBuf,
@@ -132,7 +133,8 @@ pub struct HsImportView {
     pub rows: Vec<HsRowView>,
     /// Folded keysound piano-roll instrument channels.
     pub instruments: Vec<hs_core::import::plan::InstrumentRow>,
-    /// Unified rack order interleaving sample rows and folded instruments 1:1 with the rack.
+    /// Unified rack order interleaving sample rows and folded instruments 1:1 with the
+    /// rack.
     pub rack_entries: Vec<hs_core::import::plan::RackEntry>,
     /// Whether detected keysounds are currently folded into piano-roll instruments.
     pub group_keysounds: bool,
@@ -180,7 +182,8 @@ pub struct HsImportView {
     pub ghosts: BTreeSet<(ChannelId, hs_core::Ms)>,
     /// The base hits it adds: those the target channels don't have yet.
     pub hits: usize,
-    /// Whether committing makes any change (hits, channels, overrides, volume, mute, reorder).
+    /// Whether committing makes any change (hits, channels, overrides, volume, mute,
+    /// reorder).
     pub has_changes: bool,
 }
 

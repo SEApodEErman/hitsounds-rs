@@ -799,7 +799,7 @@ fn sample_issue(issue: &SampleIssue) -> String {
     }
 }
 
-/// The write button names what it will do (§5.7).
+/// The write button names what it will do (workspace.md §5.7).
 /// Each case is one whole message, so a language can order both objects around the verb.
 fn write_label(mode: WriteMode, count: usize, base: bool) -> String {
     let key = match (mode, count, base) {
@@ -1022,7 +1022,7 @@ fn done(
     )));
     ui.label(t::meta(i18n::t("export-output-folder"), t::DIM));
     views::path_label(ui, &report.out_dir);
-    // D-160: one click to the written files.
+    // Opens the folder the files were written to (D-160).
     if ui
         .button((t::icon(icons::FOLDER_OPEN), i18n::t("export-open-output")))
         .clicked()
@@ -1568,9 +1568,9 @@ mod tests {
         );
     }
 
-    /// design.md §15.3, §15.6: the Export view, with Advanced options open and a review
-    /// of three difficulties and the base hitsound difficulty, fits in every language at
-    /// the default window and the D-63 minimum.
+    /// localization.md §15.3, §15.6: the Export view, with Advanced options open and a
+    /// review of three difficulties and the base hitsound difficulty, fits in every
+    /// language at the default window and at its smallest size (D-63).
     #[test]
     fn export_view_fits_in_every_language() {
         use egui_kittest::{Harness, kittest::Queryable};

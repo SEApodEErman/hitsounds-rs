@@ -445,7 +445,8 @@ fn addition_only_takes_the_difficultys_set() {
     );
     assert_eq!(r.normal_set, SampleSet::Normal);
 
-    // Without a difficulty (the base layer) it follows the additions, as D-31.
+    // Without a difficulty (the base layer) it is the skin's hitnormal of the
+    // additions' set (D-31).
     let r = resolve(
         &p,
         &DefaultHitnormal::new(DefaultHitnormalSource::Difficulty),

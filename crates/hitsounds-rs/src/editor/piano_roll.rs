@@ -29,7 +29,7 @@ use readout::VelocityEntry;
 
 /// The height of one key row.
 pub const KEY_HEIGHT: f32 = 14.0;
-/// The velocity lane under the notes (§12.5).
+/// The velocity lane under the notes (keysounds.md §12.5).
 pub const VELOCITY_HEIGHT: f32 = 48.0;
 /// The hollow-note swatch beside *Not heard* in the header (D-117).
 const LEGEND_GLYPH: egui::Vec2 = vec2(14.0, 8.0);
@@ -43,21 +43,22 @@ pub struct PianoRoll {
     channel: Option<ChannelId>,
     /// Pitch scroll in points from the top row.
     pub(crate) scroll: f32,
-    /// Per channel: show only the keys in use (§12.5). Off at first for an empty
-    /// channel and on for one with notes; kept once chosen.
+    /// Per channel: show only the keys in use (keysounds.md §12.5). Off at first for an
+    /// empty channel and on for one with notes; kept once chosen.
     pub(crate) fold: HashMap<ChannelId, bool>,
     /// Scroll the keys so the notes at this time show (a double-click on a lane).
     reveal: Option<Ms>,
-    /// Move keyboard focus to the roll surface on its next draw (§12.5).
+    /// Move keyboard focus to the roll surface on its next draw (keysounds.md §12.5).
     focus: bool,
     gesture: Option<Gesture>,
-    /// What a placed note starts with: the last used length and volume (§12.5).
+    /// What a placed note starts with: the last used length and volume (keysounds.md
+    /// keysounds.md §12.5).
     pub last_length: Ms,
     pub last_volume: f32,
     /// The key of the last placed or moved note, for Enter at the playhead.
     last_key: u8,
-    /// The difficulty whose objects guide the base layer (§12.5). `None` picks the one
-    /// with the most objects; `Some("")` shows none.
+    /// The difficulty whose objects guide the base layer (keysounds.md §12.5). `None`
+    /// picks the one with the most objects; `Some("")` shows none.
     objects_from: Option<String>,
     /// Copied notes, timed from the earliest (D-88).
     clipboard: Vec<Note>,
@@ -71,10 +72,10 @@ pub struct PianoRoll {
     pub(crate) layout: Option<RollLayout>,
     /// A right-click on empty space opened the selection menu.
     menu: bool,
-    /// How much of the header's right-hand group is folded away (§15.3).
+    /// How much of the header's right-hand group is folded away (localization.md §15.3).
     header: HeaderFit,
     /// Latest key to play (channel, key, length), sent after edits and the previous
-    /// preview so fast drags don't queue every intermediate pitch (§12.5).
+    /// preview so fast drags don't queue every intermediate pitch (keysounds.md §12.5).
     audition: Option<(ChannelId, u8, Ms)>,
 }
 
@@ -219,7 +220,8 @@ impl PianoRoll {
     }
 
     /// Puts the pitch scroll where it should be: on the first frame of a channel around
-    /// its notes (or middle C), after a reveal on that moment's notes, and always in range.
+    /// its notes (or middle C), after a reveal on that moment's notes, and always in
+    /// range.
     fn place_scroll(&mut self, frame: &Frame<'_>) {
         let center = |keys: &[u8]| -> Option<f32> {
             let (low, high) = (keys.iter().min()?, keys.iter().max()?);
@@ -261,7 +263,7 @@ impl PianoRoll {
     }
 
     /// The difficulty whose objects guide the base layer: the chosen one, or the one
-    /// with the most objects (§12.5).
+    /// with the most objects (keysounds.md §12.5).
     fn guide_file(&self, view: &ProjectView) -> Option<String> {
         match self.objects_from.as_deref() {
             Some("") => None,

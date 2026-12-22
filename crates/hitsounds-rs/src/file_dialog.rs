@@ -1,4 +1,4 @@
-//! Native file dialogs, asked for by the worker (design §17.9).
+//! Native file dialogs, asked for by the worker (cross-platform.md §17.9).
 //!
 //! On Windows the worker opens each dialog itself, owned by the main window, as it
 //! always has. On macOS AppKit dialogs must run on the main thread, and `Worker::drop`
@@ -41,7 +41,8 @@ impl Spec {
         }
     }
 
-    /// The blocking dialog, owned by the main window (Windows, as before §17.9).
+    /// The blocking dialog, owned by the main window (Windows, as before
+    /// cross-platform.md §17.9).
     #[cfg(windows)]
     pub fn run_blocking(self, owner: &crate::platform::Owner) -> Option<PathBuf> {
         let mut dialog = rfd::FileDialog::new()

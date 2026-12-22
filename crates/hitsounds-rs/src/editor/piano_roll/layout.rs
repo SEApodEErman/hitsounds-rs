@@ -159,7 +159,7 @@ pub(super) struct Frame<'a> {
     pub(super) channel: &'a Channel,
     pub(super) layout: RollLayout,
     pub(super) rows: Rows,
-    /// The base layer: notes are edited there only (§12.13).
+    /// The base layer: notes are edited there only (keysounds.md §12.13).
     pub(super) editable: bool,
     /// The longest note, so drawing and picking reach back far enough.
     pub(super) longest: Ms,
@@ -182,7 +182,8 @@ impl Frame<'_> {
         (self.rows.height() - self.layout.notes.height()).max(0.0)
     }
 
-    /// The live moments of the channel in this layer, and the removed ones (§12.13).
+    /// The live moments of the channel in this layer, and the removed ones (keysounds.md
+    /// keysounds.md §12.13).
     pub(super) fn lane(&self) -> (&[Ms], &[Ms]) {
         self.view
             .layer

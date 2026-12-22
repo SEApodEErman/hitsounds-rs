@@ -119,8 +119,8 @@ pub struct Worker {
     exit_approved: bool,
     /// Joined on drop, so the last job (D-131's shutdown) finishes before the app ends.
     thread: Option<thread::JoinHandle<()>>,
-    /// The file dialogs the worker asks the UI thread for (§17.9). Dropped before the
-    /// join, which cancels a dialog still open.
+    /// The file dialogs the worker asks the UI thread for (cross-platform.md §17.9).
+    /// Dropped before the join, which cancels a dialog still open.
     #[cfg(not(windows))]
     dialogs: Option<file_dialog::Host>,
 }
@@ -146,7 +146,7 @@ impl Worker {
         let session = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&session);
         // What the worker opens its file dialogs with: the window that owns them on
-        // Windows, the UI thread's dialog host elsewhere (§17.9).
+        // Windows, the UI thread's dialog host elsewhere (cross-platform.md §17.9).
         #[cfg(windows)]
         let opener = owner;
         #[cfg(not(windows))]
@@ -231,8 +231,9 @@ impl Worker {
         host.is_open()
     }
 
-    /// Opens and polls the file dialogs the worker asked for, on the UI thread (§17.9).
-    /// Windows opens them on the worker itself, so there is nothing to do there.
+    /// Opens and polls the file dialogs the worker asked for, on the UI thread
+    /// (cross-platform.md §17.9). Windows opens them on the worker itself, so there is
+    /// nothing to do there.
     #[cfg(not(windows))]
     pub fn poll_dialogs(&mut self, window: &eframe::Frame) {
         if let Some(host) = &mut self.dialogs {
@@ -288,7 +289,8 @@ impl Drop for Worker {
         }
         // Closing the channel ends the worker's loop.
         self.jobs = mpsc::channel().0;
-        // A dialog still open is cancelled, so a job waiting on it ends (§17.9).
+        // A dialog still open is cancelled, so a job waiting on it ends
+        // (cross-platform.md §17.9).
         #[cfg(not(windows))]
         drop(self.dialogs.take());
         if let Some(thread) = self.thread.take() {

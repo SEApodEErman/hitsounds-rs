@@ -79,7 +79,7 @@ impl SliderSound {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SourceMix {
     pub source: Source,
-    /// Whole percent (D-207).
+    /// How loud it is in the mix, to a whole percent (D-207).
     pub gain_pct: u8,
 }
 
@@ -256,7 +256,8 @@ fn package(channels: &HashMap<ChannelId, (usize, &Channel)>, hit: &ProjectedHit)
                 },
                 SampleSource::File { path } => Source::File {
                     path: path.clone(),
-                    fx: ch.sample_fx.to_key(), // D-203
+                    // The same file shaped two ways is two sounds (D-203).
+                    fx: ch.sample_fx.to_key(),
                 },
             };
             // D-179: the level curve sets the channel's share of the mix at this hit.
@@ -667,9 +668,9 @@ pub fn build_schema(
 }
 
 /// `previous` with each mix nothing needs any more replaced by one that is needed and
-/// differs from it only by the rounding to 5 % that exports had before D-207. Otherwise a
-/// project's first export since then would pack its exact mixes around the rounded ones,
-/// with new index numbers and many more greenlines, or fail with growth disabled.
+/// differs from it only by the rounding to 5 % that older versions exported with (D-207).
+/// Otherwise such a project's next export would pack its exact mixes around the rounded
+/// ones, with new index numbers and many more greenlines, or fail with growth disabled.
 fn exact_gains(previous: &[CustomIndex], requirements: &[CustomIndex]) -> Vec<CustomIndex> {
     let mut wanted: BTreeMap<&str, BTreeSet<&BTreeSet<SourceMix>>> = BTreeMap::new();
     for (slot, mixes) in requirements.iter().flat_map(|r| &r.slots) {

@@ -30,7 +30,7 @@ impl State {
         self.trust(picked, slot);
         let session = active(slot)?;
         session.begin_import(&path, theme::channel_default)?;
-        // §12.9: the last mapping used applies where its keys match.
+        // keysounds.md §12.9: the last mapping used applies where its keys match.
         if let Some(map) = self.settings.last_midi_map().cloned() {
             let settings = &self.settings;
             let problems = session.apply_midi_map(&map, &|dir| settings.kit_middle_c(dir))?;

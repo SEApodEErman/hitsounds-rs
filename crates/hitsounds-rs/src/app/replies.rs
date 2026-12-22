@@ -108,14 +108,15 @@ impl Studio {
             if !unchanged {
                 self.editor.adopt(view);
             }
-            // The MIDI import tab exists only while an import is pending (§12.9).
+            // The MIDI import tab exists only while an import is pending (keysounds.md
+            // keysounds.md §12.9).
             let was = old.is_some_and(|old| old.import.is_some());
             match (was, view.import.is_some()) {
                 (false, true) => self.editor.show_import(),
                 (true, false) => self.editor.import_closed(),
                 _ => {}
             }
-            // So does the hitsound import tab (§13.5).
+            // So does the hitsound import tab (hitsound-import.md §13.5).
             let was = old.is_some_and(|old| old.hs_import.is_some());
             match (was, view.hs_import.is_some()) {
                 (false, true) => self.editor.show_hs_import(),
@@ -154,7 +155,7 @@ impl Studio {
             Outcome::PickPreset { path, target } => {
                 self.editor.pick_preset(path, target);
             }
-            // §12.12: never automatic; the toast offers Reload and Review.
+            // keysounds.md §12.12: never automatic; the toast offers Reload and Review.
             Outcome::LinksChanged(reports) => {
                 let text: Vec<String> = reports
                     .iter()

@@ -24,7 +24,7 @@ use std::cell::RefCell;
 
 /// Draws the words beside the lanes. A label stops short of the controls on its right,
 /// ending in "…" with the whole text on hover, since a translation can run far longer
-/// than the English (§15.3).
+/// than the English (localization.md §15.3).
 struct Labels {
     p: Painter,
     left: f32,
@@ -281,7 +281,7 @@ fn audio_row(ui: &mut Ui, canvas: &Canvas<'_>, state: &RackState, labels: &Label
         },
     ];
     // As wide as Song / Stem read in this language, so the switch never runs past
-    // the rack (§15.3).
+    // the rack (localization.md §15.3).
     let switch = widgets::segmented_width(ui, &segments, true);
     let until = labels.right - switch - t::GAP;
     labels.title(g.wave, &i18n::t("rail-listen-to"), t::TEXT, until);
@@ -528,7 +528,7 @@ fn objects_row(
             },
         );
     } else if g.objects.height() > 0.0 {
-        // Objects row: only in a difficulty layer (D-50).
+        // In a difficulty the row is the legend of what happened to each hit (D-50).
         labels.fitted(
             pos2(labels.left, g.objects.center().y),
             Align2::LEFT_CENTER,

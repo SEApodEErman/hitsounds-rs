@@ -185,7 +185,7 @@ impl ChannelRack {
         );
         let mut left = rect.left() + 10.0;
         if channel.is_instrument() {
-            // The keys icon marks an instrument channel (design.md §12.4).
+            // The keys icon marks an instrument channel (keysounds.md §12.4).
             p.text(
                 pos2(left, rect.center().y),
                 Align2::LEFT_CENTER,

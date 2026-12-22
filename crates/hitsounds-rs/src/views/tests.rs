@@ -202,9 +202,9 @@ fn check_modal_tab(
     }
 }
 
-/// design.md §15.3, §15.6: App settings, with its pinned Language picker and four
+/// localization.md §15.3, §15.6: App settings, with its pinned Language picker and four
 /// tabs, fits inside MODAL_WIDTH on every tab in every language, at the default
-/// window and the D-63 minimum.
+/// window and the smallest window (D-63).
 #[test]
 fn app_settings_fit_in_every_language() {
     crate::layout_check::every_locale(|locale, size| {
@@ -266,7 +266,7 @@ fn the_layout_check_catches_an_overflowing_tab_bar() {
     );
 }
 
-/// design.md §15.3, §15.6: the `F1` Help modal and its two tabs fit in every
+/// localization.md §15.3, §15.6: the `F1` Help modal and its two tabs fit in every
 /// language.
 #[test]
 fn help_fits_in_every_language() {
@@ -283,8 +283,8 @@ fn help_fits_in_every_language() {
     });
 }
 
-/// design.md §15.3, §15.6: Home, with the title bar, the setup card and the status
-/// bar, fits in every language at the default window and the D-63 minimum.
+/// localization.md §15.3, §15.6: Home, with the title bar, the setup card and the status
+/// bar, fits in every language at the default window and the smallest window (D-63).
 #[test]
 fn home_fits_in_every_language() {
     use eframe::egui::{ColorImage, TextureOptions};

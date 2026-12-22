@@ -29,7 +29,7 @@ fn main() -> std::io::Result<()> {
 /// The app manifest: it runs as the user who started it, and it is long-path aware, so
 /// where Windows allows paths past 260 characters (the `LongPathsEnabled` policy) the
 /// file dialogs and the shell calls take them too. Rust's own file calls already handle
-/// long paths without it (design.md §24).
+/// long paths without it (large-libraries.md §24).
 #[cfg(windows)]
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

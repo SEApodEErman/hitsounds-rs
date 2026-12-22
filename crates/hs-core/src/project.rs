@@ -1096,7 +1096,8 @@ mod tests {
 
     #[test]
     fn sample_fx_is_written_only_when_set_and_sanitized_on_load() {
-        // D-203.
+        // Old projects have no `sample_fx`, and a hand-edited one can hold anything
+        // (D-203).
         let mut p = Project::new("t", "m");
         p.add_channel(Channel::new(0, "Kick", SampleSet::Drum, Hitsound::Normal));
         let json = serde_json::to_value(&p).unwrap();

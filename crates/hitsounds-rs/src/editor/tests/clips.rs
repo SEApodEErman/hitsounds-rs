@@ -174,7 +174,8 @@ fn a_pattern_from_a_long_selection_leaves_the_hits_past_its_end() {
     assert!(events.iter().all(|&(_, time)| time < 32_000));
 }
 
-/// §21: the pattern editor opens at 1/4 or finer, even on an empty pattern.
+/// channel-level.md §21: the pattern editor opens at 1/4 or finer, even on an empty
+/// pattern.
 #[test]
 fn an_empty_pattern_opens_at_a_quarter_snap() {
     let mut fixture = Fixture::new(2);
@@ -565,8 +566,8 @@ const CTRL: Modifiers = Modifiers {
     command: true,
 };
 
-/// D-206: overlapping clips stack in rows of the strip, which grows for them, and the
-/// D-183 overlap bar still marks where their hits mix.
+/// Overlapping clips stack in rows of the strip, which grows for them (D-206), and a bar
+/// still marks where their hits mix (D-183).
 #[test]
 fn overlapping_clips_stack_in_rows_and_keep_the_overlap_bar() {
     let clip = |id, start, end| hs_core::Clip {

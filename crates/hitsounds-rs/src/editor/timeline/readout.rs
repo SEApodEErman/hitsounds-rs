@@ -123,7 +123,7 @@ impl Timeline {
             .and_then(|row| canvas.view.project.channels.get(row))
             .is_some_and(Channel::is_instrument)
         {
-            // An instrument lane's tools act on moments (design.md §12.4).
+            // An instrument lane's tools act on moments (keysounds.md §12.4).
             match (self.tool, on_hit) {
                 (Tool::Delete, _) => line.key(
                     i18n::t("key-click-or-drag"),

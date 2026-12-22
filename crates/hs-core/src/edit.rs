@@ -353,7 +353,8 @@ fn apply_props(channel: &mut Channel, props: &ChannelProps) -> Result<(), EditEr
     if channel.is_instrument() {
         channel.instrument = props.instrument.clone();
     } else {
-        channel.sample_fx = props.sample_fx.normalized(); // D-203
+        // Values out of range are brought into it (D-203).
+        channel.sample_fx = props.sample_fx.normalized();
     }
     Ok(())
 }

@@ -3,7 +3,8 @@ use hs_session::library_folders::LibraryFolder;
 use std::time::Instant;
 
 /// `cargo test -p hitsounds-rs --release -- --ignored a_keystroke_in_a_200k --nocapture`
-/// times design.md §24.3's UI-thread targets: a search keystroke and an Alt+click.
+/// times large-libraries.md §24.3's UI-thread targets: a search keystroke and an
+/// Alt+click.
 #[test]
 #[ignore = "timing; run in release by hand"]
 fn a_keystroke_in_a_200k_library_is_quick() {

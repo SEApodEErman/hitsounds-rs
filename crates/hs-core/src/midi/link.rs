@@ -1,4 +1,4 @@
-//! A MIDI file that stays linked to the project (D-104, design.md §12.12), and the
+//! A MIDI file that stays linked to the project (D-104, keysounds.md §12.12), and the
 //! reload rule: apply only what changed in the file, and leave alone what the user
 //! changed in the app.
 
@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// One linked file, stored in the project so undo covers it (§12.12, §12.15).
+/// One linked file, stored in the project so undo covers it (keysounds.md §12.12,
+/// keysounds.md §12.15).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MidiLink {
     /// Relative to the project folder when inside it, else absolute.
@@ -24,7 +25,7 @@ pub struct MidiLink {
 }
 
 /// An imported item: `[channel, time]` for a hit, `[channel, time, key, length,
-/// volume]` for a note (§12.15).
+/// volume]` for a note (keysounds.md §12.15).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Produced {
@@ -45,7 +46,7 @@ impl Produced {
         }
     }
 
-    /// Its identity: channel, time, and key for a note (§12.12).
+    /// Its identity: channel, time, and key for a note (keysounds.md §12.12).
     fn id(self) -> (ChannelId, Ms, Option<u8>) {
         match self {
             Self::Hit(c, t) => (c, t, None),
@@ -70,7 +71,7 @@ impl Produced {
     }
 }
 
-/// What a reload changes, and what it counts for the toast (§12.12).
+/// What a reload changes, and what it counts for the toast (keysounds.md §12.12).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReloadPlan {
     pub edits: Vec<Edit>,
@@ -94,7 +95,7 @@ fn same_volume(a: f32, b: f32) -> bool {
 }
 
 /// The difference between what the file produced last time (`old`) and now (`new`),
-/// applied to `project` on the base layer (§12.12):
+/// applied to `project` on the base layer (keysounds.md §12.12):
 /// - gone from the file: removed if the project still has it exactly as imported;
 /// - new in the file: added unless something is already there;
 /// - same identity with a changed length or volume: updated if the project still has

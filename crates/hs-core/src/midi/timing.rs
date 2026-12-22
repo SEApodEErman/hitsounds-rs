@@ -1,4 +1,4 @@
-//! Turning MIDI ticks into song time (D-102, design.md §12.10).
+//! Turning MIDI ticks into song time (D-102, keysounds.md §12.10).
 
 use super::{Midi, MidiError};
 use crate::projection::Redline;
@@ -33,7 +33,7 @@ impl Default for Anchor {
     }
 }
 
-/// The timing settings of an import or a link (§12.12).
+/// The timing settings of an import or a link (keysounds.md §12.12).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Timing {
     pub mode: TimingMode,
@@ -44,7 +44,8 @@ pub struct Timing {
     pub anchor: Anchor,
 }
 
-/// How close to a whole beat a red line must sit to count as on one (§12.10).
+/// How close to a whole beat a red line must sit to count as on one (keysounds.md
+/// keysounds.md §12.10).
 const ON_BEAT: f64 = 0.1;
 
 /// Map timing's beat count at each red line, measured from the anchor.
@@ -59,7 +60,7 @@ impl BeatMap {
     /// Counts beats continuously through `lines` from `anchor_ms`. At each red line the
     /// count snaps to the nearest whole beat when within 0.1 beat, since mappers add
     /// red lines on a beat to fix drift; otherwise the fraction stays and the line is
-    /// reported (§12.10).
+    /// reported (keysounds.md §12.10).
     pub fn new(lines: &[Redline], anchor_ms: f64) -> Self {
         let mut lines: Vec<Redline> = lines
             .iter()

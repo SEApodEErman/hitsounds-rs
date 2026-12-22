@@ -257,15 +257,15 @@ impl Shortcut {
             // D-191: four snaps, as Shift+wheel steps.
             Self::SeekBackFar => vec![plain(Key::ArrowLeft).with_shift()],
             Self::SeekForwardFar => vec![plain(Key::ArrowRight).with_shift()],
-            // D-86: number keys for the tools.
+            // The tools are on the number keys, in the order of the toolbar (D-86).
             Self::ToolSelect => vec![plain(Key::Num1)],
             Self::ToolDraw => vec![plain(Key::Num2)],
             Self::ToolPaint => vec![plain(Key::Num3)],
             Self::ToolDelete => vec![plain(Key::Num4)],
             Self::PlaceHit => vec![plain(Key::Enter)],
             Self::SelectAll => vec![ctrl(Key::A)],
-            // §17.7: MacBooks have no Delete key, so Backspace deletes there while
-            // keeping forward Delete working on full keyboards.
+            // cross-platform.md §17.7: MacBooks have no Delete key, so Backspace deletes
+            // there while keeping forward Delete working on full keyboards.
             Self::DeleteSelection => {
                 if macos {
                     vec![plain(Key::Backspace), plain(Key::Delete)]
@@ -284,12 +284,12 @@ impl Shortcut {
             Self::PanelReview => vec![plain(Key::F7)],
             Self::PanelBrowser => vec![plain(Key::F8)],
             Self::PanelMixer => vec![plain(Key::F9)],
-            // design.md §12.5: F10 is a system key on Windows, but winit keeps it from
+            // keysounds.md §12.5: F10 is a system key on Windows, but winit keeps it from
             // opening the window menu, so it arrives as a plain key (checked with real
             // key presses, D-108).
             Self::PanelPiano => vec![plain(Key::F10)],
-            // §12.5: Ctrl+G groups, and the arrows transpose while the piano roll has
-            // focus. Nothing else in the app uses G or Up and Down.
+            // keysounds.md §12.5: Ctrl+G groups, and the arrows transpose while the piano
+            // roll has focus. Nothing else in the app uses G or Up and Down.
             Self::GroupNotes => vec![ctrl(Key::G)],
             Self::NoteUp => vec![plain(Key::ArrowUp)],
             Self::NoteDown => vec![plain(Key::ArrowDown)],
@@ -304,7 +304,7 @@ impl Shortcut {
             Self::Palette => vec![ctrl(Key::K)],
             Self::Settings => vec![ctrl(Key::Comma)],
             Self::Help => vec![plain(Key::F1)],
-            // D-68: browser-style interface scale keys.
+            // The interface scales with the keys browsers zoom with (D-68).
             Self::ScaleUp => vec![ctrl(Key::Equals), ctrl(Key::Plus)],
             Self::ScaleDown => vec![ctrl(Key::Minus)],
             Self::ScaleReset => vec![ctrl(Key::Num0)],
@@ -596,7 +596,7 @@ pub const fn current_os() -> &'static str {
 }
 
 /// Formats an OS-aware Fluent message using the current platform's modifier and file
-/// manager labels (§17.7, §17.10).
+/// manager labels (cross-platform.md §17.7, §17.10).
 pub fn t(key: &str) -> String {
     t_for(key, cfg!(target_os = "macos"), current_os())
 }

@@ -1,4 +1,4 @@
-//! A hitsound import waiting in its tab (D-135 to D-139, design.md §13).
+//! A hitsound import waiting in its tab (D-135 to D-139, hitsound-import.md §13).
 //!
 //! [`PendingHitsounds::new`] reads one difficulty, decodes the files its edges play,
 //! takes the merges apart (`hs_audio::unmix`) and plans one channel per part
@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Where a row's hits go (design.md §13.4).
+/// Where a row's hits go: an existing channel, or a new one (hitsound-import.md §13.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     New,
@@ -123,7 +123,7 @@ pub enum HsChange {
     },
     /// Unfold one folded keysound instrument back into individual sample rows.
     UnfoldInstrument(usize),
-    /// The split's thresholds (§13.3); the files are analysed again.
+    /// The split's thresholds (hitsound-import.md §13.3); the files are analysed again.
     Settings(unmix::Settings),
 }
 
@@ -159,7 +159,7 @@ pub struct PendingHitsounds {
     pub comp: Composition,
     pub choices: Choices,
     pub targets: BTreeMap<RowKey, Target>,
-    /// The open project's channels each part sounds like (design.md §13.4).
+    /// The open project's channels each part sounds like (hitsound-import.md §13.4).
     matches: BTreeMap<PartSound, Vec<ChannelId>>,
     /// Baseline display names of parts (kept even after a part is merged away).
     part_labels: BTreeMap<PartKey, String>,
@@ -734,7 +734,7 @@ impl PendingHitsounds {
     }
 
     /// Where a row's hits go: the user's choice, else the first existing channel on
-    /// the row's slot that sounds like it, else a new channel (design.md §13.4).
+    /// the row's slot that sounds like it, else a new channel (hitsound-import.md §13.4).
     pub fn target(&self, row: &Row, project: &Project) -> Target {
         let fits = |id: ChannelId| {
             project.channel(id).is_some_and(|c| {

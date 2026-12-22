@@ -1,4 +1,5 @@
-//! Planning a hitsound import: merges taken apart (D-136 to D-138, design.md §13.3).
+//! Planning a hitsound import: merges taken apart (D-136 to D-138, hitsound-import.md
+//! hitsound-import.md §13.3).
 //!
 //! The audio analysis says which parts each file holds (a [`Composition`]). From
 //! that and the difficulty's edges, [`plan`]:
@@ -97,7 +98,8 @@ pub struct Choices {
     /// The rack order rows were moved into. Rows it doesn't name follow in the
     /// planned order.
     pub order: Option<Vec<RowKey>>,
-    /// Unified rack order interleaving sample rows and folded instruments when moved by hand.
+    /// Unified rack order interleaving sample rows and folded instruments when moved by
+    /// hand.
     pub rack_order: Option<Vec<RackEntry>>,
     /// Channel names edited by hand.
     pub names: BTreeMap<RowKey, String>,
@@ -180,7 +182,7 @@ pub enum Home {
         moved: Vec<(SampleSet, usize)>,
     },
     /// It never plays alone; its home is the set it occurs in most (the user's
-    /// answer, design.md §13.11).
+    /// answer, hitsound-import.md §13.11).
     Guessed {
         count: usize,
     },
@@ -230,7 +232,8 @@ pub enum DiffReason {
     },
     /// A part from the source is missing in the rebuild.
     MissingPart,
-    /// An extra part sounded in the rebuild (e.g. from an existing channel in the project).
+    /// An extra part sounded in the rebuild (e.g. from an existing channel in the
+    /// project).
     ExtraPart,
     /// A blank-file silent hitnormal in the source rebuilds as a skin hitnormal.
     UnmutedHitnormal,
@@ -281,7 +284,7 @@ pub struct CheckContext<'a> {
     pub channel_parts: BTreeMap<ChannelId, PartKey>,
 }
 
-/// How well the rows rebuild the source difficulty (§13.3).
+/// How well the rows rebuild the source difficulty (hitsound-import.md §13.3).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Check {
     /// Edges that play a part, in the source or the rebuild.
@@ -484,7 +487,8 @@ fn argmax(
         })
 }
 
-/// Home sets (§13.3, D-137).
+/// The home slot of each part: the sample set it plays alone in most often
+/// (hitsound-import.md §13.3, D-137).
 fn homes(
     slots: &[Vec<Slot>],
     keys: &BTreeSet<PartKey>,
@@ -695,7 +699,8 @@ fn order<R: Ord>(
         .collect();
     let mut out = Vec::with_capacity(nodes.len());
     while !left.is_empty() {
-        // Drop rules already satisfied (some `at_home` was placed) or with no `moved` left.
+        // Drop rules already satisfied (some `at_home` was placed) or with no `moved`
+        // left.
         active.retain(|g| {
             g.at_home.iter().all(|h| left.contains(h)) && g.moved.iter().any(|m| left.contains(m))
         });
@@ -709,7 +714,8 @@ fn order<R: Ord>(
             out.push(next);
             continue;
         }
-        // Every remaining node is blocked: break the cycle at the weakest unsatisfied rule.
+        // Every remaining node is blocked: break the cycle at the weakest unsatisfied
+        // rule.
         if let Some((idx, _)) = active.iter().enumerate().min_by(|(_, a), (_, b)| {
             a.times
                 .len()
@@ -1122,9 +1128,9 @@ fn name_rows(rows: &mut [Row], choices: &Choices) {
     }
 }
 
-/// Gives each instrument its place among the sample rows that weren't folded into one: the
-/// one that breaks the fewest priority constraints (D-09), and of those the nearest to its
-/// parts' median place before folding.
+/// Gives each instrument its place among the sample rows that weren't folded into one:
+/// the one that breaks the fewest priority constraints (D-09), and of those the nearest
+/// to its parts' median place before folding.
 fn place_instruments(
     instruments: &mut [InstrumentRow],
     rows: &mut Vec<Row>,
@@ -1179,7 +1185,8 @@ fn place_instruments(
     }
 }
 
-/// How many moments break a priority constraint with an instrument of `inst_parts` at `pos`.
+/// How many moments break a priority constraint with an instrument of `inst_parts` at
+/// `pos`.
 fn broken_by(
     inst_parts: &BTreeSet<PartKey>,
     pos: usize,

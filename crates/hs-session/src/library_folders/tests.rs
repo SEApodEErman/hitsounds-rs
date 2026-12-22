@@ -536,8 +536,8 @@ fn a_file_costs_16_bytes_plus_its_names() {
 }
 
 /// `cargo test -p hs-session --release -- --ignored a_200k_file_library --nocapture`
-/// times design.md §24.3's targets on a synthetic 200,000-file library with about ten
-/// files a folder, written to a temporary folder.
+/// times large-libraries.md §24.3's targets on a synthetic 200,000-file library with
+/// about ten files a folder, written to a temporary folder.
 #[test]
 #[ignore = "writes 200,000 files; run by hand"]
 fn a_200k_file_library_meets_the_targets() {

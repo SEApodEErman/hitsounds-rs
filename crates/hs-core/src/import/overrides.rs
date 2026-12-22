@@ -1,4 +1,5 @@
-//! Importing other difficulties' differences as per-diff overrides (D-141, design.md §13).
+//! Importing other difficulties' differences as per-diff overrides (D-141,
+//! hitsound-import.md §13).
 //!
 //! When a mapset has a gimmicky or overmapped difficulty whose hitsounds differ from
 //! the chosen Base difficulty, [`plan_overrides`] projects the planned Base onto each
@@ -261,7 +262,8 @@ mod tests {
         // - 1001: clap (within 5 ms of Base's 1000 -> no override!)
         // - 1500: extra clap (Base has none -> AddEvent)
         // - 2000: plain skin normal (Base had kick -> RemoveEvent(kick, 2000))
-        // - 2500: diff-only bell (not in Base -> extra channel with 0 base events + AddEvent)
+        // - 2500: diff-only bell (not in Base -> extra channel with 0 base events +
+        //   AddEvent)
         // - 3000: no object at all (projection drops Base naturally -> no override!)
         let gimmick_doc = doc(
             "Gimmick",

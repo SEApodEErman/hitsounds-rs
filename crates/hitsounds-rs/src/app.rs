@@ -78,7 +78,7 @@ pub enum Intent {
     },
     /// A view or selection action of the workspace (tools, zoom, panels).
     Editor(EditorAction),
-    /// A short message in a toast, such as what Group selection did (§12.5).
+    /// A short message in a toast, such as what Group selection did (keysounds.md §12.5).
     Notice(String),
     /// Open the wiki in the default browser (D-161).
     OpenWiki,
@@ -153,8 +153,9 @@ pub struct Studio {
     worker: Worker,
     state: Option<Snapshot>,
     busy: Option<Busy>,
-    /// A note preview can precede the one ordinary job on the FIFO worker (§12.5).
-    /// It leaves the roll interactive through mouse-up, even on a slow sample load.
+    /// A note preview can precede the one ordinary job on the FIFO worker (keysounds.md
+    /// keysounds.md §12.5). It leaves the roll interactive through mouse-up, even on a
+    /// slow sample load.
     preview_in_flight: bool,
     /// A transport action that arrived while a note preview held the session lock.
     pending_transport: Option<Transport>,
@@ -208,13 +209,15 @@ pub struct Studio {
     /// back when it closes (D-195).
     library_confirm: Option<(std::path::PathBuf, bool, Option<Dialog>)>,
     /// A crash that ended the last run and that the user has not been told about, off
-    /// Windows, where nobody sees stderr (§17.9). Shown once as a toast.
+    /// Windows, where nobody sees stderr (cross-platform.md §17.9). Shown once as a
+    /// toast.
     crash_notice: Option<crash::Pending>,
 }
 
 /// Where a drop lands when the OS tells nothing about the pointer: off Windows,
 /// outside every target, so the editor says where to drop instead of losing the
-/// files without a word (D-124, §17.3). Windows keeps its old behaviour.
+/// files without a word (D-124, cross-platform.md §17.3). Windows keeps its old
+/// behaviour.
 const DROP_ANYWHERE: Option<egui::Pos2> = if cfg!(windows) {
     None
 } else {
@@ -247,7 +250,8 @@ impl Studio {
         // D-196: library indexes live with the app's other local data.
         let library = crate::worker::local_folder().map(|dir| dir.join("library"));
         let mut studio = Self::build(ctx, cc.storage, icon, custom_frame, worker, library);
-        // Windows already showed a dialog when it crashed; elsewhere the user is told now.
+        // Windows already showed a dialog when it crashed; elsewhere the user is told
+        // now.
         studio.crash_notice = if cfg!(windows) {
             None
         } else {
@@ -567,7 +571,7 @@ impl Studio {
 
     fn depart(&mut self, departure: Departure, ctx: &Context, now: f64) {
         match departure {
-            // D-82: a new project starts in the mapset picker.
+            // A new project starts by choosing its mapset in the picker (D-82).
             Departure::Job(job) if matches!(*job, Job::Create) => {
                 self.open_picker(Purpose::Create, ctx)
             }
@@ -715,7 +719,8 @@ impl Studio {
     }
 
     fn watch(&mut self, ctx: &Context, now: f64) {
-        // Coalesce the multiple filesystem notifications emitted by an editor save (D-20).
+        // Coalesce the multiple filesystem notifications emitted by an editor save
+        // (D-20).
         const DEBOUNCE: f64 = 0.36;
         if self
             .active()
@@ -797,7 +802,8 @@ impl Studio {
         }
     }
 
-    /// Applies the interface scale and keeps the D-63 minimum window in scaled points.
+    /// Applies the interface scale and keeps the window from getting smaller than its
+    /// smallest size, in scaled points (D-63).
     fn apply_scale(&mut self, ctx: &Context) {
         let raw = self.ui_scale();
         let scale = if raw.is_finite() {
@@ -835,7 +841,8 @@ impl Studio {
         let browser = self.editor.browser_has_focus();
         let pressed = |i: &mut egui::InputState, action| map.pressed(i, action);
         ctx.input_mut(|i| {
-            // `?` stays a fixed second key for the gesture sheet unless a binding uses it.
+            // `?` stays a fixed second key for the gesture sheet unless a binding uses
+            // it.
             let question = !map.uses(Key::Questionmark)
                 && i.events
                     .iter()
@@ -844,7 +851,8 @@ impl Studio {
                 return Some(Intent::Show(Dialog::Help));
             }
             if shortcuts::encore_binding().pressed(i) {
-                // D-56: the encore is a visual detail in About and never edits the project.
+                // D-56: the encore is a visual detail in About and never edits the
+                // project.
                 return Some(Intent::Show(Dialog::Encore));
             }
             if pressed(i, Shortcut::Palette) {
@@ -1023,7 +1031,8 @@ impl eframe::App for Studio {
                     let text = line.trim_start().trim_start_matches("type").trim();
                     input.events.push(Event::Text(text.to_owned()));
                 }
-                // A file dropped on the window, such as a .mid for the import (§12.9).
+                // A file dropped on the window, such as a .mid for the import
+                // (keysounds.md §12.9).
                 ["drop", ..] => {
                     let path = line.trim_start().trim_start_matches("drop").trim();
                     input.dropped_files.push(egui::DroppedFile {
@@ -1057,7 +1066,8 @@ impl eframe::App for Studio {
         qa_capture(ctx);
         let now = ctx.input(|i| i.time);
         let hovered = widgets::begin_hints(ctx);
-        // §17.9: off Windows the worker's file dialogs run on this thread.
+        // cross-platform.md §17.9: off Windows the worker's file dialogs run on this
+        // thread.
         self.worker.poll_dialogs(frame);
         self.poll(ctx, now);
         self.poll_separation(now);
@@ -1189,7 +1199,8 @@ impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.editor.save(storage);
         // eframe has just saved the maximized size as the size to restore to. Keep it
-        // maximized, but restore to the size it had before (see `platform::restore_rect`).
+        // maximized, but restore to the size it had before (see
+        // `platform::restore_rect`).
         if let (Some(rect), Some(scale)) = (platform::restore_rect(), platform::scale_factor()) {
             eframe::set_value(
                 storage,

@@ -17,7 +17,7 @@ const MAX_RECENT: usize = 12;
 /// How many library samples and kits Recent keeps (D-198).
 pub const MAX_LIBRARY_RECENT: usize = 30;
 
-/// A saved MIDI mapping (design.md §12.9): what each drum key and program became, so
+/// A saved MIDI mapping (keysounds.md §12.9): what each drum key and program became, so
 /// a DAW kit layout carries over to the next song.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MidiMap {
@@ -181,7 +181,7 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_pitch: Option<bool>,
     /// A plain click on the Hit volume lane adds a point, without Ctrl (D-123).
-    /// None = off, as D-89 asks.
+    /// `None` is off: testers changed the curve by accident with stray clicks (D-89).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_click_volume: Option<bool>,
     /// Show the moments where channels of different sample sets merge: in the review
@@ -206,7 +206,7 @@ pub struct AppSettings {
     /// didn't give it away.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kit_middle_c: BTreeMap<PathBuf, hs_core::instrument::MiddleC>,
-    /// Saved MIDI mappings (design.md §12.9).
+    /// Saved MIDI mappings (keysounds.md §12.9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_maps: Vec<MidiMap>,
     /// The mapping last used, applied to the next import where its keys match.
@@ -514,7 +514,7 @@ impl Settings {
     }
 
     /// Saves a MIDI mapping under its name, replacing one of the same name, and makes
-    /// it the one the next import uses (§12.9).
+    /// it the one the next import uses (keysounds.md §12.9).
     pub fn save_midi_map(&mut self, map: MidiMap) -> Result<(), String> {
         self.update(|v| {
             v.last_midi_map = Some(map.name.clone());

@@ -16,7 +16,8 @@ impl Session {
     pub(super) fn sync_playback(&mut self) {
         self.sync_import();
         self.watch_links();
-        // Runs on the worker thread, so a render shows as the app's busy state (§6).
+        // Runs on the worker thread, so a render shows as the app's busy state
+        // (workspace.md §6).
         self.keysounds.forget_failures();
         let shown = self.shown.as_ref().unwrap_or(&self.project);
         // While a hitsound import is open, its preview instrument kits are seeded
@@ -145,7 +146,7 @@ impl Session {
     }
 
     /// Where the preview of the active layer cuts a sample short because 8 playbacks of
-    /// its file already ring (OQ-11, design.md §12.8).
+    /// its file already ring (OQ-11, keysounds.md §12.8).
     pub fn cut_short(&self) -> &[Ms] {
         self.playback.cut_short()
     }

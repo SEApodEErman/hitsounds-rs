@@ -684,13 +684,13 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
 }
 
 /// How wide a plain text button reading `text` is, so a caller can make room for it
-/// before drawing it (design.md §15.3).
+/// before drawing it (localization.md §15.3).
 pub fn button_width(ui: &Ui, text: &str) -> f32 {
     text_width(ui, text, FontId::proportional(t::BODY_SIZE)) + 2.0 * ui.spacing().button_padding.x
 }
 
 /// The width [`segmented`] takes, so a caller can make room for it before drawing it:
-/// a translated label can be far wider than the English one (design.md §15.3).
+/// a translated label can be far wider than the English one (localization.md §15.3).
 pub fn segmented_width<T>(ui: &Ui, segments: &[Segment<'_, T>], labels: bool) -> f32 {
     let measure = |text: &str, font: FontId| text_width(ui, text, font);
     let padding = if labels { 8.0 } else { 6.0 };
@@ -715,8 +715,8 @@ pub fn segmented_width<T>(ui: &Ui, segments: &[Segment<'_, T>], labels: bool) ->
 }
 
 /// Paints one line of `text` anchored at `pos`, ending in "…" past `max_width` so a
-/// long translation never runs under the control beside it (design.md §15.3). Returns
-/// where it went and whether it was cut short.
+/// long translation never runs under the control beside it (localization.md §15.3).
+/// Returns where it went and whether it was cut short.
 pub fn fitted_text(
     painter: &egui::Painter,
     pos: Pos2,
@@ -821,8 +821,8 @@ struct FieldColumn {
 /// The share of a row the label column may take before long labels wrap.
 const FIELD_LABEL_SHARE: f32 = 0.4;
 
-/// How wide the [`field`] label column is in `ui` (design.md §15.3): wide enough for
-/// the widest label drawn there, from [`t::FIELD_LABEL_WIDTH`] up to 40 % of the row.
+/// How wide the [`field`] label column is in `ui` (localization.md §15.3): wide enough
+/// for the widest label drawn there, from [`t::FIELD_LABEL_WIDTH`] up to 40 % of the row.
 pub fn field_column(ui: &Ui) -> f32 {
     let column: FieldColumn = ui
         .data(|d| d.get_temp(field_column_id(ui)))
@@ -859,8 +859,8 @@ pub fn fill_percent_slider(ui: &mut Ui) {
 /// One form row: a label on the left, the control on the right.
 ///
 /// The labels of the rows in one `Ui` share a column that widens to the longest one,
-/// so a translation that runs 40 % longer than English (design.md §15.3) still lines
-/// up instead of painting under its control. A label longer than the column's limit
+/// so a translation that runs 40 % longer than English (localization.md §15.3) still
+/// lines up instead of painting under its control. A label longer than the column's limit
 /// wraps onto a second line, and one longer still ends in "…" with the whole label
 /// on hover.
 pub fn field<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -917,7 +917,8 @@ pub fn field<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             // A control's own text, such as a checkbox's, wraps in the room left rather
-            // than pushing the row, and with it a narrow panel, past its edge (§15.3).
+            // than pushing the row, and with it a narrow panel, past its edge
+            // (localization.md §15.3).
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             add(ui)
         })
@@ -962,7 +963,8 @@ pub fn tool_button(
     };
     // Padded like a `segmented` switch: 6 px a side around a bare icon, which fills the
     // square, and 8 px around icon and word. The style's 10 px made the icon-only
-    // buttons 36 px wide and cost the toolbar its panel names at 1440 px (§15.3).
+    // buttons 36 px wide and cost the toolbar its panel names at 1440 px (localization.md
+    // localization.md §15.3).
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding.x = if show_label { 8.0 } else { 6.0 };

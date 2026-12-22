@@ -1,6 +1,6 @@
-//! The MIDI import tab of the right dock (D-101, design.md §12.9). It exists only while
-//! an import is pending; every control sends one change to the session, which runs the
-//! import again, so the ghosts on the timeline and the summary follow at once.
+//! The MIDI import tab of the right dock (D-101, keysounds.md §12.9). It exists only
+//! while an import is pending; every control sends one change to the session, which runs
+//! the import again, so the ghosts on the timeline and the summary follow at once.
 
 use super::{
     channel_rack::DragItem, channel_rack::SETS, channel_rack::set_name, channel_rack::sound_name,
@@ -77,8 +77,8 @@ pub fn show(
     });
 }
 
-/// Snap, grouping and velocity scaling (§12.10, §12.11, §12.7): defaults that suit most
-/// imports, so they start folded away (D-118).
+/// Snap, grouping and velocity scaling (keysounds.md §12.10, §12.11, §12.7): defaults
+/// that suit most imports, so they start folded away (D-118).
 fn advanced(ui: &mut Ui, import: &ImportView, emit: Emit<'_>) {
     widgets::section(ui, &i18n::t("editor-snap"), |ui| {
         let snap = import.settings.snap;
@@ -340,7 +340,7 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
 }
 
 /// A ms value that is sent once the drag or typing ends, not on every frame. Up and
-/// Down nudge it by 1 ms while it has focus, with Shift by 10 (§12.9).
+/// Down nudge it by 1 ms while it has focus, with Shift by 10 (keysounds.md §12.9).
 fn ms_field(ui: &mut Ui, id: Id, value: f64, range: std::ops::RangeInclusive<f64>) -> Option<f64> {
     let mut draft = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(value);
     let response = ui.add(
@@ -395,8 +395,8 @@ fn mapping(
     });
 }
 
-/// Saved mappings (§12.9): start the rows from one, or save these rows as one, so a
-/// DAW kit layout carries over to the next song.
+/// Saved mappings (keysounds.md §12.9): start the rows from one, or save these rows as
+/// one, so a DAW kit layout carries over to the next song.
 fn saved_maps(ui: &mut Ui, import: &ImportView, maps: &[String], emit: Emit<'_>) {
     widgets::field(ui, &i18n::t("midi-saved-mapping"), |ui| {
         let mut picked = None;
@@ -652,7 +652,8 @@ fn mapping_row(
                 SourceKey::Drum { .. } => {}
             }
         });
-    // §12.9: drop a Browser sample on a drum row, or a kit on an instrument row.
+    // keysounds.md §12.9: drop a Browser sample on a drum row, or a kit on an instrument
+    // row.
     let response = frame.response.interact(Sense::hover());
     if let Some(item) = response.dnd_hover_payload::<DragItem>() {
         let fits = matches!(
@@ -757,8 +758,8 @@ fn target_combo(ui: &mut Ui, view: &ProjectView, row: &Row, emit: Emit<'_>) {
 }
 
 /// SoundFont presets for an instrument row: the shared menu, whose picker lists the
-/// row's own program first (§12.9: a preset "defaulting to the track's program";
-/// D-116).
+/// row's own program first (keysounds.md §12.9: a preset "defaulting to the track's
+/// program"; D-116).
 fn soundfont_picker(ui: &mut Ui, source: SourceKey, soundfonts: &SoundFonts, emit: Emit<'_>) {
     if !matches!(source, SourceKey::Instrument { .. }) {
         return;

@@ -676,7 +676,7 @@ fn settle_files(files: &MapsetFiles<'_>, mode: WriteMode, out: &mut ExportPlan) 
 }
 
 /// One warning per instrument channel with notes its sound can't play: keys its kit
-/// has no sample for, or no kit or SoundFont at all (design.md §12.6). They are left
+/// has no sample for, or no kit or SoundFont at all (keysounds.md §12.6). They are left
 /// out of the export, which goes ahead without them.
 pub fn silent_notes(project: &Project) -> Vec<Notice> {
     project

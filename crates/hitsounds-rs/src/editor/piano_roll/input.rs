@@ -250,7 +250,8 @@ impl PianoRoll {
                 self.delete(frame, &[note.id()], emit);
                 self.menu = false;
             } else {
-                // On empty space it opens the menu for the selection (§12.5).
+                // On empty space it opens the menu for the selection (keysounds.md
+                // keysounds.md §12.5).
                 self.menu = layout.notes.contains(point);
             }
         }
@@ -381,7 +382,7 @@ impl PianoRoll {
         }
     }
 
-    /// The menu of the selected notes (§12.5).
+    /// The menu of the selected notes (keysounds.md §12.5).
     fn notes_menu(&mut self, response: &egui::Response, frame: &Frame<'_>, emit: Emit<'_>) {
         let channel = frame.channel;
         let view = frame.view;
@@ -512,7 +513,8 @@ impl PianoRoll {
         let note = self.note_at(timeline, frame, point);
         let key = frame.key_at(point.y, self.scroll);
         if !frame.editable {
-            // In a difficulty only removing a moment works (§12.13); selecting shows them.
+            // In a difficulty only removing a moment works (keysounds.md §12.13);
+            // selecting shows them.
             if timeline.tool == Tool::Delete && !ctrl && !mods.shift {
                 self.gesture = Some(Gesture::Erase {
                     notes: note.iter().map(Note::id).collect(),
@@ -634,7 +636,8 @@ impl PianoRoll {
         }
     }
 
-    /// The length a placed note gets: the last used one, or one beat to start with (§12.5).
+    /// The length a placed note gets: the last used one, or one beat to start with
+    /// (keysounds.md §12.5).
     pub(super) fn length(&self, view: &ProjectView, at: Ms) -> Ms {
         if self.last_length > 0 {
             self.last_length
@@ -649,7 +652,8 @@ impl PianoRoll {
         };
         let layout = frame.layout;
         let view = frame.view;
-        // A box and a paint stroke stop at an edge while the view scrolls past it (D-204).
+        // A box and a paint stroke stop at an edge while the view scrolls past it
+        // (D-204).
         let x = point.x.clamp(layout.notes.left(), layout.notes.right());
         match &mut gesture {
             Gesture::Box {
@@ -760,7 +764,7 @@ impl PianoRoll {
                 let wanted = (i32::from(target_key) - i32::from(anchor.1)).clamp(-low, 127 - high);
                 if wanted != *keys {
                     *keys = wanted;
-                    // §12.5: moving a note to another key plays it once.
+                    // keysounds.md §12.5: moving a note to another key plays it once.
                     if let Some(note) = frame.channel.note(*anchor)
                         && let Ok(key) = u8::try_from(i32::from(anchor.1) + wanted)
                     {
@@ -794,7 +798,7 @@ impl PianoRoll {
                 }
                 *moved = true;
                 // Every bar between the last pointer x and this one gets the value on
-                // the line between the two pointer positions (§12.5).
+                // the line between the two pointer positions (keysounds.md §12.5).
                 let (a, b) = if last.x <= point.x {
                     (*last, point)
                 } else {
@@ -976,7 +980,7 @@ impl PianoRoll {
     }
 
     /// Deletes notes. In a difficulty a note can't go on its own: its whole moment is
-    /// removed there instead (§12.13).
+    /// removed there instead (keysounds.md §12.13).
     fn delete(&mut self, frame: &Frame<'_>, notes: &[NoteKey], emit: Emit<'_>) {
         for id in notes {
             self.selection.remove(id);

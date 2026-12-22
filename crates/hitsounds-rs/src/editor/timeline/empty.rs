@@ -12,8 +12,8 @@ impl Timeline {
         if !canvas.view.project.channels.is_empty() || g.lanes.height() < 24.0 {
             return;
         }
-        // Centred in the lanes once its height is known (design.md §16.3), and never
-        // higher than 16 pt below their top when they are short.
+        // Centred in the lanes once its height is known (ux-and-onboarding.md §16.3), and
+        // never higher than 16 pt below their top when they are short.
         let height_id = ui.id().with("empty-timeline-height");
         let height: Option<f32> = ui.data(|d| d.get_temp(height_id));
         let top = height.map_or(0.0, |height| {

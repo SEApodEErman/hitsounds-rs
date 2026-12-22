@@ -274,11 +274,12 @@ fn effective_body_set(body_set: SampleSet, point_set: SampleSet) -> SampleSet {
     }
 }
 
-/// D-144 anti-leakage: whenever any difficulty in the export uses a per-slider custom
-/// `SliderBody` sample for `(set, sound)`, every non-overridden `SliderHead` /
-/// `SliderRepeat` playing under `(set, sound)` records its expected default slot in its
-/// requirement so `packing::optimize` cannot merge a custom-slide index onto a normal
-/// slider. Circles and spinner ends still share indices freely.
+/// Keeps custom slider sounds from leaking onto other sliders (D-144): whenever any
+/// difficulty in the export uses a per-slider custom `SliderBody` sample for
+/// `(set, sound)`, every non-overridden `SliderHead` / `SliderRepeat` playing under
+/// `(set, sound)` records its expected default slot in its requirement so
+/// `packing::optimize` cannot merge a custom-slide index onto a normal slider. Circles
+/// and spinner ends still share indices freely.
 pub(crate) fn apply_body_anti_leakage<'a>(
     project: &Project,
     plans: impl IntoIterator<Item = &'a mut DiffPlan>,
@@ -354,7 +355,7 @@ pub(crate) fn apply_body_anti_leakage<'a>(
 /// How many custom indices the enabled difficulties of `project` would need, packed as
 /// a first export would pack them, with the base hitsound difficulty when the export
 /// writes one (D-95). The MIDI import summary and the volume curve's cost show it
-/// (design.md §12.8, D-179); it reads nothing from disk and renders nothing.
+/// (keysounds.md §12.8, D-179); it reads nothing from disk and renders nothing.
 pub fn custom_index_count<'a>(
     project: &Project,
     diffs: impl IntoIterator<Item = (&'a DiffProfile, &'a DiffTimeline)>,
@@ -719,7 +720,7 @@ fn preview_with_mapset(
         schema: &schema_by_index,
         existing: existing.as_ref(),
     };
-    // D-202, as export: a muted end plays a default-filled hitnormal only when a
+    // As in an export (D-202): a muted end plays a default-filled hitnormal only when a
     // non-muted edge already makes that file exist.
     let muted = plan.muted_edges();
     let ridden: HashSet<(u32, String)> = sounds

@@ -73,11 +73,12 @@ fn terminate_reply(blocked: bool) -> usize {
 }
 
 /// winit's app delegate doesn't answer `applicationShouldTerminate:`, so Cmd+Q and
-/// the menus' Quit end the process at once, without the save prompt (§17.9). This adds
-/// the method to the delegate's class. It answers as [`terminate_reply`] says, and when
-/// the quit has to wait it asks the app to close, which then asks to save, as closing
-/// the window does (D-131). The same method receives a logout or restart. An approved
-/// close ends the event loop without asking the delegate again.
+/// the menus' Quit end the process at once, without the save prompt (cross-platform.md
+/// cross-platform.md §17.9). This adds the method to the delegate's class. It answers as
+/// [`terminate_reply`] says, and when the quit has to wait it asks the app to close,
+/// which then asks to save, as closing the window does (D-131). The same method receives
+/// a logout or restart. An approved close ends the event loop without asking the delegate
+/// again.
 ///
 /// AppKit calls this method from `terminate:`, which the menu's Quit, the Dock's Quit
 /// and a logout's quit event reach from AppKit's own event dispatch. That is outside

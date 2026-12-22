@@ -361,7 +361,7 @@ impl Project {
         for &(id, t) in events {
             let channel = self.channel(id).ok_or(EditError::NoChannel(id))?;
             // A difficulty can bring back a base moment it removed, nothing else
-            // (§12.13): a moment carries no pitch on its own.
+            // (keysounds.md §12.13): a moment carries no pitch on its own.
             if channel.is_instrument() && !channel.events.contains(&t) {
                 return Err(EditError::InstrumentOverride);
             }
@@ -401,7 +401,7 @@ impl Project {
     }
 
     fn add_override(&mut self, file: &str, value: &Override) -> Result<(), EditError> {
-        // §12.13: no pitchless moments into or out of an instrument channel.
+        // keysounds.md §12.13: no pitchless moments into or out of an instrument channel.
         let refused = match value {
             Override::AddEvent { channel, .. } => self.is_instrument(*channel)?,
             Override::RemoveEvent { channel, .. } | Override::MuteChannel { channel, .. } => {

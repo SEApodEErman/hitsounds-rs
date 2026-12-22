@@ -892,8 +892,8 @@ fn folded_piano_roll_chord_drag_does_not_run_away() {
     );
 }
 
-/// design.md §15.3: the piano roll header's fit forgets the widths it saw on the Base
-/// layer when a difficulty layer, which has no Guide picker, takes its place. In a
+/// localization.md §15.3: the piano roll header's fit forgets the widths it saw on the
+/// Base layer when a difficulty layer, which has no Guide picker, takes its place. In a
 /// 900 px window the Base header folds every step, the Fold button's word included,
 /// while a difficulty layer's has room for that word, so it must get it back.
 #[test]

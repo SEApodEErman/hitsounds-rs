@@ -41,7 +41,8 @@ fn slot_of_stem(stem: &str) -> Option<(SampleSet, Hitsound)> {
     Some((set, sound))
 }
 
-/// Projects the rows and folded instruments onto the source difficulty and compares every edge (§13.3).
+/// Projects the rows and folded instruments onto the source difficulty and compares every
+/// edge (hitsound-import.md §13.3).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     source: &SourceDiff,
@@ -85,7 +86,8 @@ pub(super) fn check(
                 }
             }
         }
-        // An edge not in `rebuilt` is Empty, which export resets to a plain skin hitnormal.
+        // An edge not in `rebuilt` is Empty, which export resets to a plain skin
+        // hitnormal.
         let (got, non_silent_normal) = rebuilt
             .remove(&i)
             .unwrap_or_else(|| (BTreeMap::new(), true));
@@ -124,7 +126,8 @@ pub(super) fn check(
         }
         // Gains relative to the loudest part of the whole edge. A chosen sample file
         // carries its own baked amplitude `reference` relative to the sound's loudest
-        // copy, so the rebuilt audible amplitude is proportional to `got_pct * reference`.
+        // copy, so the rebuilt audible amplitude is proportional to
+        // `got_pct * reference`.
         let edge_loudest = want
             .values()
             .flat_map(|parts| parts.values())
@@ -159,8 +162,8 @@ pub(super) fn check(
     result
 }
 
-/// A copy of the project (or an empty one) with the import's channels in it, and which part
-/// each sample path in it stands for.
+/// A copy of the project (or an empty one) with the import's channels in it, and which
+/// part each sample path in it stands for.
 fn trial_project(
     rows: &[Row],
     instruments: &[InstrumentRow],

@@ -69,7 +69,8 @@ pub struct Session {
     /// time, since both are shown through `shown`.
     pub hs_import: Option<crate::hitsound_import::PendingHitsounds>,
     /// The project as if the pending import were done: what the editor shows and the
-    /// preview plays, so its notes can be heard while the offset is nudged (§12.9).
+    /// preview plays, so its notes can be heard while the offset is nudged (keysounds.md
+    /// keysounds.md §12.9).
     shown: Option<Project>,
     /// What the import summary reports beyond the import's own counts.
     pub import_status: ImportStatus,
@@ -78,7 +79,7 @@ pub struct Session {
     link_watcher: Option<RecommendedWatcher>,
     watched_links: Vec<PathBuf>,
     /// Linked files that are missing or don't parse, by link index; the link is kept
-    /// and tried again when the file changes (§12.12).
+    /// and tried again when the file changes (keysounds.md §12.12).
     pub link_warnings: std::collections::BTreeMap<usize, Notice>,
     /// The servers the project's own paths may reach (D-127): the project and mapset
     /// folders' and those the app trusts. Other network paths count as missing.
@@ -239,7 +240,7 @@ impl Session {
         self.file.parent().expect("project file has a parent")
     }
 
-    /// The project as shown: with a pending MIDI import applied (§12.9).
+    /// The project as shown: with a pending MIDI import applied (keysounds.md §12.9).
     pub fn shown(&self) -> &Project {
         self.shown.as_ref().unwrap_or(&self.project)
     }
@@ -505,7 +506,8 @@ impl Session {
                         return;
                     }
                     Err(_) => {
-                        // Reverse the history step rather than mixing old diffs with the current mapset.
+                        // Reverse the history step rather than mixing old diffs with the
+                        // current mapset.
                         if redo {
                             self.history.undo(&mut self.project);
                         } else {

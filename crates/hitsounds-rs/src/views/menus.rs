@@ -164,11 +164,13 @@ impl Menus<'_> {
         ) {
             emit(Intent::OpenExport);
         }
-        // §12.9: a MIDI file imports into the open project, on the open layer.
+        // keysounds.md §12.9: a MIDI file imports into the open project, on the open
+        // layer.
         if item(ui, &i18n::t("menu-import-midi"), "", editing) {
             emit(Intent::Job(Job::ImportMidi(None)));
         }
-        // §13.4: a hitsounded difficulty imports into the open project's base layer.
+        // hitsound-import.md §13.4: a hitsounded difficulty imports into the open
+        // project's base layer.
         if item(
             ui,
             &i18n::t("menu-import-hitsounds-from-a-difficulty"),
@@ -232,7 +234,7 @@ impl Menus<'_> {
         );
     }
 
-    /// Reload, edit and unlink linked MIDI files (§12.12).
+    /// Reload, edit and unlink linked MIDI files (keysounds.md §12.12).
     fn linked_midi(self, ui: &mut Ui, emit: Emit<'_>) {
         let Menus {
             project, editing, ..
@@ -367,7 +369,8 @@ impl Menus<'_> {
         ) {
             emit(Intent::Editor(EditorAction::PlaceAtPlayhead));
         }
-        // §12.5: Group selection sits in the Edit menu while the piano roll is open.
+        // keysounds.md §12.5: Group selection sits in the Edit menu while the piano roll
+        // is open.
         if editor.is_some_and(|status| status.piano) {
             let notes = editor.map_or(0, |status| status.notes);
             if item(
@@ -410,7 +413,8 @@ impl Menus<'_> {
         }
     }
 
-    /// Patterns are found by name here, not only by a right-click on an empty lane (D-183).
+    /// Patterns are found by name here, not only by a right-click on an empty lane
+    /// (D-183).
     fn patterns(self, ui: &mut Ui, emit: Emit<'_>, base: bool, clips: bool) {
         let Menus {
             project,

@@ -1,6 +1,7 @@
-//! Layout checks shared by the multi-locale kittests (design.md §15.3, §15.6): every
-//! screen is drawn in all six languages at the default window and at the D-63 minimum,
-//! and its controls must stay inside their container without running into each other.
+//! Layout checks shared by the multi-locale kittests (localization.md §15.3, §15.6):
+//! every screen is drawn in all six languages at the default window size and at the
+//! smallest one (D-63), and its controls must stay inside their container without running
+//! into each other.
 
 use crate::{i18n::Locale, theme as t};
 use eframe::egui::{Rect, Vec2, vec2};
@@ -10,7 +11,7 @@ use egui_kittest::{
 };
 use std::fmt::Write as _;
 
-/// The two window sizes the audit covers: the default and the D-63 minimum.
+/// The two window sizes the audit covers: the default and the smallest (D-63).
 pub const SIZES: [Vec2; 2] = [
     vec2(t::INITIAL_WIDTH, t::INITIAL_HEIGHT),
     vec2(t::MIN_WIDTH, t::MIN_HEIGHT),

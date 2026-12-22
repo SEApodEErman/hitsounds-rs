@@ -23,7 +23,8 @@ impl PianoRoll {
     }
 
     /// Clipboard commands follow the last editing surface through seeks and channel
-    /// switches. Delete, Ctrl+A, Enter and the arrows require focus (D-108, §12.5).
+    /// switches. Delete, Ctrl+A, Enter and the arrows require focus (D-108, keysounds.md
+    /// keysounds.md §12.5).
     pub fn keys(
         &mut self,
         ctx: &egui::Context,
@@ -54,7 +55,8 @@ impl PianoRoll {
                 None => {}
             }
             // Keep the roll focused after a clipboard action so an immediate transpose
-            // or Delete acts on the pasted notes without an extra click (§12.5).
+            // or Delete acts on the pasted notes without an extra click (keysounds.md
+            // keysounds.md §12.5).
             if clip.is_some() {
                 ctx.memory_mut(|m| m.request_focus(surface_id()));
             }
@@ -132,7 +134,8 @@ impl PianoRoll {
         }
     }
 
-    /// Moves the selection by `keys` semitones (§12.5); refused past MIDI 0–127.
+    /// Moves the selection by `keys` semitones (keysounds.md §12.5); refused past MIDI
+    /// 0–127.
     pub fn transpose(&mut self, view: &ProjectView, channel: &Channel, keys: i32, emit: Emit<'_>) {
         if view.layer.file.is_some() || self.selection.is_empty() {
             return;
@@ -190,7 +193,8 @@ impl PianoRoll {
             })
             .collect();
         if !self.clipboard.is_empty() {
-            // Put marker text on the OS clipboard so Windows Ctrl+V triggers Event::Paste.
+            // Put marker text on the OS clipboard so Windows Ctrl+V triggers
+            // Event::Paste.
             self.clipboard_text = Some(i18n::tf(
                 "piano-notes-copied",
                 &[("count", self.clipboard.len().into())],
@@ -292,8 +296,9 @@ impl PianoRoll {
         self.selection = ids;
     }
 
-    /// Group selection (§12.5, §12.11): the selected notes are grouped into moments as
-    /// import and export group hits. One undo step; the selection follows the notes.
+    /// Group selection (keysounds.md §12.5, §12.11): the selected notes are grouped into
+    /// moments as import and export group hits. One undo step; the selection follows the
+    /// notes.
     pub fn group(&mut self, view: &ProjectView, channel: &Channel, emit: Emit<'_>) {
         if view.layer.file.is_some() || self.selection.len() < 2 {
             emit(Intent::Notice(i18n::t("piano-group-needs-two")));

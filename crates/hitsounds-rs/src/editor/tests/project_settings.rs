@@ -12,8 +12,8 @@ use hs_core::{Channel, Edit, Project};
 use osu_format::{Hitsound, SampleSet};
 use std::sync::Arc;
 
-/// design.md §15.3, §15.6: Project settings fits inside MODAL_WIDTH in every language
-/// at both window sizes.
+/// localization.md §15.3, §15.6: Project settings fits inside MODAL_WIDTH in every
+/// language at both window sizes.
 #[test]
 fn project_settings_fit_in_every_language() {
     use crate::{app::Dialog, layout_check, views};
@@ -312,7 +312,7 @@ fn the_export_page_sums_up_the_default_hitnormal() {
     assert_eq!(summary(&matched), "soft-hn.wav · matches the hit");
 }
 
-/// design.md §15.3: the custom default hitnormal's rows fit the Project settings
+/// localization.md §15.3: the custom default hitnormal's rows fit the Project settings
 /// modal in every language at both window sizes (D-202).
 #[test]
 fn a_custom_default_hitnormal_fits_in_every_language() {

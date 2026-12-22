@@ -19,7 +19,7 @@ use std::path::PathBuf;
 pub enum PresetFor {
     /// This instrument channel, or a new one when `None`.
     Channel(Option<ChannelId>),
-    /// An instrument row of the pending MIDI import (§12.9).
+    /// An instrument row of the pending MIDI import (keysounds.md §12.9).
     Import(SourceKey),
 }
 

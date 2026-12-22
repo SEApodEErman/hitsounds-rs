@@ -10,8 +10,8 @@ use egui_kittest::{
 use osu_format::{Hitsound, SampleSet};
 use std::sync::Arc;
 
-/// §12.9: the import tab sends each change to the session, and pending hits draw as
-/// ghosts on their lanes.
+/// keysounds.md §12.9: the import tab sends each change to the session, and pending hits
+/// draw as ghosts on their lanes.
 #[test]
 fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
     use hs_core::SampleSource;
@@ -164,7 +164,8 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
     // stays pinned in view below the scrolling choices.
     let _ = h.get_by_label("Kit");
     assert!(h.get_by_label_contains("Import").rect().bottom() <= 1400.0);
-    // §12.9: the rows save as a named mapping, and a saved one can be dropped again.
+    // keysounds.md §12.9: the rows save as a named mapping, and a saved one can be
+    // dropped again.
     h.get_by_label_contains("Save as").click();
     h.run_steps(2);
     h.get(
@@ -209,8 +210,8 @@ fn the_import_tab_nudges_maps_imports_and_its_ghosts_draw() {
     assert_eq!(jobs, [true, false]);
 }
 
-/// §13.5: the hitsound import tab sends each change to the session, lists why each
-/// sound has its slot, and keeps Import in view; its hits draw as ghosts.
+/// hitsound-import.md §13.5: the hitsound import tab sends each change to the session,
+/// lists why each sound has its slot, and keeps Import in view; its hits draw as ghosts.
 #[test]
 fn the_hitsound_import_tab_changes_rows_and_imports() {
     use hs_core::import::plan::{Check, DiffReason, Home, PartKey, PartSound, Row, RowKey};

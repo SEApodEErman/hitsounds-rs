@@ -1,4 +1,4 @@
-//! General MIDI names, and the slots new drum channels start on (design.md §12.9).
+//! General MIDI names, and the slots new drum channels start on (keysounds.md §12.9).
 
 use osu_format::{Hitsound, SampleSet};
 
@@ -210,7 +210,7 @@ pub fn program_name(program: u8) -> &'static str {
 }
 
 /// The slot a new channel for a GM drum key starts on: the user's convention from
-/// 2026-11-24 (design.md §12.9). Saved maps override it. Keys the table doesn't name
+/// 2026-11-24 (keysounds.md §12.9). Saved maps override it. Keys the table doesn't name
 /// go to Normal hitnormal ("ignore … for now").
 pub fn drum_slot(key: u8) -> (SampleSet, Hitsound) {
     use Hitsound::{Clap, Finish, Normal as Hit, Whistle};

@@ -313,7 +313,7 @@ fn trimming_the_start_clears_the_late_peak_badge() {
     assert!(h.query_by_label("Late peak (> 5 ms)").is_none());
 }
 
-/// design.md §15.3: the Sample section's shaping fits the Channel panel in every
+/// localization.md §15.3: the Sample section's shaping fits the Channel panel in every
 /// language at both window sizes (D-203).
 #[test]
 fn sample_shaping_fits_in_every_language() {

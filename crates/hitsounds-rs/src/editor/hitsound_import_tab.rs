@@ -1,5 +1,5 @@
-//! The hitsound import tab of the right dock (D-139, design.md §13.5). It exists only
-//! while an import is pending. Every control sends one change to the session, which
+//! The hitsound import tab of the right dock (D-139, hitsound-import.md §13.5). It exists
+//! only while an import is pending. Every control sends one change to the session, which
 //! plans again, so the ghosts on the timeline and the summary follow at once.
 
 use super::{
@@ -30,8 +30,9 @@ fn count(key: &str, count: usize) -> String {
     i18n::tf(key, &[("count", count.into())])
 }
 
-/// Why a rebuilt hit differs from the difficulty (§13.3), in the user's language.
-/// Sample set and hitsound names are osu! terms and stay as they are (D-153).
+/// Why a rebuilt hit differs from the difficulty (hitsound-import.md §13.3), in the
+/// user's language. Sample set and hitsound names are osu! terms and stay as they are
+/// (D-153).
 fn reason_text(reason: &hs_core::import::plan::DiffReason) -> String {
     use hs_core::import::plan::DiffReason;
     match *reason {
@@ -274,7 +275,7 @@ fn source(ui: &mut Ui, import: &HsImportView, emit: Emit<'_>) {
     });
 }
 
-/// Why a row's home slot is what it is (§13.5).
+/// Why a row's home slot is what it is (hitsound-import.md §13.5).
 fn home_text(row: &HsRowView) -> (String, egui::Color32) {
     // Sample set and hitsound names are osu! terms (D-153).
     let slot = |set| {
@@ -666,7 +667,8 @@ fn sound_row(
                     {
                         ui.label(t::meta(format!("{:.0}%", ch.volume * 100.0), t::DIM));
                     }
-                    // Channel name: editable inline for new channels, label for existing/skipped.
+                    // Channel name: editable inline for new channels, label for
+                    // existing/skipped.
                     let colour = if skipped { t::DIM } else { t::TEXT };
                     if !is_existing && !skipped {
                         let edit_id = ui.make_persistent_id(("hs-name", key));

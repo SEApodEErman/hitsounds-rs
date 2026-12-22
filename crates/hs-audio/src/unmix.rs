@@ -2,7 +2,7 @@
 // Copyright (c) 2026 hitsounds-rs contributors
 // https://github.com/SEApodEErman/hitsounds-rs
 
-//! Taking merged hitsound samples apart (D-136, design.md §13.3).
+//! Taking merged hitsound samples apart (D-136, hitsound-import.md §13.3).
 //!
 //! A played difficulty's custom-index files are often mixes: the hierarchy (D-09)
 //! bakes every source of a moment into one file per slot. [`analyse`] takes the
@@ -26,7 +26,7 @@ pub const ANALYSIS_RATE: u32 = 22_050;
 /// little information.
 pub const MAX_SECONDS: usize = 6;
 
-/// The thresholds of design.md §13.3.
+/// The thresholds of hitsound-import.md §13.3.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     /// Two files are one sound at this normalised correlation or more.
@@ -865,7 +865,7 @@ fn fit_pruned(
 
 /// Whether `file` is the sound `reference` is, by the test [`analyse`] groups copies
 /// with, and if so its gain against it. Matching an import's parts with the open
-/// project's channels uses it (design.md §13.4).
+/// project's channels uses it (hitsound-import.md §13.4).
 pub fn same_sound(
     file: &AudioBuffer,
     reference: &AudioBuffer,
@@ -884,7 +884,7 @@ pub fn same_sound(
         .then(|| (dot(&x.x, &r.x, lag) / r.energy.max(1e-30)) as f32))
 }
 
-/// Finds the sounds, parts and mixes among `inputs` (design.md §13.3).
+/// Finds the sounds, parts and mixes among `inputs` (hitsound-import.md §13.3).
 pub fn analyse(
     inputs: &[AudioBuffer],
     settings: &Settings,

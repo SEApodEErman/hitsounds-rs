@@ -1,6 +1,6 @@
 //! The part of the platform layer (D-164) that macOS and Linux share. What differs
 //! between them is in `macos.rs` and `linux.rs`. Linux keeps the stock window frame,
-//! and macOS draws the top bar under its traffic lights (D-164, design §17.3).
+//! and macOS draws the top bar under its traffic lights (D-164, cross-platform.md §17.3).
 
 use eframe::egui::{Context, Event, Key, Rect, Vec2};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle};
@@ -10,7 +10,7 @@ use std::process::Command;
 
 /// The main window, for the platform calls that need it (the macOS pointer and quit
 /// hook, the X11 pointer). Unlike on Windows, the worker never gets it: its file
-/// dialogs run on the UI thread, parented there (§17.9, `file_dialog`).
+/// dialogs run on the UI thread, parented there (cross-platform.md §17.9, `file_dialog`).
 #[derive(Clone, Copy)]
 pub struct Owner {
     pub(super) window: Option<RawWindowHandle>,
@@ -40,7 +40,8 @@ pub fn set_min_size(_size: Vec2, _pixels_per_point: f32) -> bool {
     false
 }
 
-/// `None`: eframe saves the window size itself on the stock frame (§17.3).
+/// `None`: eframe saves the window size itself on the stock frame (cross-platform.md
+/// cross-platform.md §17.3).
 pub fn restore_rect() -> Option<Rect> {
     None
 }
@@ -147,7 +148,7 @@ pub fn take_pasted_files() -> Vec<PathBuf> {
 }
 
 /// The files on the clipboard: file URLs on macOS (Finder's Copy), `text/uri-list` on
-/// X11 (and on Wayland through XWayland), as best effort (§17.3).
+/// X11 (and on Wayland through XWayland), as best effort (cross-platform.md §17.3).
 fn clipboard_files() -> Vec<PathBuf> {
     arboard::Clipboard::new()
         .and_then(|mut clipboard| clipboard.get().file_list())

@@ -63,7 +63,7 @@ pub(super) struct State {
 
 /// A file dialog that remembers what the user chose, so the server of a network path
 /// they pick is trusted (D-127). Windows opens it here, owned by the main window; the
-/// other OSes open it on the UI thread (§17.9, `file_dialog`).
+/// other OSes open it on the UI thread (cross-platform.md §17.9, `file_dialog`).
 pub(super) struct Picker<'a> {
     spec: Spec,
     picked: &'a RefCell<Vec<PathBuf>>,

@@ -596,7 +596,7 @@ fn pattern_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Comman
             Intent::Editor(EditorAction::ClipsStrip),
         ));
     }
-    // D-183: patterns, on Base.
+    // Patterns are placed on Base only (D-183).
     if project.layer.file.is_none() {
         if cx.editor.is_some_and(|status| status.selected_hits > 0) {
             list.push(Command::text(
@@ -612,7 +612,7 @@ fn pattern_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Comman
             icons::REPEAT,
             Intent::Editor(EditorAction::NewPattern),
         ));
-        // D-206: FL-style clip and pattern commands.
+        // What can be done with the selected clips (D-206).
         if cx.editor.is_some_and(|status| status.selected_clips > 0) {
             list.push(Command::text(
                 "palette-duplicate-clip",

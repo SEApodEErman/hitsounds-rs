@@ -273,7 +273,8 @@ impl Timeline {
     }
 
     /// The field a double-click on a volume point opens over it (D-93). Enter or
-    /// clicking away sets the typed value and Esc keeps the old one, as in D-87.
+    /// clicking away sets the typed value and Esc keeps the old one, as when typing a
+    /// listening level (D-87).
     pub(super) fn volume_entry(
         &mut self,
         ctx: &egui::Context,

@@ -252,7 +252,7 @@ fn the_issue_list_says_where_sample_sets_merge() {
     assert!(base.view.layer.issues.is_empty());
 }
 
-/// design.md §12.6, §12.8: a difficulty's review lists notes on keys the kit lacks, at
+/// keysounds.md §12.6, §12.8: a difficulty's review lists notes on keys the kit lacks, at
 /// moments heard there, and the moments where a sample gets cut short.
 #[test]
 fn the_issue_list_shows_missing_keys_and_samples_cut_short() {

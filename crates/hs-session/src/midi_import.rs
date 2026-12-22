@@ -1,4 +1,4 @@
-//! A MIDI import waiting in the import tab (D-101, design.md §12.9). It keeps the
+//! A MIDI import waiting in the import tab (D-101, keysounds.md §12.9). It keeps the
 //! parsed file, the settings and one choice per source; the session shows the project
 //! as if it were imported, so its notes play and show as ghosts, and the import is one
 //! `Batch` edit when committed.
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 /// The colour a channel with this id gets, from the app's palette.
 pub type ColourFor = fn(ChannelId) -> &'static str;
 
-/// What a mapping row imports into (§12.9).
+/// What a mapping row imports into (keysounds.md §12.9).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Choice {
     Skip,
@@ -67,7 +67,7 @@ pub enum ImportChange {
         choice: Choice,
     },
     KeepLinked(bool),
-    /// Set the offset so the first imported note lands on this time (§12.9).
+    /// Set the offset so the first imported note lands on this time (keysounds.md §12.9).
     AlignFirstNote(f64),
 }
 
@@ -84,15 +84,15 @@ pub struct PendingImport {
     pub layer: Option<String>,
     pub outcome: Result<ImportOutcome, String>,
     /// The library file each drum row's sample was copied from, so a saved mapping
-    /// can use it in the next project (§12.9).
+    /// can use it in the next project (keysounds.md §12.9).
     pub library: BTreeMap<SourceKey, PathBuf>,
     /// The saved mapping applied, if any.
     pub map: Option<String>,
     /// The file's path as a link stores it: relative to the project folder when it is
-    /// inside it (§12.12).
+    /// inside it (keysounds.md §12.12).
     pub stored_path: PathBuf,
-    /// The link whose settings this edits (*Edit link settings*, §12.12): committing
-    /// reloads it with these settings instead of importing from scratch.
+    /// The link whose settings this edits (*Edit link settings*, keysounds.md §12.12):
+    /// committing reloads it with these settings instead of importing from scratch.
     pub link: Option<usize>,
 }
 
@@ -135,8 +135,8 @@ impl PendingImport {
 
     /// One row per source, keeping any choice already made for it. A drum source
     /// goes to an existing sample channel of the same name, else to a new one named
-    /// after its GM key on the user's slot (§12.9); an instrument source goes to an
-    /// existing instrument channel of the same name, else to a new one. In a
+    /// after its GM key on the user's slot (keysounds.md §12.9); an instrument source
+    /// goes to an existing instrument channel of the same name, else to a new one. In a
     /// difficulty, instrument sources are skipped: notes live on the base layer.
     fn default_rows(&self, project: &Project, keep: &[Row]) -> Vec<Row> {
         self.midi
@@ -210,7 +210,8 @@ impl PendingImport {
                 self.rows = self.default_rows(project, &keep);
             }
             ImportChange::Row { source, choice } => {
-                // Notes stay on the base layer (§12.13): a difficulty skips instruments.
+                // Notes stay on the base layer (keysounds.md §12.13): a difficulty skips
+                // instruments.
                 let allowed = self.layer.is_none() || source.is_drum();
                 if let Some(row) = self.rows.iter_mut().find(|r| r.info.key == source)
                     && (allowed || choice == Choice::Skip)
@@ -237,9 +238,9 @@ impl PendingImport {
         self.map = None;
     }
 
-    /// The rows as a saved mapping named `name` (§12.9): each drum key's channel name,
-    /// slot and library sample, and each program's channel name and kit or SoundFont
-    /// preset. Skipped rows are left out.
+    /// The rows as a saved mapping named `name` (keysounds.md §12.9): each drum key's
+    /// channel name, slot and library sample, and each program's channel name and kit or
+    /// SoundFont preset. Skipped rows are left out.
     pub fn to_map(&self, name: &str, project: &Project) -> MidiMap {
         let mut map = MidiMap {
             name: name.to_owned(),
@@ -319,7 +320,8 @@ impl PendingImport {
     }
 
     /// A new sample channel for a drum row playing `sample`, keeping the name and slot
-    /// the row already has for a new channel (§12.9: drop a Browser sample on a row).
+    /// the row already has for a new channel (keysounds.md §12.9: drop a Browser sample
+    /// on a row).
     pub fn with_sample(&self, source: SourceKey, sample: SampleSource) -> Option<Choice> {
         let row = self.rows.iter().find(|r| r.info.key == source)?;
         let SourceKey::Drum { key, .. } = source else {
@@ -479,9 +481,9 @@ impl PendingImport {
         }
     }
 
-    /// Starts from a stored link (*Edit link settings*, §12.12): its settings, and its
-    /// mapping where the channels still exist. Sources the link doesn't know keep their
-    /// defaults.
+    /// Starts from a stored link (*Edit link settings*, keysounds.md §12.12): its
+    /// settings, and its mapping where the channels still exist. Sources the link doesn't
+    /// know keep their defaults.
     pub fn restore_link(&mut self, project: &Project, link: &MidiLink, index: usize) {
         self.settings = link.settings.clone();
         self.rows = self.default_rows(project, &[]);
@@ -526,7 +528,7 @@ impl PendingImport {
     }
 
     /// Edit link settings as one edit: the new channels, then only what changed since
-    /// the link's last import (§12.12), and the link with its new settings.
+    /// the link's last import (keysounds.md §12.12), and the link with its new settings.
     fn reload_edit(&self, project: &Project, colour: ColourFor, index: usize) -> Option<Edit> {
         let old = project.midi_links.get(index)?;
         let mut base = project.clone();
@@ -584,7 +586,7 @@ impl PendingImport {
             let (events, new_notes) = match (&diff, channel.is_instrument()) {
                 (_, true) => (Vec::new(), notes.remove(&id).unwrap_or_default()),
                 // A new channel in a difficulty starts empty on the base layer; its
-                // hits are overrides like the rest (§12.9).
+                // hits are overrides like the rest (keysounds.md §12.9).
                 (Some(_), false) => (Vec::new(), Vec::new()),
                 (None, false) => (
                     hits.iter().filter(|h| h.0 == id).map(|h| h.1).collect(),
@@ -920,7 +922,8 @@ mod tests {
         let rows = &s.import.as_ref().unwrap().rows;
         assert_eq!(rows[0].choice, Choice::Existing(1));
         assert_eq!(rows[1].choice, Choice::Existing(2));
-        // Clearing the map puts the defaults back; default-named channels still match by name.
+        // Clearing the map puts the defaults back; default-named channels still match by
+        // name.
         s.clear_midi_map().unwrap();
         let pending = s.import.as_ref().unwrap();
         assert!(pending.map.is_none());

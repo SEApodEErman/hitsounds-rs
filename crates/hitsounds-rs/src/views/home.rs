@@ -188,7 +188,7 @@ fn setup_row(ui: &mut Ui, available: bool, required: bool, row: SetupRow, emit: 
             );
         }
         // Room for the action as it reads in this language, never less than the usual
-        // column, so a longer button never covers the text (design.md §15.3).
+        // column, so a longer button never covers the text (localization.md §15.3).
         let action = if row.done {
             widgets::text_width(ui, &i18n::t("home-ready"), FontId::monospace(t::META_SIZE))
         } else {

@@ -125,7 +125,7 @@ impl Timeline {
             return;
         }
 
-        // 2. Explorer hover / drop (D-124 + D-147).
+        // 2. The same for a file dragged in from another app (D-124, D-147).
         if let Some(pos) = self.rack.drag
             && g.objects.contains(pos)
             && let Some(slider_time) = self.slider_body_at(canvas, pos)

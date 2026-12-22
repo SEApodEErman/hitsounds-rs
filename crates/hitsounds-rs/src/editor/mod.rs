@@ -156,11 +156,11 @@ pub enum EditorAction {
     Rename(ChannelId),
     Toggle(Panel),
     Show(Panel),
-    /// Open the piano roll on an instrument channel at a time (design.md §12.4).
+    /// Open the piano roll on an instrument channel at a time (keysounds.md §12.4).
     OpenPiano(ChannelId, hs_core::Ms),
     /// Go to a channel's next hit whose sample set is merged (D-134).
     NextMerge(ChannelId),
-    /// Group the selected notes into moments (§12.5).
+    /// Group the selected notes into moments (keysounds.md §12.5).
     GroupNotes,
     /// Seek to the song's start, and show it (D-207).
     GoToStart,
@@ -203,7 +203,7 @@ pub struct Status {
     pub inspector: Option<Tab>,
     pub mixer: bool,
     pub piano: bool,
-    /// Edit commands currently target the piano roll (§12.5).
+    /// Edit commands currently target the piano roll (keysounds.md §12.5).
     pub editing_notes: bool,
     /// Patterns always use timeline hits (D-183).
     pub selected_hits: usize,
@@ -264,7 +264,7 @@ pub struct Editor {
     presets: Option<preset_picker::PresetPicker>,
     /// The toolbar timecode while a time is being typed into it (D-159).
     jump: Option<JumpEdit>,
-    /// How many words the toolbar has room for (D-63, design.md §15.3).
+    /// How many words the toolbar has room for (D-63, localization.md §15.3).
     words: ToolbarFit,
 }
 
@@ -273,7 +273,8 @@ pub struct Editor {
 /// tool names, then the panel names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Words {
-    /// Icons only, packed a little tighter, so the toolbar fits the D-63 minimum window.
+    /// Icons only, packed a little tighter, so the toolbar fits the smallest window
+    /// (D-63).
     Bare,
     Export,
     Captions,
@@ -291,8 +292,8 @@ impl Words {
     ];
 }
 
-/// The toolbar's measured fit (design.md §15.3). Words fold by the room they need in
-/// the language in use rather than at fixed window widths, since a translation can
+/// The toolbar's measured fit (localization.md §15.3). Words fold by the room they need
+/// in the language in use rather than at fixed window widths, since a translation can
 /// run 40 % longer than English. The width each step took when last drawn is kept, so
 /// a step is only guessed (from its text) until it has been seen once.
 struct ToolbarFit {
@@ -494,7 +495,7 @@ impl Editor {
         self.piano.adopt(view);
     }
 
-    /// The piano roll gets first refusal on the shared shortcuts (§12.5).
+    /// The piano roll gets first refusal on the shared shortcuts (keysounds.md §12.5).
     pub fn keys(&mut self, ctx: &Context, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
         if self.piano_open {
             self.piano.keys(ctx, view, clock, &self.timeline, emit);
@@ -553,13 +554,14 @@ impl Editor {
         self.presets = Some(preset_picker::PresetPicker::new(path, target));
     }
 
-    /// A MIDI import started: its tab opens in the right dock (§12.9).
+    /// A MIDI import started: its tab opens in the right dock (keysounds.md §12.9).
     pub fn show_import(&mut self) {
         self.inspector_open = true;
         self.inspector.tab = Tab::Midi;
     }
 
-    /// A hitsound import started: its tab opens in the right dock (§13.5).
+    /// A hitsound import started: its tab opens in the right dock (hitsound-import.md
+    /// hitsound-import.md §13.5).
     pub fn show_hs_import(&mut self) {
         self.inspector_open = true;
         self.inspector.tab = Tab::Hitsounds;
@@ -618,7 +620,8 @@ impl Editor {
                 }
                 (false, _) => self.timeline.clipboard_len(),
                 (true, false) => self.piano.clipboard_len(),
-                (true, true) => 0, // A difficulty only allows removing moments (§12.13).
+                // A difficulty only allows removing moments (keysounds.md §12.13).
+                (true, true) => 0,
             },
             channel: self.timeline.channel,
         }
@@ -715,7 +718,7 @@ impl Editor {
                     Some(change) => {
                         timeline::edit(emit, change);
                         self.timeline.selection.clear();
-                        // D-206: the new pattern is the brush.
+                        // The new pattern is what the strip's clicks place next (D-206).
                         self.timeline.clips.active = Some(view.project.next_pattern_id.max(1));
                         // The new clip must be seen (D-191).
                         self.timeline.show_clips = true;
@@ -727,7 +730,7 @@ impl Editor {
                 Some((change, id)) => {
                     timeline::edit(emit, change);
                     self.timeline.clips.opening = Some(id);
-                    // D-206: a new pattern is the brush.
+                    // The new pattern is what the strip's clicks place next (D-206).
                     self.timeline.clips.active = Some(id);
                     self.timeline.show_clips = true;
                 }
@@ -1032,7 +1035,7 @@ impl Editor {
         if collapse {
             self.browser.collapse_all();
         }
-        // D-206: Samples | Patterns.
+        // The Browser lists samples or patterns, by its tab (D-206).
         match self.browser.tabs(ui) {
             browser::BrowserTab::Samples => {
                 let target = self

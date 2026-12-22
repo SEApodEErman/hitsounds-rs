@@ -1,5 +1,6 @@
-//! The Windows side of the platform layer (D-164). The window frame is D-57: extend
-//! the egui client into the caption while retaining Win32 window styles. Below it
+//! The Windows side of the platform layer (D-164). The app draws its
+//! own title bar (D-57): the egui client extends into the caption, and the Win32 window
+//! styles stay, so snapping and resizing still work. Below it
 //! are the shell, process, time, locale and registry calls the app makes.
 
 use eframe::egui::{Context, Pos2, Rect, Vec2, pos2};
@@ -290,7 +291,8 @@ pub fn maximize_hovered() -> bool {
     STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.max_hover))
 }
 
-/// The window as eframe opens it: the D-57 frame comes from the window procedure.
+/// The window as eframe opens it. Its frame, without a stock title bar (D-57), comes from
+/// the window procedure.
 pub fn window_style(builder: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
     builder
 }

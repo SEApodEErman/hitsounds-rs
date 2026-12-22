@@ -21,7 +21,7 @@ pub enum IssueKind {
     /// A note on a key its kit has no sample for: it makes no sound (D-99).
     MissingKey,
     /// More than 8 playbacks of one file ring at once here, so stable stops the oldest
-    /// (OQ-11, design.md §12.8).
+    /// (OQ-11, keysounds.md §12.8).
     CutShort,
     /// Channels of different sample sets share a sound here, so the lower ones are mixed
     /// into the top one's set (D-09). Listed only when App settings asks (D-125).
@@ -217,7 +217,7 @@ pub struct Lane {
     pub hits: Vec<Ms>,
     pub removed: Vec<Ms>,
     /// The lowest and highest key of an instrument channel's notes, which its mini
-    /// piano roll spreads over (design.md §12.4).
+    /// piano roll spreads over (keysounds.md §12.4).
     pub keys: Option<(u8, u8)>,
 }
 
@@ -438,7 +438,7 @@ impl Layer {
         set_clashes: bool,
         cached_badges: &mut Option<BTreeMap<String, usize>>,
     ) -> Self {
-        // The project as shown, with a pending MIDI import in it (§12.9).
+        // The project as shown, with a pending MIDI import in it (keysounds.md §12.9).
         let shown = session.shown();
         let mut layer = Self::new(
             shown,
@@ -622,7 +622,7 @@ impl Layer {
     }
 
     /// Adds what a difficulty's review lists about how notes and samples sound
-    /// (design.md §12.6, §12.8): notes on keys their kit lacks, at moments heard here,
+    /// (keysounds.md §12.6, §12.8): notes on keys their kit lacks, at moments heard here,
     /// and the moments where the preview cuts a sample short. The base layer has no
     /// issue list, so it gets neither.
     pub fn add_sound_issues(&mut self, missing: &BTreeMap<ChannelId, Vec<NoteKey>>, cut: &[Ms]) {

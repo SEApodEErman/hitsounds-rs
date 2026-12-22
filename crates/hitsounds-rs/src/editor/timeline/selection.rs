@@ -157,7 +157,7 @@ impl Timeline {
             .iter()
             // A channel deleted since the copy is skipped; ids are never reused.
             .filter(|(id, _)| view.layer.rows.contains_key(id))
-            // Notes are written on the base layer only (§12.13).
+            // Notes are written on the base layer only (keysounds.md §12.13).
             .filter(|(id, _)| diff.is_none() || !instrument(*id))
             .filter_map(|&(id, offset)| Some((id, at.checked_add(offset)?)))
             .collect();

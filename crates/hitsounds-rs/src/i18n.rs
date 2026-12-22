@@ -363,7 +363,7 @@ pub fn with_test_catalog<R>(locale: Locale, source: &str, f: impl FnOnce() -> R)
 }
 
 /// [`with_test_catalog`] with `locale`'s own bundled translation, for layout tests
-/// that render real UI in every language (design.md §15.6).
+/// that render real UI in every language (localization.md §15.6).
 #[cfg(test)]
 pub fn with_test_locale<R>(locale: Locale, f: impl FnOnce() -> R) -> R {
     with_test_catalog(locale, locale.source(), f)
@@ -783,7 +783,8 @@ mod tests {
         }
     }
 
-    /// Every `.rs` file under `src/`, editor included (design.md §15.7, Phases 2 and 3).
+    /// Every `.rs` file under `src/`, editor included (localization.md §15.7, Phases 2
+    /// and 3).
     fn sources() -> Vec<(std::path::PathBuf, String)> {
         fn walk(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, String)>) {
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -1165,7 +1166,8 @@ mod tests {
                     );
                     let bind_help =
                         crate::shortcuts::t_for("settings-click-change-and-press-the", macos, os);
-                    // D-124's paste names the OS shortcut; Show in names its file manager.
+                    // Pasting files into the library (D-124) names the OS's shortcut, and
+                    // *Show in* its file manager.
                     let paste = crate::shortcuts::t_for("key-paste", macos, os);
                     let browser = crate::shortcuts::t_for("browser-reveal", macos, os);
                     let shift_drag = crate::shortcuts::t_for("key-shift-drag", macos, os);
@@ -1190,7 +1192,8 @@ mod tests {
                             "{tag}"
                         );
                         assert!(shift_drag.contains('⇧'), "{tag}");
-                        // The Shift of the offset field's arrow keys is named as the Mac does.
+                        // The Shift of the offset field's arrow keys is named as the Mac
+                        // does.
                         assert!(
                             midi_help.contains('⇧') && !midi_help.contains("Shift"),
                             "{tag}: {midi_help}"

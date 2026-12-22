@@ -104,7 +104,7 @@ pub enum Notice {
     LatePeaks {
         files: Vec<String>,
     },
-    /// An instrument channel's notes that make no sound (design.md §12.6).
+    /// An instrument channel's notes that make no sound (keysounds.md §12.6).
     SilentNotes {
         channel: String,
         count: usize,

@@ -122,7 +122,7 @@ fn monitor_at_one(ctx: &Context) -> Option<Vec2> {
     Some(monitor * ctx.zoom_factor())
 }
 
-/// Whether the D-63 minimum window still fits on this monitor at `scale`.
+/// Whether the smallest window (D-63) still fits on this monitor at `scale`.
 pub fn scale_fits(ctx: &Context, scale: f32) -> bool {
     monitor_at_one(ctx).is_none_or(|m| {
         MIN_WIDTH * scale <= m.x * SCALE_MONITOR_SHARE
@@ -148,7 +148,7 @@ pub fn step_scale(ctx: &Context, current: f32, up: bool) -> Option<f32> {
     }
 }
 
-/// The minimum window in points at the current scale: D-63's size, capped to the monitor.
+/// The smallest window in points at the current scale (D-63), no larger than the monitor.
 pub fn min_window(ctx: &Context) -> Vec2 {
     let min = vec2(MIN_WIDTH, MIN_HEIGHT);
     match ctx.input(|i| i.viewport().monitor_size) {
@@ -326,8 +326,9 @@ fn font_definitions(locale: Locale) -> FontDefinitions {
         }
         entry.insert(0, name.into());
     }
-    // IBM Plex Mono lacks macOS modifier glyphs such as ⌘, ⌥ and ⇧ (§17.7); put Inter
-    // right behind it so Monospace covers them before Noto CJK (which lacks ⌥).
+    // IBM Plex Mono lacks macOS modifier glyphs such as ⌘, ⌥ and ⇧ (cross-platform.md
+    // cross-platform.md §17.7); put Inter right behind it so Monospace covers them before
+    // Noto CJK (which lacks ⌥).
     let mono = fonts.families.entry(FontFamily::Monospace).or_default();
     let after_plex = usize::from(mono.first().is_some_and(|n| n == "IBM Plex Mono"));
     mono.insert(after_plex, "Inter".into());

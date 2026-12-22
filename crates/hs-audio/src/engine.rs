@@ -4,7 +4,7 @@
 //! platform). Commands cross over a channel that the audio callback drains without
 //! blocking, and the callback publishes a clock snapshot the UI reads. The mixer
 //! survives stream replacement when the OS invalidates the output device or it goes
-//! away (design §17.6), on every OS.
+//! away (cross-platform.md §17.6), on every OS.
 
 use crate::realtime_mixer::{Mixer, MixerCommand, Retired};
 use crate::{MonitorSource, TransportState};
@@ -76,7 +76,8 @@ struct Output {
     worker: std::thread::Thread,
 }
 
-/// How long to wait before opening the next stream after one failed (§17.6).
+/// How long to wait before opening the next stream after one failed (cross-platform.md
+/// cross-platform.md §17.6).
 ///
 /// A stream that played for a while and then failed, such as headphones pulled out,
 /// is replaced at once. A device that fails right after it opens would otherwise be
@@ -133,8 +134,8 @@ struct Live<S> {
     failed: Arc<AtomicBool>,
 }
 
-/// The one open stream and when to replace it (§17.6). Generic over the stream so the
-/// replacing can be tested without a device.
+/// The one open stream and when to replace it (cross-platform.md §17.6). Generic over the
+/// stream so the replacing can be tested without a device.
 struct Keeper<S> {
     live: Option<Live<S>>,
     backoff: Backoff,
@@ -180,8 +181,8 @@ impl<S> Keeper<S> {
     }
 }
 
-/// Whether an error from the stream means it must be opened again (§17.6), such as
-/// headphones unplugged or PipeWire restarting.
+/// Whether an error from the stream means it must be opened again (cross-platform.md
+/// cross-platform.md §17.6), such as headphones unplugged or PipeWire restarting.
 fn is_device_loss(kind: ErrorKind) -> bool {
     matches!(
         kind,
@@ -371,11 +372,11 @@ fn default_output(rate: Option<u32>) -> Result<(cpal::Device, SupportedStreamCon
     Ok((device, config))
 }
 
-/// The config to open a device with (§17.6): its default when that fits, else the pick
-/// of `choose_config` among the configs it lists. `ranges` lists them, and is called
-/// only when the default doesn't fit, because asking a device for every config it has
-/// is slow on some hosts and needless when the default plays at the right rate.
-/// `default` is the device's default config, or why it has none.
+/// The config to open a device with (cross-platform.md §17.6): its default when that
+/// fits, else the pick of `choose_config` among the configs it lists. `ranges` lists
+/// them, and is called only when the default doesn't fit, because asking a device for
+/// every config it has is slow on some hosts and needless when the default plays at the
+/// right rate. `default` is the device's default config, or why it has none.
 fn config_for(
     default: Result<SupportedStreamConfig, String>,
     ranges: impl FnOnce() -> Vec<SupportedStreamConfigRange>,
@@ -401,7 +402,8 @@ fn fits(config: &SupportedStreamConfig, rate: Option<u32>) -> bool {
     playable(config.sample_format()) && rate.is_none_or(|rate| config.sample_rate() == rate)
 }
 
-/// The sample formats the stream can write, best first (§17.6). DSD is not PCM.
+/// The sample formats the stream can write, best first (cross-platform.md §17.6). DSD is
+/// not PCM.
 const PLAYABLE: [SampleFormat; 12] = [
     SampleFormat::F32,
     SampleFormat::I32,
@@ -421,8 +423,8 @@ fn playable(format: SampleFormat) -> bool {
     PLAYABLE.contains(&format)
 }
 
-/// Picks how to open a device (§17.6). `rate` is the mixer's rate, or `None` before
-/// it has one.
+/// Picks how to open a device (cross-platform.md §17.6). `rate` is the mixer's rate, or
+/// `None` before it has one.
 ///
 /// 1. The device's default config, if the stream can write its format and it runs
 ///    at `rate`.
@@ -496,8 +498,8 @@ fn choose_config(
         })
 }
 
-/// Plays the mixer through a device running at another rate (§17.6), by linear
-/// interpolation between mixer frames. Used only when the device can't run at the
+/// Plays the mixer through a device running at another rate (cross-platform.md §17.6), by
+/// linear interpolation between mixer frames. Used only when the device can't run at the
 /// mixer's rate, such as a replacement device on CoreAudio or ALSA.
 struct RateConverter {
     channels: usize,
@@ -750,7 +752,8 @@ where
                     }
                 }
             },
-            // §17.6: on every OS, such as headphones unplugged or PipeWire restarting.
+            // cross-platform.md §17.6: on every OS, such as headphones unplugged or
+            // PipeWire restarting.
             move |err| report(&failed, &worker, err.kind()),
             None,
         )
@@ -814,7 +817,7 @@ mod tests {
 
     #[test]
     fn closing_does_not_wait_for_a_stuck_driver() {
-        // D-209
+        // A thread the driver holds is left behind, so the app can close (D-209).
         let (answer, driver) = mpsc::channel::<()>();
         let stuck = std::thread::spawn(move || {
             let _ = driver.recv();
@@ -836,7 +839,8 @@ mod tests {
 
     #[test]
     fn a_replacement_device_opens_at_the_mixer_rate_when_it_lists_it() {
-        // §17.6: the mixer ran at 44.1 kHz; the new device defaults to 48 kHz.
+        // cross-platform.md §17.6: the mixer ran at 44.1 kHz; the new device defaults to
+        // 48 kHz.
         let default = config(2, 48_000, SampleFormat::F32);
         let ranges = [
             range(6, 44_100, 48_000, SampleFormat::F32),
@@ -858,7 +862,7 @@ mod tests {
 
     #[test]
     fn a_24_bit_only_device_is_played() {
-        // Some USB interfaces offer 24-bit only (§17.6).
+        // Some USB interfaces offer 24-bit only (cross-platform.md §17.6).
         let default = config(2, 96_000, SampleFormat::I24);
         let chosen = choose_config(Some(default), &[], None).unwrap();
         assert_eq!(summary(&chosen), (2, 96_000, SampleFormat::I24));
@@ -1085,7 +1089,8 @@ mod tests {
         let mut keeper = Keeper::new(live(0), t0);
         let mut opened = vec![t0];
         // Every stream fails the moment it opens, and the worker looks every
-        // millisecond for a minute: without a back-off that is tens of thousands of opens.
+        // millisecond for a minute: without a back-off that is tens of thousands of
+        // opens.
         for ms in 0..60_000 {
             let now = t0 + MS(ms);
             if let Some(stream) = &keeper.live {

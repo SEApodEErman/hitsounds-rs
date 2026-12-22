@@ -17,9 +17,9 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-/// A reload in words: what changed, and what was left alone (§12.12). `offered` says
-/// the file changed and a reload is being offered, rather than done (D-151: one
-/// Fluent message each, so no sentence is pieced together from fragments).
+/// A reload in words: what changed, and what was left alone (keysounds.md §12.12).
+/// `offered` says the file changed and a reload is being offered, rather than done
+/// (D-151: one Fluent message each, so no sentence is pieced together from fragments).
 pub fn reload_summary(r: &hs_session::LinkReport, offered: bool) -> String {
     let count = |key: &str, count: usize| i18n::tf(key, &[("count", count.into())]);
     let mut parts = vec![i18n::tf(
@@ -126,7 +126,7 @@ pub struct ProjectView {
     pub hs_import: Option<Arc<HsImportView>>,
     /// Set when a linked MIDI file changes on disk (D-104).
     pub midi_changed: Arc<AtomicBool>,
-    /// The linked MIDI files' names, by link index, for the menus (§12.12).
+    /// The linked MIDI files' names, by link index, for the menus (keysounds.md §12.12).
     pub links: Vec<String>,
     /// Direct-export backups in `<project>/backups/`, newest first (D-149).
     pub backups: Arc<Vec<hs_export::BackupEntry>>,

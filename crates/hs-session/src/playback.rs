@@ -148,7 +148,7 @@ pub struct Playback {
     render_gen: u64,
     preview_warnings: BTreeSet<String>,
     /// Song times where a playback of the preview takes over a ringing one of the same
-    /// file, as stable does past 8 at once (OQ-11, design.md §12.8).
+    /// file, as stable does past 8 at once (OQ-11, keysounds.md §12.8).
     cut_short: Vec<hs_core::Ms>,
     pub waveform_version: u32,
     /// The song's schedule as last sent, to put back when a pattern loop stops.

@@ -818,7 +818,7 @@ impl Timeline {
     }
 
     pub(super) fn place(&mut self, view: &ProjectView, hit: Hit, emit: Emit<'_>) {
-        // A moment has no pitch: notes are placed in the piano roll (design.md §12.4).
+        // A moment has no pitch: notes are placed in the piano roll (keysounds.md §12.4).
         if view
             .project
             .channel(hit.0)

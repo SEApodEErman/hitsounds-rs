@@ -1,5 +1,5 @@
-//! The import pipeline (§12.10, §12.11): parse → ms → offset → group → snap → round →
-//! merge duplicates. Times stay `f64` until rounding.
+//! The import pipeline (keysounds.md §12.10, §12.11): parse → ms → offset → group → snap
+//! → round → merge duplicates. Times stay `f64` until rounding.
 
 use super::{Midi, MidiError, SourceKey, Timing};
 use crate::grid::{BeatGrid, DIVISORS};
@@ -8,7 +8,8 @@ use crate::{ChannelId, Ms, Note};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Snapping to the base layer's grid (§12.10): on by default, 5 ms (*Claude's call*).
+/// Snapping to the base layer's grid (keysounds.md §12.10): on by default, 5 ms
+/// (*Claude's call*).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Snap {
     pub enabled: bool,
@@ -30,12 +31,12 @@ pub struct ImportSettings {
     pub timing: Timing,
     #[serde(default)]
     pub snap: Snap,
-    /// Grouping leniency for this import (§12.11); 0 disables grouping.
+    /// Grouping leniency for this import (keysounds.md §12.11); 0 disables grouping.
     pub grouping_leniency_ms: f64,
     /// Scale so the loudest note is 100 % (D-98); on by default, as Mapping Tools does.
     #[serde(default = "on")]
     pub scale_velocity: bool,
-    /// Tracks switched to *Drums*, which split into one row per key (§12.9).
+    /// Tracks switched to *Drums*, which split into one row per key (keysounds.md §12.9).
     #[serde(default)]
     pub drum_tracks: BTreeSet<u16>,
 }
@@ -57,7 +58,7 @@ impl ImportSettings {
     }
 }
 
-/// Where a source's notes go (§12.9).
+/// Where a source's notes go (keysounds.md §12.9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
@@ -69,7 +70,7 @@ pub enum Target {
     New(usize),
 }
 
-/// One mapping row as stored in a link: `None` skips the source (§12.15).
+/// One mapping row as stored in a link: `None` skips the source (keysounds.md §12.15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mapping {
     pub source: SourceKey,
@@ -90,11 +91,11 @@ pub struct ImportItem {
     pub time: Ms,
     /// The note, for an instrument source; `None` is a sample hit.
     pub note: Option<Note>,
-    /// Moved by grouping, so the ghosts can mark it (§12.11).
+    /// Moved by grouping, so the ghosts can mark it (keysounds.md §12.11).
     pub grouped: bool,
 }
 
-/// What the import's summary reports (§12.9).
+/// What the import's summary reports (keysounds.md §12.9).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Summary {
     /// Notes in the file whose source is mapped.
@@ -132,11 +133,11 @@ struct Raw {
     volume: f32,
 }
 
-/// Runs an import (§12.10, §12.11). `mapping` gives each source a target; sources it
-/// doesn't name are skipped. `priority` lists the destinations in rack order after the
-/// import (existing channels, then new ones in mapping order): grouping visits notes
-/// in that order, so the highest-priority channel decides a group's time, as at export.
-/// `lines` are the base layer's red lines (map timing and snap) and `song_ms` the
+/// Runs an import (keysounds.md §12.10, §12.11). `mapping` gives each source a target;
+/// sources it doesn't name are skipped. `priority` lists the destinations in rack order
+/// after the import (existing channels, then new ones in mapping order): grouping visits
+/// notes in that order, so the highest-priority channel decides a group's time, as at
+/// export. `lines` are the base layer's red lines (map timing and snap) and `song_ms` the
 /// song's length.
 pub fn import(
     midi: &Midi,
@@ -185,7 +186,8 @@ pub fn import(
         }
     }
 
-    // §12.11: group across every target channel, visited by priority, then time.
+    // keysounds.md §12.11: group across every target channel, visited by priority, then
+    // time.
     let rank: HashMap<Dest, usize> = priority.iter().enumerate().map(|(i, d)| (*d, i)).collect();
     raw.sort_by(|a, b| {
         let ra = rank.get(&a.dest).copied().unwrap_or(usize::MAX);
@@ -198,7 +200,7 @@ pub fn import(
     let mut hits: BTreeMap<(Dest, Ms), ImportItem> = BTreeMap::new();
     let mut notes: BTreeMap<(Dest, Ms, u8), ImportItem> = BTreeMap::new();
     for (time, members) in moments {
-        // A group snaps as one unit (§12.10).
+        // A group snaps as one unit (keysounds.md §12.10).
         let snapped = settings
             .snap
             .enabled
@@ -226,7 +228,8 @@ pub fn import(
         let at = start as Ms;
         for &i in &members {
             let r = &raw[i];
-            // A moved note keeps its end time (§12.11), shifted with its group's snap.
+            // A moved note keeps its end time (keysounds.md §12.11), shifted with its
+            // group's snap.
             let end = (r.end + shift)
                 .round()
                 .clamp(f64::from(Ms::MIN), f64::from(Ms::MAX)) as Ms;
@@ -308,7 +311,8 @@ pub fn first_note_ms(
 /// moment within `leniency`, else starts one at its own time.
 fn zip(raw: &[Raw], leniency: f64) -> Vec<(f64, Vec<usize>)> {
     if leniency <= 0.0 {
-        // Exact grouping only when leniency is 0, without collapsing sub-microsecond diffs.
+        // Exact grouping only when leniency is 0, without collapsing sub-microsecond
+        // diffs.
         let mut by_bits: BTreeMap<u64, usize> = BTreeMap::new();
         let mut moments: Vec<(f64, Vec<usize>)> = Vec::new();
         for (i, r) in raw.iter().enumerate() {

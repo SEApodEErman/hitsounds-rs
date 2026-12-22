@@ -52,7 +52,8 @@ impl State {
         let sample = SampleSource::File { path };
         let id = if let Some((id, mut props)) = target {
             props.sample = sample;
-            props.sample_fx = replaced_sample_fx(props.sample_fx); // D-203
+            // Trims don't fit a new file (D-203).
+            props.sample_fx = replaced_sample_fx(props.sample_fx);
             session.edit(&Edit::SetChannel { id, props })?;
             id
         } else {
@@ -98,7 +99,8 @@ impl State {
         let path = session.import_audio_whole(&file)?;
         self.settings.touch_library_recent(&file);
         props.sample = SampleSource::File { path };
-        props.sample_fx = replaced_sample_fx(props.sample_fx); // D-203
+        // Trims belonged to the old file (D-203).
+        props.sample_fx = replaced_sample_fx(props.sample_fx);
         session.edit(&Edit::SetChannel { id, props })?;
         Ok(Some(Outcome::SelectChannel(id)))
     }

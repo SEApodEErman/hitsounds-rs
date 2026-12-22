@@ -182,17 +182,17 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-go-to-the-start"),
                     k(Shortcut::GoToStart),
                 ),
-                // D-174
+                // The arrow keys step the playhead (D-174).
                 (
                     i18n::t("help-sheet-step-one-snap"),
                     both(Shortcut::SeekBack, Shortcut::SeekForward),
                 ),
-                // D-191
+                // With Shift they step further (D-191).
                 (
                     i18n::t("help-sheet-step-four-snaps"),
                     both(Shortcut::SeekBackFar, Shortcut::SeekForwardFar),
                 ),
-                // D-159
+                // The osu! editor's bookmarks (D-159).
                 (
                     i18n::t("help-sheet-previous-next-bookmark"),
                     both(Shortcut::PreviousBookmark, Shortcut::NextBookmark),
@@ -234,7 +234,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-volume"),
                     text(i18n::t("help-sheet-drag-the-knob")),
                 ),
-                // D-200
+                // The volume knob: typed values and the wheel (D-200, D-205).
                 (
                     i18n::t("rail-set-volume"),
                     text(i18n::t("help-sheet-volume-entry")),
@@ -263,7 +263,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-scroll-channels"),
                     text(i18n::t("help-sheet-wheel-over-the-rack")),
                 ),
-                // D-176
+                // Row heights (D-176).
                 (
                     i18n::t("help-sheet-resize-a-row"),
                     text(i18n::t("help-sheet-drag-its-bottom-edge")),
@@ -274,7 +274,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
             ],
         ),
-        // D-177, D-185
+        // Channel groups (D-177, D-185).
         (
             i18n::t("help-sheet-groups"),
             vec![
@@ -296,7 +296,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                 ),
             ],
         ),
-        // D-181, D-183
+        // Patterns and clips (D-181, D-183).
         (
             i18n::t("channel-sample"),
             vec![
@@ -373,7 +373,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-place-pattern"),
                     text(i18n::t("help-sheet-right-click-the-clips-strip")),
                 ),
-                // D-206
+                // Placing the active pattern on the Clips strip (D-206).
                 (
                     i18n::t("help-sheet-stamp-pattern"),
                     text(i18n::t("help-sheet-click-or-paint-the-clips-strip")),
@@ -413,7 +413,7 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("help-sheet-delete-a-point"),
                     text(i18n::t("help-sheet-right-click-it")),
                 ),
-                // D-179
+                // A channel's own volume curve (D-179).
                 (
                     i18n::t("help-sheet-volume-curve"),
                     text(i18n::t("help-sheet-channel-settings-volume-curve")),

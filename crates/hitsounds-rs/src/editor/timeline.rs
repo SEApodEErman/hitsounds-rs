@@ -121,8 +121,9 @@ impl Tool {
 
 pub struct Timeline {
     pub channel: Option<ChannelId>,
-    /// Last editing surface (§12.5). Seeking and picking a channel are navigation,
-    /// so they leave the clipboard target alone even if egui moves keyboard focus.
+    /// Last editing surface (keysounds.md §12.5). Seeking and picking a channel are
+    /// navigation, so they leave the clipboard target alone even if egui moves keyboard
+    /// focus.
     pub(super) editing_notes: bool,
     pub tool: Tool,
     pub selection: BTreeSet<Hit>,
@@ -131,7 +132,8 @@ pub struct Timeline {
     pub slider_bodies: BTreeSet<Ms>,
     /// Slider body currently highlighted by a dragged audio file (D-147).
     pub(crate) drop_slider: Option<Ms>,
-    /// Pending 2-button Slide / Whistle choice after dropping a file onto a slider body (D-147).
+    /// Pending 2-button Slide / Whistle choice after dropping a file onto a slider body
+    /// (D-147).
     slider_drop: Option<SliderDrop>,
     pub issue: Option<Issue>,
     pub divisor: u32,
@@ -145,7 +147,8 @@ pub struct Timeline {
     /// The song overview moves only the view and leaves the playhead alone (D-194,
     /// issue #4). The app copies it from App settings every frame.
     pub lock_playhead: bool,
-    /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch (D-92).
+    /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch
+    /// (D-92).
     pub show_wave: bool,
     /// The Clips strip shows on Base once there is a pattern (D-181); View can hide it
     /// to give the lanes its height (D-191).
@@ -168,7 +171,8 @@ pub struct Timeline {
     pub(crate) viewport: Viewport,
     tween: Option<Zoom>,
     wheel_carry: f32,
-    /// The last wheel seek: where it went (ms) and when (UI seconds), D-92.
+    /// The last wheel seek: where it went (ms) and when (UI seconds). The next turn soon
+    /// after goes on from there, not from the playhead (D-92).
     wheel_seek: Option<(f64, f64)>,
     width: f32,
     /// The height of the lanes last frame, to tell whether a channel's row is in view.
@@ -179,7 +183,7 @@ pub struct Timeline {
     last_position: f64,
     /// Every channel is muted from the mixer (D-77), so no mute light is lit.
     pub all_muted: bool,
-    /// Copied hits as (channel, ms after the earliest copied hit), D-88. It outlives
+    /// Copied hits as (channel, ms after the earliest copied hit) (D-88). It outlives
     /// layer switches, so hits copy between the base layer and difficulties.
     clipboard: Vec<Hit>,
     /// The notes of copied instrument moments, timed like `clipboard`, so a paste
@@ -189,7 +193,8 @@ pub struct Timeline {
     /// egui-winit sends no paste event for Ctrl+V at all.
     clipboard_text: Option<String>,
     /// A click on a volume point, shown at once but sent only once the double-click
-    /// time has passed, so a double-click types a value instead of switching twice (D-93).
+    /// time has passed, so a double-click types a value instead of switching twice
+    /// (D-93).
     pending_toggle: Option<PendingToggle>,
     /// The volume point whose value is being typed after a double-click on it (D-93).
     volume_entry: Option<VolumeEntry>,
@@ -323,7 +328,8 @@ impl Timeline {
             self.issue = None;
             self.object = None;
         }
-        // Drop any in-flight gesture or context menu that may hold stale channel rows/indices.
+        // Drop any in-flight gesture or context menu that may hold stale channel
+        // rows/indices.
         let gesture_stale = match &self.gesture {
             Some(Gesture::Paint { channel, row, .. }) => {
                 view.project.channels.get(*row).map(|c| c.id) != Some(*channel)
@@ -376,7 +382,7 @@ impl Timeline {
             .map(Some)
         });
         match pressed {
-            // D-206: Escape leaves Edit in place first.
+            // Escape leaves Edit in place before it clears the selection (D-206).
             Some(None) if self.clips.in_place.is_some() => self.clips.in_place = None,
             // The wider waveform window floats over everything else (D-203).
             Some(None) if super::inspector::close_expanded(ctx) => {}
