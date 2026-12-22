@@ -76,10 +76,19 @@ Active and planned milestones live here; each larger planned feature gets its ow
   in a folder, a long-path-aware Windows manifest), mixer faders that turn with the
   mouse wheel (D-200) and the mascot app icon (D-201). Same project format 4 as 1.3.0.
   A `1.3.2` install picks it up on every OS (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.4.0`; the user reviews the drafted notes and publishes,
-  then run `tools/publish-wiki.ps1`.
+- [x] Push `main` and tag `v1.4.0`; published.
 - [ ] The hand checks in [roadmap/large-libraries.md](roadmap/large-libraries.md) (the
   user may ship before them, as for v1.2.0).
+
+## v1.5.0 release
+- [x] Version `1.5.0` (2026-12-22): a custom default hitnormal and fallback (D-202),
+  sample shaping (D-203), edge auto-scroll and exact volumes (D-204, D-205, D-207),
+  FL-style patterns (D-206), licences for everything shipped (D-208) and a warning when
+  there is no audio device (D-209), with shorter wiki pages and new screenshots.
+  **Project format 5**: 1.4.0 and older can't open a project saved by 1.5.0. A `1.4.0`
+  install picks it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.5.0`; the user reviews the drafted notes and publishes,
+  then run `tools/publish-wiki.ps1`.
 
 ## Planned milestones
 
