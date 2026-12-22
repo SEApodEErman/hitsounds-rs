@@ -1,32 +1,28 @@
 //! Step one: works out every difficulty and sample file in memory, and verifies them.
 
 use super::{
-    DiffExport, DiffStats, ExportPlan, SampleFile,
-    hitsound_diff::{base_document, base_file_name, base_template, hitsound_only},
+    ExportPlan,
+    difficulty::{Rules, SampleNeeds, write_difficulty},
+    hitsound_diff::{Template, base_document, base_file_name, base_template},
     manifest::Manifest,
-    samples::{blank_sample, sample_file, single_source},
+    samples::render_slot,
     write::audio_filename,
 };
 use crate::diff_plan::{DiffPlan, apply_body_anti_leakage, build_schema};
 use crate::notice::Notice;
 use crate::same_file::same_file;
-use crate::sample_checks::{SampleIssue, auto_fix_with, is_sustained_stem};
-use crate::sample_library::{SampleLibrary, describe};
+use crate::sample_checks::SampleIssue;
+use crate::sample_library::SampleLibrary;
 use crate::sample_names::{SampleName, parse_sample_name};
-use crate::simulate::edge_sounds;
-use crate::slider_sounds::{self, SliderPlaying};
-use crate::write_hits::apply_hits_with_default;
-use hs_core::import::general_sample_set;
-use hs_core::packing::{self, CustomIndex, SliderSound, Source, SourceMix};
+use crate::slider_sounds;
+use hs_core::packing;
 use hs_core::paths::{claim_owned, name_key, owns, same_file_name};
 use hs_core::project::WriteMode;
-use hs_core::projection::{DiffTimeline, EdgeKind, HitKind, Target, Warning};
-use hs_core::resolve::Playing;
-use hs_core::{DiffProfile, Project, SliderSample};
-use osu_format::sample::sample_file_stem;
-use osu_format::{Hitsound, OsuDocument, SampleSet};
+use hs_core::projection::DiffTimeline;
+use hs_core::{DiffProfile, Project};
+use osu_format::OsuDocument;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 /// A sample file in the mapset that hitsounds-rs did not write.
 struct Foreign {
@@ -34,16 +30,15 @@ struct Foreign {
     name: SampleName,
 }
 
-struct Prepared<'a> {
+pub(super) struct Prepared<'a> {
     /// `None` for the base hitsound difficulty (D-95).
-    profile: Option<&'a DiffProfile>,
-    file: String,
-    label: String,
-    original: String,
-    doc: OsuDocument,
-    plan: DiffPlan,
+    pub profile: Option<&'a DiffProfile>,
+    pub file: String,
+    pub label: String,
+    pub original: String,
+    pub doc: OsuDocument,
+    pub plan: DiffPlan,
 }
-
 pub(crate) fn osu_file(file: &str) -> bool {
     let mut parts = Path::new(file).components();
     matches!(parts.next(), Some(Component::Normal(part)) if part == file)
@@ -110,28 +105,12 @@ pub(crate) fn existing_samples(
     samples
 }
 
-fn expected_sounds(r: &packing::ResolvedPackage, index: u32) -> Vec<Playing> {
-    let mut out = vec![Playing {
-        set: r.normal_set,
-        sound: Hitsound::Normal,
-        index,
-        volume: r.volume,
-    }];
-    for (on, sound) in [
-        (r.whistle, Hitsound::Whistle),
-        (r.finish, Hitsound::Finish),
-        (r.clap, Hitsound::Clap),
-    ] {
-        if on {
-            out.push(Playing {
-                set: r.addition_set,
-                sound,
-                index,
-                volume: r.volume,
-            });
-        }
-    }
-    out
+/// What the difficulties this export doesn't write still use. Their sample files stay.
+#[derive(Default)]
+struct InUse {
+    indices: BTreeSet<u32>,
+    /// Song files named like samples are never treated as ours, in any difficulty.
+    audio: BTreeSet<PathBuf>,
 }
 
 /// Plans an export of every enabled difficulty. Reads the mapset, writes nothing.
@@ -245,40 +224,12 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         .inputs
         .keys()
         .filter(|file| osu_file(file) && !enabled.contains(file.as_str()) && !ours_or_written(file))
+        .cloned()
         .collect();
-    let mut retained_indices = BTreeSet::new();
-    let mut protected_audio = BTreeSet::new();
-    for file in &unchanged {
-        let parsed = std::fs::read_to_string(mapset.join(file))
-            .ok()
-            .and_then(|text| {
-                let doc = OsuDocument::parse(&text);
-                protected_audio.extend(audio_filename(&doc));
-                Some((doc.timing_points().ok()?, doc.hit_objects().ok()?))
-            });
-        if direct && !take_over {
-            if let Some((points, objects)) = parsed {
-                retained_indices.extend(points.iter().map(|t| t.sample_index).filter(|&i| i != 0));
-                retained_indices.extend(
-                    objects
-                        .iter()
-                        .map(|o| o.hit_sample.index)
-                        .filter(|&i| i != 0),
-                );
-            } else {
-                retained_indices.extend(
-                    out.inputs
-                        .keys()
-                        .filter_map(|f| parse_sample_name(f).map(|n| n.index)),
-                );
-                out.warnings.push(Notice::UsageUnknown {
-                    file: file.to_string(),
-                });
-            }
-        }
-    }
+    // The song files of every difficulty end up in here too, written or not.
+    let mut in_use = still_in_use(mapset, &unchanged, direct && !take_over, &mut out);
     // Index numbers that already mean something in this mapset are never reused (D-38).
-    let mut reserved = retained_indices.clone();
+    let mut reserved = in_use.indices.clone();
     if !take_over {
         reserved.extend(foreign.iter().map(|f| f.name.index));
     }
@@ -296,104 +247,22 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         if !seen_diffs.insert(key) {
             continue;
         }
-        if !osu_file(&profile.file) || !out.inputs.contains_key(&profile.file) {
-            out.problems.push(Notice::NotADifficulty {
-                file: profile.file.clone(),
-            });
-            continue;
-        }
-        let original = match std::fs::read(mapset.join(&profile.file)).map(String::from_utf8) {
-            Ok(Ok(text)) => text,
-            Ok(Err(_)) => {
-                out.problems.push(Notice::NotUtf8 {
-                    file: profile.file.clone(),
-                });
-                continue;
-            }
-            Err(e) => {
-                out.problems.push(Notice::FileFailed {
-                    file: profile.file.clone(),
-                    detail: e.to_string(),
-                });
-                continue;
-            }
-        };
-        let doc = OsuDocument::parse(&original);
-        if doc.format_version().is_none() {
-            out.problems
-                .push(Notice::NoFormatHeader { file: file.clone() });
-            continue;
-        }
-        if !matches!(doc.value("General", "Mode"), None | Some("0") | Some("2")) {
-            out.problems.push(Notice::UnsupportedMode {
-                file: profile.file.clone(),
-            });
-            continue;
-        }
-        match DiffTimeline::from_document(&doc) {
-            Ok(timeline) => {
-                protected_audio.extend(audio_filename(&doc));
-                let plan = DiffPlan::for_diff(project, profile, timeline);
-                if direct
-                    && doc.format_version().is_some_and(|version| version < 14)
-                    && !plan.bodies.is_empty()
-                {
-                    out.problems
-                        .push(Notice::SliderBodiesNeedV14 { file: file.clone() });
-                }
-                prepared.push(Prepared {
-                    profile: Some(profile),
-                    file: profile.file.clone(),
-                    label: profile.label.clone(),
-                    original,
-                    doc,
-                    plan,
-                });
-            }
-            Err(e) => out.problems.push(Notice::FileFailed {
-                file: profile.file.clone(),
-                detail: e.to_string(),
-            }),
-        }
+        prepared.extend(read_difficulty(
+            project,
+            profile,
+            direct,
+            &mut in_use,
+            &mut out,
+        ));
     }
     match base {
-        Some(Ok(template)) => {
-            let plan = DiffPlan::for_base(project, Some(&template.timeline));
-            let file = base_file_name(&template.file);
-            // Ours, if it is the file this export writes, under its own spelling of the name.
-            // osu! reads names by `name_key`, so that is the test, as it is for samples.
-            let key = name_key(&file);
-            let ours = owned_base.clone().filter(|o| name_key(o) == key);
-            // Any other file that osu! would take for it, which only differs in case or
-            // Unicode form, is not ours: it is another file on disk (a listing never holds
-            // two names for one file), so the export is blocked rather than writing beside
-            // it or over it (D-166).
-            let other = out
-                .inputs
-                .keys()
-                .find(|f| name_key(f) == key && Some(*f) != ours.as_ref())
-                .cloned();
-            if plan.timeline.edges.is_empty() {
-                out.problems.push(Notice::BaseHasNoHits);
-            } else if direct && let Some(other) = other {
-                out.problems.push(Notice::BaseFileForeign { file: other });
-            } else {
-                let file = ours.clone().filter(|_| direct).unwrap_or(file);
-                let original = if direct && ours.is_some() {
-                    std::fs::read_to_string(mapset.join(&file)).unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                prepared.push(Prepared {
-                    profile: None,
-                    file,
-                    label: "Base hitsound difficulty".into(),
-                    original,
-                    doc: base_document(&template.doc, &plan.timeline),
-                    plan,
-                });
-            }
-        }
+        Some(Ok(template)) => prepared.extend(prepare_base(
+            project,
+            &template,
+            owned_base.as_deref(),
+            direct,
+            &mut out,
+        )),
         Some(Err(problem)) => out.problems.push(problem),
         None => {}
     }
@@ -410,7 +279,8 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     if project.diffs.iter().all(|d| !d.enabled) && !settings.base_hitsound_diff {
         out.problems.push(Notice::NothingEnabled);
     }
-    let protected_audio: BTreeSet<_> = protected_audio
+    let protected_audio: BTreeSet<_> = in_use
+        .audio
         .iter()
         .filter_map(|path| path.to_str())
         .filter(|name| parse_sample_name(name).is_some())
@@ -445,447 +315,25 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         &crate::diff_plan::default_fill_sets(default_hitnormal, false),
         None,
     );
-    let mut base_indices: BTreeSet<u32> = BTreeSet::new();
 
-    // Files the export needs, by name, with the content of each.
-    // Keyed by file stem (`soft-hitclap2`). The extension follows the export format and
-    // is chosen when the file is rendered (D-69).
-    let mut needed: BTreeMap<String, BTreeSet<SourceMix>> = BTreeMap::new();
-    let mut default_sliders: BTreeMap<String, BTreeSet<SourceMix>> = BTreeMap::new();
-    let mut used_indices: BTreeSet<u32> = BTreeSet::new();
-
+    let rules = Rules {
+        project,
+        direct,
+        schema: &schema,
+        unfilled: &unfilled,
+        default_fill: default_fill.as_ref(),
+        previous_sliders: &previous_sliders,
+    };
+    let mut needs = SampleNeeds::default();
     for p in &prepared {
-        let file = &p.file;
-        let indices = match packing::assign(&p.plan.resolved, &schema) {
-            Ok(i) => i,
-            Err(e) => {
-                out.problems.push(Notice::FileFailed {
-                    file: file.clone(),
-                    detail: e.to_string(),
-                });
-                continue;
-            }
-        };
-        used_indices.extend(indices.iter().copied());
-        if p.profile.is_none() {
-            base_indices.extend(indices.iter().copied());
-        }
-        let hits = p.plan.written_hits(p.profile, &indices);
-
-        let (mut objects, mut points) = match (p.doc.hit_objects(), p.doc.timing_points()) {
-            (Ok(o), Ok(t)) => (o, t),
-            (Err(e), _) | (_, Err(e)) => {
-                out.problems.push(Notice::FileFailed {
-                    file: file.clone(),
-                    detail: e.to_string(),
-                });
-                continue;
-            }
-        };
-        let before: Vec<String> = objects.iter().map(|o| o.serialize()).collect();
-        let greenlines_before = points.iter().filter(|t| !t.uninherited).count();
-        previous_sliders.restore(file, &mut objects, &mut points);
-        let body_fields: Vec<_> = objects
-            .iter()
-            .map(slider_sounds::BodyFields::read)
-            .collect();
-        let general_set = general_sample_set(&p.doc);
-        apply_hits_with_default(
-            &p.plan.timeline,
-            &mut objects,
-            &mut points,
-            &hits,
-            &schema,
-            general_set,
-            default_fill.as_ref(),
-        );
-        let expected_edges = edge_sounds(&p.plan.timeline, &objects, &points, general_set);
-        if direct && p.profile.is_some() {
-            let mid_edits = slider_sounds::apply(
-                &p.plan.timeline,
-                &mut objects,
-                &mut points,
-                &p.plan.bodies,
-                &p.plan.resolved,
-                &indices,
-                general_set,
-            );
-            out.sliders.remember_bodies(file, &body_fields, &objects);
-            out.sliders.remember_mid_points(file, mid_edits);
-        } else if !p.plan.bodies.is_empty() {
-            out.warnings
-                .push(Notice::BodiesNeedDirect { file: file.clone() });
-        }
-        // D-80: drop greenlines that change nothing. The verification below reads the
-        // cleaned text back, so it checks that every edge still sounds the same.
-        let greenlines_removed = if settings.remove_redundant_greenlines {
-            osu_format::timing::remove_redundant(&mut points)
-        } else {
-            0
-        };
-        let objects_changed = objects
-            .iter()
-            .zip(&before)
-            .filter(|(o, b)| &o.serialize() != *b)
-            .count();
-        let greenlines_after = points.iter().filter(|t| !t.uninherited).count();
-
-        let mut new_doc = p.doc.clone();
-        new_doc.set_timing_points(&points);
-        new_doc.set_hit_objects(&objects);
-        let direct_text = new_doc.serialize();
-
-        // Verify: read the written text back and resolve every edge with stable's rules.
-        let check = OsuDocument::parse(&direct_text);
-        let (sounds, written_objects, written_points) = match (
-            DiffTimeline::from_document(&check),
-            check.hit_objects(),
-            check.timing_points(),
-        ) {
-            (Ok(tl), Ok(o), Ok(t))
-                if tl.edges == p.plan.timeline.edges && tl.ticks == p.plan.timeline.ticks =>
-            {
-                (edge_sounds(&tl, &o, &t, general_set), o, t)
-            }
-            _ => {
-                out.problems
-                    .push(Notice::ReadBackFailed { file: file.clone() });
-                continue;
-            }
-        };
-        if let Some(edge) = sounds
-            .iter()
-            .zip(expected_edges)
-            .position(|(now, before)| *now != before)
-        {
-            out.problems.push(Notice::SliderInterference {
-                file: file.clone(),
-                time: p.plan.timeline.edges[edge].time,
-            });
-        }
-        let mut mismatches = 0;
-        for (r, &index) in p.plan.resolved.iter().zip(&indices) {
-            let Target::Edge(edge) = r.target else {
-                continue;
-            };
-            let expected = expected_sounds(r, index);
-            let ok = if p.plan.body_only_edges.contains(&edge) {
-                // D-144: empty slider heads promoted solely for a custom SliderBody
-                // preserve the active greenline volume.
-                sounds[edge].len() == expected.len()
-                    && sounds[edge]
-                        .iter()
-                        .zip(&expected)
-                        .all(|(a, b)| a.set == b.set && a.sound == b.sound && a.index == b.index)
-            } else {
-                sounds[edge] == expected
-            };
-            if !ok {
-                mismatches += 1;
-                if mismatches <= 3 {
-                    out.problems.push(Notice::VerificationFailed {
-                        file: file.clone(),
-                        time: r.time,
-                    });
-                }
-            }
-        }
-        if mismatches > 3 {
-            out.problems.push(Notice::MoreVerificationFailures {
-                file: file.clone(),
-                count: mismatches - 3,
-            });
-        }
-        for hit in &hits {
-            let Some(sound) = sounds[hit.edge].first() else {
-                continue;
-            };
-            if hit.index.is_some_and(|index| sound.index != index)
-                || hit.volume.is_some_and(|volume| sound.volume != volume)
-            {
-                out.problems.push(Notice::TimingConflict {
-                    file: file.clone(),
-                    time: p.plan.timeline.edges[hit.edge].time,
-                });
-                break;
-            }
-        }
-
-        // Every sound that plays decides which files must exist. A muted end looks at
-        // the unfilled schema: it never promotes a default-filled hitnormal on its own
-        // (D-202). It still plays that file in game when another hit needs it.
-        let muted = p.plan.muted_edges();
-        for (edge, edge_sounds_now) in sounds.iter().enumerate() {
-            let lookup = if muted.contains(&edge) {
-                &unfilled
-            } else {
-                &schema
-            };
-            for playing in edge_sounds_now {
-                if playing.index == 0 {
-                    continue;
-                }
-                let Some(slot) = sample_file_stem(playing.set, playing.sound, 1) else {
-                    continue;
-                };
-                let mixes = lookup
-                    .iter()
-                    .find(|c| c.index == Some(playing.index))
-                    .and_then(|c| c.slots.get(&slot));
-                if let Some(mixes) =
-                    mixes.filter(|m| !m.is_empty() && CustomIndex::needs_file(&slot, m))
-                    && let Some(stem) = sample_file_stem(playing.set, playing.sound, playing.index)
-                {
-                    needed.insert(stem, mixes.clone());
-                }
-            }
-        }
-
-        let tl = &p.plan.timeline;
-        let mut tick_circles = Vec::new();
-        for (tick, hit, index) in slider_sounds::assigned_ticks(tl, &p.plan.resolved, &indices) {
-            let expected = SliderPlaying {
-                set: hit.normal_set,
-                sound: SliderSound::Tick,
-                index,
-                volume: hit.volume,
-            };
-            let stem = if direct {
-                let played =
-                    slider_sounds::tick_at(tick, &written_objects, &written_points, general_set);
-                if played != expected {
-                    out.problems.push(Notice::TickMismatch {
-                        file: file.clone(),
-                        time: tick.time,
-                    });
-                    continue;
-                }
-                out.sliders.tick_indices.insert(index);
-                expected.stem()
-            } else {
-                tick_circles.push((tick.time, expected));
-                sample_file_stem(hit.normal_set, Hitsound::Normal, index)
-            };
-            let tick_slot = SliderSound::Tick.stem(hit.normal_set, 1);
-            if let Some(stem) = stem
-                && let Some(slot) = tick_slot.as_deref()
-                && let Some(mixes) = hit.requirement.slots.get(slot)
-            {
-                needed.insert(stem, mixes.clone());
-            }
-        }
-        let mut record_default_slider = |playing: SliderPlaying| {
-            if playing.index == 0 {
-                return;
-            }
-            let Some(stem) = playing.stem() else {
-                return;
-            };
-            match settings.slider_samples.resolve(playing.sound, playing.set) {
-                SliderSample::SkinDefault => {}
-                sample @ (SliderSample::Silent | SliderSample::File { .. }) => {
-                    default_sliders.entry(stem).or_insert_with(|| {
-                        BTreeSet::from([sample.to_source_mix(playing.set, playing.sound)])
-                    });
-                }
-            }
-        };
-        if direct {
-            let slide_spans = slider_sounds::slides_with_object(
-                tl,
-                &written_objects,
-                &written_points,
-                general_set,
-            );
-            for &(_, _, _, playing) in &slide_spans {
-                if playing.index == 0 {
-                    continue;
-                }
-                let Some(slot) = playing.sound.stem(playing.set, 1) else {
-                    continue;
-                };
-                let mixes = schema
-                    .iter()
-                    .find(|c| c.index == Some(playing.index))
-                    .and_then(|c| c.slots.get(&slot));
-                if let Some(mixes) = mixes {
-                    if !mixes.is_empty()
-                        && CustomIndex::needs_file(&slot, mixes)
-                        && let Some(stem) = playing.stem()
-                    {
-                        needed.insert(stem, mixes.clone());
-                    }
-                } else {
-                    record_default_slider(playing);
-                }
-            }
-            for &tick in &tl.ticks {
-                record_default_slider(slider_sounds::tick_at(
-                    tick,
-                    &written_objects,
-                    &written_points,
-                    general_set,
-                ));
-            }
-            // D-144: verify every custom SliderBody span resolved to its intended sample.
-            // A tail greenline within `apply_hits`'s 2 ms fuzziness activates up to
-            // `HITSOUND_LOOKAHEAD_MS + 2` ms before `tail_time`, matching `slider_sounds::apply`'s
-            // mid-slider tail guard.
-            const TAIL_VERIFY_GUARD_MS: hs_core::Ms =
-                osu_format::timing::HITSOUND_LOOKAHEAD_MS as hs_core::Ms + 2;
-            let slider_ends: BTreeMap<usize, hs_core::Ms> = tl
-                .edges
-                .iter()
-                .filter(|e| e.kind == EdgeKind::SliderTail)
-                .map(|e| (e.object, e.time))
-                .collect();
-            let slider_heads: BTreeMap<usize, hs_core::Ms> = tl
-                .edges
-                .iter()
-                .filter(|e| e.kind == EdgeKind::SliderHead)
-                .map(|e| (e.object, e.time))
-                .collect();
-            for (&object, body) in &p.plan.bodies {
-                if !body.has_custom_sample() {
-                    continue;
-                }
-                let (Some(&head_time), Some(&tail_time)) =
-                    (slider_heads.get(&object), slider_ends.get(&object))
-                else {
-                    continue;
-                };
-                if tail_time <= head_time {
-                    continue;
-                }
-                let checks = [
-                    body.slide.as_ref().map(|s| (SliderSound::Slide, s)),
-                    body.whistle
-                        .then_some(body.whistle_sample.as_ref())
-                        .flatten()
-                        .map(|s| (SliderSound::Whistle, s)),
-                ];
-                for (sound, sample) in checks.into_iter().flatten() {
-                    let mut spans: Vec<_> = slide_spans
-                        .iter()
-                        .filter(|&&(obj, start, _, pl)| {
-                            obj == object
-                                && pl.sound == sound
-                                && start < tail_time - TAIL_VERIFY_GUARD_MS
-                        })
-                        .collect();
-                    if spans.is_empty() {
-                        spans = slide_spans
-                            .iter()
-                            .filter(|&&(obj, start, _, pl)| {
-                                obj == object && pl.sound == sound && start == head_time
-                            })
-                            .collect();
-                    }
-                    let mismatch = if spans.is_empty() {
-                        Some("no playing slider segment".to_owned())
-                    } else {
-                        spans.iter().find_map(|&&(_, start, _, pl)| {
-                            if body.sample_set != SampleSet::Auto && pl.set != body.sample_set {
-                                return Some(format!(
-                                    "at {start} ms resolved set {:?} instead of {:?}",
-                                    pl.set, body.sample_set
-                                ));
-                            }
-                            if pl.index == 0 {
-                                return Some(format!("at {start} ms fell back to skin index 0"));
-                            }
-                            let expected = BTreeSet::from([sample.to_source_mix(pl.set, sound)]);
-                            let Some(slot) = sound.stem(pl.set, 1) else {
-                                return Some(format!("at {start} ms had invalid set {:?}", pl.set));
-                            };
-                            if !CustomIndex::needs_file(&slot, &expected) {
-                                return pl.stem().and_then(|st| {
-                                    (needed.contains_key(&st) || default_sliders.contains_key(&st))
-                                        .then(|| {
-                                            format!(
-                                                "at {start} ms wrote {st} instead of skin default"
-                                            )
-                                        })
-                                });
-                            }
-                            let ok = pl
-                                .stem()
-                                .and_then(|st| needed.get(&st))
-                                .is_some_and(|got| got == &expected);
-                            (!ok).then(|| {
-                                format!(
-                                    "at {start} ms played {:?} idx {} ({})",
-                                    pl.set,
-                                    pl.index,
-                                    pl.stem().unwrap_or_default()
-                                )
-                            })
-                        })
-                    };
-                    if let Some(reason) = mismatch {
-                        out.problems.push(Notice::SliderBodyMismatch {
-                            file: file.clone(),
-                            time: head_time,
-                            reason,
-                        });
-                    }
-                }
-            }
-        }
-
-        let count = |kind: HitKind| {
-            p.plan
-                .projection
-                .hits
-                .iter()
-                .filter(|h| h.kind == kind && matches!(h.target, Target::Edge(_)))
-                .count()
-        };
-        let stats = DiffStats {
-            edges: p.plan.timeline.edges.len(),
-            matched: count(HitKind::Matched),
-            fallback: count(HitKind::Fallback),
-            muted: count(HitKind::Muted),
-            empty: count(HitKind::Empty),
-            orphaned: p
-                .plan
-                .projection
-                .warnings
-                .iter()
-                .filter(|w| matches!(w, Warning::Orphaned { .. }))
-                .count(),
-            ticks: p
-                .plan
-                .resolved
-                .iter()
-                .filter(|r| matches!(r.target, Target::Tick(_)))
-                .count(),
-            slider_bodies: p.plan.bodies.len(),
-            objects_changed,
-            greenlines_before,
-            greenlines_after,
-            greenlines_removed,
-        };
-        let (out_file, updated) = match settings.write_mode {
-            // The base hitsound difficulty is one already.
-            WriteMode::Direct => (file.clone(), direct_text),
-            WriteMode::HitsoundOnly if p.profile.is_none() => (file.clone(), direct_text),
-            WriteMode::HitsoundOnly => {
-                hitsound_only(&new_doc, &p.plan.timeline, &hits, &tick_circles, file)
-            }
-        };
-        out.diffs.push(DiffExport {
-            file: file.clone(),
-            base: p.profile.is_none(),
-            out_file,
-            label: p.label.clone(),
-            changed: updated != p.original,
-            original: p.original.clone(),
-            updated,
-            stats,
-            warnings: p.plan.projection.warnings.clone(),
-        });
+        write_difficulty(p, &rules, &mut needs, &mut out);
     }
+    let SampleNeeds {
+        mut needed,
+        default_sliders,
+        used_indices,
+        base_indices,
+    } = needs;
 
     // D-202: the hitsound-only and base hitsound difficulty exports are copied onto
     // other difficulties (Hitsound Copier), so every index they use gets the default
@@ -908,67 +356,8 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     out.schema = packing::prune_schema(unfilled, &used_indices);
 
     // Render the sample files.
-    let mut render_slot = |stem: &str,
-                           mixes: &BTreeSet<SourceMix>,
-                           samples: &mut Vec<SampleFile>,
-                           problems: &mut Vec<Notice>| {
-        let silent = mixes.iter().all(|m| m.source == Source::Silent);
-        if silent {
-            samples.push(blank_sample(stem, "silence".into(), Vec::new(), vec![]));
-            return;
-        }
-        let single = single_source(mixes, library);
-        let format = if single.is_some() {
-            settings.single_format
-        } else {
-            settings.mixed_format
-        };
-        let sustained = is_sustained_stem(stem);
-        match library.render(mixes) {
-            Ok(mut buf) => {
-                let fixes = if settings.auto_fix {
-                    auto_fix_with(&mut buf, sustained)
-                } else {
-                    Vec::new()
-                };
-                if settings.auto_fix && buf.peak() == 0.0 {
-                    samples.push(blank_sample(
-                        stem,
-                        describe(mixes),
-                        mixes.iter().cloned().collect(),
-                        fixes,
-                    ));
-                    return;
-                }
-                match sample_file(stem, &buf, single, format, &fixes, sustained) {
-                    Ok((name, bytes, issues, copied)) => samples.push(SampleFile {
-                        name,
-                        size: bytes.len(),
-                        bytes,
-                        content: if copied {
-                            format!("{} (source file copied as is)", describe(mixes))
-                        } else {
-                            describe(mixes)
-                        },
-                        mixes: mixes.iter().cloned().collect(),
-                        copied,
-                        issues,
-                        fixes,
-                    }),
-                    Err(e) => problems.push(Notice::FileFailed {
-                        file: stem.to_owned(),
-                        detail: e.to_string(),
-                    }),
-                }
-            }
-            Err(e) => problems.push(Notice::FileFailed {
-                file: stem.to_owned(),
-                detail: e.to_string(),
-            }),
-        }
-    };
     for (stem, mixes) in &needed {
-        render_slot(stem, mixes, &mut out.samples, &mut out.problems);
+        render_slot(stem, mixes, settings, library, &mut out);
     }
 
     // Default slider samples at custom indices (D-142, D-143), unless already provided
@@ -981,17 +370,239 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         let wav_name = format!("{stem}.wav");
         if needed.contains_key(stem)
             || protected
-            || parse_sample_name(&wav_name).is_some_and(|n| retained_indices.contains(&n.index))
+            || parse_sample_name(&wav_name).is_some_and(|n| in_use.indices.contains(&n.index))
         {
             continue;
         }
         if !take_over && foreign.iter().any(|f| f.name.stem == *stem) {
             continue;
         }
-        render_slot(stem, mixes, &mut out.samples, &mut out.problems);
+        render_slot(stem, mixes, settings, library, &mut out);
     }
 
-    // Files that are not ours.
+    let mapset_files = MapsetFiles {
+        foreign: &foreign,
+        ours: &ours,
+        protected_audio: &protected_audio,
+        in_use: &in_use.indices,
+        reserved: &reserved,
+        others: !unchanged.is_empty(),
+        take_over,
+    };
+    settle_files(&mapset_files, settings.write_mode, &mut out);
+
+    let late: Vec<String> = out
+        .samples
+        .iter()
+        .filter(|s| {
+            s.issues
+                .iter()
+                .any(|i| matches!(i, SampleIssue::LatePeak { .. }))
+        })
+        .map(|s| s.name.clone())
+        .collect();
+    if !late.is_empty() {
+        out.warnings.push(Notice::LatePeaks { files: late });
+    }
+    out.warnings.extend(silent_notes(project));
+    out
+}
+
+/// Reads the difficulties this export leaves alone, for the sample files and songs they
+/// use. `keep_samples` is off when the export takes the mapset's samples over.
+fn still_in_use(
+    mapset: &Path,
+    unchanged: &[String],
+    keep_samples: bool,
+    out: &mut ExportPlan,
+) -> InUse {
+    let mut in_use = InUse::default();
+    for file in unchanged {
+        let parsed = std::fs::read_to_string(mapset.join(file))
+            .ok()
+            .and_then(|text| {
+                let doc = OsuDocument::parse(&text);
+                in_use.audio.extend(audio_filename(&doc));
+                Some((doc.timing_points().ok()?, doc.hit_objects().ok()?))
+            });
+        if keep_samples {
+            if let Some((points, objects)) = parsed {
+                in_use
+                    .indices
+                    .extend(points.iter().map(|t| t.sample_index).filter(|&i| i != 0));
+                in_use.indices.extend(
+                    objects
+                        .iter()
+                        .map(|o| o.hit_sample.index)
+                        .filter(|&i| i != 0),
+                );
+            } else {
+                in_use.indices.extend(
+                    out.inputs
+                        .keys()
+                        .filter_map(|f| parse_sample_name(f).map(|n| n.index)),
+                );
+                out.warnings.push(Notice::UsageUnknown {
+                    file: file.to_string(),
+                });
+            }
+        }
+    }
+    in_use
+}
+
+/// Reads one enabled difficulty and works out its hitsounds. `None`, with the problem
+/// noted, if it can't be exported.
+fn read_difficulty<'a>(
+    project: &Project,
+    profile: &'a DiffProfile,
+    direct: bool,
+    in_use: &mut InUse,
+    out: &mut ExportPlan,
+) -> Option<Prepared<'a>> {
+    let file = &profile.file;
+    if !osu_file(&profile.file) || !out.inputs.contains_key(&profile.file) {
+        out.problems.push(Notice::NotADifficulty {
+            file: profile.file.clone(),
+        });
+        return None;
+    }
+    let original =
+        match std::fs::read(project.mapset_dir.join(&profile.file)).map(String::from_utf8) {
+            Ok(Ok(text)) => text,
+            Ok(Err(_)) => {
+                out.problems.push(Notice::NotUtf8 {
+                    file: profile.file.clone(),
+                });
+                return None;
+            }
+            Err(e) => {
+                out.problems.push(Notice::FileFailed {
+                    file: profile.file.clone(),
+                    detail: e.to_string(),
+                });
+                return None;
+            }
+        };
+    let doc = OsuDocument::parse(&original);
+    if doc.format_version().is_none() {
+        out.problems
+            .push(Notice::NoFormatHeader { file: file.clone() });
+        return None;
+    }
+    if !matches!(doc.value("General", "Mode"), None | Some("0") | Some("2")) {
+        out.problems.push(Notice::UnsupportedMode {
+            file: profile.file.clone(),
+        });
+        return None;
+    }
+    match DiffTimeline::from_document(&doc) {
+        Ok(timeline) => {
+            in_use.audio.extend(audio_filename(&doc));
+            let plan = DiffPlan::for_diff(project, profile, timeline);
+            if direct
+                && doc.format_version().is_some_and(|version| version < 14)
+                && !plan.bodies.is_empty()
+            {
+                out.problems
+                    .push(Notice::SliderBodiesNeedV14 { file: file.clone() });
+            }
+            Some(Prepared {
+                profile: Some(profile),
+                file: profile.file.clone(),
+                label: profile.label.clone(),
+                original,
+                doc,
+                plan,
+            })
+        }
+        Err(e) => {
+            out.problems.push(Notice::FileFailed {
+                file: profile.file.clone(),
+                detail: e.to_string(),
+            });
+            None
+        }
+    }
+}
+
+/// The base hitsound difficulty (D-95), built on the difficulty `template` was read from.
+fn prepare_base<'a>(
+    project: &Project,
+    template: &Template,
+    owned_base: Option<&str>,
+    direct: bool,
+    out: &mut ExportPlan,
+) -> Option<Prepared<'a>> {
+    let plan = DiffPlan::for_base(project, Some(&template.timeline));
+    let file = base_file_name(&template.file);
+    // Ours, if it is the file this export writes, under its own spelling of the name.
+    // osu! reads names by `name_key`, so that is the test, as it is for samples.
+    let key = name_key(&file);
+    let ours = owned_base.filter(|o| name_key(o) == key).map(str::to_owned);
+    // Any other file that osu! would take for it, which only differs in case or
+    // Unicode form, is not ours: it is another file on disk (a listing never holds
+    // two names for one file), so the export is blocked rather than writing beside
+    // it or over it (D-166).
+    let other = out
+        .inputs
+        .keys()
+        .find(|f| name_key(f) == key && Some(*f) != ours.as_ref())
+        .cloned();
+    if plan.timeline.edges.is_empty() {
+        out.problems.push(Notice::BaseHasNoHits);
+        return None;
+    }
+    if direct && let Some(other) = other {
+        out.problems.push(Notice::BaseFileForeign { file: other });
+        return None;
+    }
+    let file = ours.clone().filter(|_| direct).unwrap_or(file);
+    let original = if direct && ours.is_some() {
+        std::fs::read_to_string(project.mapset_dir.join(&file)).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Some(Prepared {
+        profile: None,
+        file,
+        label: "Base hitsound difficulty".into(),
+        original,
+        doc: base_document(&template.doc, &plan.timeline),
+        plan,
+    })
+}
+
+/// The files already in the mapset, for [`settle_files`].
+struct MapsetFiles<'a> {
+    /// Samples hitsounds-rs did not write.
+    foreign: &'a [Foreign],
+    /// Files it did.
+    ours: &'a BTreeSet<String>,
+    protected_audio: &'a BTreeSet<String>,
+    /// Indices the difficulties outside this export still use.
+    in_use: &'a BTreeSet<u32>,
+    /// Indices this export kept away from.
+    reserved: &'a BTreeSet<u32>,
+    /// Whether the mapset has difficulties outside this export.
+    others: bool,
+    take_over: bool,
+}
+
+/// Decides what happens to the files already in the mapset: which are replaced, taken
+/// over, kept or removed.
+fn settle_files(files: &MapsetFiles<'_>, mode: WriteMode, out: &mut ExportPlan) {
+    let MapsetFiles {
+        foreign,
+        ours,
+        protected_audio,
+        in_use,
+        reserved,
+        others,
+        take_over,
+    } = *files;
+    let mapset = out.mapset_dir.clone();
+    let same = |a: &str, b: &str| same_file(&mapset, a, b);
     let writing: BTreeSet<String> = out.samples.iter().map(|s| file_stem(&s.name)).collect();
     if take_over {
         // hitsounds-rs now owns the mapset's hit samples: any left behind would either
@@ -1002,7 +613,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             .filter(|f| f.name.is_hit() || writing.contains(&f.name.stem))
             .map(|f| f.file.clone())
             .collect();
-        if !out.taken_over.is_empty() && !unchanged.is_empty() {
+        if !out.taken_over.is_empty() && others {
             out.warnings.push(Notice::TakeOverAffectsOthers);
         }
     } else {
@@ -1012,21 +623,21 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             });
         }
         let hit_files = foreign.iter().filter(|f| f.name.is_hit()).count();
-        if hit_files > 0 && settings.write_mode == WriteMode::Direct {
+        if hit_files > 0 && mode == WriteMode::Direct {
             out.warnings.push(Notice::ForeignHitsounds {
                 count: hit_files,
                 indices: reserved.iter().copied().collect(),
             });
         }
     }
-    if settings.write_mode == WriteMode::Direct {
+    if mode == WriteMode::Direct {
         // Where each sample is written: onto the file of its name (D-166).
         out.targets = out
             .samples
             .iter()
             .map(|s| {
                 let existing = out.inputs.keys().map(String::as_str);
-                let target = target_name(&s.name, existing, &ours, same);
+                let target = target_name(&s.name, existing, ours, same);
                 (s.name.clone(), target)
             })
             .collect();
@@ -1040,8 +651,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             // .wav before .mp3 and .ogg, so an old WAV would shadow a new OGG (D-69).
             let replaced = writing.contains(&file_stem(file));
             if protected_audio.contains(&file.to_ascii_lowercase())
-                || (!replaced
-                    && parse_sample_name(file).is_some_and(|n| retained_indices.contains(&n.index)))
+                || (!replaced && parse_sample_name(file).is_some_and(|n| in_use.contains(&n.index)))
             {
                 out.retained.push(file.clone());
             } else {
@@ -1063,22 +673,6 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             .tick_indices
             .retain(|i| retained_ticks.contains(i));
     }
-
-    let late: Vec<String> = out
-        .samples
-        .iter()
-        .filter(|s| {
-            s.issues
-                .iter()
-                .any(|i| matches!(i, SampleIssue::LatePeak { .. }))
-        })
-        .map(|s| s.name.clone())
-        .collect();
-    if !late.is_empty() {
-        out.warnings.push(Notice::LatePeaks { files: late });
-    }
-    out.warnings.extend(silent_notes(project));
-    out
 }
 
 /// One warning per instrument channel with notes its sound can't play: keys its kit

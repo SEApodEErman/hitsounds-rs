@@ -17,6 +17,7 @@ use std::path::PathBuf;
 
 use crate::notice::Notice;
 
+mod difficulty;
 mod hitsound_diff;
 mod manifest;
 mod planning;

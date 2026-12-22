@@ -1,14 +1,82 @@
 //! The bytes of one sample file: copied unchanged or encoded, then checked (D-69).
 
-use super::SampleFile;
+use super::{ExportPlan, SampleFile};
 use crate::encode::{SourceKind, encode, extension};
-use crate::sample_checks::{SampleFix, SampleIssue, check_sample_with};
-use crate::sample_library::SampleLibrary;
+use crate::notice::Notice;
+use crate::sample_checks::{
+    SampleFix, SampleIssue, auto_fix_with, check_sample_with, is_sustained_stem,
+};
+use crate::sample_library::{SampleLibrary, describe};
 use crate::wav::blank_wav;
 use hs_core::packing::{Source, SourceMix};
-use hs_core::project::SampleFormat;
+use hs_core::project::{ExportSettings, SampleFormat};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+/// Mixes one sample file and adds it to `out`, or the reason it can't be made.
+pub(super) fn render_slot(
+    stem: &str,
+    mixes: &BTreeSet<SourceMix>,
+    settings: &ExportSettings,
+    library: &mut SampleLibrary,
+    out: &mut ExportPlan,
+) {
+    let silent = mixes.iter().all(|m| m.source == Source::Silent);
+    if silent {
+        out.samples
+            .push(blank_sample(stem, "silence".into(), Vec::new(), vec![]));
+        return;
+    }
+    let single = single_source(mixes, library);
+    let format = if single.is_some() {
+        settings.single_format
+    } else {
+        settings.mixed_format
+    };
+    let sustained = is_sustained_stem(stem);
+    match library.render(mixes) {
+        Ok(mut buf) => {
+            let fixes = if settings.auto_fix {
+                auto_fix_with(&mut buf, sustained)
+            } else {
+                Vec::new()
+            };
+            if settings.auto_fix && buf.peak() == 0.0 {
+                out.samples.push(blank_sample(
+                    stem,
+                    describe(mixes),
+                    mixes.iter().cloned().collect(),
+                    fixes,
+                ));
+                return;
+            }
+            match sample_file(stem, &buf, single, format, &fixes, sustained) {
+                Ok((name, bytes, issues, copied)) => out.samples.push(SampleFile {
+                    name,
+                    size: bytes.len(),
+                    bytes,
+                    content: if copied {
+                        format!("{} (source file copied as is)", describe(mixes))
+                    } else {
+                        describe(mixes)
+                    },
+                    mixes: mixes.iter().cloned().collect(),
+                    copied,
+                    issues,
+                    fixes,
+                }),
+                Err(e) => out.problems.push(Notice::FileFailed {
+                    file: stem.to_owned(),
+                    detail: e.to_string(),
+                }),
+            }
+        }
+        Err(e) => out.problems.push(Notice::FileFailed {
+            file: stem.to_owned(),
+            detail: e.to_string(),
+        }),
+    }
+}
 
 /// The 44-byte silent file, which the ranking criteria require as WAV in every format.
 pub(super) fn blank_sample(
