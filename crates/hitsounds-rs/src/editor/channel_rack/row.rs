@@ -17,7 +17,7 @@ use crate::{
     worker::ProjectView,
 };
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Id, Key, Rect, Response, Sense, StrokeKind,
+    self, Align2, Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Response, Sense, StrokeKind,
     TextEdit, TextFormat, Ui, WidgetInfo, WidgetType, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
@@ -48,7 +48,6 @@ impl ChannelRack {
     ) {
         let view = canvas.view;
         let channel = &view.project.channels[row];
-        let color = t::channel_color(&channel.color);
         // D-184: a tall row keeps its controls at the default height, at its top.
         let rect = Rect::from_min_size(
             rect.min,
@@ -62,190 +61,13 @@ impl ChannelRack {
             cell
         };
 
-        let grip = ui.interact(take(14.0, 22.0), ui.id().with("grip"), Sense::drag());
-        grip.widget_info(|| {
-            WidgetInfo::labeled(
-                WidgetType::Other,
-                ui.is_enabled(),
-                i18n::tf("rail-reorder", &[("channel", channel.name.as_str().into())]),
-            )
-        });
-        ui.painter().text(
-            grip.rect.center(),
-            Align2::CENTER_CENTER,
-            icons::DOTS_SIX_VERTICAL,
-            FontId::new(14.0, t::icon_family()),
-            if grip.hovered() {
-                t::MUTED
-            } else {
-                t::EDGE_STRONG
-            },
-        );
-        grip.dnd_set_drag_payload(DragItem::Channel(channel.id));
-        widgets::describe(
-            grip.on_hover_cursor(CursorIcon::Grab),
-            &i18n::t("rail-reorder-hint"),
-            "",
-        );
-
-        // Mute light: lit while the channel is audible, flashing as its hits play.
-        let audible = !canvas.all_muted && !channel.muted && (!any_solo || channel.solo);
-        let glow = if audible && canvas.clock.playing && !canvas.reduced {
-            let hits = &view.layer.lanes[row].hits;
-            let played = hits.partition_point(|&time| f64::from(time) <= canvas.clock.position_ms);
-            played.checked_sub(1).map_or(0.0, |i| {
-                let age = canvas.clock.position_ms - f64::from(hits[i]);
-                (1.0 - age / (t::HIT_PULSE_MS * canvas.clock.rate.max(0.25))).clamp(0.0, 1.0) as f32
-            })
-        } else {
-            0.0
-        };
-        let led = widgets::led(
-            ui,
-            take(16.0, 22.0),
-            ui.id().with("mute"),
-            audible,
-            glow,
-            t::ACCENT,
-        );
-        led.widget_info(|| {
-            WidgetInfo::selected(
-                WidgetType::Button,
-                ui.is_enabled(),
-                channel.muted,
-                i18n::tf(
-                    "rail-mute-channel",
-                    &[("channel", channel.name.as_str().into())],
-                ),
-            )
-        });
-        if led.clicked() || led.secondary_clicked() {
-            let solo = led.secondary_clicked();
-            edit(
-                emit,
-                Edit::SetMonitor {
-                    id: channel.id,
-                    muted: if solo { channel.muted } else { !channel.muted },
-                    solo: if solo { !channel.solo } else { channel.solo },
-                },
-            );
-        }
-        if led.contains_pointer() {
-            widgets::hint(
-                ui.ctx(),
-                Hint::new(i18n::t(if channel.muted {
-                    "rail-muted-hint"
-                } else {
-                    "rail-audible"
-                }))
-                .key(i18n::t("key-click"), i18n::t("rail-do-mute"))
-                .key(i18n::t("key-right-click"), i18n::t("rail-do-solo")),
-            );
-        }
-
-        let solo = ui.interact(take(18.0, 18.0), ui.id().with("solo"), Sense::click());
-        solo.widget_info(|| {
-            WidgetInfo::selected(
-                WidgetType::Button,
-                ui.is_enabled(),
-                channel.solo,
-                i18n::tf(
-                    "rail-solo-channel",
-                    &[("channel", channel.name.as_str().into())],
-                ),
-            )
-        });
-        let (fill, text) = if channel.solo {
-            (t::WARNING.gamma_multiply(0.22), t::WARNING)
-        } else if solo.hovered() {
-            (t::HOVER, t::TEXT)
-        } else {
-            (Color32::TRANSPARENT, t::DIM)
-        };
-        ui.painter().rect_filled(solo.rect, t::SMALL, fill);
-        ui.painter().text(
-            solo.rect.center(),
-            Align2::CENTER_CENTER,
-            i18n::t("rail-solo-letter"),
-            FontId::monospace(t::META_SIZE),
-            text,
-        );
-        if widgets::describe(solo, &i18n::t("rail-solo-hint"), "").clicked() {
-            edit(
-                emit,
-                Edit::SetMonitor {
-                    id: channel.id,
-                    muted: channel.muted,
-                    solo: !channel.solo,
-                },
-            );
-        }
+        reorder_grip(ui, channel, take(14.0, 22.0));
+        mute_light(ui, canvas, row, any_solo, take(16.0, 22.0), emit);
+        solo_button(ui, channel, take(18.0, 18.0), emit);
 
         x += 2.0;
-        let (knob, shown, commit) = widgets::knob(
-            ui,
-            Rect::from_center_size(pos2(x + 11.0, y), vec2(22.0, 22.0)),
-            ui.id().with("volume"),
-            channel.volume.clamp(0.0, 1.0),
-            1.0,
-            color,
-        );
+        volume_knob(ui, channel, pos2(x + 11.0, y), emit);
         x += 22.0 + t::GAP;
-        knob.widget_info(|| {
-            WidgetInfo::labeled(
-                WidgetType::Slider,
-                ui.is_enabled(),
-                i18n::tf(
-                    "rail-volume-of",
-                    &[("channel", channel.name.as_str().into())],
-                ),
-            )
-        });
-        // D-205: a right-click types an exact value; a double-click still resets.
-        let entry = Id::new(("rail-volume-entry", channel.id));
-        knob.context_menu(|ui| {
-            if ui.button(i18n::t("rail-set-volume")).clicked() {
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(entry.with("fresh"), true));
-                ui.close();
-            }
-        });
-        let typed = if ui.is_enabled() {
-            volume_entry(ui.ctx(), entry, knob.rect, channel, shown)
-        } else {
-            ui.data_mut(|data| data.remove::<bool>(entry.with("fresh")));
-            widgets::cancel_percent_entry(ui.ctx(), entry);
-            None
-        };
-        let typing = widgets::percent_entry_open(ui.ctx(), entry);
-        if knob.contains_pointer() || knob.dragged() {
-            widgets::hint(
-                ui.ctx(),
-                Hint::new(i18n::tf(
-                    "rail-channel-volume",
-                    &[("volume", (shown * 100.0).round().into())],
-                ))
-                .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
-                .key(shortcuts::t("key-shift-drag"), i18n::t("rail-do-fine"))
-                .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
-                .key(i18n::t("key-right-click"), i18n::t("mixer-do-type")),
-            );
-            if !typing {
-                knob_readout(ui.ctx(), entry, knob.rect, shown);
-            }
-        }
-        if let Some(volume) = commit.or(typed) {
-            let mut props = ChannelProps::from(channel);
-            props.volume = volume;
-            edit(
-                emit,
-                Edit::SetChannel {
-                    id: channel.id,
-                    props,
-                },
-            );
-        }
-
         let wide = rect.width() >= 280.0;
         // D-157: a narrow rack keeps a compact slot pill (`D·N`) instead of no chip at all.
         let chip_width = if wide { 96.0 } else { 36.0 };
@@ -261,68 +83,7 @@ impl ChannelRack {
             pos2(rect.right() - t::GAP - chip_width, rect.top() + 5.0),
             pos2(rect.right() - t::GAP, rect.bottom() - 6.0),
         );
-        let response = ui.interact(chip, ui.id().with("slot"), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(
-                WidgetType::Button,
-                ui.is_enabled(),
-                i18n::tf("rail-slot-of", &[("channel", channel.name.as_str().into())]),
-            )
-        });
-        ui.painter().rect(
-            chip,
-            t::SMALL,
-            t::INSET,
-            t::stroke(if response.hovered() {
-                t::EDGE_STRONG
-            } else {
-                t::EDGE
-            }),
-            StrokeKind::Inside,
-        );
-        if wide {
-            let mut job = LayoutJob::default();
-            let font = FontId::proportional(t::META_SIZE);
-            job.append(
-                set_name(channel.sample_set),
-                0.0,
-                TextFormat::simple(font.clone(), t::TEXT),
-            );
-            job.append(
-                sound_name(channel.hitsound),
-                4.0,
-                TextFormat::simple(font, t::MUTED),
-            );
-            job.wrap = TextWrapping::truncate_at_width((chip.width() - 12.0).max(0.0));
-            let galley = ui.painter().layout_job(job);
-            ui.painter().galley(
-                pos2(chip.left() + 6.0, chip.center().y - galley.size().y / 2.0),
-                galley,
-                t::TEXT,
-            );
-        } else {
-            ui.painter().text(
-                chip.center(),
-                Align2::CENTER_CENTER,
-                slot_code(channel.sample_set, channel.hitsound),
-                FontId::monospace(t::META_SIZE),
-                t::TEXT,
-            );
-        }
-        if response.contains_pointer() {
-            widgets::hint(
-                ui.ctx(),
-                Hint::new(i18n::tf(
-                    "rail-plays-as",
-                    &[(
-                        "file",
-                        slot_file(channel.sample_set, channel.hitsound).into(),
-                    )],
-                ))
-                .key(i18n::t("key-click"), i18n::t("rail-do-choose-slot")),
-            );
-        }
-        slot_popup(&response, &view.project.channels, channel, emit);
+        slot_chip(ui, view, channel, chip, wide, emit);
     }
 
     #[expect(
@@ -725,4 +486,272 @@ fn volume_entry(
             });
         });
     typed.filter(|v| (v - channel.volume).abs() > 0.0005)
+}
+
+/// The dots at the row's left end: dragging them moves the channel.
+fn reorder_grip(ui: &Ui, channel: &Channel, cell: Rect) {
+    let grip = ui.interact(cell, ui.id().with("grip"), Sense::drag());
+    grip.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Other,
+            ui.is_enabled(),
+            i18n::tf("rail-reorder", &[("channel", channel.name.as_str().into())]),
+        )
+    });
+    ui.painter().text(
+        grip.rect.center(),
+        Align2::CENTER_CENTER,
+        icons::DOTS_SIX_VERTICAL,
+        FontId::new(14.0, t::icon_family()),
+        if grip.hovered() {
+            t::MUTED
+        } else {
+            t::EDGE_STRONG
+        },
+    );
+    grip.dnd_set_drag_payload(DragItem::Channel(channel.id));
+    widgets::describe(
+        grip.on_hover_cursor(CursorIcon::Grab),
+        &i18n::t("rail-reorder-hint"),
+        "",
+    );
+}
+
+/// Lit while the channel is audible, flashing as its hits play. A click mutes the channel,
+/// a right-click puts it on solo.
+fn mute_light(
+    ui: &mut Ui,
+    canvas: &Canvas<'_>,
+    row: usize,
+    any_solo: bool,
+    cell: Rect,
+    emit: Emit<'_>,
+) {
+    let view = canvas.view;
+    let channel = &view.project.channels[row];
+    let audible = !canvas.all_muted && !channel.muted && (!any_solo || channel.solo);
+    let glow = if audible && canvas.clock.playing && !canvas.reduced {
+        let hits = &view.layer.lanes[row].hits;
+        let played = hits.partition_point(|&time| f64::from(time) <= canvas.clock.position_ms);
+        played.checked_sub(1).map_or(0.0, |i| {
+            let age = canvas.clock.position_ms - f64::from(hits[i]);
+            (1.0 - age / (t::HIT_PULSE_MS * canvas.clock.rate.max(0.25))).clamp(0.0, 1.0) as f32
+        })
+    } else {
+        0.0
+    };
+    let led = widgets::led(ui, cell, ui.id().with("mute"), audible, glow, t::ACCENT);
+    led.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Button,
+            ui.is_enabled(),
+            channel.muted,
+            i18n::tf(
+                "rail-mute-channel",
+                &[("channel", channel.name.as_str().into())],
+            ),
+        )
+    });
+    if led.clicked() || led.secondary_clicked() {
+        let solo = led.secondary_clicked();
+        edit(
+            emit,
+            Edit::SetMonitor {
+                id: channel.id,
+                muted: if solo { channel.muted } else { !channel.muted },
+                solo: if solo { !channel.solo } else { channel.solo },
+            },
+        );
+    }
+    if led.contains_pointer() {
+        widgets::hint(
+            ui.ctx(),
+            Hint::new(i18n::t(if channel.muted {
+                "rail-muted-hint"
+            } else {
+                "rail-audible"
+            }))
+            .key(i18n::t("key-click"), i18n::t("rail-do-mute"))
+            .key(i18n::t("key-right-click"), i18n::t("rail-do-solo")),
+        );
+    }
+}
+
+fn solo_button(ui: &Ui, channel: &Channel, cell: Rect, emit: Emit<'_>) {
+    let solo = ui.interact(cell, ui.id().with("solo"), Sense::click());
+    solo.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Button,
+            ui.is_enabled(),
+            channel.solo,
+            i18n::tf(
+                "rail-solo-channel",
+                &[("channel", channel.name.as_str().into())],
+            ),
+        )
+    });
+    let (fill, text) = if channel.solo {
+        (t::WARNING.gamma_multiply(0.22), t::WARNING)
+    } else if solo.hovered() {
+        (t::HOVER, t::TEXT)
+    } else {
+        (Color32::TRANSPARENT, t::DIM)
+    };
+    ui.painter().rect_filled(solo.rect, t::SMALL, fill);
+    ui.painter().text(
+        solo.rect.center(),
+        Align2::CENTER_CENTER,
+        i18n::t("rail-solo-letter"),
+        FontId::monospace(t::META_SIZE),
+        text,
+    );
+    if widgets::describe(solo, &i18n::t("rail-solo-hint"), "").clicked() {
+        edit(
+            emit,
+            Edit::SetMonitor {
+                id: channel.id,
+                muted: channel.muted,
+                solo: !channel.solo,
+            },
+        );
+    }
+}
+
+/// The channel's volume. A right-click types an exact value (D-205).
+fn volume_knob(ui: &mut Ui, channel: &Channel, centre: Pos2, emit: Emit<'_>) {
+    let (knob, shown, commit) = widgets::knob(
+        ui,
+        Rect::from_center_size(centre, vec2(22.0, 22.0)),
+        ui.id().with("volume"),
+        channel.volume.clamp(0.0, 1.0),
+        1.0,
+        t::channel_color(&channel.color),
+    );
+    knob.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Slider,
+            ui.is_enabled(),
+            i18n::tf(
+                "rail-volume-of",
+                &[("channel", channel.name.as_str().into())],
+            ),
+        )
+    });
+    // D-205: a right-click types an exact value; a double-click still resets.
+    let entry = Id::new(("rail-volume-entry", channel.id));
+    knob.context_menu(|ui| {
+        if ui.button(i18n::t("rail-set-volume")).clicked() {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(entry.with("fresh"), true));
+            ui.close();
+        }
+    });
+    let typed = if ui.is_enabled() {
+        volume_entry(ui.ctx(), entry, knob.rect, channel, shown)
+    } else {
+        ui.data_mut(|data| data.remove::<bool>(entry.with("fresh")));
+        widgets::cancel_percent_entry(ui.ctx(), entry);
+        None
+    };
+    let typing = widgets::percent_entry_open(ui.ctx(), entry);
+    if knob.contains_pointer() || knob.dragged() {
+        widgets::hint(
+            ui.ctx(),
+            Hint::new(i18n::tf(
+                "rail-channel-volume",
+                &[("volume", (shown * 100.0).round().into())],
+            ))
+            .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+            .key(shortcuts::t("key-shift-drag"), i18n::t("rail-do-fine"))
+            .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
+            .key(i18n::t("key-right-click"), i18n::t("mixer-do-type")),
+        );
+        if !typing {
+            knob_readout(ui.ctx(), entry, knob.rect, shown);
+        }
+    }
+    if let Some(volume) = commit.or(typed) {
+        let mut props = ChannelProps::from(channel);
+        props.volume = volume;
+        edit(
+            emit,
+            Edit::SetChannel {
+                id: channel.id,
+                props,
+            },
+        );
+    }
+}
+
+/// The sound the channel plays as in osu!, such as *Soft Whistle*. A click changes it.
+fn slot_chip(
+    ui: &Ui,
+    view: &ProjectView,
+    channel: &Channel,
+    chip: Rect,
+    wide: bool,
+    emit: Emit<'_>,
+) {
+    let response = ui.interact(chip, ui.id().with("slot"), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            i18n::tf("rail-slot-of", &[("channel", channel.name.as_str().into())]),
+        )
+    });
+    ui.painter().rect(
+        chip,
+        t::SMALL,
+        t::INSET,
+        t::stroke(if response.hovered() {
+            t::EDGE_STRONG
+        } else {
+            t::EDGE
+        }),
+        StrokeKind::Inside,
+    );
+    if wide {
+        let mut job = LayoutJob::default();
+        let font = FontId::proportional(t::META_SIZE);
+        job.append(
+            set_name(channel.sample_set),
+            0.0,
+            TextFormat::simple(font.clone(), t::TEXT),
+        );
+        job.append(
+            sound_name(channel.hitsound),
+            4.0,
+            TextFormat::simple(font, t::MUTED),
+        );
+        job.wrap = TextWrapping::truncate_at_width((chip.width() - 12.0).max(0.0));
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(
+            pos2(chip.left() + 6.0, chip.center().y - galley.size().y / 2.0),
+            galley,
+            t::TEXT,
+        );
+    } else {
+        ui.painter().text(
+            chip.center(),
+            Align2::CENTER_CENTER,
+            slot_code(channel.sample_set, channel.hitsound),
+            FontId::monospace(t::META_SIZE),
+            t::TEXT,
+        );
+    }
+    if response.contains_pointer() {
+        widgets::hint(
+            ui.ctx(),
+            Hint::new(i18n::tf(
+                "rail-plays-as",
+                &[(
+                    "file",
+                    slot_file(channel.sample_set, channel.hitsound).into(),
+                )],
+            ))
+            .key(i18n::t("key-click"), i18n::t("rail-do-choose-slot")),
+        );
+    }
+    slot_popup(&response, &view.project.channels, channel, emit);
 }

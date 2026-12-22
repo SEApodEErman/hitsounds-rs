@@ -17,11 +17,12 @@ use crate::{
     worker::{Job, Snapshot},
 };
 use eframe::egui::{
-    self, Align, AtomExt as _, Button, Id, Layout, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder,
+    self, Align, AtomExt as _, Button, Id, Layout, Pos2, Rect, Response, RichText, ScrollArea,
+    Sense, Ui, UiBuilder,
 };
 use egui_phosphor::regular as icons;
 use hs_core::Channel;
-use hs_session::library_folders::LibraryFolder;
+use hs_session::{keysounds::KitFolder, library_folders::LibraryFolder};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -41,6 +42,70 @@ enum Do {
     ShowAllRecent,
     Scope(PathBuf),
     ShowInFolder(PathBuf),
+}
+/// What the rows drawn this frame found out. It is acted on once they are all drawn.
+#[derive(Default)]
+struct Drawn {
+    ids: HashSet<Id>,
+    nav: HashSet<Id>,
+    todo: Option<Do>,
+    /// The row clicked, and whether to hear it.
+    picked: Option<(usize, bool)>,
+    /// Where files from another app are being dragged, or were dropped (D-124).
+    drag: Option<Pos2>,
+    drop: Option<Pos2>,
+    /// The folder they were dropped on.
+    dropped_on: Option<PathBuf>,
+}
+
+impl Drawn {
+    /// Lights `folder`'s row while files are dragged over it, and takes a drop on it.
+    fn target(&mut self, ui: &Ui, rect: Rect, folder: Option<&Path>) {
+        let Some(folder) = folder else {
+            return;
+        };
+        if self.drag.is_some_and(|at| rect.contains(at)) {
+            ui.painter()
+                .rect_filled(rect, t::SMALL, t::ACCENT.gamma_multiply(0.18));
+            let name = display_name(folder);
+            widgets::hint(
+                ui.ctx(),
+                widgets::Hint::new(i18n::tf(
+                    "browser-drop-into",
+                    &[("folder", name.as_str().into())],
+                )),
+            );
+        }
+        if self.drop.is_some_and(|at| rect.contains(at)) {
+            self.dropped_on = Some(folder.to_path_buf());
+        }
+    }
+}
+
+/// What a sample's or folder's row is drawn with.
+#[derive(Clone, Copy)]
+struct RowContext<'a> {
+    index: usize,
+    selected: bool,
+    state: &'a Snapshot,
+    channel: Option<&'a Channel>,
+    ready: bool,
+}
+
+/// A folder's row, worked out before it is drawn.
+struct FolderParts<'a> {
+    listing: &'a LibraryFolder,
+    root: u16,
+    folder: u32,
+    depth: u16,
+    found: bool,
+    path: &'a Path,
+    caret: RichText,
+    favourite: bool,
+    id: Id,
+    /// Whether a click opens it.
+    expandable: bool,
+    status: Option<RootState>,
 }
 
 impl Browser {
@@ -80,416 +145,40 @@ impl Browser {
         if let Some(offset) = offset {
             scroll = scroll.vertical_scroll_offset(offset);
         }
-        let mut todo: Option<Do> = None;
-        // D-124: files dragged in from another app light the folder they would go to.
-        let drag = self.drag;
-        let drop = self.drop.as_ref().map(|drop| drop.pos);
-        let mut dropped_on = None;
-        let mut target = |ui: &Ui, rect: Rect, folder: Option<&Path>| {
-            let Some(folder) = folder else {
-                return;
-            };
-            if drag.is_some_and(|at| rect.contains(at)) {
-                ui.painter()
-                    .rect_filled(rect, t::SMALL, t::ACCENT.gamma_multiply(0.18));
-                let name = display_name(folder);
-                widgets::hint(
-                    ui.ctx(),
-                    widgets::Hint::new(i18n::tf(
-                        "browser-drop-into",
-                        &[("folder", name.as_str().into())],
-                    )),
-                );
-            }
-            if drop.is_some_and(|at| rect.contains(at)) {
-                dropped_on = Some(folder.to_path_buf());
-            }
+        let mut drawn = Drawn {
+            drag: self.drag,
+            drop: self.drop.as_ref().map(|drop| drop.pos),
+            ..Drawn::default()
         };
-        let mut ids = HashSet::new();
-        let mut nav = HashSet::new();
-        // The row clicked, and whether to hear it.
-        let mut picked: Option<(usize, bool)> = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.spacing_mut().interact_size.y = ROW;
         let rows = std::mem::take(&mut self.rows);
         let shown = scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
             for (index, &row) in rows.iter().enumerate().skip(range.start).take(range.len()) {
-                let selected_here = self.selected_row == Some(index);
+                let cx = RowContext {
+                    index,
+                    selected: self.selected_row == Some(index),
+                    state,
+                    channel,
+                    ready,
+                };
                 match row {
-                    Row::Header(head) => {
-                        let (closed, label) = match head {
-                            Head::Recent => (self.recent_closed, i18n::t("browser-recent")),
-                            Head::Favourites => {
-                                (self.favourites_closed, i18n::t("browser-favourites"))
-                            }
-                        };
-                        let caret = if closed {
-                            icons::CARET_RIGHT
-                        } else {
-                            icons::CARET_DOWN
-                        };
-                        let glyph = match head {
-                            Head::Recent => icons::CLOCK_COUNTER_CLOCKWISE,
-                            Head::Favourites => icons::STAR,
-                        };
-                        let response = row_button(
-                            ui,
-                            0,
-                            (
-                                t::icon(caret).size(t::META_SIZE),
-                                t::icon(glyph).size(t::META_SIZE).color(t::MUTED),
-                                label,
-                            ),
-                            None,
-                            false,
-                            false,
-                            Id::new(("browser-head", head)),
-                            Sense::click(),
-                        );
-                        nav.insert(response.id);
-                        if response.clicked() {
-                            todo = Some(Do::Head(head));
-                        }
-                        if head == Head::Recent {
-                            response.context_menu(|ui| {
-                                if ui.button(i18n::t("browser-clear-recent")).clicked() {
-                                    emit(Intent::Job(Job::ForgetLibraryRecent(None)));
-                                    ui.close();
-                                }
-                            });
-                        }
-                    }
-                    Row::More(count) => {
-                        let response = row_button(
-                            ui,
-                            1,
-                            t::muted(i18n::tf("browser-show-all", &[("count", count.into())])),
-                            None,
-                            false,
-                            false,
-                            Id::new("browser-recent-more"),
-                            Sense::click(),
-                        );
-                        nav.insert(response.id);
-                        if response.clicked() {
-                            todo = Some(Do::ShowAllRecent);
-                        }
-                    }
-                    Row::Note(note) => {
-                        let note = self
-                            .notes
-                            .get(note as usize)
-                            .map_or_else(String::new, Note::text);
-                        // Left-aligned with the rows, not centred in the dock.
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), ROW),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.add_space(t::SMALL);
-                                ui.add(egui::Label::new(t::muted(&note)).truncate())
-                                    .on_hover_text(note);
-                            },
-                        );
-                    }
-                    Row::Folder {
-                        root,
-                        folder,
-                        depth,
-                        section,
-                        found,
-                    } => {
-                        let Some(listing) = self.listing(root) else {
-                            continue;
-                        };
-                        let path = listing.folder_path(folder);
-                        // A kit in Recent or the results is a shortcut to it, with nothing
-                        // to open under it there.
-                        let expandable = !found && section != Section::Recent;
-                        let open = self.expanded.contains(&(section, root, folder));
-                        let caret = t::icon(if open {
-                            icons::CARET_DOWN
-                        } else {
-                            icons::CARET_RIGHT
-                        })
-                        .size(t::META_SIZE);
-                        let caret = if expandable {
-                            caret
-                        } else {
-                            caret.color(egui::Color32::TRANSPARENT)
-                        };
-                        let favourite = self.is_favourite(&path);
-                        let id = Id::new(("browser-folder", section, root, folder));
-                        let status = (folder == 0 && section == Section::Tree)
-                            .then(|| state.library_status.get(usize::from(root)).copied())
-                            .flatten();
-                        let total = listing.folders[folder as usize].total as usize;
-                        // A library folder that is itself a kit still shows its scan.
-                        let busy = matches!(
-                            status,
-                            Some(
-                                RootState::Scanning(_)
-                                    | RootState::Checking
-                                    | RootState::Stopped(_)
-                            )
-                        );
-                        let kit = if busy { None } else { self.kit(root, folder) };
-                        // A double-click that used a kit isn't also a second click to
-                        // open or close it.
-                        let mut used = false;
-                        let response = if let Some(kit) = kit {
-                            let summary = crate::editor::channel_rack::kit_summary(kit);
-                            let name = self.kit_name(root, folder);
-                            let mut atoms = egui::Atoms::new((
-                                caret,
-                                t::icon(icons::PIANO_KEYS)
-                                    .size(t::META_SIZE)
-                                    .color(t::ACCENT),
-                                name.atom_shrink(true),
-                            ));
-                            // A result's folder path is dimmed, as a sample's is (D-198).
-                            let hint = if found {
-                                folder_hint(listing, listing.folders[folder as usize].parent)
-                            } else {
-                                String::new()
-                            };
-                            if !hint.is_empty() {
-                                atoms.push_right(t::meta(hint, t::MUTED));
-                            }
-                            atoms.push_right(t::meta(&summary, t::MUTED));
-                            let response = row_button(
-                                ui,
-                                usize::from(depth),
-                                atoms,
-                                None,
-                                favourite,
-                                selected_here,
-                                id,
-                                Sense::click_and_drag(),
-                            )
-                            .on_hover_text(path.display().to_string());
-                            if response.contains_pointer() {
-                                widgets::hint(
-                                    ui.ctx(),
-                                    widgets::Hint::new(i18n::tf(
-                                        "browser-kit-hint",
-                                        &[("summary", summary.as_str().into())],
-                                    ))
-                                    .key(
-                                        i18n::t("key-click"),
-                                        i18n::t(if expandable {
-                                            "browser-do-select-open"
-                                        } else {
-                                            "browser-do-select"
-                                        }),
-                                    )
-                                    .key(i18n::t("key-double-click"), i18n::t("browser-do-use-kit"))
-                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-kit"))
-                                    .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
-                                );
-                            }
-                            target(ui, response.rect, Some(&path));
-                            if ready {
-                                response.dnd_set_drag_payload(DragItem::Kit(path.clone()));
-                                // Double-click loads a kit, as it loads a sample (D-99).
-                                if response.double_clicked() {
-                                    use_kit(emit, &path, channel.filter(|c| c.is_instrument()));
-                                    used = true;
-                                }
-                            }
-                            response
-                        } else {
-                            let name = display_name(&path);
-                            let right = match status {
-                                Some(RootState::Scanning(n)) => {
-                                    i18n::tf("browser-scanning", &[("count", n.into())])
-                                }
-                                Some(RootState::Checking) => i18n::t("browser-checking"),
-                                Some(RootState::Stopped(n)) => {
-                                    i18n::tf("browser-stopped", &[("count", n.into())])
-                                }
-                                _ => total.to_string(),
-                            };
-                            let right = t::meta(right, t::MUTED);
-                            let stop = match status {
-                                Some(RootState::Scanning(_)) => {
-                                    Some((icons::STOP, "browser-stop", true))
-                                }
-                                Some(RootState::Stopped(_)) => {
-                                    Some((icons::ARROW_CLOCKWISE, "browser-resume", false))
-                                }
-                                _ => None,
-                            };
-                            let row = |ui: &mut Ui| {
-                                row_button(
-                                    ui,
-                                    usize::from(depth),
-                                    (caret, name.clone().atom_shrink(true)),
-                                    Some(right.clone()),
-                                    favourite,
-                                    selected_here,
-                                    id,
-                                    Sense::click(),
-                                )
-                                .on_hover_text(path.display().to_string())
-                            };
-                            let response = match stop {
-                                None => row(ui),
-                                Some((glyph, tip, scanning)) => {
-                                    // The row and, at its end, Stop or Resume (D-195).
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(ui.available_width(), ROW),
-                                        Sense::hover(),
-                                    );
-                                    let button = Rect::from_min_max(
-                                        egui::pos2(rect.right() - ROW, rect.top()),
-                                        rect.max,
-                                    );
-                                    let main = Rect::from_min_max(
-                                        rect.min,
-                                        egui::pos2(button.left() - t::SMALL, rect.bottom()),
-                                    );
-                                    let response = ui
-                                        .scope_builder(UiBuilder::new().max_rect(main), row)
-                                        .inner;
-                                    ui.scope_builder(UiBuilder::new().max_rect(button), |ui| {
-                                        if t::icon_button(ui, glyph, &i18n::t(tip)).clicked() {
-                                            let root = listing.root.clone();
-                                            emit(if scanning {
-                                                Intent::StopLibraryScan(root)
-                                            } else {
-                                                Intent::RescanLibrary(Some(root))
-                                            });
-                                        }
-                                    });
-                                    response
-                                }
-                            };
-                            target(ui, response.rect, Some(&path));
-                            if response.contains_pointer() {
-                                widgets::hint(
-                                    ui.ctx(),
-                                    widgets::Hint::new(i18n::t("browser-folder"))
-                                        .key(i18n::t("key-click"), i18n::t("browser-do-open"))
-                                        .key(
-                                            shortcuts::t("key-alt-click"),
-                                            i18n::t("browser-do-subtree"),
-                                        )
-                                        .key(shortcuts::t("key-paste"), i18n::t("browser-do-paste"))
-                                        .key(
-                                            i18n::t("key-right-click"),
-                                            i18n::t("browser-do-menu"),
-                                        ),
-                                );
-                            }
-                            response
-                        };
-                        ids.insert(response.id);
-                        if selected_here && self.focus {
-                            response.request_focus();
-                            self.focus = false;
-                        }
-                        if response.clicked() && !used {
-                            // A click gives the row the keyboard, for the arrows (D-198).
-                            response.request_focus();
-                            if expandable {
-                                let subtree = ui.input(|i| i.modifiers.alt);
-                                todo = Some(Do::Toggle {
-                                    section,
-                                    root,
-                                    folder,
-                                    subtree,
-                                });
-                            }
-                            picked = Some((index, false));
-                        }
-                        response.context_menu(|ui| {
-                            self.folder_menu(
-                                ui, &path, root, folder, section, found, favourite, emit, &mut todo,
-                            );
-                        });
-                    }
-                    Row::Sample {
-                        root,
-                        file,
-                        depth,
-                        section,
-                        found,
-                    } => {
-                        let Some(listing) = self.listing(root) else {
-                            continue;
-                        };
-                        let path = listing.file_path(file);
-                        let favourite = self.is_favourite(&path);
-                        let name = listing.file_name(file).to_owned();
-                        let hint = if found {
-                            folder_hint(listing, listing.files[file as usize].folder)
-                        } else {
-                            String::new()
-                        };
-                        let response = row_button(
-                            ui,
-                            usize::from(depth),
-                            (
-                                t::icon(icons::FILE_AUDIO).size(t::META_SIZE),
-                                name.atom_shrink(true),
-                                t::meta(hint, t::MUTED),
-                            ),
-                            None,
-                            favourite,
-                            selected_here,
-                            Id::new(("browser-file", section, root, file)),
-                            Sense::click_and_drag(),
-                        )
-                        .on_hover_text(path.display().to_string());
-                        ids.insert(response.id);
-                        target(ui, response.rect, path.parent());
-                        if response.contains_pointer() {
-                            widgets::hint(
-                                ui.ctx(),
-                                widgets::Hint::new(i18n::t("rail-sample"))
-                                    .key(i18n::t("key-click"), i18n::t("browser-do-preview"))
-                                    .key(i18n::t("key-double-click"), i18n::t("browser-do-load"))
-                                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-sample"))
-                                    .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
-                            );
-                        }
-                        if selected_here && self.focus {
-                            response.request_focus();
-                            self.focus = false;
-                        }
-                        if ready {
-                            response.dnd_set_drag_payload(DragItem::Sample(path.clone()));
-                            if response.double_clicked() {
-                                use_sample(emit, &path, channel);
-                            } else if response.clicked() {
-                                // A click gives the row the keyboard, for the arrows.
-                                response.request_focus();
-                                picked = Some((index, true));
-                            }
-                        }
-                        response.context_menu(|ui| {
-                            favourite_item(ui, &path, favourite, emit);
-                            if (found || section != Section::Tree)
-                                && ui.button(i18n::t("browser-show-in-folder")).clicked()
-                            {
-                                todo = Some(Do::ShowInFolder(path.clone()));
-                                ui.close();
-                            }
-                            if ui.button(shortcuts::t("browser-reveal")).clicked() {
-                                emit(Intent::Reveal(path.clone()));
-                                ui.close();
-                            }
-                            if section == Section::Recent
-                                && ui.button(i18n::t("browser-remove-recent")).clicked()
-                            {
-                                emit(Intent::Job(Job::ForgetLibraryRecent(Some(path.clone()))));
-                                ui.close();
-                            }
-                        });
-                    }
+                    Row::Header(head) => self.header_row(ui, head, &mut drawn, emit),
+                    Row::More(count) => show_all_row(ui, count, &mut drawn),
+                    Row::Note(note) => self.note_row(ui, note),
+                    Row::Folder { .. } => self.folder_row(ui, row, cx, &mut drawn, emit),
+                    Row::Sample { .. } => self.sample_row(ui, row, cx, &mut drawn, emit),
                 }
             }
         });
+        let Drawn {
+            ids,
+            nav,
+            todo,
+            picked,
+            dropped_on,
+            ..
+        } = drawn;
         self.scrolled = shown.state.offset.y;
         self.rows = rows;
         self.row_ids = ids;
@@ -538,6 +227,340 @@ impl Browser {
         }
     }
 
+    /// The heading of Recent or Favourites. A click folds it.
+    fn header_row(&self, ui: &mut Ui, head: Head, drawn: &mut Drawn, emit: Emit<'_>) {
+        let (closed, label) = match head {
+            Head::Recent => (self.recent_closed, i18n::t("browser-recent")),
+            Head::Favourites => (self.favourites_closed, i18n::t("browser-favourites")),
+        };
+        let caret = if closed {
+            icons::CARET_RIGHT
+        } else {
+            icons::CARET_DOWN
+        };
+        let glyph = match head {
+            Head::Recent => icons::CLOCK_COUNTER_CLOCKWISE,
+            Head::Favourites => icons::STAR,
+        };
+        let response = row_button(
+            ui,
+            0,
+            (
+                t::icon(caret).size(t::META_SIZE),
+                t::icon(glyph).size(t::META_SIZE).color(t::MUTED),
+                label,
+            ),
+            None,
+            false,
+            false,
+            Id::new(("browser-head", head)),
+            Sense::click(),
+        );
+        drawn.nav.insert(response.id);
+        if response.clicked() {
+            drawn.todo = Some(Do::Head(head));
+        }
+        if head == Head::Recent {
+            response.context_menu(|ui| {
+                if ui.button(i18n::t("browser-clear-recent")).clicked() {
+                    emit(Intent::Job(Job::ForgetLibraryRecent(None)));
+                    ui.close();
+                }
+            });
+        }
+    }
+
+    fn note_row(&self, ui: &mut Ui, note: u32) {
+        let note = self
+            .notes
+            .get(note as usize)
+            .map_or_else(String::new, Note::text);
+        // Left-aligned with the rows, not centred in the dock.
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ROW),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.add_space(t::SMALL);
+                ui.add(egui::Label::new(t::muted(&note)).truncate())
+                    .on_hover_text(note);
+            },
+        );
+    }
+
+    fn folder_row(
+        &mut self,
+        ui: &mut Ui,
+        row: Row,
+        cx: RowContext<'_>,
+        drawn: &mut Drawn,
+        emit: Emit<'_>,
+    ) {
+        let Row::Folder {
+            root,
+            folder,
+            depth,
+            section,
+            found,
+        } = row
+        else {
+            return;
+        };
+        let Some(listing) = self.listing(root) else {
+            return;
+        };
+        let path = listing.folder_path(folder);
+        // A kit in Recent or the results is a shortcut to it, with nothing
+        // to open under it there.
+        let expandable = !found && section != Section::Recent;
+        let open = self.expanded.contains(&(section, root, folder));
+        let caret = t::icon(if open {
+            icons::CARET_DOWN
+        } else {
+            icons::CARET_RIGHT
+        })
+        .size(t::META_SIZE);
+        let caret = if expandable {
+            caret
+        } else {
+            caret.color(egui::Color32::TRANSPARENT)
+        };
+        let favourite = self.is_favourite(&path);
+        let id = Id::new(("browser-folder", section, root, folder));
+        let status = (folder == 0 && section == Section::Tree)
+            .then(|| cx.state.library_status.get(usize::from(root)).copied())
+            .flatten();
+        // A library folder that is itself a kit still shows its scan.
+        let busy = matches!(
+            status,
+            Some(RootState::Scanning(_) | RootState::Checking | RootState::Stopped(_))
+        );
+        let kit = if busy { None } else { self.kit(root, folder) };
+        let parts = FolderParts {
+            listing,
+            root,
+            folder,
+            depth,
+            found,
+            path: &path,
+            caret,
+            favourite,
+            id,
+            expandable,
+            status,
+        };
+        // A double-click that used a kit isn't also a second click to open or close it.
+        let (response, used) = match kit {
+            Some(kit) => self.kit_row(ui, parts, kit, cx, drawn, emit),
+            None => (plain_folder_row(ui, parts, cx, drawn, emit), false),
+        };
+        drawn.ids.insert(response.id);
+        if cx.selected && self.focus {
+            response.request_focus();
+            self.focus = false;
+        }
+        if response.clicked() && !used {
+            // A click gives the row the keyboard, for the arrows (D-198).
+            response.request_focus();
+            if expandable {
+                let subtree = ui.input(|i| i.modifiers.alt);
+                drawn.todo = Some(Do::Toggle {
+                    section,
+                    root,
+                    folder,
+                    subtree,
+                });
+            }
+            drawn.picked = Some((cx.index, false));
+        }
+        response.context_menu(|ui| {
+            self.folder_menu(
+                ui,
+                &path,
+                root,
+                folder,
+                section,
+                found,
+                favourite,
+                emit,
+                &mut drawn.todo,
+            );
+        });
+    }
+
+    /// A kit's row, and whether a double-click put the kit on a channel.
+    fn kit_row(
+        &self,
+        ui: &mut Ui,
+        parts: FolderParts<'_>,
+        kit: &KitFolder,
+        cx: RowContext<'_>,
+        drawn: &mut Drawn,
+        emit: Emit<'_>,
+    ) -> (Response, bool) {
+        let FolderParts {
+            listing,
+            root,
+            folder,
+            depth,
+            found,
+            path,
+            caret,
+            favourite,
+            id,
+            expandable,
+            ..
+        } = parts;
+        let mut used = false;
+        let summary = crate::editor::channel_rack::kit_summary(kit);
+        let name = self.kit_name(root, folder);
+        let mut atoms = egui::Atoms::new((
+            caret,
+            t::icon(icons::PIANO_KEYS)
+                .size(t::META_SIZE)
+                .color(t::ACCENT),
+            name.atom_shrink(true),
+        ));
+        // A result's folder path is dimmed, as a sample's is (D-198).
+        let hint = if found {
+            folder_hint(listing, listing.folders[folder as usize].parent)
+        } else {
+            String::new()
+        };
+        if !hint.is_empty() {
+            atoms.push_right(t::meta(hint, t::MUTED));
+        }
+        atoms.push_right(t::meta(&summary, t::MUTED));
+        let response = row_button(
+            ui,
+            usize::from(depth),
+            atoms,
+            None,
+            favourite,
+            cx.selected,
+            id,
+            Sense::click_and_drag(),
+        )
+        .on_hover_text(path.display().to_string());
+        if response.contains_pointer() {
+            widgets::hint(
+                ui.ctx(),
+                widgets::Hint::new(i18n::tf(
+                    "browser-kit-hint",
+                    &[("summary", summary.as_str().into())],
+                ))
+                .key(
+                    i18n::t("key-click"),
+                    i18n::t(if expandable {
+                        "browser-do-select-open"
+                    } else {
+                        "browser-do-select"
+                    }),
+                )
+                .key(i18n::t("key-double-click"), i18n::t("browser-do-use-kit"))
+                .key(i18n::t("key-drag"), i18n::t("browser-do-drop-kit"))
+                .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
+            );
+        }
+        drawn.target(ui, response.rect, Some(path));
+        if cx.ready {
+            response.dnd_set_drag_payload(DragItem::Kit(path.to_path_buf()));
+            // Double-click loads a kit, as it loads a sample (D-99).
+            if response.double_clicked() {
+                use_kit(emit, path, cx.channel.filter(|c| c.is_instrument()));
+                used = true;
+            }
+        }
+        (response, used)
+    }
+
+    fn sample_row(
+        &mut self,
+        ui: &mut Ui,
+        row: Row,
+        cx: RowContext<'_>,
+        drawn: &mut Drawn,
+        emit: Emit<'_>,
+    ) {
+        let Row::Sample {
+            root,
+            file,
+            depth,
+            section,
+            found,
+        } = row
+        else {
+            return;
+        };
+        let Some(listing) = self.listing(root) else {
+            return;
+        };
+        let path = listing.file_path(file);
+        let favourite = self.is_favourite(&path);
+        let name = listing.file_name(file).to_owned();
+        let hint = if found {
+            folder_hint(listing, listing.files[file as usize].folder)
+        } else {
+            String::new()
+        };
+        let response = row_button(
+            ui,
+            usize::from(depth),
+            (
+                t::icon(icons::FILE_AUDIO).size(t::META_SIZE),
+                name.atom_shrink(true),
+                t::meta(hint, t::MUTED),
+            ),
+            None,
+            favourite,
+            cx.selected,
+            Id::new(("browser-file", section, root, file)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_text(path.display().to_string());
+        drawn.ids.insert(response.id);
+        drawn.target(ui, response.rect, path.parent());
+        if response.contains_pointer() {
+            widgets::hint(
+                ui.ctx(),
+                widgets::Hint::new(i18n::t("rail-sample"))
+                    .key(i18n::t("key-click"), i18n::t("browser-do-preview"))
+                    .key(i18n::t("key-double-click"), i18n::t("browser-do-load"))
+                    .key(i18n::t("key-drag"), i18n::t("browser-do-drop-sample"))
+                    .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
+            );
+        }
+        if cx.selected && self.focus {
+            response.request_focus();
+            self.focus = false;
+        }
+        if cx.ready {
+            response.dnd_set_drag_payload(DragItem::Sample(path.clone()));
+            if response.double_clicked() {
+                use_sample(emit, &path, cx.channel);
+            } else if response.clicked() {
+                // A click gives the row the keyboard, for the arrows.
+                response.request_focus();
+                drawn.picked = Some((cx.index, true));
+            }
+        }
+        response.context_menu(|ui| {
+            favourite_item(ui, &path, favourite, emit);
+            if (found || section != Section::Tree)
+                && ui.button(i18n::t("browser-show-in-folder")).clicked()
+            {
+                drawn.todo = Some(Do::ShowInFolder(path.clone()));
+                ui.close();
+            }
+            if ui.button(shortcuts::t("browser-reveal")).clicked() {
+                emit(Intent::Reveal(path.clone()));
+                ui.close();
+            }
+            if section == Section::Recent && ui.button(i18n::t("browser-remove-recent")).clicked() {
+                emit(Intent::Job(Job::ForgetLibraryRecent(Some(path.clone()))));
+                ui.close();
+            }
+        });
+    }
     #[allow(clippy::too_many_arguments)] // The row's parts, passed flat.
     fn folder_menu(
         &self,
@@ -604,6 +627,110 @@ impl Browser {
             None => name,
         }
     }
+}
+
+/// *Show all* under Recent.
+fn show_all_row(ui: &mut Ui, count: u16, drawn: &mut Drawn) {
+    let response = row_button(
+        ui,
+        1,
+        t::muted(i18n::tf("browser-show-all", &[("count", count.into())])),
+        None,
+        false,
+        false,
+        Id::new("browser-recent-more"),
+        Sense::click(),
+    );
+    drawn.nav.insert(response.id);
+    if response.clicked() {
+        drawn.todo = Some(Do::ShowAllRecent);
+    }
+}
+
+/// The row of a folder that isn't a kit: how many samples it holds, or how far its scan
+/// is, with Stop or Resume at the end (D-195).
+fn plain_folder_row(
+    ui: &mut Ui,
+    parts: FolderParts<'_>,
+    cx: RowContext<'_>,
+    drawn: &mut Drawn,
+    emit: Emit<'_>,
+) -> Response {
+    let FolderParts {
+        listing,
+        folder,
+        depth,
+        path,
+        caret,
+        favourite,
+        id,
+        status,
+        ..
+    } = parts;
+    let total = listing.folders[folder as usize].total as usize;
+    let name = display_name(path);
+    let right = match status {
+        Some(RootState::Scanning(n)) => i18n::tf("browser-scanning", &[("count", n.into())]),
+        Some(RootState::Checking) => i18n::t("browser-checking"),
+        Some(RootState::Stopped(n)) => i18n::tf("browser-stopped", &[("count", n.into())]),
+        _ => total.to_string(),
+    };
+    let right = t::meta(right, t::MUTED);
+    let stop = match status {
+        Some(RootState::Scanning(_)) => Some((icons::STOP, "browser-stop", true)),
+        Some(RootState::Stopped(_)) => Some((icons::ARROW_CLOCKWISE, "browser-resume", false)),
+        _ => None,
+    };
+    let row = |ui: &mut Ui| {
+        row_button(
+            ui,
+            usize::from(depth),
+            (caret, name.clone().atom_shrink(true)),
+            Some(right.clone()),
+            favourite,
+            cx.selected,
+            id,
+            Sense::click(),
+        )
+        .on_hover_text(path.display().to_string())
+    };
+    let response = match stop {
+        None => row(ui),
+        Some((glyph, tip, scanning)) => {
+            // The row and, at its end, Stop or Resume (D-195).
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::hover());
+            let button = Rect::from_min_max(egui::pos2(rect.right() - ROW, rect.top()), rect.max);
+            let main = Rect::from_min_max(
+                rect.min,
+                egui::pos2(button.left() - t::SMALL, rect.bottom()),
+            );
+            let response = ui.scope_builder(UiBuilder::new().max_rect(main), row).inner;
+            ui.scope_builder(UiBuilder::new().max_rect(button), |ui| {
+                if t::icon_button(ui, glyph, &i18n::t(tip)).clicked() {
+                    let root = listing.root.clone();
+                    emit(if scanning {
+                        Intent::StopLibraryScan(root)
+                    } else {
+                        Intent::RescanLibrary(Some(root))
+                    });
+                }
+            });
+            response
+        }
+    };
+    drawn.target(ui, response.rect, Some(path));
+    if response.contains_pointer() {
+        widgets::hint(
+            ui.ctx(),
+            widgets::Hint::new(i18n::t("browser-folder"))
+                .key(i18n::t("key-click"), i18n::t("browser-do-open"))
+                .key(shortcuts::t("key-alt-click"), i18n::t("browser-do-subtree"))
+                .key(shortcuts::t("key-paste"), i18n::t("browser-do-paste"))
+                .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
+        );
+    }
+    response
 }
 
 /// The folder path shown after a search result's name, its middle cut so the name

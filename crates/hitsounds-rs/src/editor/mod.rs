@@ -926,56 +926,7 @@ impl Editor {
                 .width_range(min..=max)
                 .frame(frame()),
             self.browser_open,
-            &mut |ui| {
-                let mut collapse = false;
-                close_browser = dock_heading(ui, &Panel::Browser.label(), |ui| {
-                    // D-195: a rescan runs off the job worker, so it is always there.
-                    if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("editor-rescan"))
-                        .clicked()
-                    {
-                        emit(Intent::RescanLibrary(None));
-                    }
-                    if t::icon_button(
-                        ui,
-                        icons::ARROWS_IN_LINE_VERTICAL,
-                        &i18n::t("browser-collapse-all"),
-                    )
-                    .clicked()
-                    {
-                        collapse = true;
-                    }
-                    ui.add_enabled_ui(ready, |ui| {
-                        if t::icon_button(ui, icons::FOLDER_PLUS, &i18n::t("editor-add-folder"))
-                            .clicked()
-                        {
-                            emit(Intent::Job(Job::AddLibrary));
-                        }
-                    });
-                });
-                if collapse {
-                    self.browser.collapse_all();
-                }
-                // D-206: Samples | Patterns.
-                match self.browser.tabs(ui) {
-                    browser::BrowserTab::Samples => {
-                        let target = self
-                            .timeline
-                            .channel
-                            .and_then(|id| view.project.channel(id));
-                        self.browser.show(ui, state, target, ready, emit);
-                    }
-                    browser::BrowserTab::Patterns => {
-                        self.browser.patterns(
-                            ui,
-                            view,
-                            &mut self.timeline.clips,
-                            clock.position_ms,
-                            ready,
-                            emit,
-                        );
-                    }
-                }
-            },
+            &mut |ui| close_browser = self.browser_panel(ui, state, view, clock, ready, emit),
         );
         if close_browser {
             self.browser_open = false;
@@ -1044,6 +995,74 @@ impl Editor {
         if self.timeline.rack.drop.take().is_some() {
             emit(Intent::Notice(i18n::t("editor-drop-where")));
         }
+        self.show_preset_picker(ctx, state, view, emit);
+    }
+
+    /// The Browser and its heading. Returns whether it was closed.
+    fn browser_panel(
+        &mut self,
+        ui: &mut Ui,
+        state: &Snapshot,
+        view: &ProjectView,
+        clock: &Clock,
+        ready: bool,
+        emit: Emit<'_>,
+    ) -> bool {
+        let mut collapse = false;
+        let close = dock_heading(ui, &Panel::Browser.label(), |ui| {
+            // D-195: a rescan runs off the job worker, so it is always there.
+            if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("editor-rescan")).clicked() {
+                emit(Intent::RescanLibrary(None));
+            }
+            if t::icon_button(
+                ui,
+                icons::ARROWS_IN_LINE_VERTICAL,
+                &i18n::t("browser-collapse-all"),
+            )
+            .clicked()
+            {
+                collapse = true;
+            }
+            ui.add_enabled_ui(ready, |ui| {
+                if t::icon_button(ui, icons::FOLDER_PLUS, &i18n::t("editor-add-folder")).clicked() {
+                    emit(Intent::Job(Job::AddLibrary));
+                }
+            });
+        });
+        if collapse {
+            self.browser.collapse_all();
+        }
+        // D-206: Samples | Patterns.
+        match self.browser.tabs(ui) {
+            browser::BrowserTab::Samples => {
+                let target = self
+                    .timeline
+                    .channel
+                    .and_then(|id| view.project.channel(id));
+                self.browser.show(ui, state, target, ready, emit);
+            }
+            browser::BrowserTab::Patterns => {
+                self.browser.patterns(
+                    ui,
+                    view,
+                    &mut self.timeline.clips,
+                    clock.position_ms,
+                    ready,
+                    emit,
+                );
+            }
+        }
+        close
+    }
+
+    /// The SoundFont preset picker, while it is open (D-116).
+    fn show_preset_picker(
+        &mut self,
+        ctx: &Context,
+        state: &Snapshot,
+        view: &ProjectView,
+        emit: Emit<'_>,
+    ) {
         if let Some(picker) = &mut self.presets {
             let (title, current, suggested) = match picker.target {
                 preset_picker::PresetFor::Channel(Some(id)) => {

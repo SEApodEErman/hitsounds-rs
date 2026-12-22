@@ -140,249 +140,18 @@ impl ChannelRack {
                 }
                 Slot::Add => usize::MAX,
             };
+            let place = Place {
+                row,
+                rect,
+                bounds,
+                any_solo,
+            };
             if let Some(channel) = view.project.channels.get(row) {
-                let pending = view.pending_channel(channel.id);
-                let row_ready = canvas.ready && !pending;
-                let response = ui.interact(
-                    rect.intersect(bounds),
-                    Id::new(("rail-row", channel.id)),
-                    if pending {
-                        Sense::hover()
-                    } else {
-                        Sense::click()
-                    },
-                );
-                // D-124: files dragged in from Explorer light a sample row too.
-                let row_area = rect.intersect(bounds);
-                let os_over = !pending && self.drag.is_some_and(|at| row_area.contains(at));
-                if os_over {
-                    widgets::hint(
-                        ui.ctx(),
-                        Hint::new(if channel.is_instrument() {
-                            i18n::t("rail-instrument-no-sample")
-                        } else {
-                            i18n::tf(
-                                "rail-drop-into",
-                                &[("channel", channel.name.as_str().into())],
-                            )
-                        }),
-                    );
-                }
-                if !pending && self.drop.as_ref().is_some_and(|d| row_area.contains(d.pos)) {
-                    let drop = self.drop.take().expect("checked above");
-                    if row_ready && !channel.is_instrument() {
-                        load_dropped(emit, Some(channel), drop.files);
-                    } else if channel.is_instrument() {
-                        emit(Intent::Notice(i18n::t("rail-drop-samples-where")));
-                    }
-                }
-                let fill = if !pending
-                    && (response
-                        .dnd_hover_payload::<DragItem>()
-                        .is_some_and(|item| item.fits(channel))
-                        || (os_over && !channel.is_instrument()))
-                {
-                    t::ACCENT_SURFACE
-                } else {
-                    // D-175: the rack row carries the channel's colour, as its lane does.
-                    let selected = state.selected == Some(channel.id);
-                    let under = if selected { t::RAISED } else { t::SURFACE };
-                    t::row_tint(
-                        under,
-                        t::channel_color(&channel.color),
-                        selected,
-                        channel.muted,
-                    )
-                };
-                let p = ui.painter().with_clip_rect(bounds);
-                p.rect_filled(rect, 0, fill);
-                p.hline(
-                    rect.x_range(),
-                    rect.bottom() - t::HAIRLINE,
-                    t::stroke(t::GRID),
-                );
-                if row_ready && response.clicked() {
-                    emit(Intent::SelectChannel(channel.id));
-                }
-                if row_ready {
-                    response.context_menu(|ui| {
-                        channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
-                    });
-                    if let Some(item) = response.dnd_release_payload::<DragItem>() {
-                        match &*item {
-                            _ if !item.fits(channel) => {}
-                            DragItem::Channel(id) => {
-                                edit(emit, Edit::MoveChannel { id: *id, to: row })
-                            }
-                            DragItem::Group(id) => edit(
-                                emit,
-                                Edit::MoveGroup {
-                                    id: *id,
-                                    to: group_drop_index(&view.project, *id, row),
-                                },
-                            ),
-                            DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
-                                channel: Some(channel.id),
-                                path: Some(path.clone()),
-                            })),
-                            DragItem::Kit(path) => emit(Intent::Job(Job::UseKit {
-                                channel: Some(channel.id),
-                                path: Some(path.clone()),
-                            })),
-                        }
-                    }
-                    // D-191: a channel dragged over a row shows where it lands, and
-                    // whether that puts it into a group or out of one.
-                    if let Some(item) = response.dnd_hover_payload::<DragItem>()
-                        && let DragItem::Channel(dragged) = *item
-                        && dragged != channel.id
-                        && let Some(from) = view.project.priority(dragged)
-                    {
-                        let y = if from > row {
-                            rect.top()
-                        } else {
-                            rect.bottom()
-                        };
-                        ui.painter().with_clip_rect(bounds).hline(
-                            rect.x_range(),
-                            y,
-                            egui::Stroke::new(2.0_f32, t::ACCENT),
-                        );
-                        let own = view.project.channels[from].group;
-                        let lands = view.project.group_after_move(dragged, row);
-                        let group_name = |id| {
-                            view.project
-                                .group(id)
-                                .map_or_else(String::new, |g| g.name.clone())
-                        };
-                        let note = match (own, lands) {
-                            (_, Some(g)) if lands != own => Some(i18n::tf(
-                                "rail-drop-to-join",
-                                &[("group", group_name(g).into())],
-                            )),
-                            (Some(g), None) => Some(i18n::tf(
-                                "rail-drop-to-leave",
-                                &[("group", group_name(g).into())],
-                            )),
-                            _ => None,
-                        };
-                        if let Some(note) = note {
-                            widgets::hint(ui.ctx(), Hint::new(note));
-                        }
-                    }
-                    if let Some(item) = response.dnd_hover_payload::<DragItem>()
-                        && !item.fits(channel)
-                        && !matches!(*item, DragItem::Channel(_) | DragItem::Group(_))
-                    {
-                        widgets::hint(
-                            ui.ctx(),
-                            Hint::new(i18n::t(if channel.is_instrument() {
-                                "rail-instrument-no-sample"
-                            } else {
-                                "rail-kit-on-add-channel"
-                            })),
-                        );
-                    }
-                }
-                ui.push_id(channel.id, |ui| {
-                    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-                        ui.set_clip_rect(bounds.intersect(rect));
-                        ui.add_enabled_ui(row_ready, |ui| {
-                            self.row(ui, canvas, row, state, any_solo, rect, emit)
-                        });
-                    });
-                });
-                if row_ready {
+                if self.channel_slot(ui, canvas, state, channel, place, emit) {
                     edges.push((channel, rect));
                 }
             } else {
-                ui.scope_builder(
-                    UiBuilder::new()
-                        .id_salt("add-channel")
-                        .max_rect(rect.shrink2(vec2(t::GAP, 2.0))),
-                    |ui| {
-                        ui.set_clip_rect(bounds);
-                        // D-115: a split button. The main part adds a sample channel in
-                        // one click; the arrow (or a right-click) offers instruments.
-                        let arrow_width = t::CONTROL_HEIGHT;
-                        let mut response = None;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let main = ui.add_enabled(
-                                canvas.ready,
-                                Button::new((
-                                    t::icon(icons::PLUS).color(t::MUTED),
-                                    t::muted(i18n::t("rail-add-channel")),
-                                ))
-                                // An empty grow on the right keeps the label left.
-                                .right_text("")
-                                .frame_when_inactive(false)
-                                .min_size(vec2(
-                                    (ui.available_width() - arrow_width).max(0.0),
-                                    t::CONTROL_HEIGHT,
-                                )),
-                            );
-                            ui.add_enabled_ui(canvas.ready, |ui| {
-                                let arrow = ui.menu_button(
-                                    t::icon(icons::CARET_DOWN).color(t::MUTED),
-                                    |ui| add_channel_items(ui, self, emit),
-                                );
-                                widgets::describe(
-                                    arrow.response,
-                                    &i18n::t("rail-add-instrument-hint"),
-                                    "",
-                                );
-                            });
-                            response = Some(main);
-                        });
-                        let response = response.expect("drawn above");
-                        if response.clicked() {
-                            emit(Intent::Job(Job::AddChannel));
-                        }
-                        // D-124: files from Explorer each become a channel.
-                        let area = response.rect.intersect(bounds);
-                        if self.drag.is_some_and(|at| area.contains(at)) {
-                            ui.painter().rect_filled(
-                                area,
-                                t::SMALL,
-                                t::ACCENT.gamma_multiply(0.18),
-                            );
-                            widgets::hint(ui.ctx(), Hint::new(i18n::t("rail-drop-channel-each")));
-                        }
-                        if self.drop.as_ref().is_some_and(|d| area.contains(d.pos)) {
-                            let drop = self.drop.take().expect("checked above");
-                            if canvas.ready {
-                                load_dropped(emit, None, drop.files);
-                            }
-                        }
-                        if canvas.ready {
-                            response.context_menu(|ui| add_channel_items(ui, self, emit));
-                        }
-                        if canvas.ready
-                            && let Some(item) = response.dnd_release_payload::<DragItem>()
-                        {
-                            match &*item {
-                                DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
-                                    channel: None,
-                                    path: Some(path.clone()),
-                                })),
-                                DragItem::Kit(path) => emit(Intent::Job(Job::UseKit {
-                                    channel: None,
-                                    path: Some(path.clone()),
-                                })),
-                                DragItem::Group(id) => edit(
-                                    emit,
-                                    Edit::MoveGroup {
-                                        id: *id,
-                                        to: usize::MAX,
-                                    },
-                                ),
-                                DragItem::Channel(_) => {}
-                            }
-                        }
-                        widgets::describe(response, &i18n::t("rail-add-channel-hint"), "");
-                    },
-                );
+                self.add_slot(ui, canvas, rect, bounds, emit);
             }
         }
         for (channel, rect) in edges {
@@ -390,31 +159,7 @@ impl ChannelRack {
         }
         // §12.9, §13.5: channels a pending import would create are dimmed and marked new.
         if view.import.is_some() || view.hs_import.is_some() {
-            let p = ui.painter().with_clip_rect(bounds);
-            for row in g.rows(state.scroll) {
-                if !view.pending_channel(view.project.channels[row].id) {
-                    continue;
-                }
-                let rect = g.row(row, state.scroll);
-                let rect = Rect::from_min_max(
-                    pos2(g.rack.left(), rect.top()),
-                    pos2(g.rack.right() - t::HAIRLINE, rect.bottom() - t::HAIRLINE),
-                );
-                p.rect_filled(rect, 0, t::CHROME.gamma_multiply(0.55));
-                let tag = p.layout_no_wrap(
-                    i18n::t("rail-new"),
-                    FontId::monospace(t::META_SIZE),
-                    t::ACCENT,
-                );
-                // Over the drag handle and mute light, which a pending row can't use.
-                let at = pos2(rect.left() + 6.0, rect.center().y - tag.size().y / 2.0);
-                p.rect_filled(
-                    Rect::from_min_size(at, tag.size()).expand2(vec2(4.0, 1.0)),
-                    t::SMALL,
-                    t::ACCENT_SURFACE,
-                );
-                p.galley(at, tag, t::ACCENT);
-            }
+            mark_pending(ui, canvas, state, bounds);
         }
         ui.painter().vline(
             g.rack.right() - t::HAIRLINE,
@@ -422,6 +167,328 @@ impl ChannelRack {
             t::stroke(t::EDGE),
         );
         guide_pick
+    }
+
+    /// One channel's row, with what can be dropped on it. Returns whether it can be used:
+    /// a channel that a pending import would create can't yet.
+    fn channel_slot(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &Canvas<'_>,
+        state: &RackState,
+        channel: &Channel,
+        place: Place,
+        emit: Emit<'_>,
+    ) -> bool {
+        let Place {
+            row,
+            rect,
+            bounds,
+            any_solo,
+        } = place;
+        let pending = canvas.view.pending_channel(channel.id);
+        let row_ready = canvas.ready && !pending;
+        let response = ui.interact(
+            rect.intersect(bounds),
+            Id::new(("rail-row", channel.id)),
+            if pending {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        // D-124: files dragged in from Explorer light a sample row too.
+        let row_area = rect.intersect(bounds);
+        let os_over = !pending && self.drag.is_some_and(|at| row_area.contains(at));
+        if os_over {
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(if channel.is_instrument() {
+                    i18n::t("rail-instrument-no-sample")
+                } else {
+                    i18n::tf(
+                        "rail-drop-into",
+                        &[("channel", channel.name.as_str().into())],
+                    )
+                }),
+            );
+        }
+        if !pending && self.drop.as_ref().is_some_and(|d| row_area.contains(d.pos)) {
+            let drop = self.drop.take().expect("checked above");
+            if row_ready && !channel.is_instrument() {
+                load_dropped(emit, Some(channel), drop.files);
+            } else if channel.is_instrument() {
+                emit(Intent::Notice(i18n::t("rail-drop-samples-where")));
+            }
+        }
+        let fill = if !pending
+            && (response
+                .dnd_hover_payload::<DragItem>()
+                .is_some_and(|item| item.fits(channel))
+                || (os_over && !channel.is_instrument()))
+        {
+            t::ACCENT_SURFACE
+        } else {
+            // D-175: the rack row carries the channel's colour, as its lane does.
+            let selected = state.selected == Some(channel.id);
+            let under = if selected { t::RAISED } else { t::SURFACE };
+            t::row_tint(
+                under,
+                t::channel_color(&channel.color),
+                selected,
+                channel.muted,
+            )
+        };
+        let p = ui.painter().with_clip_rect(bounds);
+        p.rect_filled(rect, 0, fill);
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - t::HAIRLINE,
+            t::stroke(t::GRID),
+        );
+        if row_ready && response.clicked() {
+            emit(Intent::SelectChannel(channel.id));
+        }
+        if row_ready {
+            self.channel_menu_and_drops(ui, canvas, state, channel, place, &response, emit);
+        }
+        ui.push_id(channel.id, |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(bounds.intersect(rect));
+                ui.add_enabled_ui(row_ready, |ui| {
+                    self.row(ui, canvas, row, state, any_solo, rect, emit)
+                });
+            });
+        });
+        row_ready
+    }
+
+    /// The row's menu, what a drop on it does, and the hints while something is dragged
+    /// over it.
+    #[expect(clippy::too_many_arguments, reason = "the row's own parts, passed on")]
+    fn channel_menu_and_drops(
+        &self,
+        ui: &Ui,
+        canvas: &Canvas<'_>,
+        state: &RackState,
+        channel: &Channel,
+        place: Place,
+        response: &egui::Response,
+        emit: Emit<'_>,
+    ) {
+        let view = canvas.view;
+        let Place {
+            row, rect, bounds, ..
+        } = place;
+        response.context_menu(|ui| {
+            channel_menu(ui, view, row, state.range, self.library.as_deref(), emit)
+        });
+        if let Some(item) = response.dnd_release_payload::<DragItem>() {
+            match &*item {
+                _ if !item.fits(channel) => {}
+                DragItem::Channel(id) => edit(emit, Edit::MoveChannel { id: *id, to: row }),
+                DragItem::Group(id) => edit(
+                    emit,
+                    Edit::MoveGroup {
+                        id: *id,
+                        to: group_drop_index(&view.project, *id, row),
+                    },
+                ),
+                DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
+                    channel: Some(channel.id),
+                    path: Some(path.clone()),
+                })),
+                DragItem::Kit(path) => emit(Intent::Job(Job::UseKit {
+                    channel: Some(channel.id),
+                    path: Some(path.clone()),
+                })),
+            }
+        }
+        // D-191: a channel dragged over a row shows where it lands, and
+        // whether that puts it into a group or out of one.
+        if let Some(item) = response.dnd_hover_payload::<DragItem>()
+            && let DragItem::Channel(dragged) = *item
+            && dragged != channel.id
+            && let Some(from) = view.project.priority(dragged)
+        {
+            let y = if from > row {
+                rect.top()
+            } else {
+                rect.bottom()
+            };
+            ui.painter().with_clip_rect(bounds).hline(
+                rect.x_range(),
+                y,
+                egui::Stroke::new(2.0_f32, t::ACCENT),
+            );
+            let own = view.project.channels[from].group;
+            let lands = view.project.group_after_move(dragged, row);
+            let group_name = |id| {
+                view.project
+                    .group(id)
+                    .map_or_else(String::new, |g| g.name.clone())
+            };
+            let note = match (own, lands) {
+                (_, Some(g)) if lands != own => Some(i18n::tf(
+                    "rail-drop-to-join",
+                    &[("group", group_name(g).into())],
+                )),
+                (Some(g), None) => Some(i18n::tf(
+                    "rail-drop-to-leave",
+                    &[("group", group_name(g).into())],
+                )),
+                _ => None,
+            };
+            if let Some(note) = note {
+                widgets::hint(ui.ctx(), Hint::new(note));
+            }
+        }
+        if let Some(item) = response.dnd_hover_payload::<DragItem>()
+            && !item.fits(channel)
+            && !matches!(*item, DragItem::Channel(_) | DragItem::Group(_))
+        {
+            widgets::hint(
+                ui.ctx(),
+                Hint::new(i18n::t(if channel.is_instrument() {
+                    "rail-instrument-no-sample"
+                } else {
+                    "rail-kit-on-add-channel"
+                })),
+            );
+        }
+    }
+
+    /// *Add channel*, under the last row: a split button (D-115).
+    fn add_slot(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &Canvas<'_>,
+        rect: Rect,
+        bounds: Rect,
+        emit: Emit<'_>,
+    ) {
+        ui.scope_builder(
+            UiBuilder::new()
+                .id_salt("add-channel")
+                .max_rect(rect.shrink2(vec2(t::GAP, 2.0))),
+            |ui| {
+                ui.set_clip_rect(bounds);
+                // D-115: a split button. The main part adds a sample channel in
+                // one click; the arrow (or a right-click) offers instruments.
+                let arrow_width = t::CONTROL_HEIGHT;
+                let mut response = None;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let main = ui.add_enabled(
+                        canvas.ready,
+                        Button::new((
+                            t::icon(icons::PLUS).color(t::MUTED),
+                            t::muted(i18n::t("rail-add-channel")),
+                        ))
+                        // An empty grow on the right keeps the label left.
+                        .right_text("")
+                        .frame_when_inactive(false)
+                        .min_size(vec2(
+                            (ui.available_width() - arrow_width).max(0.0),
+                            t::CONTROL_HEIGHT,
+                        )),
+                    );
+                    ui.add_enabled_ui(canvas.ready, |ui| {
+                        let arrow = ui
+                            .menu_button(t::icon(icons::CARET_DOWN).color(t::MUTED), |ui| {
+                                add_channel_items(ui, self, emit)
+                            });
+                        widgets::describe(arrow.response, &i18n::t("rail-add-instrument-hint"), "");
+                    });
+                    response = Some(main);
+                });
+                let response = response.expect("drawn above");
+                if response.clicked() {
+                    emit(Intent::Job(Job::AddChannel));
+                }
+                // D-124: files from Explorer each become a channel.
+                let area = response.rect.intersect(bounds);
+                if self.drag.is_some_and(|at| area.contains(at)) {
+                    ui.painter()
+                        .rect_filled(area, t::SMALL, t::ACCENT.gamma_multiply(0.18));
+                    widgets::hint(ui.ctx(), Hint::new(i18n::t("rail-drop-channel-each")));
+                }
+                if self.drop.as_ref().is_some_and(|d| area.contains(d.pos)) {
+                    let drop = self.drop.take().expect("checked above");
+                    if canvas.ready {
+                        load_dropped(emit, None, drop.files);
+                    }
+                }
+                if canvas.ready {
+                    response.context_menu(|ui| add_channel_items(ui, self, emit));
+                }
+                if canvas.ready
+                    && let Some(item) = response.dnd_release_payload::<DragItem>()
+                {
+                    match &*item {
+                        DragItem::Sample(path) => emit(Intent::Job(Job::UseSample {
+                            channel: None,
+                            path: Some(path.clone()),
+                        })),
+                        DragItem::Kit(path) => emit(Intent::Job(Job::UseKit {
+                            channel: None,
+                            path: Some(path.clone()),
+                        })),
+                        DragItem::Group(id) => edit(
+                            emit,
+                            Edit::MoveGroup {
+                                id: *id,
+                                to: usize::MAX,
+                            },
+                        ),
+                        DragItem::Channel(_) => {}
+                    }
+                }
+                widgets::describe(response, &i18n::t("rail-add-channel-hint"), "");
+            },
+        );
+    }
+}
+
+/// Where a channel's row is drawn.
+#[derive(Clone, Copy)]
+struct Place {
+    row: usize,
+    rect: Rect,
+    /// The part of the rack that rows scroll in.
+    bounds: Rect,
+    /// Whether any channel is on solo, which silences the others.
+    any_solo: bool,
+}
+
+/// Dims the channels a pending import would create, and tags them as new.
+fn mark_pending(ui: &Ui, canvas: &Canvas<'_>, state: &RackState, bounds: Rect) {
+    let g = canvas.geometry;
+    let view = canvas.view;
+    let p = ui.painter().with_clip_rect(bounds);
+    for row in g.rows(state.scroll) {
+        if !view.pending_channel(view.project.channels[row].id) {
+            continue;
+        }
+        let rect = g.row(row, state.scroll);
+        let rect = Rect::from_min_max(
+            pos2(g.rack.left(), rect.top()),
+            pos2(g.rack.right() - t::HAIRLINE, rect.bottom() - t::HAIRLINE),
+        );
+        p.rect_filled(rect, 0, t::CHROME.gamma_multiply(0.55));
+        let tag = p.layout_no_wrap(
+            i18n::t("rail-new"),
+            FontId::monospace(t::META_SIZE),
+            t::ACCENT,
+        );
+        // Over the drag handle and mute light, which a pending row can't use.
+        let at = pos2(rect.left() + 6.0, rect.center().y - tag.size().y / 2.0);
+        p.rect_filled(
+            Rect::from_min_size(at, tag.size()).expand2(vec2(4.0, 1.0)),
+            t::SMALL,
+            t::ACCENT_SURFACE,
+        );
+        p.galley(at, tag, t::ACCENT);
     }
 }
 

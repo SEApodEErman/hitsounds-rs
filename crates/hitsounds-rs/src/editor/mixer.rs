@@ -19,10 +19,10 @@ use crate::{
     worker::ProjectView,
 };
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Painter, Rect, Response, ScrollArea, Sense, StrokeKind, Ui,
+    Align2, Color32, FontId, Id, Painter, Pos2, Rect, Response, ScrollArea, Sense, StrokeKind, Ui,
     WidgetInfo, WidgetType, pos2, text::LayoutJob, text::TextWrapping, vec2,
 };
-use hs_core::{ChannelId, ChannelProps, Edit};
+use hs_core::{Channel, ChannelId, ChannelProps, Edit};
 use hs_session::{Clock, Levels};
 
 /// Width of one listening-level column.
@@ -75,219 +75,8 @@ pub fn show(
                             view.project.channels[first..last].iter().enumerate()
                         {
                             let row = first + offset;
-                            let (rect, response) = ui
-                                .allocate_exact_size(vec2(t::STRIP_WIDTH, height), Sense::click());
-                            let color = t::channel_color(&channel.color);
                             let active = selected == Some(channel.id);
-                            let p = ui.painter().with_clip_rect(rect);
-                            // D-191: tinted in the channel's colour, as its rack row is.
-                            p.rect(
-                                rect,
-                                t::CONTROL_RADIUS,
-                                t::strip_tint(
-                                    if active { t::RAISED } else { t::SURFACE },
-                                    color,
-                                    active,
-                                    channel.muted,
-                                ),
-                                t::stroke(if active { color } else { t::EDGE }),
-                                StrokeKind::Inside,
-                            );
-                            p.rect_filled(
-                                Rect::from_min_max(
-                                    rect.left_top() + vec2(4.0, 4.0),
-                                    pos2(rect.right() - 4.0, rect.top() + 7.0),
-                                ),
-                                1,
-                                color,
-                            );
-                            p.text(
-                                pos2(rect.left() + 7.0, rect.top() + 12.0),
-                                Align2::LEFT_TOP,
-                                (row + 1).to_string(),
-                                FontId::monospace(t::META_SIZE),
-                                t::DIM,
-                            );
-                            // D-187: the channel's rule and volume curve, as on its row.
-                            let marks = super::channel_rack::state_marks(channel);
-                            super::channel_rack::paint_state_marks(
-                                &p,
-                                &marks,
-                                rect.right() - 4.0,
-                                rect.top() + 18.0,
-                                t::MUTED,
-                            );
-                            let mut job = LayoutJob::simple_singleline(
-                                channel.name.clone(),
-                                FontId::proportional(t::META_SIZE + 1.0),
-                                t::TEXT,
-                            );
-                            job.wrap =
-                                TextWrapping::truncate_at_width((rect.width() - 10.0).max(0.0));
-                            let galley = p.layout_job(job);
-                            p.galley(pos2(rect.left() + 6.0, rect.top() + 26.0), galley, t::TEXT);
-                            if ready && response.clicked() {
-                                emit(Intent::SelectChannel(channel.id));
-                            }
-
-                            let foot = rect.bottom() - 54.0;
-                            let lane = Rect::from_min_max(
-                                pos2(rect.left() + 6.0, rect.top() + 44.0),
-                                pos2(rect.right() - 6.0, foot),
-                            );
-                            let (fader, shown, commit) = widgets::fader(
-                                ui,
-                                lane,
-                                Id::new(("mixer-fader", channel.id)),
-                                channel.volume.clamp(0.0, 1.0),
-                                1.0,
-                                color,
-                                ready,
-                            );
-                            fader.widget_info(|| {
-                                WidgetInfo::labeled(
-                                    WidgetType::Slider,
-                                    ready,
-                                    i18n::tf(
-                                        "mixer-fader-of",
-                                        &[("channel", channel.name.as_str().into())],
-                                    ),
-                                )
-                            });
-                            if fader.contains_pointer() || fader.dragged() {
-                                widgets::hint(
-                                    ui.ctx(),
-                                    Hint::new(i18n::tf(
-                                        "mixer-channel-volume",
-                                        &[
-                                            ("channel", channel.name.as_str().into()),
-                                            ("volume", (shown * 100.0).round().into()),
-                                        ],
-                                    ))
-                                    .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
-                                    .key(shortcuts::t("key-shift-drag"), i18n::t("rail-do-fine"))
-                                    .key(
-                                        shortcuts::t("help-sheet-wheel-shift-wheel"),
-                                        i18n::t("rail-do-change"),
-                                    )
-                                    .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
-                                    .key(i18n::t("key-click-percent"), i18n::t("mixer-do-type")),
-                                );
-                            }
-                            // D-205: the readout takes a typed value, as the listening
-                            // levels' do (D-87), for exact 1 % volumes.
-                            let typed = if ready {
-                                let (readout, typed) = widgets::percent_entry(
-                                    ui,
-                                    Rect::from_center_size(
-                                        pos2(rect.center().x, foot + 9.0),
-                                        vec2((rect.width() - 12.0).min(44.0), 16.0),
-                                    ),
-                                    Id::new(("mixer-value", channel.id)),
-                                    shown,
-                                    t::MUTED,
-                                );
-                                readout.widget_info(|| {
-                                    WidgetInfo::labeled(
-                                        WidgetType::TextEdit,
-                                        ready,
-                                        i18n::tf(
-                                            "mixer-channel-value",
-                                            &[("channel", channel.name.as_str().into())],
-                                        ),
-                                    )
-                                });
-                                if readout.contains_pointer() {
-                                    widgets::hint(
-                                        ui.ctx(),
-                                        Hint::new(i18n::tf(
-                                            "mixer-channel-volume",
-                                            &[
-                                                ("channel", channel.name.as_str().into()),
-                                                ("volume", (shown * 100.0).round().into()),
-                                            ],
-                                        ))
-                                        .key(i18n::t("key-click"), i18n::t("mixer-do-type")),
-                                    );
-                                }
-                                typed.filter(|v| (v - channel.volume).abs() > 0.0005)
-                            } else {
-                                p.text(
-                                    pos2(rect.center().x, foot + 3.0),
-                                    Align2::CENTER_TOP,
-                                    format!("{:.0}%", shown * 100.0),
-                                    FontId::monospace(t::META_SIZE),
-                                    t::MUTED,
-                                );
-                                None
-                            };
-                            if ready && let Some(volume) = commit.or(typed) {
-                                let mut props = ChannelProps::from(channel);
-                                props.volume = volume;
-                                edit(
-                                    emit,
-                                    Edit::SetChannel {
-                                        id: channel.id,
-                                        props,
-                                    },
-                                );
-                            }
-                            // The tag, not the drawn letter, keys the id (D-151).
-                            for (i, (tag, label, on, colour, hint)) in [
-                                (
-                                    "mute",
-                                    "mixer-mute-letter",
-                                    channel.muted,
-                                    t::ERROR,
-                                    "mixer-mute-hint",
-                                ),
-                                (
-                                    "solo",
-                                    "rail-solo-letter",
-                                    channel.solo,
-                                    t::WARNING,
-                                    "rail-solo-hint",
-                                ),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                let cell = Rect::from_min_size(
-                                    pos2(rect.left() + 7.0 + i as f32 * 28.0, foot + 18.0),
-                                    vec2(26.0, 16.0),
-                                );
-                                let button = toggle(
-                                    ui,
-                                    &p,
-                                    cell,
-                                    Id::new(("mixer-toggle", channel.id, tag)),
-                                    &i18n::t(label),
-                                    on,
-                                    colour,
-                                );
-                                if ready && widgets::describe(button, &i18n::t(hint), "").clicked()
-                                {
-                                    edit(
-                                        emit,
-                                        Edit::SetMonitor {
-                                            id: channel.id,
-                                            muted: channel.muted != (i == 0),
-                                            solo: channel.solo != (i == 1),
-                                        },
-                                    );
-                                }
-                            }
-                            p.text(
-                                pos2(rect.center().x, rect.bottom() - 6.0),
-                                Align2::CENTER_BOTTOM,
-                                format!(
-                                    "{} {}",
-                                    set_name(channel.sample_set).chars().next().unwrap_or('?'),
-                                    sound_name(channel.hitsound)
-                                ),
-                                FontId::proportional(t::META_SIZE),
-                                t::DIM,
-                            );
+                            strip(ui, channel, row, active, height, ready, emit);
                         }
                         if last < total {
                             let rem = total - last;
@@ -300,6 +89,245 @@ pub fn show(
                 }
             });
         });
+}
+
+/// One channel's strip: its name, fader, value, mute and solo.
+fn strip(
+    ui: &mut Ui,
+    channel: &Channel,
+    row: usize,
+    active: bool,
+    height: f32,
+    ready: bool,
+    emit: Emit<'_>,
+) {
+    let (rect, response) = ui.allocate_exact_size(vec2(t::STRIP_WIDTH, height), Sense::click());
+    let p = ui.painter().with_clip_rect(rect);
+    paint_strip(&p, channel, row, active, rect);
+    if ready && response.clicked() {
+        emit(Intent::SelectChannel(channel.id));
+    }
+
+    let foot = rect.bottom() - 54.0;
+    let lane = Rect::from_min_max(
+        pos2(rect.left() + 6.0, rect.top() + 44.0),
+        pos2(rect.right() - 6.0, foot),
+    );
+    let (fader, shown, commit) = widgets::fader(
+        ui,
+        lane,
+        Id::new(("mixer-fader", channel.id)),
+        channel.volume.clamp(0.0, 1.0),
+        1.0,
+        t::channel_color(&channel.color),
+        ready,
+    );
+    fader.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Slider,
+            ready,
+            i18n::tf(
+                "mixer-fader-of",
+                &[("channel", channel.name.as_str().into())],
+            ),
+        )
+    });
+    if fader.contains_pointer() || fader.dragged() {
+        widgets::hint(
+            ui.ctx(),
+            Hint::new(i18n::tf(
+                "mixer-channel-volume",
+                &[
+                    ("channel", channel.name.as_str().into()),
+                    ("volume", (shown * 100.0).round().into()),
+                ],
+            ))
+            .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+            .key(shortcuts::t("key-shift-drag"), i18n::t("rail-do-fine"))
+            .key(
+                shortcuts::t("help-sheet-wheel-shift-wheel"),
+                i18n::t("rail-do-change"),
+            )
+            .key(i18n::t("key-double-click"), i18n::t("rail-do-reset"))
+            .key(i18n::t("key-click-percent"), i18n::t("mixer-do-type")),
+        );
+    }
+    let typed = if ready {
+        strip_value(
+            ui,
+            channel,
+            pos2(rect.center().x, foot + 9.0),
+            rect.width(),
+            shown,
+        )
+    } else {
+        p.text(
+            pos2(rect.center().x, foot + 3.0),
+            Align2::CENTER_TOP,
+            format!("{:.0}%", shown * 100.0),
+            FontId::monospace(t::META_SIZE),
+            t::MUTED,
+        );
+        None
+    };
+    if ready && let Some(volume) = commit.or(typed) {
+        let mut props = ChannelProps::from(channel);
+        props.volume = volume;
+        edit(
+            emit,
+            Edit::SetChannel {
+                id: channel.id,
+                props,
+            },
+        );
+    }
+    // The tag, not the drawn letter, keys the id (D-151).
+    for (i, (tag, label, on, colour, hint)) in [
+        (
+            "mute",
+            "mixer-mute-letter",
+            channel.muted,
+            t::ERROR,
+            "mixer-mute-hint",
+        ),
+        (
+            "solo",
+            "rail-solo-letter",
+            channel.solo,
+            t::WARNING,
+            "rail-solo-hint",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cell = Rect::from_min_size(
+            pos2(rect.left() + 7.0 + i as f32 * 28.0, foot + 18.0),
+            vec2(26.0, 16.0),
+        );
+        let button = toggle(
+            ui,
+            &p,
+            cell,
+            Id::new(("mixer-toggle", channel.id, tag)),
+            &i18n::t(label),
+            on,
+            colour,
+        );
+        if ready && widgets::describe(button, &i18n::t(hint), "").clicked() {
+            edit(
+                emit,
+                Edit::SetMonitor {
+                    id: channel.id,
+                    muted: channel.muted != (i == 0),
+                    solo: channel.solo != (i == 1),
+                },
+            );
+        }
+    }
+    p.text(
+        pos2(rect.center().x, rect.bottom() - 6.0),
+        Align2::CENTER_BOTTOM,
+        format!(
+            "{} {}",
+            set_name(channel.sample_set).chars().next().unwrap_or('?'),
+            sound_name(channel.hitsound)
+        ),
+        FontId::proportional(t::META_SIZE),
+        t::DIM,
+    );
+}
+
+/// The strip's background, in the channel's colour as its rack row is (D-191), its number
+/// and its name.
+fn paint_strip(p: &Painter, channel: &Channel, row: usize, active: bool, rect: Rect) {
+    let color = t::channel_color(&channel.color);
+    p.rect(
+        rect,
+        t::CONTROL_RADIUS,
+        t::strip_tint(
+            if active { t::RAISED } else { t::SURFACE },
+            color,
+            active,
+            channel.muted,
+        ),
+        t::stroke(if active { color } else { t::EDGE }),
+        StrokeKind::Inside,
+    );
+    p.rect_filled(
+        Rect::from_min_max(
+            rect.left_top() + vec2(4.0, 4.0),
+            pos2(rect.right() - 4.0, rect.top() + 7.0),
+        ),
+        1,
+        color,
+    );
+    p.text(
+        pos2(rect.left() + 7.0, rect.top() + 12.0),
+        Align2::LEFT_TOP,
+        (row + 1).to_string(),
+        FontId::monospace(t::META_SIZE),
+        t::DIM,
+    );
+    // D-187: the channel's rule and volume curve, as on its row.
+    let marks = super::channel_rack::state_marks(channel);
+    super::channel_rack::paint_state_marks(
+        p,
+        &marks,
+        rect.right() - 4.0,
+        rect.top() + 18.0,
+        t::MUTED,
+    );
+    let mut job = LayoutJob::simple_singleline(
+        channel.name.clone(),
+        FontId::proportional(t::META_SIZE + 1.0),
+        t::TEXT,
+    );
+    job.wrap = TextWrapping::truncate_at_width((rect.width() - 10.0).max(0.0));
+    let galley = p.layout_job(job);
+    p.galley(pos2(rect.left() + 6.0, rect.top() + 26.0), galley, t::TEXT);
+}
+
+/// The volume in percent. It takes a typed value, for exact 1 % volumes (D-205): returns
+/// the new volume when one was entered.
+fn strip_value(
+    ui: &mut Ui,
+    channel: &Channel,
+    centre: Pos2,
+    width: f32,
+    shown: f32,
+) -> Option<f32> {
+    let (readout, typed) = widgets::percent_entry(
+        ui,
+        Rect::from_center_size(centre, vec2((width - 12.0).min(44.0), 16.0)),
+        Id::new(("mixer-value", channel.id)),
+        shown,
+        t::MUTED,
+    );
+    readout.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::TextEdit,
+            true,
+            i18n::tf(
+                "mixer-channel-value",
+                &[("channel", channel.name.as_str().into())],
+            ),
+        )
+    });
+    if readout.contains_pointer() {
+        widgets::hint(
+            ui.ctx(),
+            Hint::new(i18n::tf(
+                "mixer-channel-volume",
+                &[
+                    ("channel", channel.name.as_str().into()),
+                    ("volume", (shown * 100.0).round().into()),
+                ],
+            ))
+            .key(i18n::t("key-click"), i18n::t("mixer-do-type")),
+        );
+    }
+    typed.filter(|v| (v - channel.volume).abs() > 0.0005)
 }
 
 /// Finishes any listening-level wheel turn whose fader wasn't drawn in this pass (the
