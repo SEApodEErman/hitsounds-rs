@@ -2,6 +2,7 @@
 
 use super::{
     Fixture, Workspace, act, click, drag, harness, overview::seeks, pointer, wheel, workspace,
+    workspace_at,
 };
 use crate::app::Intent;
 use crate::editor::{EditorAction, channel_rack::DragItem, ruler::BeatGrid};
@@ -337,6 +338,31 @@ fn the_timecode_jumps_to_a_typed_time() {
     h.run_steps(3);
     assert_eq!(seeks(&h), [3_000.0], "Escape cancels without seeking");
     assert!(h.state().editor.jump.is_none());
+}
+
+/// The jump box is as wide as the timecode it replaces, so opening it never folds the
+/// toolbar's words for good (D-159).
+#[test]
+fn the_jump_box_keeps_the_toolbar_words() {
+    // Every width near the point where the panel names stop fitting.
+    for width in (1300..1440).step_by(2) {
+        let size = egui::vec2(width as f32, crate::theme::INITIAL_HEIGHT);
+        let mut h = workspace_at(
+            Fixture::new(1),
+            crate::editor::Editor::new(None),
+            size,
+            true,
+        );
+        h.run_steps(6);
+        let before = h.state().editor.words.words;
+        h.get_by_label("00:00.000").click();
+        h.run_steps(3);
+        assert!(h.state().editor.jump.is_some());
+        assert_eq!(h.state().editor.words.words, before, "open at {width}");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert_eq!(h.state().editor.words.words, before, "closed at {width}");
+    }
 }
 
 /// Go to the start shows the start, even when the playhead is there already and the

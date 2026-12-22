@@ -365,7 +365,8 @@ struct JumpEdit {
     text: String,
     /// The box has yet to be given the keyboard focus.
     focus: bool,
-    /// The width of the timecode it replaced, so the toolbar doesn't shift.
+    /// The width of the timecode it replaced. The box must take exactly this: any wider
+    /// and [`ToolbarFit`] folds the panel names, and remembers that they didn't fit.
     width: f32,
 }
 
@@ -1385,7 +1386,7 @@ fn transport(
         .corner_radius(t::CONTROL_RADIUS)
         .inner_margin(Margin::symmetric(TIMECODE_MARGIN as i8, 1))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            let content = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 if let Some(edit) = jump.as_mut() {
                     jump_box(ui, view, clock, edit, timeline, emit)
@@ -1399,11 +1400,12 @@ fn transport(
                     );
                     false
                 }
-            })
-            .inner
+            });
+            (content.inner, content.response.rect.width())
         });
+    let (done, width) = display.inner;
     // D-159: a click opens the box, and Enter, Escape or leaving it closes it.
-    if display.inner {
+    if done {
         *jump = None;
     }
     let display = display.response;
@@ -1421,7 +1423,7 @@ fn transport(
             *jump = Some(JumpEdit {
                 text: String::new(),
                 focus: true,
-                width: display.rect.width(),
+                width,
             });
         }
     }
@@ -1454,7 +1456,8 @@ fn jump_box(
             .id(egui::Id::new("timecode-jump"))
             .font(egui::FontId::monospace(t::TIME_SIZE))
             .hint_text(t::meta(i18n::t("editor-jump-placeholder"), t::DIM))
-            .desired_width((edit.width - TIMECODE_MARGIN * 2.0).max(60.0))
+            .desired_width(edit.width)
+            .margin(Margin::ZERO)
             .frame(false),
     );
     let just_opened = edit.focus;
