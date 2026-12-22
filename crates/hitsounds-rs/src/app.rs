@@ -1424,10 +1424,17 @@ impl eframe::App for Studio {
             return;
         };
         input.focused = true;
+        let mut held = QA_HELD.get();
         if let Ok(line) = std::fs::read_to_string(&path) {
             let _ = std::fs::remove_file(&path);
             let words: Vec<_> = line.split_whitespace().collect();
             match words.as_slice() {
+                // Keys held from here on, for a Shift+drag or Ctrl+click: `hold shift`,
+                // then `hold` alone to let go.
+                ["hold", names @ ..] => {
+                    held = qa_modifiers(names);
+                    QA_HELD.set(held);
+                }
                 [action, x, y] if *action != "key" => {
                     if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
                         let pos = egui::pos2(x, y);
@@ -1442,28 +1449,31 @@ impl eframe::App for Studio {
                                 pos,
                                 button,
                                 pressed: action.ends_with("down"),
-                                modifiers: Modifiers::NONE,
+                                modifiers: held,
                             });
                         }
                     }
                 }
-                ["key", name] | ["key", name, _] => {
-                    let modifiers = match words.get(2).copied() {
-                        Some("ctrl") => Modifiers::CTRL,
-                        Some("shift") => Modifiers::SHIFT,
-                        Some("alt") => Modifiers::ALT,
-                        _ => Modifiers::NONE,
-                    };
-                    if let Some(key) = Key::from_name(name) {
-                        input.modifiers = modifiers;
-                        for pressed in [true, false] {
-                            input.events.push(Event::Key {
-                                key,
-                                physical_key: Some(key),
-                                pressed,
-                                repeat: false,
-                                modifiers,
-                            });
+                ["key", name, mods @ ..] => {
+                    let modifiers = held | qa_modifiers(mods);
+                    // egui-winit sends these three as clipboard events, not keys.
+                    match (*name, modifiers.command) {
+                        ("C", true) => input.events.push(Event::Copy),
+                        ("X", true) => input.events.push(Event::Cut),
+                        ("V", true) => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
+                        _ => {
+                            if let Some(key) = Key::from_name(name) {
+                                held = modifiers;
+                                for pressed in [true, false] {
+                                    input.events.push(Event::Key {
+                                        key,
+                                        physical_key: Some(key),
+                                        pressed,
+                                        repeat: false,
+                                        modifiers,
+                                    });
+                                }
+                            }
                         }
                     }
                 }
@@ -1482,15 +1492,10 @@ impl eframe::App for Studio {
                 }
                 // Ctrl+V's clipboard read (D-124), without a real key press.
                 ["pastefiles"] => crate::platform::paste_clipboard_files(),
-                ["wheel", x, y, lines, ..] => {
+                ["wheel", x, y, lines, mods @ ..] => {
                     if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
-                        let modifiers = match words.get(4).copied() {
-                            Some("ctrl") => Modifiers::CTRL,
-                            Some("shift") => Modifiers::SHIFT,
-                            Some("alt") => Modifiers::ALT,
-                            _ => Modifiers::NONE,
-                        };
-                        input.modifiers = modifiers;
+                        let modifiers = held | qa_modifiers(mods);
+                        held = modifiers;
                         input.events.push(Event::PointerMoved(egui::pos2(x, y)));
                         input.events.push(Event::MouseWheel {
                             unit: egui::MouseWheelUnit::Line,
@@ -1502,6 +1507,7 @@ impl eframe::App for Studio {
                 _ => {}
             }
         }
+        input.modifiers = held;
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 
@@ -1909,6 +1915,27 @@ fn restore_notice(report: &hs_export::RestoreReport) -> String {
             ("removed", report.files_removed.into()),
         ],
     )
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// The modifier keys the QA input hook holds down between events.
+    static QA_HELD: std::cell::Cell<Modifiers> = const { std::cell::Cell::new(Modifiers::NONE) };
+}
+
+/// The modifiers a QA input line names, as egui-winit reports them: Ctrl is also the
+/// command key, except on macOS.
+#[cfg(debug_assertions)]
+fn qa_modifiers(names: &[&str]) -> Modifiers {
+    names.iter().fold(Modifiers::NONE, |held, name| {
+        held | match *name {
+            "ctrl" if cfg!(target_os = "macos") => Modifiers::CTRL,
+            "ctrl" => Modifiers::CTRL | Modifiers::COMMAND,
+            "shift" => Modifiers::SHIFT,
+            "alt" => Modifiers::ALT,
+            _ => Modifiers::NONE,
+        }
+    })
 }
 
 #[cfg(debug_assertions)]
