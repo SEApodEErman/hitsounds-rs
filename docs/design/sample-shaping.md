@@ -64,7 +64,7 @@ In **Channel settings → Sample** (backed by `f32` min/max waveform peaks cache
   visually by `gain`, clipped regions painted red (`t::ERROR`, or amber `t::WARNING`
   with Soft clip), draggable Start/End trim curtains with dimmed cut-away regions,
   top-right Fade-out handle, click to audition, corner **Expand** button for a wider
-  floating editor.
+  floating editor (Escape closes it).
 - **Telemetry pill**: `Peak -3.2 dB` / `CLIP +4.1 dB` / `SOFT +4.1 dB`, resulting
   duration (`142 ms`), **`Late peak (> 5 ms)`** amber RC badge if peak shifts past
   5 ms, and `< 25 ms` badge.

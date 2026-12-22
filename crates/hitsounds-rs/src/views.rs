@@ -21,7 +21,6 @@ use hs_core::{
     Edit,
     project::{AdditionOnlyNormal, ExportSettings, Monitor},
 };
-use hs_session::Transport;
 use std::path::Path;
 
 pub type Emit<'a> = &'a mut dyn FnMut(Intent);
@@ -893,7 +892,7 @@ fn menus(ui: &mut Ui, shell: &Shell<'_>, emit: Emit<'_>) {
             keys::label(Action::GoToStart),
             editing,
         ) {
-            emit(Intent::Transport(Transport::Seek { ms: 0.0 }));
+            emit(Intent::Editor(Act::GoToStart));
         }
         if item(ui, &i18n::t("menu-refresh-from-the-mapset"), "", open) {
             emit(Intent::Job(Job::Refresh { automatic: false }));

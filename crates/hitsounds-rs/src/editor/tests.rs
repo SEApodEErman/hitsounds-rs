@@ -5778,6 +5778,12 @@ fn workspace_at(
                         &mut |i| sent.push(i),
                     );
                 }
+                // As the app does, unless a text field has the keyboard.
+                let focus = ctx.memory(|memory| memory.focused());
+                if !focus.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some()) {
+                    app.editor
+                        .keys(ctx, &view, &app.clock, &mut |i| sent.push(i));
+                }
                 app.editor.show(
                     ctx,
                     &app.state,
@@ -8600,4 +8606,244 @@ fn clip_paint_scrolls_and_stays_contiguous() {
     assert!(painted.windows(2).all(|c| c[0].end == c[1].start));
     assert!(f64::from(painted.last().unwrap().end) >= f.timeline.viewport.time(plot, past.x));
     assert_eq!(f.edits.len(), 1);
+}
+
+// --- v1.5.0 blind test fixes ---
+
+fn window_width(h: &Harness<'_, ShapeDock>) -> f32 {
+    h.query_all_by_label("Shaped sample")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.height().total_cmp(&b.height()))
+        .unwrap()
+        .width()
+}
+
+/// D-203: the wider waveform window keeps its size however long it is open, and Escape
+/// closes it before anything else.
+#[test]
+fn the_expanded_waveform_keeps_its_size() {
+    let file = hs_core::SampleSource::File {
+        path: "samples/kick.wav".into(),
+    };
+    let fx = hs_core::SampleFx {
+        gain: 2.5,
+        ..Default::default()
+    };
+    let mut h = shape_dock(file, fx);
+    h.set_size(vec2(1400.0, 1100.0));
+    h.run_steps(3);
+    h.get_by_label("Open a wider waveform").click();
+    h.run_steps(6);
+    let before = window_width(&h);
+    h.run_steps(120);
+    assert!(
+        (window_width(&h) - before).abs() < 1.0,
+        "{before} grew to {}",
+        window_width(&h)
+    );
+}
+
+#[test]
+fn escape_closes_the_expanded_waveform_first() {
+    use super::Panel;
+    let mut h = shaped_workspace(2.5);
+    h.get_by_label("Open a wider waveform").click();
+    h.run_steps(6);
+    assert_eq!(h.query_all_by_label("Shaped sample").count(), 2);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Shaped sample").count(), 1);
+    assert!(h.state().editor.panel_open(Panel::Channel));
+}
+
+/// The workspace with the Channel panel open on a file at `gain`.
+fn shaped_workspace(gain: f32) -> Harness<'static, Workspace> {
+    use super::Panel;
+    let mut fixture = Fixture::new(1);
+    let channel = &mut fixture.view.project.channels[0];
+    channel.sample = hs_core::SampleSource::File {
+        path: "samples/kick.wav".into(),
+    };
+    channel.sample_fx.gain = gain;
+    let id = channel.id;
+    fixture.view.samples.insert(
+        id,
+        crate::worker::SampleShape {
+            wave: Arc::new(shape_wave()),
+            stats: None,
+            fx_file_cost: None,
+        },
+    );
+    let mut editor = super::Editor::new(None);
+    editor.timeline.channel = Some(id);
+    editor.set_panel(Panel::Channel, true);
+    let mut h = workspace_at(fixture, editor, vec2(1500.0, 880.0), true);
+    h.run_steps(6);
+    h
+}
+
+/// D-203: a first shaping, which brings Reset, doesn't widen the Channel panel, so
+/// Normalize stays under the pointer.
+#[test]
+fn shaping_a_sample_does_not_widen_the_channel_panel() {
+    let mut h = shaped_workspace(1.0);
+    let normalize = |h: &Harness<'_, Workspace>| h.get_by_label_contains("Normalize").rect();
+    let before = normalize(&h);
+    assert!(h.query_by_label_contains("Reset").is_none());
+    for gain in [4.0, 2.35, 0.1] {
+        let view = Arc::get_mut(h.state_mut().state.active.as_mut().unwrap()).unwrap();
+        view.project.channels[0].sample_fx.gain = gain;
+        h.run_steps(60);
+        assert!(h.query_by_label_contains("Reset").is_some());
+        assert_eq!(normalize(&h).left(), before.left(), "at gain {gain}");
+    }
+}
+
+/// D-183: before the first beat there is no beat to start at, so a new pattern takes
+/// the first one after it rather than 0 ms.
+#[test]
+fn a_new_pattern_before_the_first_beat_starts_on_it() {
+    use hs_core::projection::Redline;
+    let mut fixture = Fixture::new(1);
+    fixture.view.layer.grid = BeatGrid::new(vec![Redline {
+        time: 200.0,
+        beat_length: 500.0,
+        meter: 4,
+    }]);
+    let mut editor = super::Editor::new(None);
+    act(&mut fixture, &mut editor, Act::NewPattern);
+    let clip = &fixture.view.project.clips[0];
+    assert_eq!((clip.start, clip.end), (200, 2200));
+}
+
+/// D-183: a fast drag across the cells skips none of them, and the whole drag is one
+/// undo step.
+#[test]
+fn a_fast_drag_over_pattern_cells_fills_them_in_one_step() {
+    let mut fixture = with_clip();
+    let mut pattern = fixture.view.project.patterns[0].clone();
+    pattern.length *= 4;
+    pattern.steps.clear();
+    fixture.apply(&Edit::PutPattern {
+        pattern: pattern.clone(),
+        clips: Vec::new(),
+    });
+    fixture.edits.clear();
+    fixture.timeline.clips.open(&pattern);
+    let mut h = harness(fixture);
+    h.run_steps(2);
+    let cell = |h: &Harness<'_, Fixture>, beat: u32, step: u32| {
+        h.get_by_label(&format!("Track 1, beat {beat}, step {step}"))
+            .rect()
+            .center()
+    };
+    let (from, to) = (cell(&h, 1, 1), cell(&h, 4, 4));
+    pointer(&h, from, PointerButton::Primary, true, Modifiers::NONE);
+    h.step();
+    for part in [0.3, 0.7, 1.0] {
+        h.event(Event::PointerMoved(from.lerp(to, part)));
+        h.step();
+    }
+    assert!(h.state().edits.is_empty(), "nothing is sent mid-drag");
+    pointer(&h, to, PointerButton::Primary, false, Modifiers::NONE);
+    h.run_steps(4);
+    let steps: Vec<u32> = h.state().view.project.patterns[0]
+        .steps
+        .iter()
+        .map(|s| s.at)
+        .collect();
+    assert_eq!(steps, (0..16).map(|i| i * 12).collect::<Vec<_>>());
+    assert_eq!(h.state().edits.len(), 1, "one undo step");
+    assert_eq!(h.state().most_jobs_at_once, 1);
+}
+
+/// D-205: Shift+drag turns a mixer fader finely from where it stands, and letting go of
+/// Shift before the button doesn't make it jump to the pointer.
+#[test]
+fn shift_drag_moves_a_mixer_fader_finely() {
+    let fixture = Fixture::new(1);
+    let levels = hs_session::Levels {
+        master: 0.6,
+        ..Default::default()
+    };
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = sent.clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(900.0, 260.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui(move |ui| {
+            super::mixer::show(
+                ui,
+                &fixture.view,
+                &levels,
+                None,
+                &fixture.clock,
+                true,
+                &mut |intent| {
+                    if let Intent::Job(Job::Levels(levels)) = intent {
+                        log.borrow_mut().push(levels.master);
+                    }
+                },
+            );
+        });
+    h.step();
+    let rect = h.get_by_label("Master volume").rect();
+    let from = pos2(rect.center().x, rect.top() + rect.height() * 0.8);
+    let button = |h: &Harness<'_, ()>, pos, pressed, modifiers| {
+        h.event_modifiers(
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            },
+            modifiers,
+        );
+    };
+    h.hover_at(from);
+    h.step();
+    button(&h, from, true, Modifiers::SHIFT);
+    h.step();
+    let to = from - vec2(0.0, 20.0);
+    for y in [10.0, 20.0] {
+        h.event_modifiers(Event::PointerMoved(from - vec2(0.0, y)), Modifiers::SHIFT);
+        h.step();
+    }
+    // Shift goes first, then the button.
+    h.event(Event::PointerMoved(to));
+    h.run_steps(2);
+    button(&h, to, false, Modifiers::NONE);
+    h.run_steps(2);
+    let fine = 0.6 + 20.0 * 0.25 / (rect.height() - 16.0);
+    let sent = sent.borrow();
+    assert_eq!(sent.len(), 1, "one level change: {sent:?}");
+    assert!(
+        (sent[0] - fine).abs() < 0.0101,
+        "{} is not near {fine}",
+        sent[0]
+    );
+}
+
+/// Go to the start shows the start, even when the playhead is there already and the
+/// view was scrolled away.
+#[test]
+fn go_to_the_start_scrolls_back_with_the_playhead_already_there() {
+    let mut fixture = Fixture::new(1);
+    let mut editor = super::Editor::new(None);
+    editor.timeline.follow = false;
+    let intents = act(&mut fixture, &mut editor, Act::GoToStart);
+    assert!(matches!(
+        intents.as_slice(),
+        [Intent::Transport(Transport::Seek { ms: 0.0 })]
+    ));
+    let mut h = workspace(fixture, editor);
+    h.state_mut().editor.timeline.viewport.left = 5_000.0;
+    h.run_steps(3);
+    assert!(h.state().editor.timeline.viewport.left > 4_000.0);
+    let app = h.state_mut();
+    let view = app.state.active.clone().unwrap();
+    app.editor
+        .act(Act::GoToStart, &view, &app.clock, 0.0, true, &mut |_| {});
+    h.run_steps(3);
+    assert_eq!(h.state().editor.timeline.viewport.left, 0.0);
 }

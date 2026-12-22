@@ -165,6 +165,7 @@ pub fn show(
                                         ],
                                     ))
                                     .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                                    .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
                                     .key(
                                         keys::t("help-sheet-wheel-shift-wheel"),
                                         i18n::t("rail-do-change"),
@@ -468,6 +469,7 @@ fn listening(ui: &mut Ui, levels: &Levels, height: f32, ready: bool, emit: Emit<
                     &[("volume", (shown * 100.0).round().into())],
                 ))
                 .key(i18n::t("key-drag"), i18n::t("rail-do-change"))
+                .key(keys::t("key-shift-drag"), i18n::t("rail-do-fine"))
                 .key(
                     keys::t("help-sheet-wheel-shift-wheel"),
                     i18n::t("rail-do-change"),

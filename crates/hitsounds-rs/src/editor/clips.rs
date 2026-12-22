@@ -280,16 +280,21 @@ pub(crate) fn from_selection(view: &ProjectView, hits: &[(ChannelId, Ms)]) -> Op
 /// The beats a new empty pattern has (D-183).
 const NEW_PATTERN_BEATS: u32 = 4;
 
-/// A new, empty pattern of four beats with a clip from the beat at or before `at`, and
-/// the id it will have (D-183). On Base only; the editor opens on it once it exists.
+/// A new, empty pattern of four beats with a clip from the beat at or before `at`, or
+/// the song's first beat when `at` comes before it, and the id it will have (D-183). On
+/// Base only; the editor opens on it once it exists.
 pub(crate) fn new_pattern(view: &ProjectView, at: f64) -> Option<(Edit, PatternId)> {
     if view.layer.file.is_some() {
         return None;
     }
     let grid = &view.layer.grid;
-    let origin = beat_before(grid, at.max(0.0));
+    let mut origin = beat_before(grid, at.max(0.0));
+    // `BeatGrid::step` stops at 0 ms, which is no beat when the song starts later.
+    if origin < 0.0 || (grid.nearest_tick(origin, 1) - origin).abs() > 1.0 {
+        origin = grid.step(origin.max(0.0), 1, 1);
+    }
     let length = NEW_PATTERN_BEATS * TICKS_PER_BEAT;
-    let start = origin.max(0.0).floor() as Ms;
+    let start = origin.floor() as Ms;
     let end = grid
         .advance(origin, TICKS_PER_BEAT, u64::from(length))
         .floor() as Ms;
@@ -622,16 +627,22 @@ pub(crate) struct Clips {
     audition: Option<ChannelId>,
 }
 
-/// A drag across step cells: the cell it began on, and once it reaches another cell,
-/// whether it turns cells on or off. A press that never leaves its cell is a click.
+/// A drag across step cells: the cell it began on and what it would make of the others,
+/// and once it reaches another cell, whether it turns cells on or off. A press that
+/// never leaves its cell is a click.
 #[derive(Clone, Default)]
 struct Stroke {
     origin: Option<(ChannelId, u32, bool)>,
     paint: Option<bool>,
-    /// Every cell the drag has painted. The app runs one job at a time and drops an
-    /// edit sent while another runs, so each frame lays them all again: an edit lost
-    /// mid-drag is sent again once the app is free.
+    /// Every cell the drag has painted. They are only drawn until the button is let go;
+    /// then one edit lays them all, so the drag is one undo step (D-183).
     cells: Vec<hs_core::Step>,
+    /// Where the pointer was a frame ago: a fast drag paints the cells between.
+    last: Option<Pos2>,
+    /// The button was let go: nothing more is painted.
+    released: bool,
+    /// The edit was sent; the cells stay drawn until the project has it.
+    sent: bool,
 }
 
 impl Clips {
@@ -1846,11 +1857,13 @@ impl Clips {
     pub fn editor(&mut self, ctx: &egui::Context, view: &ProjectView, ready: bool, emit: Emit<'_>) {
         let Some((id, divisor)) = self.editing else {
             self.audition = None;
+            self.stroke = Stroke::default();
             return;
         };
         let Some(pattern) = view.project.pattern(id) else {
             self.editing = None;
             self.audition = None;
+            self.stroke = Stroke::default();
             return;
         };
         let mut open = true;
@@ -1871,10 +1884,12 @@ impl Clips {
             .filter(|c| c.pattern == id)
             .count();
         let playhead = self.playhead;
-        // A drag ends when every button is up.
-        if !ctx.input(|i| i.pointer.any_down()) {
+        // Once the app is free again, the project has the last drag's edit.
+        if self.stroke.sent && ready {
             self.stroke = Stroke::default();
         }
+        // A drag ends when every button is up.
+        let up = !ctx.input(|i| i.pointer.any_down());
         let stroke = &mut self.stroke;
         egui::Window::new(i18n::t("pattern-title"))
             .id(Id::new("pattern-editor"))
@@ -2082,9 +2097,11 @@ impl Clips {
             edit(emit, Edit::RemovePattern { id });
             self.editing = None;
             self.audition = None;
+            self.stroke = Stroke::default();
             return;
         }
         if let Some(other) = switch {
+            self.stroke = Stroke::default();
             self.open(&other);
             return;
         }
@@ -2098,7 +2115,20 @@ impl Clips {
             self.audition = audition;
         }
         let next = next.normalized();
-        let changed = next != *pattern;
+        let painted = self.stroke.paint.is_some();
+        // A drag's cells wait for the button to be let go and the app to be free.
+        let held = painted && (!up || !ready || self.stroke.sent);
+        let changed = next != *pattern && !held;
+        if up {
+            self.stroke.released = true;
+            if held {
+                ctx.request_repaint();
+            } else if painted && changed {
+                self.stroke.sent = true;
+            } else {
+                self.stroke = Stroke::default();
+            }
+        }
         if changed {
             edit(emit, relaid(view, next));
         } else if let Some(change) = monitor {
@@ -2329,7 +2359,7 @@ fn step_grid(
         monitor,
         live,
     } = state;
-    // Cells painted earlier in this drag, again, in case their edit was dropped.
+    // Cells painted earlier in this drag: the project doesn't have them yet.
     if let Some(on) = stroke.paint {
         for &step in &stroke.cells {
             set_step(&mut pattern.steps, step, on);
@@ -2373,6 +2403,9 @@ fn step_grid(
                     ruler(ui, pattern.length, divisor, live);
                     for channel in channels {
                         step_row(ui, pattern, channel, divisor, (stroke, audition), live);
+                    }
+                    if stroke.origin.is_some() {
+                        stroke.last = ui.input(|i| i.pointer.interact_pos());
                     }
                 });
             });
@@ -2475,13 +2508,7 @@ fn step_row(
     let colour = t::channel_color(&channel.color);
     let size = TICKS_PER_BEAT / divisor.max(1);
     let cells = pattern.length / size;
-    let (pointer, primary, secondary) = ui.input(|i| {
-        (
-            i.pointer.interact_pos(),
-            i.pointer.primary_down(),
-            i.pointer.secondary_down(),
-        )
-    });
+    let (pointer, primary) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
     // The row takes exactly CELL points, as its name on the left does. A horizontal
     // layout would grow it to the control height and the rows would drift away from
     // their names. The cells sit on the same pitch as the ruler's.
@@ -2516,17 +2543,17 @@ fn step_row(
         );
         response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, lit, &label));
         if response.is_pointer_button_down_on() && stroke.origin.is_none() {
-            stroke.origin = Some((channel.id, at, lit));
+            stroke.origin = Some((channel.id, at, primary && !lit));
         }
-        let over = pointer.is_some_and(|p| rect.contains(p));
-        if (primary || secondary) && over {
-            if let Some((origin_channel, origin_at, origin_lit)) = stroke.origin
+        // The frame that lets go still paints what the pointer passed on its way.
+        let over = pointer.is_some_and(|p| crosses(rect, stroke.last.unwrap_or(p), p));
+        if !stroke.released && over {
+            if let Some((origin_channel, origin_at, on)) = stroke.origin
                 && (origin_channel, origin_at) != (channel.id, at)
                 && stroke.paint.is_none()
             {
                 // The drag has left its first cell: it paints from now on, and the
                 // first cell takes the same change.
-                let on = primary && !origin_lit;
                 stroke.paint = Some(on);
                 let first = hs_core::Step {
                     channel: origin_channel,
@@ -2569,6 +2596,27 @@ fn step_row(
         };
         ui.painter().rect_filled(rect, 2, fill);
     }
+}
+
+/// Whether the line from `a` to `b` passes through `rect`.
+fn crosses(rect: Rect, a: Pos2, b: Pos2) -> bool {
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for (from, to, min, max) in [
+        (a.x, b.x, rect.min.x, rect.max.x),
+        (a.y, b.y, rect.min.y, rect.max.y),
+    ] {
+        let along = to - from;
+        if along == 0.0 {
+            if from < min || from > max {
+                return false;
+            }
+            continue;
+        }
+        let (near, far) = ((min - from) / along, (max - from) / along);
+        enter = enter.max(near.min(far));
+        leave = leave.min(near.max(far));
+    }
+    enter <= leave
 }
 
 /// Turns a step on or off; true when it was off and is now on, so it can be heard.

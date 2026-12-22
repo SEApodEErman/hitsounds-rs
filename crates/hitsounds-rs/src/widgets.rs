@@ -412,8 +412,9 @@ pub fn take_stale_fader_wheel(ctx: &Context, id: Id) -> Option<f32> {
     })
 }
 
-/// A vertical fader for a 0–1 value: click or drag to set, double-click to reset, turn
-/// the wheel over it for 1 % a notch (5 % with Shift, D-200) while `ready`.
+/// A vertical fader for a 0–1 value: click or drag to set, drag with Shift to move it
+/// finely from where it stands (D-205), double-click to reset, turn the wheel over it
+/// for 1 % a notch (5 % with Shift, D-200) while `ready`.
 pub fn fader(
     ui: &Ui,
     rect: Rect,
@@ -429,6 +430,7 @@ pub fn fader(
     let track = rect.shrink2(vec2(0.0, 8.0));
     let mut pending = ui.data(|data| data.get_temp::<Pending>(id));
     let (wheel_id, carry_id) = wheel_ids(id);
+    let relative_id = id.with("relative-drag");
     let mut wheeling = ui.data(|data| data.get_temp::<Wheeling>(wheel_id));
     let mut commit = None;
     if wheeling.is_some_and(|turn| pass > turn.seen + 1) {
@@ -452,19 +454,33 @@ pub fn fader(
     } else if response.dragged()
         && let Some(point) = response.interact_pointer_pos()
     {
-        let value = 1.0 - (point.y - track.top()) / track.height().max(1.0);
+        // Once Shift is used the drag stays relative, or letting go of Shift before the
+        // button would make the fader jump to the pointer.
+        let shift = ui.input(|input| input.modifiers.shift);
+        let relative = !response.drag_started()
+            && ui.data(|data| data.get_temp::<bool>(relative_id).unwrap_or(false));
+        ui.data_mut(|data| data.insert_temp(relative_id, relative || shift));
+        let value = if relative || shift {
+            let from = pending.map_or(current, |held| held.value);
+            let fine = if shift { 0.25 } else { 1.0 };
+            (from - response.drag_delta().y / track.height().max(1.0) * fine).clamp(0.0, 1.0)
+        } else {
+            let value = 1.0 - (point.y - track.top()) / track.height().max(1.0);
+            (value.clamp(0.0, 1.0) * 100.0).round() / 100.0
+        };
         pending = Some(Pending {
-            value: (value.clamp(0.0, 1.0) * 100.0).round() / 100.0,
+            value,
             until: f64::INFINITY,
         });
     } else if response.drag_stopped()
         && let Some(held) = pending
     {
-        if (held.value - current).abs() > 0.0005 {
-            commit = Some(held.value);
+        let value = (held.value * 100.0).round() / 100.0;
+        if (value - current).abs() > 0.0005 {
+            commit = Some(value);
         }
         pending = Some(Pending {
-            value: held.value,
+            value,
             until: now + SETTLE_SECONDS,
         });
     } else if ready && response.hovered() {
@@ -823,6 +839,21 @@ fn field_column_id(ui: &Ui) -> Id {
 
 fn field_column_cap(ui: &Ui) -> f32 {
     (ui.available_width() * FIELD_LABEL_SHARE).max(t::FIELD_LABEL_WIDTH)
+}
+
+/// Sizes the next slider to fill its row beside a percent box of up to three digits.
+/// Measured with the widest digit: a guess even 2 pt short makes a window or panel
+/// around the slider grow on every frame.
+pub fn fill_percent_slider(ui: &mut Ui) {
+    let font = ui.style().drag_value_text_style.resolve(ui.style());
+    let digit = (0..10)
+        .map(|n| text_width(ui, &n.to_string().repeat(3), font.clone()))
+        .fold(0.0, f32::max);
+    let text = digit + text_width(ui, "%", font);
+    let spacing = ui.spacing();
+    let value = (text + 2.0 * spacing.button_padding.x).max(spacing.interact_size.x);
+    let room = ui.available_width() - spacing.item_spacing.x - value.ceil() - 1.0;
+    ui.spacing_mut().slider_width = room.max(60.0);
 }
 
 /// One form row: a label on the left, the control on the right.

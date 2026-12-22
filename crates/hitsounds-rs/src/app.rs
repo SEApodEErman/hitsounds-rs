@@ -1393,7 +1393,7 @@ impl Studio {
                 return Some(Intent::Job(Job::History { redo: false }));
             }
             if pressed(i, Action::GoToStart) {
-                return Some(Intent::Transport(Transport::Seek { ms: 0.0 }));
+                return Some(Intent::Editor(Act::GoToStart));
             }
             if project.stem_ready && pressed(i, Action::ToggleMonitor) {
                 let source = match project.project.audio.monitor {

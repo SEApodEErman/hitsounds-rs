@@ -33,6 +33,7 @@ use hs_core::{
 use osu_format::SampleSet;
 
 mod shaping;
+pub(super) use shaping::close_expanded;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
@@ -800,7 +801,7 @@ fn channel_settings(
             widgets::field(ui, &i18n::t("channel-volume"), |ui| {
                 let percent = (props.volume * 100.0).round() as u32;
                 if let Some(value) = committed(ui, "volume", percent, |ui, value| {
-                    ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(60.0);
+                    widgets::fill_percent_slider(ui);
                     ui.add(Slider::new(value, 0..=100).suffix("%"))
                 }) {
                     props.volume = value as f32 / 100.0;

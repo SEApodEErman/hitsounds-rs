@@ -48,8 +48,8 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
   nothing moves (one undo step). It is also in the Edit menu and the command palette
   (D-183).
 - **New pattern…** (Edit menu, palette) makes an empty 4-beat pattern with a clip from
-  the beat at or before the playhead, and opens the pattern editor on it once the
-  project has it (D-183).
+  the beat at or before the playhead (the song's first beat when the playhead is before
+  it), and opens the pattern editor on it once the project has it (D-183).
 - **The Clips strip** (26 pt, labelled *Clips* in the rack) sits between the Objects
   strip and the lanes on Base once the project has a pattern. *Show the Clips strip*
   in View (and the palette) hides it to give the lanes its height; the choice is kept
@@ -80,7 +80,8 @@ as always (D-16, D-26). Each clip keeps the list of hits it laid (`Clip::hits`):
   click toggles a cell and a right-click clears it; a drag paints every cell it passes
   as the first became, or clears them with the right button. A step turning on plays
   its channel. Steps on a finer snap than shown are kept and named in a note. Each
-  change lays every clip of the pattern again and is one undo step. It says how many
+  change lays every clip of the pattern again and is one undo step; a drag's cells are
+  laid when the button is let go. It says how many
   clips use the pattern (none: how to place it) and can delete the pattern with its
   clips.
 

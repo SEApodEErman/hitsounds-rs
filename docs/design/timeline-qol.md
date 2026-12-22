@@ -51,6 +51,9 @@ easy to hit everywhere:
   - Show a compact live `%` readout bubble beside the knob while hovering or dragging.
   - Add **Right-click → Set volume…** opening an inline `percent_entry` (double-click
     keeps resetting to 100 %).
+- **Mixer faders:** `Shift+drag` moves a fader finely (`0.25×`) from where it stands.
+- **Export (D-207):** a sample mixed under a louder one is baked in at its exact share, to
+  a whole percent.
 - **`?` gesture sheet:** clearly distinguishes `Shift+drag: fine` from
   `Shift+wheel: bigger steps` (D-200).
 

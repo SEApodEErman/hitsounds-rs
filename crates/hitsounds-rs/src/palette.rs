@@ -18,7 +18,6 @@ use eframe::egui::{
 use egui_phosphor::regular as icons;
 use fluent_bundle::FluentValue;
 use hs_core::project::Monitor;
-use hs_session::Transport;
 
 const MAX_LIST_HEIGHT: f32 = 340.0;
 
@@ -333,7 +332,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         "palette-go-to-start",
         keys::label(Action::GoToStart),
         icons::SKIP_BACK,
-        Intent::Transport(Transport::Seek { ms: 0.0 }),
+        Intent::Editor(Act::GoToStart),
     ));
     let levels = cx.levels;
     list.push(Command::text(

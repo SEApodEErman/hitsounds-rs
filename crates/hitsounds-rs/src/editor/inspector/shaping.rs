@@ -50,6 +50,24 @@ fn expanded_id(channel: ChannelId) -> Id {
     Id::new(("sample-fx-expanded", channel))
 }
 
+/// Where the wider window's channel and the pass that last drew it are kept.
+fn shown_id() -> Id {
+    Id::new("sample-fx-window-shown")
+}
+
+/// Closes the wider waveform window for Escape; false when none is on screen.
+pub(in crate::editor) fn close_expanded(ctx: &Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| match d.get_temp::<(ChannelId, u64)>(shown_id()) {
+        Some((channel, at)) if at + 1 >= pass => {
+            d.insert_temp(expanded_id(channel), false);
+            d.remove::<(ChannelId, u64)>(shown_id());
+            true
+        }
+        _ => false,
+    })
+}
+
 /// One view's editing of a channel's shaping in one frame: the value shown, and
 /// whether a control was dragged or let go.
 pub(super) struct FxEdit {
@@ -303,6 +321,8 @@ pub(super) fn sample_shaping(
     let open_id = expanded_id(channel.id);
     let mut open = expand || ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     if open {
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(shown_id(), (channel.id, pass)));
         let enabled = ui.is_enabled();
         let mut sent = None;
         egui::Window::new(i18n::tf(
@@ -314,6 +334,7 @@ pub(super) fn sample_shaping(
         .collapsible(false)
         .resizable(true)
         .default_width(EXPANDED_WIDTH)
+        .max_width((ctx.content_rect().width() - 80.0).max(EXPANDED_WIDTH))
         .show(&ctx, |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 let mut edit = FxEdit::load(ui.ctx(), channel);
@@ -666,7 +687,7 @@ fn gain_row(ui: &mut Ui, edit: &mut FxEdit, telemetry: &Telemetry) {
     widgets::field(ui, &i18n::t("channel-fx-gain"), |ui| {
         let before = edit.fx;
         let mut pct = (edit.fx.gain * 100.0).round() as u32;
-        ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(60.0);
+        widgets::fill_percent_slider(ui);
         let response = ui
             .add(
                 Slider::new(&mut pct, 10..=400)

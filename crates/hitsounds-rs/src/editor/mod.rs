@@ -163,6 +163,8 @@ pub enum Act {
     NextMerge(ChannelId),
     /// Group the selected notes into moments (§12.5).
     GroupNotes,
+    /// Seek to the song's start, and show it (D-207).
+    GoToStart,
     /// Seek to the next editor bookmark after the playhead (D-159).
     NextBookmark,
     /// Seek to the last editor bookmark before the playhead (D-159).
@@ -642,6 +644,10 @@ impl Editor {
         let emit: Emit<'_> = guarded;
         match act {
             Act::Tool(tool) => self.timeline.tool = tool,
+            Act::GoToStart => {
+                seek(emit, 0.0);
+                self.timeline.show_start();
+            }
             // D-159: the song's editor bookmarks, wrapping round at its ends.
             Act::NextBookmark => {
                 self.timeline
@@ -1341,7 +1347,7 @@ fn transport(
             if clock.playing {
                 emit(Intent::TogglePlayback);
             }
-            seek(emit, 0.0);
+            emit(Intent::Editor(Act::GoToStart));
         }
     });
     let (bar, beat) = view.layer.grid.bar_beat(clock.position_ms);

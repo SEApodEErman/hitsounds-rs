@@ -981,6 +981,13 @@ impl Timeline {
         self.viewport = self.viewport.bounded(view.length_ms, self.width);
     }
 
+    /// Shows the song's start, for *Go to the start* (D-207). A seek alone moves the view
+    /// only when the playhead moves and Follow is on.
+    pub(crate) fn show_start(&mut self) {
+        self.tween = None;
+        self.viewport.left = 0.0;
+    }
+
     /// Centres the view on `time` without touching the playhead: the song overview's
     /// move with the playhead locked (D-194), so the outline lands where it was clicked.
     fn browse_to(&mut self, view: &ProjectView, time: f64) {
@@ -1193,6 +1200,8 @@ impl Timeline {
         match pressed {
             // D-206: Escape leaves Edit in place first.
             Some(None) if self.clips.in_place.is_some() => self.clips.in_place = None,
+            // The wider waveform window floats over everything else (D-203).
+            Some(None) if super::inspector::close_expanded(ctx) => {}
             // D-183: Escape closes the pattern editor first, then lets go of the clip.
             Some(None) if self.clips.editing.is_some() => self.clips.editing = None,
             Some(None) if self.clips.has_selection() => self.clips.deselect(),
