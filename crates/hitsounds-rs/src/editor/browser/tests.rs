@@ -101,6 +101,91 @@ fn a_growing_query_narrows_to_the_same_rows_as_a_fresh_search() {
 }
 
 #[test]
+fn folder_filtering_keeps_the_same_files_in_order_as_searching_full_paths() {
+    use hs_session::library_folders::fold;
+
+    let mut browser = Browser::default();
+    let roots = [
+        (
+            "One",
+            vec![
+                "soft.wav",
+                "Soft/Kick 1.wav",
+                "Soft/Kick 2.wav",
+                "Soft/Deep/Clap.wav",
+            ],
+        ),
+        (
+            "Two",
+            vec![
+                "Hard/Soft Kick.wav",
+                "Hard/Kit.wav",
+                "Cafe\u{301}/Deep/Kick 2.wav",
+            ],
+        ),
+    ];
+    let listing: Arc<Libraries> = Arc::new(
+        roots
+            .into_iter()
+            .map(|(root, paths)| {
+                Arc::new(LibraryFolder::from_paths(
+                    Path::new(root),
+                    paths.into_iter().map(str::to_owned),
+                ))
+            })
+            .collect(),
+    );
+    browser.replace_listing(Some(listing.clone()));
+    // Include narrowing, backspacing, words entirely inside a path, and
+    // compatible and conflicting requirements on the same filename prefix.
+    for query in [
+        "s",
+        "so",
+        "soft",
+        "soft k",
+        "soft kick",
+        "soft kick 2",
+        "soft/k",
+        "soft/k /ki",
+        "/ki soft/k",
+        "/ki /cl",
+        "ft/deep/c",
+        "soft/deep",
+        "deep/",
+        "/soft",
+        "café",
+        "CAFÉ/deep/k",
+        "k 2.wav",
+        "///",
+        "wav",
+    ] {
+        let terms = fold(query);
+        let mut expected = Vec::new();
+        for (root, library) in listing.iter().enumerate() {
+            for file in 0..library.files.len() as u32 {
+                let path = library.file_path(file);
+                let relative = path.strip_prefix(&library.root).unwrap().to_string_lossy();
+                let full = fold(&relative.replace('\\', "/"));
+                if terms.split_whitespace().all(|word| full.contains(word)) {
+                    expected.push((root as u16, file));
+                }
+            }
+        }
+        browser.query = query.to_owned();
+        browser.rebuild();
+        let actual: Vec<_> = browser
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Sample { root, file, .. } => Some((*root, *file)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actual, expected, "{query:?}");
+    }
+}
+
+#[test]
 fn a_search_in_a_folder_stays_in_it() {
     let mut library = packs();
     library.scope = Some(Path::new("Lib").join("Pack A"));

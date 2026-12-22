@@ -16,6 +16,7 @@ fluent-syntax = "0.12"
 hs-core.workspace = true
 hs-export.workspace = true
 hs-session.workspace = true
+memchr = "2.8"
 osu-format.workspace = true
 raw-window-handle = "0.6"
 # Native dialogs. Windows and macOS need no features; Linux adds the portal below.

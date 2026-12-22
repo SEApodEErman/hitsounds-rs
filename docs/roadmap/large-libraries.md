@@ -122,13 +122,24 @@ For a tester whose library holds more than 20,000 samples (D-195 to D-199). Buil
 
 - [x] A synthetic 25,000-file library in the running app: listed in full, 5,000
   matches for one word, index 239 KB.
-- [x] 200,000 files in 20,836 folders, release build, this machine (SSD, files just
+- [x] Original measurements with 200,000 files in 20,836 folders, release build, this machine (SSD, files just
   written): first walk 4 s; index 2.0 MB (10.3 bytes a file), saved in 16 ms, loaded in
   157 ms; check 995 ms; tables 21 bytes a file plus names. In the Browser: the first
   search 8.9 ms (it builds the folder paths once), a fresh search 5.8 ms, a growing one
   under 1 ms, Alt+click opening all 220,835 rows 6.2 ms. Re-run with
   `cargo test -p hs-session --release -- --ignored a_200k_file_library --nocapture` and
-  `cargo test -p hitsounds-rs --release -- --ignored a_keystroke_in_a_200k --nocapture`.
+  `cargo test -p hitsounds-rs --release -- --ignored speed_tests --nocapture --test-threads=1`.
+- [x] The first-search benchmark starts each query with an empty path cache and the
+  folder tree visible. It checks the result count and reports median and p95 times
+  over 21 runs for broad, selective, unsuccessful, multi-word, path-spanning and
+  scoped searches. The typing benchmark also covers narrowing and clearing the query.
+- [x] Browser search, 2026-12-22, Windows release build, 200,000 synthetic files.
+  Across 21 alternating runs per build, the first `k` (every file) fell from
+  9.31 to 4.66 ms median, and a fresh `snare` after typing `kick 1` fell from
+  6.12 to 2.64 ms. Clearing rose from 0.05 to 0.17 ms. Expanding all 220,835
+  rows reused the row allocation and took 6.80 ms median, 9.42 ms p95, with
+  4 of 21 runs over 8 ms. In the separate first-search benchmark all eight
+  cases had p95 below 8 ms, including a miss (4.66 ms) and `s 0/pk` (3.96 ms).
 - [ ] Optional: the index load (157 ms) misses its 100 ms target. It runs off the UI
   thread, and the folder rows show at once, so nothing waits on it; decoding names
   without a `String` each and skipping kit detection until the check would bring it

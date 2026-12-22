@@ -11,6 +11,7 @@ use hs_session::{
     library_folders::{Entry, Libraries, LibraryFolder, fold, natural_order},
     settings::MAX_LIBRARY_RECENT,
 };
+use memchr::memmem::Finder;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -26,6 +27,88 @@ pub(super) struct Found {
     listing: Arc<Libraries>,
     kits: Vec<(u16, u32)>,
     files: Vec<(u16, u32)>,
+}
+
+/// Parents precede their children in the listing, so each path needs only its
+/// parent's cached path and its own folded name (D-197).
+fn search_paths(listing: &LibraryFolder) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::with_capacity(listing.folders.len());
+    for (index, folder) in listing.folders.iter().enumerate() {
+        if index == 0 {
+            paths.push(String::new());
+            continue;
+        }
+        let parent = &paths[folder.parent as usize];
+        let name = listing.folder_lower(index as u32);
+        let mut path = String::with_capacity(parent.len() + 1 + name.len());
+        if !parent.is_empty() {
+            path.push_str(parent);
+            path.push('/');
+        }
+        path.push_str(name);
+        paths.push(path);
+    }
+    paths
+}
+
+/// Prepare the substring search once per word, even for a miss across the
+/// entire library. Both inputs are already folded UTF-8 (D-197).
+struct SearchWord<'a> {
+    finder: Finder<'a>,
+    split: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> SearchWord<'a> {
+    fn new(word: &'a str) -> Self {
+        Self {
+            finder: Finder::new(word.as_bytes()),
+            split: word.rsplit_once('/'),
+        }
+    }
+}
+
+/// Only words missing from this folder's path still need checking against
+/// each file. Reuse the scratch space for the whole search (D-197).
+#[derive(Default)]
+struct FileFilter<'a> {
+    words: Vec<&'a Finder<'a>>,
+    prefix: &'a str,
+}
+
+impl<'a> FileFilter<'a> {
+    /// False skips the whole folder. A filename has no slash, so only the
+    /// last slash of a word can fall between the folder and the file.
+    fn prepare(&mut self, path: &str, words: &'a [SearchWord<'a>]) -> bool {
+        self.words.clear();
+        self.prefix = "";
+        for word in words {
+            if word.finder.find(path.as_bytes()).is_some() {
+                continue;
+            }
+            let Some((head, tail)) = word.split else {
+                self.words.push(&word.finder);
+                continue;
+            };
+            if path.is_empty() || !path.ends_with(head) {
+                return false;
+            }
+            // Multiple spanning words must agree on the start of the name.
+            if tail.starts_with(self.prefix) {
+                self.prefix = tail;
+            } else if !self.prefix.starts_with(tail) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        (self.prefix.is_empty() || name.starts_with(self.prefix))
+            && self
+                .words
+                .iter()
+                .all(|word| word.find(name.as_bytes()).is_some())
+    }
 }
 
 impl Browser {
@@ -315,14 +398,7 @@ impl Browser {
     /// the name, ignoring case; a word with `/` may span both.
     fn search(&mut self, listing: &Arc<Libraries>, terms: Vec<String>) {
         if self.folder_paths.len() != listing.len() {
-            self.folder_paths = listing
-                .iter()
-                .map(|l| {
-                    (0..l.folders.len() as u32)
-                        .map(|f| l.folder_lower_relative(f))
-                        .collect()
-                })
-                .collect();
+            self.folder_paths = listing.iter().map(|l| search_paths(l)).collect();
         }
         let scope = self.scope.clone();
         let within = scope.as_ref().and_then(|path| match self.find(path) {
@@ -343,7 +419,7 @@ impl Browser {
                     .all(|old| terms.iter().any(|new| new.contains(old.as_str())))
         });
         let paths = &self.folder_paths;
-        let matches = |root: u16, folder: u32, name: &str| -> bool {
+        let matches_kit = |root: u16, folder: u32, name: &str| -> bool {
             let path = &paths[usize::from(root)][folder as usize];
             terms.iter().all(|term| {
                 path.contains(term.as_str())
@@ -357,22 +433,29 @@ impl Browser {
                 r == root && folder >= f && folder < l.folders[f as usize].subtree_end
             })
         };
+        let words: Vec<_> = terms.iter().map(|term| SearchWord::new(term)).collect();
+        let mut filter = FileFilter::default();
         let (kits, files) = match self.found.take().filter(|_| narrows) {
-            Some(found) => (
+            Some(mut found) => {
                 found
                     .kits
-                    .into_iter()
-                    .filter(|&(root, folder)| self.kit_matches(root, folder, &matches))
-                    .collect(),
-                found
-                    .files
-                    .into_iter()
-                    .filter(|&(root, file)| {
-                        let l = &listing[usize::from(root)];
-                        matches(root, l.files[file as usize].folder, l.file_lower(file))
-                    })
-                    .collect(),
-            ),
+                    .retain(|&(root, folder)| self.kit_matches(root, folder, &matches_kit));
+                // Filtering keeps siblings together, even when some files fell
+                // out of the results on the previous keystroke (D-197).
+                let mut last = None;
+                let mut possible = false;
+                found.files.retain(|&(root, file)| {
+                    let r = usize::from(root);
+                    let l = &listing[r];
+                    let folder = l.files[file as usize].folder;
+                    if last != Some((root, folder)) {
+                        last = Some((root, folder));
+                        possible = filter.prepare(&paths[r][folder as usize], &words);
+                    }
+                    possible && filter.matches(l.file_lower(file))
+                });
+                (found.kits, found.files)
+            }
             None => {
                 let mut kits = Vec::new();
                 let mut files = Vec::new();
@@ -385,14 +468,22 @@ impl Browser {
                     };
                     for kit in &l.kits {
                         if in_range(root, kit.folder)
-                            && self.kit_matches(root, kit.folder, &matches)
+                            && self.kit_matches(root, kit.folder, &matches_kit)
                         {
                             kits.push((root, kit.folder));
                         }
                     }
                     for folder in folders {
-                        for file in l.own_files(folder) {
-                            if matches(root, folder, l.file_lower(file)) {
+                        let own = l.own_files(folder);
+                        if own.is_empty() || !filter.prepare(&paths[r][folder as usize], &words) {
+                            continue;
+                        }
+                        if filter.words.is_empty() && filter.prefix.is_empty() {
+                            files.extend(own.map(|file| (root, file)));
+                            continue;
+                        }
+                        for file in own {
+                            if filter.matches(l.file_lower(file)) {
                                 files.push((root, file));
                             }
                         }
@@ -403,6 +494,9 @@ impl Browser {
         };
         let total = kits.len() + files.len();
         if total > 0 {
+            // Reserve once, keeping the headroom repeated pushes used to give
+            // us. Expanding the tree after a broad search adds folder rows (D-197).
+            self.rows.reserve_exact((total + 1).next_power_of_two());
             self.notes.push(Note::Matches(total));
             self.rows.push(Row::Note(0));
         }

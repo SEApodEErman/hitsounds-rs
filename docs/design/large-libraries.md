@@ -262,17 +262,25 @@ drawn and for the selection.
 
 ### Search
 
-Search keeps today's rule: every word typed must appear, ignoring case.
+Every word typed must appear in the relative path, ignoring case (D-197).
 
-- A word without `/` can match the folder path or the file name. Each folder's
-  lowercased path is checked once per keystroke, then only the words it doesn't
-  already contain are checked against each name in `lower`, with no allocation.
-- A word with `/` in it is checked against the folder path and the name joined, as
-  today.
+- The first search after a listing changes builds the folded folder paths in table
+  order. Each folder appends its name to its parent's cached path.
+- The Browser prepares a `memchr::memmem::Finder` once per word. It checks the folder
+  path once for all the files in that folder. Only words the path doesn't contain
+  need checking against the file names. If the path covers every word, all the
+  folder's own files match.
+- A file name can't contain `/`. When a word containing `/` isn't in the folder path,
+  its last slash must fall between the folder and the file. For example, `ks/ha`
+  matches `Kicks/Hard.wav`. The folder must end in `ks` and the file must start
+  with `ha`. A kit can have an inner folder, so kit matching checks every possible
+  slash boundary.
 - **Narrowing:** the previous matches alone are filtered again only when every old word
   is contained in some new word and the scope hasn't changed. Anything else (a
   Backspace, an edit in the middle of a word, a new chip) searches from scratch.
 - A scoped search walks only that folder's slice of files and kits.
+- Once the match count is known the Browser reserves space for the count row,
+  kits and files together.
 - Kit detection (D-99, D-114) reads each folder's own names from the table. As today,
   a parent folder is a variant kit only if every subfolder **with audio** in it is a
   kit, so folders with `total == 0` are ignored.
@@ -418,12 +426,17 @@ take away that server's trust.
 - **Measured on this machine (SSD).** In the running app, a synthetic 25,000-file
   library is listed in full, with no wait, and its saved index is 239 KB, about 9.6
   bytes a file. Search for *punchy* lists all 5,000 matches.
-- **At 200,000 files** (20,836 folders, release build; the ignored
+- **Original measurements at 200,000 files** (20,836 folders, release build; the ignored
   `a_200k_file_library_meets_the_targets` and `a_keystroke_in_a_200k_library_is_quick`
   tests): a search keystroke 5.8 ms fresh and under 1 ms growing, Alt+click opening
   every row 6.2 ms, tables 21 bytes a file plus names, the index 10.3 bytes a file. The
   index loads in 157 ms, over its 100 ms target but off the UI thread; the check takes
   about 1 s with ten files a folder; the first walk 4 s. Details in the checklist.
+- **Search after the folder matching changes.** The expanded release benchmark
+  in `editor/browser/speed_tests.rs` checks result counts and times eight first
+  searches. All eight met the 8 ms target at p95 in the 2026-12-22 run. See the
+  [checklist](../roadmap/large-libraries.md#before-release) for the comparison
+  and the slower cases when expanding every folder.
 - **Tests:** the listing, walk, check, race window, case-only rename, links and
   Unicode names (`hs-session/src/library/tests.rs`); the index's round trip, damaged
   and crafted inputs and the size budget (`library/index/tests.rs`); the scanner's
