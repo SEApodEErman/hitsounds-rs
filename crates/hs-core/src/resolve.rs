@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! osu!stable playback rules: which files play for an object edge (D-26).
 //!
 //! Used by preview (so what you hear is what osu! plays) and by export verification

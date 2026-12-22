@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Pitch-preserving time stretch for slowed playback (D-90), by WSOLA.
 //!
 //! The song is played as short grains that overlap by a few milliseconds. Each

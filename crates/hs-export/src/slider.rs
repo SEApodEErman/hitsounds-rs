@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Write and simulate slider tick and body samples (D-05, D-142 to D-144).
 
 use hs_core::packing::{ResolvedPackage, SliderSound};

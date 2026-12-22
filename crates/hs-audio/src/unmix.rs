@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Taking merged hitsound samples apart (D-136, design.md §13.3).
 //!
 //! A played difficulty's custom-index files are often mixes: the hierarchy (D-09)

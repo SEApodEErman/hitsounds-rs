@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// Parts ported from Mapping Tools, copyright (c) 2019-2026 OliBomby and contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Timing points (red/green lines) and the non-destructive greenline merge.
 //!
 //! `TimingPointChange` merge semantics are ported from Mapping Tools

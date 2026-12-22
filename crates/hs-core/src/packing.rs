@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// Parts ported from Mapping Tools, copyright (c) 2019-2026 OliBomby and contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Packing: turn "these channels sound at this moment" into osu! object fields plus
 //! a mapset-wide set of custom indices whose sample files reproduce the mix.
 //!

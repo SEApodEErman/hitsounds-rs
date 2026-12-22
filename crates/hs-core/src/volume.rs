@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Master volume envelope (D-44). It scales the greenline volume of every hit, so a
 //! volume change or ramp never creates extra sample files: the mix inside each custom
 //! sample is untouched, only the greenline that plays it changes.

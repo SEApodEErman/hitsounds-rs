@@ -1,5 +1,8 @@
 # Findings: how osu!stable hitsounds actually work
 
+> From [hitsounds-rs](https://github.com/SEApodEErman/hitsounds-rs), MIT licensed. If this
+> helped your project, a credit is appreciated.
+
 This is the ground truth hitsounds-rs's model is built on. Each fact has a source:
 **[wiki]** is the osu! wiki, **[MT]** is the Mapping Tools source (commit
 `1fa4171`, 2026-11-07), **[RC]** is the Ranking Criteria, and **[stable]** is osu!stable's

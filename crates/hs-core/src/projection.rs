@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! Projection: base layer + diff overrides, intersected with one difficulty's objects.
 //!
 //! The base layer covers the whole song; a difficulty can only play hitsounds where

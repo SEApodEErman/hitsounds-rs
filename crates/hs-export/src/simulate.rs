@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 hitsounds-rs contributors
+// https://github.com/SEApodEErman/hitsounds-rs
+
 //! What osu!stable plays for every clickable edge of a difficulty.
 //!
 //! Export verification reads the written `.osu` back through this, and preview plays
