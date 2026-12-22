@@ -27,7 +27,7 @@ use std::{
 mod actions;
 mod keyboard;
 mod listing;
-mod patterns;
+mod pattern_list;
 mod rows;
 use actions::add_files;
 pub(super) use actions::kit_path;
@@ -453,4 +453,4 @@ fn search_id() -> Id {
 mod tests;
 
 #[cfg(test)]
-mod timing;
+mod speed_tests;

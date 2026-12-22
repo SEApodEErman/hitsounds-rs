@@ -1,6 +1,6 @@
 //! Scrolling while a drag is held at the edge of the plot (D-204).
 
-use super::{Canvas, Timeline, geometry::Geometry, gesture::Gesture};
+use super::{Canvas, Timeline, geometry::Geometry, timeline_gestures::Gesture};
 use crate::{theme as t, worker::ProjectView};
 use eframe::egui::{self, Pos2, Rect};
 

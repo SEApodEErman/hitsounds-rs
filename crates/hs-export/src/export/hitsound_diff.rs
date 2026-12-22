@@ -2,7 +2,7 @@
 //! hitsound difficulty (D-95).
 
 use super::planning::osu_file;
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 use crate::slider_sounds::SliderPlaying;
 use hs_core::paths::name_key;
 use hs_core::projection::DiffTimeline;

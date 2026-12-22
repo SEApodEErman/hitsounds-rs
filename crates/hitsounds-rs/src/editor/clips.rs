@@ -15,26 +15,26 @@ use eframe::egui::{self, CursorIcon, Rect, RichText, Ui, WidgetInfo, WidgetType}
 use hs_core::{ChannelId, Clip, ClipId, Edit, Ms, Pattern, PatternId, pattern::TICKS_PER_BEAT};
 use std::collections::BTreeSet;
 
-mod commands;
-mod gesture;
+mod clip_commands;
+mod clip_gestures;
+mod clip_layout;
 mod in_place;
-mod layout;
-mod paint;
-mod patterns;
+mod paint_clips;
+mod pattern_edits;
 mod step_editor;
-use commands::Copied;
-use gesture::{Drag, Grip, Stroke, Sweep};
+use clip_commands::Copied;
+use clip_gestures::{Drag, Grip, Stroke, Sweep};
+#[cfg(test)]
+pub(crate) use clip_layout::pack_rows;
+pub(crate) use clip_layout::{overlaps, pattern_color, strip_height, strip_shown};
 pub(super) use in_place::guard_edit;
 #[cfg(test)]
 pub(crate) use in_place::{InPlace, in_place_edit};
 pub(crate) use in_place::{ghost_steps, guard, in_place_span, owner};
+pub(crate) use paint_clips::PILL_WIDTH;
 #[cfg(test)]
-pub(crate) use layout::pack_rows;
-pub(crate) use layout::{overlaps, pattern_color, strip_height, strip_shown};
-pub(crate) use paint::PILL_WIDTH;
-#[cfg(test)]
-pub(crate) use patterns::{doubled_pattern, relaid};
-pub(crate) use patterns::{duplicate_pattern, from_selection, new_pattern};
+pub(crate) use pattern_edits::{doubled_pattern, relaid};
+pub(crate) use pattern_edits::{duplicate_pattern, from_selection, new_pattern};
 #[cfg(test)]
 pub(crate) use step_editor::{CELL, MAX_BEATS};
 

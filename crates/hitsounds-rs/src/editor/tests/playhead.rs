@@ -290,12 +290,14 @@ fn tempo_labels_skip_red_lines_that_keep_the_tempo() {
         // Within 0.01 BPM of the line before.
         line(36_000.0, 500.04),
     ]);
-    let labels = crate::editor::timeline::paint::tempo_labels(&fixture.view, 15_000.0, 40_000.0);
+    let labels =
+        crate::editor::timeline::paint_timeline::tempo_labels(&fixture.view, 15_000.0, 40_000.0);
     let text: Vec<_> = labels.iter().map(|l| (l.time, l.text.as_str())).collect();
     assert_eq!(text, [(20_000.0, "180 BPM"), (30_000.0, "120 BPM")]);
     assert_eq!(labels[0].bar_ms, 4.0 * 1000.0 / 3.0);
     // From the start every red line is compared with the one before, the first shows.
-    let labels = crate::editor::timeline::paint::tempo_labels(&fixture.view, 0.0, 40_000.0);
+    let labels =
+        crate::editor::timeline::paint_timeline::tempo_labels(&fixture.view, 0.0, 40_000.0);
     assert_eq!(labels.len(), 3);
     assert_eq!(labels[0].text, "120 BPM");
 }

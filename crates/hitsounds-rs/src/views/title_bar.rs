@@ -1,6 +1,6 @@
 //! The title bar: logo, menus, project name and window buttons (D-57).
 
-use super::{Emit, Shell, menus::menus};
+use super::{Emit, Shell, menu_bar::menus};
 use crate::{app::Intent, i18n, platform, theme as t, widgets};
 use eframe::egui::{
     self, Align, Button, Color32, Context, Frame, Layout, Rect, Response, Sense, TextureHandle, Ui,

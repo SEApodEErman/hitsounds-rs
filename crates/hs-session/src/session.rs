@@ -16,24 +16,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod audition;
-mod export;
 mod hitsounds;
 mod instruments;
 mod links;
-mod mapset;
+mod mapset_folder;
 mod midi;
 mod open;
 mod pattern_loop;
 mod preview;
-mod samples;
+mod project_samples;
+mod run_export;
 mod stem;
-pub use export::CompletedExport;
 pub use links::LinkReport;
-pub use mapset::GuideCues;
+pub use mapset_folder::GuideCues;
 pub use midi::ImportStatus;
 pub use open::{MovedMapset, OpenOutcome, moved_mapset};
 use pattern_loop::PatternLoop;
 pub use preview::Transport;
+pub use run_export::CompletedExport;
 
 /// Called from the file watcher's thread with the mapset folder whenever a `.osu` in it
 /// changes (D-20). The UI shell refreshes the session in response.

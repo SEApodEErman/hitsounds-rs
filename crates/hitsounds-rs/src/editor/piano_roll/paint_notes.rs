@@ -2,8 +2,8 @@
 
 use super::{
     KEY_HEIGHT, PianoRoll,
-    input::Gesture,
-    layout::{Frame, KEYBOARD_WIDTH, is_black, key_name},
+    note_input::Gesture,
+    roll_layout::{Frame, KEYBOARD_WIDTH, is_black, key_name},
 };
 use crate::editor::{
     ruler::{self, Ticks},

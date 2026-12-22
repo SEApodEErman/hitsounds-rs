@@ -129,7 +129,7 @@ fn shared_hit_marks_cover_the_pad_as_drawn() {
             .iter()
             .find(|r| (r.center().x - x).abs() < 0.5)
             .expect("the dropped hit is veiled");
-        let want = pad.unwrap_or(crate::editor::timeline::paint::MARK_WIDTH);
+        let want = pad.unwrap_or(crate::editor::timeline::paint_timeline::MARK_WIDTH);
         assert!(
             (dropped.width() - want).abs() < 0.5,
             "the veil is the pad's width at scale {scale}: {} vs {want}",

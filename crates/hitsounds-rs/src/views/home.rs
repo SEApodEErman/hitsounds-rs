@@ -1,6 +1,6 @@
 //! The home page: the first-run setup steps and the recent projects.
 
-use super::{Emit, menus::shortcut_hint};
+use super::{Emit, menu_bar::shortcut_hint};
 use crate::{
     app::Intent,
     i18n,

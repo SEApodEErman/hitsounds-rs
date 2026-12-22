@@ -3,7 +3,7 @@
 use super::{
     DiffExport, ExportError, ExportPlan, ExportReport, manifest::Manifest, planning::osu_file,
 };
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 use crate::safe_write::write_atomic;
 use crate::safe_write::{Change, commit, snapshot};
 use crate::sample_names::parse_sample_name;

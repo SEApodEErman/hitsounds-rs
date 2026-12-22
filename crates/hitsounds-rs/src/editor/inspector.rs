@@ -17,13 +17,13 @@ use egui_phosphor::regular as icons;
 mod shaping;
 pub(super) use shaping::close_expanded;
 
-mod channel;
-mod difficulty;
-mod instrument;
+mod channel_settings;
+mod difficulty_rules;
+mod instrument_settings;
 mod review;
 mod slider_bodies;
-use channel::channel_settings;
-pub(super) use channel::index_cost;
+use channel_settings::channel_settings;
+pub(super) use channel_settings::index_cost;
 use review::pick_difficulty;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]

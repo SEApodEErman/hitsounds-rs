@@ -44,11 +44,11 @@ and the trim toast.
 - [x] **The volume curve lane stays on the old channel** after selecting another one,
   and Escape doesn't leave it (`editor/mod.rs` about 457, `timeline.rs` `level`). Leave
   curve mode on a channel switch and on Escape.
-- [x] **The Drop mark is a fixed 7 pt stripe** (blocker). `paint.rs` `stacked_mark`,
+- [x] **The Drop mark is a fixed 7 pt stripe** (blocker). `paint_timeline.rs` `stacked_mark`,
   about 1239: wrong when zoomed in, spills onto neighbours when zoomed out, and covers
   the wrong place on instrument notes. Dim the whole pad or note instead.
 - [x] **The Mix in mark looks like the merge warning**: the same 7 × 2 bar under the pad
-  (`paint.rs` about 1246 vs `merge_mark`), and `CHANNEL_COLORS[1]` is close to
+  (`paint_timeline.rs` about 1246 vs `merge_mark`), and `CHANNEL_COLORS[1]` is close to
   `t::WARNING`. Give Mix in its own shape or place (for example a cap on top).
 - [x] **The volume curve's index count ignores *Base hitsounds only***
   (`hs-export/src/diff_plan.rs` about 342, `custom_index_count`): include the base plan when

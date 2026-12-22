@@ -14,8 +14,8 @@ pub mod backup;
 pub mod diff_plan;
 pub mod encode;
 pub mod export;
+pub mod export_notice;
 pub mod file_lookup;
-pub mod notice;
 mod safe_write;
 mod same_file;
 pub mod sample_checks;
@@ -33,7 +33,7 @@ pub use diff_plan::{
     preview_in_project_with_sliders,
 };
 pub use export::{ExportError, ExportPlan, ExportReport, Manifest, execute};
-pub use notice::Notice;
+pub use export_notice::Notice;
 pub use sample_checks::{
     SampleFix, SampleIssue, auto_fix, auto_fix_with, check_sample, check_sample_with,
     is_sustained_stem,

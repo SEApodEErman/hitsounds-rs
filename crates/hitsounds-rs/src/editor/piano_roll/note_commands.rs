@@ -1,6 +1,6 @@
 //! What keys and menus do to the selected notes: copy, paste, transpose, group and delete.
 
-use super::{PianoRoll, input::AUDITION_MS, surface_id};
+use super::{PianoRoll, note_input::AUDITION_MS, surface_id};
 use crate::editor::{
     ruler,
     timeline::{self, Clip, Timeline, edit},

@@ -13,7 +13,7 @@ use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-mod apply;
+mod apply_edit;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {

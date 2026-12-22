@@ -2,10 +2,10 @@
 
 use super::{
     Clips,
-    gesture::Stroke,
-    layout::pattern_color,
-    paint::swatch,
-    patterns::{doubled_pattern, relaid},
+    clip_gestures::Stroke,
+    clip_layout::pattern_color,
+    paint_clips::swatch,
+    pattern_edits::{doubled_pattern, relaid},
 };
 use crate::editor::ruler::DIVISORS;
 use crate::editor::timeline::edit;

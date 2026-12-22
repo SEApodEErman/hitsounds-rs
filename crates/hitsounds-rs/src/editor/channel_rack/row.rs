@@ -2,7 +2,7 @@
 
 use super::{
     ChannelRack, DragItem, RackState,
-    menus::channel_menu,
+    rack_menus::channel_menu,
     slots::{set_name, slot_code, slot_file, slot_label, slot_popup, sound_label, sound_name},
 };
 use crate::editor::{

@@ -2,7 +2,7 @@
 
 use super::{
     LEGEND_GLYPH, PianoRoll,
-    layout::{HEADER_HEIGHT, source_label},
+    roll_layout::{HEADER_HEIGHT, source_label},
 };
 use crate::editor::{channel_rack, timeline::Timeline};
 use crate::{

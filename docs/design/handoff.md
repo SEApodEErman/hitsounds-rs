@@ -16,7 +16,7 @@ Current state:
 - **Where things are**: `widgets.rs` (hint bar, light, knob, fader, segmented switch,
   form rows), `views.rs` (title bar, menus, status bar, dialogs, home), `editor/mod.rs`
   (toolbar, layer strip, docks, `EditorAction`), `editor/timeline.rs` (tools and gestures),
-  `editor/timeline/paint.rs` (pads and hits), `editor/channel_rack.rs` (rack rows), `editor/inspector.rs`
+  `editor/timeline/paint_timeline.rs` (pads and hits), `editor/channel_rack.rs` (rack rows), `editor/inspector.rs`
   (the two right-hand tabs), `editor/mixer.rs`, `editor/browser.rs` (Browser).
 - **Checked on screen** with the synthetic smoke project at 1440 × 860 and 960 × 600:
   home, base layer, a difficulty layer, every menu, the slot popup, the channel menu,
@@ -124,7 +124,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   - Rack: keys icon before an instrument's name; the channel menu has *Choose kit…*
     instead of the sample items; *Add channel* has a right-click menu (*Sample
     channel*, *Instrument from a kit…*, *Instrument from a SoundFont* ›).
-  - Timeline: `paint::note_row` draws an instrument lane as dashes by pitch over
+  - Timeline: `paint_timeline::note_row` draws an instrument lane as dashes by pitch over
     `Lane::keys`; no pads there. Draw and Paint select instead of placing; a moment is
     grabbed anywhere along its notes (`hit_at`); a drag never moves moments onto a
     sample row or back; paste sends `AddNotes` (`Timeline::clip_notes`) and skips
@@ -158,7 +158,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   `Session::begin_import`, `change_import`, `commit_import`, saved mappings in
   `settings::MidiMap`), and the import tab (`editor/midi_import_tab.rs`, `ImportView` in
   `worker.rs`). The session shows the project as if imported (`Session::shown`), so
-  ghosts play; paint.rs hatches them and the rack marks new rows. **Checked on screen**
+  ghosts play; paint_timeline.rs hatches them and the rack marks new rows. **Checked on screen**
   with a synthetic `.mid` in `sandbox/keysound-qa` (made by a script, not committed):
   drop, ghosts, a kit dropped on a row, Import.
 - **2026-11-27, phase 5 done** (D-110): `midi_links` with `midi::MidiLink`,
@@ -192,7 +192,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     View menu item.
   - D-123: new Hit volume points step, a right-click on the lit segment switches it,
     and App settings can let a plain click add points (`Timeline::volume_segment`,
-    `plain_click_adds`, `paint::VolumeLane`). **Checked on screen:** the setting, plain
+    `plain_click_adds`, `paint_timeline::VolumeLane`). **Checked on screen:** the setting, plain
     clicks adding points, the lit segment with its hint, and a right-click turning a
     step into a ramp.
   - D-124: files from Explorer drop on rack rows, Add channel and Browser folders, and
@@ -210,7 +210,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
 - **2026-11-29, merges on the channel (D-134):** with the same setting on, a difficulty
   marks merges in the rack and the lanes as well: an amber count at the end of the
   name plate (`channel_rack::merge_badge`, a click is `EditorAction::NextMerge` and
-  `Timeline::next_merge`), an amber bar under each merged hit (`paint::merge_mark`),
+  `Timeline::next_merge`), an amber bar under each merged hit (`paint_timeline::merge_mark`),
   and the hint bar says which set the hit plays in (`Layer::merged`,
   `Layer::merge_counts`, from `SetClash::events`). **Checked on screen** in
   `sandbox/feedback-qa` on Hard: the `≡ 2` mark on the soft row, bars under its two

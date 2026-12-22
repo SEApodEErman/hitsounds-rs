@@ -1,6 +1,6 @@
 //! Copying samples into the project, their waveforms, and what shaping one costs (D-203).
 
-use super::{FileStamp, Session, err, export::same_contents};
+use super::{FileStamp, Session, err, run_export::same_contents};
 use crate::midi_import::ImportChange;
 use hs_audio::decode_file;
 use hs_core::midi::SourceKey;

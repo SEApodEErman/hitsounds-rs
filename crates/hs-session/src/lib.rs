@@ -5,18 +5,18 @@
 //! This crate has no GUI dependency (D-48). The UI shell calls it directly and gets
 //! told about outside changes through callbacks. See docs/architecture.md#app-shell.
 
+pub mod find_mapset;
 pub mod hitsound_import;
-pub mod import;
 pub mod keysounds;
 pub mod library_folders;
 pub mod mapset;
 pub mod midi_import;
-pub mod notice;
 mod osudb;
 pub mod playback;
 pub mod recovery;
 pub mod separation;
 pub mod session;
+pub mod session_notice;
 pub mod settings;
 pub mod songs;
 mod trim;
@@ -28,11 +28,11 @@ pub use hs_audio::catch_panic;
 pub use hs_audio::fx::ProcessStats;
 pub use hs_audio::unmix;
 pub use mapset::AudioChoice;
-pub use notice::Notice;
 pub use playback::{Clock, Waveform};
 pub use session::{
     CompletedExport, GuideCues, ImportStatus, LinkReport, MovedMapset, OnMapsetChange, OpenOutcome,
     Session, Transport, Workspace, moved_mapset,
 };
+pub use session_notice::Notice;
 pub use settings::{Levels, Settings};
 pub use wave::SampleWave;

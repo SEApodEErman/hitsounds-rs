@@ -53,7 +53,10 @@ impl Timeline {
         let band = (rect.top() + 1.0)..=rect.bottom();
         let (marks, kiai_ranges) = self.cues(view);
         for &(start, end) in kiai_ranges {
-            let (left, right) = (x(f64::from(start)), x(super::paint::kiai_end(view, end)));
+            let (left, right) = (
+                x(f64::from(start)),
+                x(super::paint_timeline::kiai_end(view, end)),
+            );
             if right > left {
                 // The ruler's Kiai look: a warm tint with a firmer foot.
                 p.rect_filled(

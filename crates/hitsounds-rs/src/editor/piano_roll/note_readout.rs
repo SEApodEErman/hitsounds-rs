@@ -2,8 +2,8 @@
 
 use super::{
     PianoRoll,
-    input::Gesture,
-    layout::{Frame, key_name},
+    note_input::Gesture,
+    roll_layout::{Frame, key_name},
 };
 use crate::editor::{
     ruler,

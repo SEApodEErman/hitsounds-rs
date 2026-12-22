@@ -6,14 +6,14 @@
 pub mod gm;
 mod import;
 mod link;
-mod timing;
+mod midi_timing;
 
 pub use import::{
     Dest, ImportItem, ImportOutcome, ImportSettings, Mapping, Snap, Summary, Target, first_note_ms,
     import,
 };
 pub use link::{MidiLink, Produced, ReloadPlan, reload};
-pub use timing::{Anchor, Timing, TimingMode};
+pub use midi_timing::{Anchor, Timing, TimingMode};
 
 use midly::{MetaMessage, MidiMessage, Smf, TrackEventKind};
 use serde::{Deserialize, Serialize};

@@ -1,6 +1,6 @@
 //! Where things are on the timeline: song time to x, and lanes to y.
 
-use super::{END_PAD_MS, LEAD, Timeline, overview::OVERVIEW_INSET, volume::FINE_DRAG};
+use super::{END_PAD_MS, LEAD, Timeline, overview::OVERVIEW_INSET, volume_lane::FINE_DRAG};
 use crate::editor::timeline_rows::{Row, Rows, Slot};
 use crate::{theme as t, worker::ProjectView};
 use eframe::egui::{Rect, pos2, vec2};

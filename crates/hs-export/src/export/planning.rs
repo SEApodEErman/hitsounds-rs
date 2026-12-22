@@ -9,7 +9,7 @@ use super::{
     write::audio_filename,
 };
 use crate::diff_plan::{DiffPlan, apply_body_anti_leakage, build_schema};
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 use crate::same_file::same_file;
 use crate::sample_checks::SampleIssue;
 use crate::sample_library::SampleLibrary;

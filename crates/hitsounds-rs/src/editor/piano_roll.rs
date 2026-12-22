@@ -13,19 +13,19 @@ use hs_core::{ChannelId, Ms, Note, NoteKey};
 use hs_session::Clock;
 use std::collections::{BTreeSet, HashMap};
 
-mod commands;
-mod header;
-mod input;
-mod layout;
-mod paint;
-mod readout;
-use header::{HeaderFit, choose_channel};
-use input::Gesture;
-use layout::Frame;
-pub(crate) use layout::{RollLayout, Rows};
-pub use layout::{key_name, nearest, sounding_keys};
-use paint::paint;
-use readout::VelocityEntry;
+mod note_commands;
+mod note_input;
+mod note_readout;
+mod paint_notes;
+mod roll_header;
+mod roll_layout;
+use note_input::Gesture;
+use note_readout::VelocityEntry;
+use paint_notes::paint;
+use roll_header::{HeaderFit, choose_channel};
+use roll_layout::Frame;
+pub(crate) use roll_layout::{RollLayout, Rows};
+pub use roll_layout::{key_name, nearest, sounding_keys};
 
 /// The height of one key row.
 pub const KEY_HEIGHT: f32 = 14.0;

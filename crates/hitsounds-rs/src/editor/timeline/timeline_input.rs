@@ -2,8 +2,8 @@
 
 use super::{
     Canvas, Timeline, Tool, edit,
-    gesture::Gesture,
-    volume::{curve, set_curve},
+    timeline_gestures::Gesture,
+    volume_lane::{curve, set_curve},
 };
 use crate::editor::{channel_rack, render_data::Hit, ruler, timeline_rows::Slot};
 use crate::{app::Intent, i18n, theme as t, views::Emit, widgets, worker::ProjectView};

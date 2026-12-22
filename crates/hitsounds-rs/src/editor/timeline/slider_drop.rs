@@ -1,6 +1,6 @@
 //! Dropping a sample on a slider body, and choosing slide or whistle for it (D-147).
 
-use super::{Canvas, Timeline, gesture::Gesture};
+use super::{Canvas, Timeline, timeline_gestures::Gesture};
 use crate::editor::{channel_rack, ruler};
 use crate::{
     app::Intent,

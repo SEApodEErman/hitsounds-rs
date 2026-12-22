@@ -3,8 +3,8 @@
 
 use super::{
     Session,
-    export::read_targets,
     open::{directory, outside_mapset},
+    run_export::read_targets,
 };
 use crate::Notice;
 use crate::mapset::{Mapset, is_osu};

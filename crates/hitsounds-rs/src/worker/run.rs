@@ -8,19 +8,19 @@ use hs_session::Session;
 use hs_session::keysounds::{Font, PresetInfo};
 use std::path::Path;
 
-mod channels;
-mod export;
-mod folders;
-mod hitsounds;
-mod midi;
-mod projects;
-mod sliders;
-mod stem;
-pub(super) use folders::is_under;
-use folders::readable_dir;
+mod channel_jobs;
+mod export_jobs;
+mod folder_jobs;
+mod hitsound_jobs;
+mod midi_jobs;
+mod project_jobs;
+mod slider_jobs;
+mod stem_jobs;
+pub(super) use folder_jobs::is_under;
+use folder_jobs::readable_dir;
 #[cfg(test)]
-pub(super) use folders::{added_notice, as_library_has_it};
-pub(super) use projects::free_project_path;
+pub(super) use folder_jobs::{added_notice, as_library_has_it};
+pub(super) use project_jobs::free_project_path;
 
 /// What a finished job tells the interface, or the error to show.
 type Reply = Result<Option<Outcome>, String>;
@@ -161,13 +161,13 @@ impl State {
                 said("worker-stem-cleared")
             }
             Job::ChooseModel(path) => self.choose_model(path),
-            Job::MakeModelScript => stem::make_model_script(),
+            Job::MakeModelScript => stem_jobs::make_model_script(),
             Job::ClearModel => {
                 self.change_settings(|settings| settings.set_separation_model(None))?;
                 said("worker-model-cleared")
             }
             Job::Separate => self.prepare_separation(slot),
-            Job::ApplySeparation(stem) => stem::apply_separation(slot, stem),
+            Job::ApplySeparation(stem) => stem_jobs::apply_separation(slot, stem),
             Job::Fallback(channel) => {
                 active(slot)?.edit(&Edit::SetFallback { channel })?;
                 Ok(None)
@@ -188,8 +188,8 @@ impl State {
                 active(slot)?.edit(&edit)?;
                 Ok(None)
             }
-            Job::AddChannel => channels::add_empty_channel(slot),
-            Job::AddStarterKit => channels::add_starter_kit(slot),
+            Job::AddChannel => channel_jobs::add_empty_channel(slot),
+            Job::AddStarterKit => channel_jobs::add_starter_kit(slot),
             Job::UseSample { channel, path } => self.use_sample(slot, channel, path),
             Job::UseSampleWhole(id) => self.use_sample_whole(slot, id),
             Job::AuditionFile(path) => {
@@ -247,17 +247,17 @@ impl State {
                 path,
                 bank,
                 preset,
-            } => midi::use_import_soundfont(slot, source, path, bank, preset),
+            } => midi_jobs::use_import_soundfont(slot, source, path, bank, preset),
             Job::CheckMidiLinks => {
                 let changed = active(slot)?.check_links();
                 Ok((!changed.is_empty()).then_some(Outcome::LinksChanged(changed)))
             }
-            Job::ReloadMidi(index) => midi::reload_midi(slot, index),
+            Job::ReloadMidi(index) => midi_jobs::reload_midi(slot, index),
             Job::EditMidiLink(index) => {
                 active(slot)?.edit_link(index, theme::channel_default)?;
                 Ok(None)
             }
-            Job::UnlinkMidi(index) => midi::unlink_midi(slot, index),
+            Job::UnlinkMidi(index) => midi_jobs::unlink_midi(slot, index),
             Job::CommitMidi => {
                 let added = active(slot)?.commit_import()?;
                 Ok(Some(Outcome::SelectHits {
@@ -286,7 +286,7 @@ impl State {
                 active(slot)?.audition_import_mix(&file, rebuilt)?;
                 Ok(None)
             }
-            Job::CommitHs => hitsounds::commit_hitsounds(slot),
+            Job::CommitHs => hitsound_jobs::commit_hitsounds(slot),
             Job::CancelHs => {
                 active(slot)?.cancel_hitsound_import();
                 Ok(None)
@@ -327,8 +327,8 @@ impl State {
                 active(slot)?.audition_slider_sample(&sample, set, sound)?;
                 Ok(None)
             }
-            Job::BuildExport(request) => export::build_export(slot, request),
-            Job::ReadDiff(file) => export::read_diff(slot, file),
+            Job::BuildExport(request) => export_jobs::build_export(slot, request),
+            Job::ReadDiff(file) => export_jobs::read_diff(slot, file),
             Job::WriteExport => {
                 let result = active(slot)?.export()?;
                 Ok(Some(Outcome::Exported(result)))

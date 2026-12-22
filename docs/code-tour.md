@@ -20,7 +20,7 @@ every frame.
 | 3 | [`app/dispatch.rs`](../crates/hitsounds-rs/src/app/dispatch.rs) `Studio::dispatch` | Runs every `Intent` at the end of the frame. A `Job` goes to the worker thread through `Studio::start` |
 | 4 | [`worker/run.rs`](../crates/hitsounds-rs/src/worker/run.rs) `State::run` | One `match` arm for each `Job`. This one calls `Session::edit` |
 | 5 | [`session.rs`](../crates/hs-session/src/session.rs) `Session::edit` | Applies the edit, records an undo step, and rebuilds what the preview plays |
-| 6 | [`edit/apply.rs`](../crates/hs-core/src/edit/apply.rs) `Project::apply_in_place` | Changes the data. If the edit is refused, nothing changes |
+| 6 | [`edit/apply_edit.rs`](../crates/hs-core/src/edit/apply_edit.rs) `Project::apply_in_place` | Changes the data. If the edit is refused, nothing changes |
 | 7 | [`worker/state.rs`](../crates/hitsounds-rs/src/worker/state.rs) `State::reply` | Builds a new `ProjectView` and sends it back in a `Snapshot` |
 | 8 | [`app/replies.rs`](../crates/hitsounds-rs/src/app/replies.rs) `Studio::poll` | Picks up the reply. The next frame draws it |
 
@@ -51,10 +51,10 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Menus, home page, status bar, dialogs, toasts | `views/`, one file each |
 | App settings, Project settings, Help | `views/app_settings.rs`, `views/project_settings.rs`, `views/help.rs` |
 | Toolbar and difficulty tabs | `editor/mod.rs` |
-| Timeline: what a click or drag does | `editor/timeline/input.rs`, then `editor/timeline/gesture.rs` |
+| Timeline: what a click or drag does | `editor/timeline/timeline_input.rs`, then `editor/timeline/timeline_gestures.rs` |
 | Timeline: zoom, scroll, jumps | `editor/timeline/navigate.rs` |
-| Timeline: how it looks | `editor/timeline/paint.rs` |
-| Volume lane | `editor/timeline/volume.rs` |
+| Timeline: how it looks | `editor/timeline/paint_timeline.rs` |
+| Volume lane | `editor/timeline/volume_lane.rs` |
 | Channel rack (the rows on the left) | `editor/channel_rack/` |
 | Browser | `editor/browser/` |
 | Channel settings, Difficulty review | `editor/inspector/` |
@@ -71,7 +71,7 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 
 | Behaviour | Open |
 |---|---|
-| What an edit does to the project | [`hs-core/src/edit/apply.rs`](../crates/hs-core/src/edit/apply.rs) |
+| What an edit does to the project | [`hs-core/src/edit/apply_edit.rs`](../crates/hs-core/src/edit/apply_edit.rs) |
 | What a job does (open, import, export …) | [`worker/run.rs`](../crates/hitsounds-rs/src/worker/run.rs), and `worker/run/` for the long ones |
 | Which hits land on which objects | [`hs-core/src/projection.rs`](../crates/hs-core/src/projection.rs) |
 | How channels merge into sample files and custom indices | [`hs-core/src/packing.rs`](../crates/hs-core/src/packing.rs) |
@@ -84,7 +84,7 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Sound output, decoding, effects | [`hs-audio/src/`](../crates/hs-audio/src) |
 
 To add a new project change from scratch: add an `Edit` variant in `edit.rs` and handle
-it in `edit/apply.rs`, then send it from the view with `edit(emit, ..)`. Undo, saving
+it in `edit/apply_edit.rs`, then send it from the view with `edit(emit, ..)`. Undo, saving
 and the preview need nothing more.
 
 ## From a hit to a sound file

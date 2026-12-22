@@ -21,9 +21,9 @@ use osu_format::{Hitsound, SampleSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod check;
-mod keysounds;
+mod fold_keysounds;
 use check::check;
-use keysounds::fold_keysounds;
+use fold_keysounds::fold_keysounds;
 
 /// Minimum distinct pitched keys on one hitsound slot before folding them into an
 /// instrument channel (piano roll) instead of emitting separate sample channels.

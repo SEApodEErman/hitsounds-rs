@@ -5,7 +5,7 @@ use super::{
     Canvas, DOUBLE_CLICK_SECONDS, Timeline, Tool, edit,
     geometry::Geometry,
     seek,
-    volume::{VolumeEntry, curve, set_curve},
+    volume_lane::{VolumeEntry, curve, set_curve},
 };
 use crate::editor::{render_data::Hit, ruler, timeline_rows::Slot};
 use crate::{app::Intent, theme as t, views::Emit, worker::ProjectView};

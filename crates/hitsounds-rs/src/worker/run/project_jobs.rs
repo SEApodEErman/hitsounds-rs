@@ -5,7 +5,7 @@ use crate::{
     i18n,
     worker::{autosave::Autosave, state::State},
 };
-use hs_session::{Session, import, recovery};
+use hs_session::{Session, find_mapset, recovery};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -49,7 +49,7 @@ impl State {
         // leaves nothing behind.
         let (_source, dir) = hs_session::hitsound_import::read_source(&osu)?;
         // D-66: the .osu's own folder, or its one sibling copy of the same set.
-        let mapset = match import::find_mapset(&dir) {
+        let mapset = match find_mapset::find_mapset(&dir) {
             Some(dir) => dir,
             None => {
                 let mut dialog = self.dialog(&i18n::t("worker-dialog-mapset-for-hitsounds"));

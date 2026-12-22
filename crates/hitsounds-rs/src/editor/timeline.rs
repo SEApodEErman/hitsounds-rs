@@ -21,28 +21,28 @@ use std::collections::BTreeSet;
 mod edge_scroll;
 mod empty;
 mod geometry;
-mod gesture;
 mod guide;
-mod input;
 mod navigate;
 mod overview;
-pub(super) mod paint;
-mod readout;
+pub(super) mod paint_timeline;
 mod selection;
 mod slider_drop;
-mod volume;
+mod timeline_gestures;
+mod timeline_input;
+mod timeline_readout;
+mod volume_lane;
 pub(crate) use geometry::{Geometry, Viewport, rack_width};
-pub(crate) use gesture::Gesture;
-use gesture::PendingToggle;
 pub(crate) use guide::guide_file;
-use input::ContextTarget;
 pub(crate) use navigate::WheelArea;
 use navigate::Zoom;
 pub(super) use selection::{Clip, take_clipboard};
 use slider_drop::SliderDrop;
-use volume::VolumeEntry;
-pub(crate) use volume::{VolumeBubble, bubble_place};
-pub use volume::{curve, envelope};
+pub(crate) use timeline_gestures::Gesture;
+use timeline_gestures::PendingToggle;
+use timeline_input::ContextTarget;
+use volume_lane::VolumeEntry;
+pub(crate) use volume_lane::{VolumeBubble, bubble_place};
+pub use volume_lane::{curve, envelope};
 
 const DEFAULT_SCALE: f64 = 0.17;
 const MAX_SCALE: f64 = 1.8;
@@ -486,7 +486,7 @@ impl Timeline {
             ui.ctx().request_repaint();
         }
         self.settle_toggle(ui.ctx(), view, now, emit);
-        paint::timeline(ui, self, &canvas, hover);
+        paint_timeline::timeline(ui, self, &canvas, hover);
         self.type_caption(ui.ctx(), &canvas, hover);
         // D-181: over the timeline's surface, so the strip takes the pointer there.
         if self.clips.show(

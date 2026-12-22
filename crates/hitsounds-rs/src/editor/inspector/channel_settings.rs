@@ -1,6 +1,6 @@
 //! The Channel settings tab: name, colour, sample, slot and stacking.
 
-use super::{committed, instrument::instrument_sound, shaping, text_field};
+use super::{committed, instrument_settings::instrument_sound, shaping, text_field};
 use crate::editor::{
     EditorAction,
     channel_rack::{sample_name, slot_file, slot_matrix},

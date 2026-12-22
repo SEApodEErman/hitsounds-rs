@@ -1,6 +1,6 @@
 //! The words for what is under the pointer: the hint bar's hint and the readout.
 
-use super::{Canvas, Timeline, Tool, gesture::Gesture, volume::curve};
+use super::{Canvas, Timeline, Tool, timeline_gestures::Gesture, volume_lane::curve};
 use crate::editor::{channel_rack, ruler, timeline_rows::Slot};
 use crate::{i18n, shortcuts, widgets::Hint};
 use eframe::egui::Pos2;

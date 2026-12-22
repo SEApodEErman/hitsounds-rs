@@ -2,8 +2,8 @@
 
 use super::{
     Clips,
-    layout::{pack_rows, row_span},
-    patterns::{put_clips, shift, shifted},
+    clip_layout::{pack_rows, row_span},
+    pattern_edits::{put_clips, shift, shifted},
 };
 use crate::editor::timeline::{Canvas, Tool, Viewport, edit};
 use crate::{app::Intent, i18n, views::Emit, worker::ProjectView};

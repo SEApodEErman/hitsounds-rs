@@ -2,7 +2,7 @@
 //! files it needs.
 
 use super::{DiffExport, DiffStats, ExportPlan, hitsound_diff::hitsound_only, planning::Prepared};
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 use crate::simulate::edge_sounds;
 use crate::slider_sounds::{self, BodyOverride, SliderPlaying};
 use crate::write_hits::{WrittenHit, apply_hits_with_default};

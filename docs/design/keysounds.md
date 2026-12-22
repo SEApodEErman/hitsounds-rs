@@ -531,7 +531,7 @@ off-grid note rounds; D-171) → merge duplicates.** Times are `f64` until then.
 | `hs-core` | `Note`, the channel kind and source types, note edits and the events invariant (`channel.rs`, `edit.rs`); expanding notes in `packing.rs`; `midi` (parsing with `midly`, tempo map, both timing modes, snap, grouping, mapping, the reload difference); `kit` (note-name parsing, middle-C guess, variant grouping and choice); the grid logic moved out of the UI |
 | `hs-audio` | `soundfont` (rendering with `rustysynth`); decoding tests for 32-bit float and integer WAVs with extra chunks |
 | `hs-session` | Kits in `library_folders.rs`; copying kit keys; the render cache and worker jobs; the pending import (preview schedule with ghosts); `midi_links` watching and reload; saved drum and program maps and the SoundFont list in `settings.rs` |
-| `hitsounds-rs` | `editor/piano_roll.rs`; `editor/midi_import_tab.rs` (the import tab); the instrument lane in `paint.rs` and `timeline.rs`; the rack row in `channel_rack.rs`; Browser kit rows in `browser.rs`; menus, palette entries, F10, file drop; App settings sections for SoundFonts and saved maps |
+| `hitsounds-rs` | `editor/piano_roll.rs`; `editor/midi_import_tab.rs` (the import tab); the instrument lane in `paint_timeline.rs` and `timeline.rs`; the rack row in `channel_rack.rs`; Browser kit rows in `browser.rs`; menus, palette entries, F10, file drop; App settings sections for SoundFonts and saved maps |
 
 `osu-format`, `hs-core` and `hs-separate` stay pure (CLAUDE.md). Parsing MIDI bytes is
 pure; reading the file and walking kit folders happen in `hs-session`.

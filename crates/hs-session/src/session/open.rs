@@ -1,6 +1,6 @@
 //! Creating and opening projects, and finding a mapset that moved.
 
-use super::{OnMapsetChange, Session, err, export::read_targets};
+use super::{OnMapsetChange, Session, err, run_export::read_targets};
 use crate::mapset::{Mapset, is_filename, is_osu};
 use hs_core::Project;
 use hs_core::paths::{NetworkTrust, untrusted_message};

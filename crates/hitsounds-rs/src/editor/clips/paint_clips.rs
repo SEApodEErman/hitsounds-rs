@@ -2,9 +2,9 @@
 
 use super::{
     Clips,
-    gesture::{Grip, STRETCH_EDGE, STRETCH_SHARE, Sweep},
-    layout::{overlaps, pack_rows, pattern_color, row_span},
-    patterns::shifted,
+    clip_gestures::{Grip, STRETCH_EDGE, STRETCH_SHARE, Sweep},
+    clip_layout::{overlaps, pack_rows, pattern_color, row_span},
+    pattern_edits::shifted,
 };
 use crate::editor::timeline::{Canvas, Viewport};
 use crate::{i18n, theme as t, widgets};

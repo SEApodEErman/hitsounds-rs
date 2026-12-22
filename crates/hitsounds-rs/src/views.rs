@@ -16,7 +16,7 @@ mod dialogs;
 mod help;
 mod home;
 mod keybinds;
-mod menus;
+mod menu_bar;
 mod project_settings;
 mod status_bar;
 mod title_bar;

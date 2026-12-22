@@ -15,7 +15,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 
 mod difficulty;
 mod hitsound_diff;

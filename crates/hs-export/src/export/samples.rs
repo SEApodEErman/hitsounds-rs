@@ -2,7 +2,7 @@
 
 use super::{ExportPlan, SampleFile};
 use crate::encode::{SourceKind, encode, extension};
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 use crate::sample_checks::{
     SampleFix, SampleIssue, auto_fix_with, check_sample_with, is_sustained_stem,
 };

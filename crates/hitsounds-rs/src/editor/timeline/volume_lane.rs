@@ -1,7 +1,7 @@
 //! The Volume lane: dragging its points and segments, and typing a value (D-93, D-179,
 //! D-205).
 
-use super::{Canvas, Timeline, edit, geometry::Geometry, gesture::Gesture};
+use super::{Canvas, Timeline, edit, geometry::Geometry, timeline_gestures::Gesture};
 use crate::editor::ruler;
 use crate::{i18n, theme as t, views::Emit, widgets, worker::ProjectView};
 use eframe::egui::{self, Id, Pos2, Rect, Sense, pos2, vec2};

@@ -3,9 +3,9 @@
 
 use super::{
     KEY_HEIGHT, PianoRoll,
-    header::toggle,
-    layout::{Frame, key_name},
-    readout::VelocityEntry,
+    note_readout::VelocityEntry,
+    roll_header::toggle,
+    roll_layout::{Frame, key_name},
     surface_id,
 };
 use crate::editor::{

@@ -269,7 +269,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
   - Replace the two *Blank slider … at custom indices* checkboxes with a compact
     read-only summary of the project's slider sound settings (matching *Lone additions*),
     with a note pointing to *File › Project settings…*.
-- **Difficulty Objects lane — osu!-style object timeline (`paint.rs`, `timeline.rs`, `render_data.rs`, D-147):**
+- **Difficulty Objects lane — osu!-style object timeline (`paint_timeline.rs`, `timeline.rs`, `render_data.rs`, D-147):**
   - Upgrade the Difficulty **Objects** lane from disconnected diamonds into an osu!-editor-style object strip:
     - **Circles** draw as round nodes showing their **osu! combo number** (`1, 2, 3…`, reset on `new_combo` bit `0x04` and after spinners, computed on `Edge` in `DiffTimeline::from_document`), with the **projection state on the outer ring colour** (matched lime, fallback amber, muted slate, empty coral).
     - **Sliders** draw a filled **body capsule** connecting head → repeats → tail, with the head circle carrying its combo number, repeat and tail circles unnumbered (each keeping its own edge projection-state ring colour), and slider ticks sitting along the body.
@@ -297,7 +297,7 @@ and letting body volume follow the active greenline / volume envelope (D-44).
 | `hs-core` | `SliderSample`, `PerSet<T>`, `SliderDefaults` (`slider_samples.rs` or `project.rs`); `ExportSettings.slider_samples` + legacy migration in `Project::upgrade()`; `FORMAT_VERSION = 3`; `Override::SliderBody` `slide` and `whistle_sample` fields; `CustomIndex::needs_file` handling `Source::SkinSlider`; `Edge.combo_number` in `DiffTimeline::from_document` (D-147) |
 | `hs-export` | `export.rs` default slider file rendering, `slider_sounds::slides` verification, `needed` precedence; `diff_plan.rs` preview resolution and `DiffPlan` per-slider body slots + anti-leakage + empty-head handling; `slider_sounds.rs` extended `Bodies`, mid-slider index propagation, `History` updates; `sample_checks.rs` sustained-sample check/auto-fix rule |
 | `hs-session` | Project `samples/` copy helper + `NetworkTrust` for slider samples; `hitsound_import.rs` writing `slider_samples`; audition & preview cache invalidation |
-| `hitsounds-rs` | Project settings *Slider sounds* section (`views.rs`); Export view summary (`export_view.rs`); osu!-style Objects timeline with combo numbers, projection-state rings, clickable/multi-selectable slider bodies and 2-button Slide/Whistle drop popover (`paint.rs`, `timeline.rs`, `render_data.rs`, `channel_rack.rs`, D-147); Selected slider body (single + batch) inspector & `override_label` (`inspector.rs`), worker jobs (`worker.rs`) |
+| `hitsounds-rs` | Project settings *Slider sounds* section (`views.rs`); Export view summary (`export_view.rs`); osu!-style Objects timeline with combo numbers, projection-state rings, clickable/multi-selectable slider bodies and 2-button Slide/Whistle drop popover (`paint_timeline.rs`, `timeline.rs`, `render_data.rs`, `channel_rack.rs`, D-147); Selected slider body (single + batch) inspector & `override_label` (`inspector.rs`), worker jobs (`worker.rs`) |
 
 ### 14.9 Tests (synthetic only)
 

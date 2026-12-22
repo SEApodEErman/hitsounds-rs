@@ -1,7 +1,7 @@
 //! Editing a pattern through one of its clips on the timeline: hits drawn inside the clip
 //! change the pattern (D-206).
 
-use super::{Clips, layout::pattern_color, patterns::relaid};
+use super::{Clips, clip_layout::pattern_color, pattern_edits::relaid};
 use crate::editor::timeline::edit;
 use crate::{
     app::Intent,

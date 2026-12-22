@@ -1,7 +1,7 @@
 //! The record of what earlier exports wrote into the mapset. Only files it lists are ever
 //! overwritten or cleaned up without asking.
 
-use crate::notice::Notice;
+use crate::export_notice::Notice;
 use crate::same_file::same_file;
 use crate::sample_names::parse_sample_name;
 use crate::slider_sounds;

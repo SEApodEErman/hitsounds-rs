@@ -1,11 +1,13 @@
 //! The Difficulty review tab: what is empty, orphaned or merged in one difficulty.
 
-use super::{Inspector, difficulty::diff_settings, empty, slider_bodies::selected_slider_bodies};
+use super::{
+    Inspector, difficulty_rules::diff_settings, empty, slider_bodies::selected_slider_bodies,
+};
 use crate::editor::{
     channel_rack::set_name,
     render_data::{Issue, IssueKind},
     ruler::timecode,
-    timeline::{Timeline, edit, paint::issue_color, seek},
+    timeline::{Timeline, edit, paint_timeline::issue_color, seek},
 };
 use crate::{
     app::Intent,
