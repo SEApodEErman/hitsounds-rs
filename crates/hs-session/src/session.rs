@@ -245,15 +245,14 @@ impl Session {
         self.shown.as_ref().unwrap_or(&self.project)
     }
 
-    pub fn workspace(&self) -> Workspace<'_> {
+    /// The silent playhead follows the same range as the timeline, even when the
+    /// song is missing or ends before the last hit (D-209).
+    fn layer_events_and_length(
+        &self,
+        profile: Option<&hs_core::DiffProfile>,
+        timing: Option<&crate::mapset::Difficulty>,
+    ) -> (Option<Vec<(u32, Ms)>>, f64) {
         let shown = self.shown();
-        let profile = self.active.as_deref().and_then(|file| shown.diff(file));
-        let difficulty = self
-            .active
-            .as_deref()
-            .and_then(|file| self.mapset.diffs.get(file));
-        let reference = self.reference();
-        let timing = difficulty.or(reference);
         let events = profile.map(|p| p.apply_overrides(shown.base_events()));
         let last_event = shown
             .base_events()
@@ -264,6 +263,22 @@ impl Session {
         let last_object = timing
             .and_then(|d| d.timeline.edges.last())
             .map_or(0, |e| e.time);
+        let length_ms = self
+            .playback
+            .length_ms()
+            .max(f64::from(last_event.max(last_object)) + 1000.0);
+        (events, length_ms)
+    }
+
+    pub fn workspace(&self) -> Workspace<'_> {
+        let shown = self.shown();
+        let profile = self.active.as_deref().and_then(|file| shown.diff(file));
+        let difficulty = self
+            .active
+            .as_deref()
+            .and_then(|file| self.mapset.diffs.get(file));
+        let timing = difficulty.or_else(|| self.reference());
+        let (events, length_ms) = self.layer_events_and_length(profile, timing);
         let mut warnings = self
             .mapset
             .warnings_for(self.project.audio.reference_diff.as_deref());
@@ -297,10 +312,7 @@ impl Session {
                 .zip(difficulty)
                 .map(|(p, d)| project(shown, p, &d.timeline)),
             events,
-            length_ms: self
-                .playback
-                .length_ms()
-                .max(f64::from(last_event.max(last_object)) + 1000.0),
+            length_ms,
             waveform_version: self.playback.waveform_version,
             stem_ready: self.playback.stem_ready(),
             stem_outdated,

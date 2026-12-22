@@ -244,10 +244,15 @@ impl Playback {
         }
     }
 
-    /// Why no audio device opened, if none did; tests on CI runners have none.
-    #[cfg(test)]
+    /// Why no audio device opened, if none did.
     pub(crate) fn device_error(&self) -> Option<&str> {
         self.engine.as_ref().err().map(String::as_str)
+    }
+
+    pub(crate) fn set_silent_length(&mut self, length_ms: f64) {
+        let silent = self.silent.get_mut().unwrap_or_else(|e| e.into_inner());
+        silent.length_ms = length_ms;
+        silent.position_ms = silent.position_ms.min(length_ms);
     }
 
     pub fn stem_ready(&self) -> bool {
@@ -517,7 +522,9 @@ impl Playback {
         let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
         match command {
             MixerCommand::Play => return Err(error.clone()),
-            MixerCommand::Seek(ms) => silent.position_ms = ms,
+            MixerCommand::Seek(ms) => {
+                silent.position_ms = ms.max(0.0).min(silent.length_ms.max(self.length_ms()));
+            }
             MixerCommand::SetRate(rate) => silent.rate = rate,
             _ => {}
         }
@@ -528,7 +535,7 @@ impl Playback {
         self.engine.as_ref().map_or_else(
             |_| {
                 let silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
-                let length_ms = self.length_ms();
+                let length_ms = silent.length_ms.max(self.length_ms());
                 Clock {
                     position_ms: silent.position_ms.min(length_ms),
                     rate: silent.rate,
@@ -698,6 +705,64 @@ mod tests {
         playback.command(MixerCommand::Seek(9000.0)).unwrap();
         let clock = playback.clock();
         assert_eq!(clock.position_ms, clock.length_ms);
+    }
+
+    #[test]
+    fn silent_seeks_follow_the_active_timeline_without_a_song() {
+        use crate::{Session, Transport};
+        use hs_core::{Channel, ChannelProps, Edit};
+        use osu_format::{Hitsound, SampleSet};
+
+        let root = tempfile::tempdir().unwrap();
+        let mapset = root.path().join("mapset");
+        std::fs::create_dir(&mapset).unwrap();
+        std::fs::write(
+            mapset.join("Hard.osu"),
+            "osu file format v14\n[General]\nMode: 0\n[Metadata]\nVersion:Hard\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n256,192,3000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut session =
+            Session::create(Arc::new(|_| {}), &mapset, &root.path().join("p"), None).unwrap();
+        session.playback = Playback::with_engine(Err("no device".into()));
+        session.select_diff(None).unwrap();
+        assert_eq!(session.playback.clock().length_ms, 4000.0);
+        session.transport(Transport::Seek { ms: 3000.0 }).unwrap();
+        assert_eq!(session.playback.clock().position_ms, 3000.0);
+
+        // A difficulty-only hit extends the range. Returning to Base must clamp
+        // the playhead without resurrecting the old position on the next switch.
+        let hard = Some("Hard.osu".to_owned());
+        session.select_diff(hard.clone()).unwrap();
+        session
+            .edit(&Edit::AddChannel {
+                props: ChannelProps::from(&Channel::new(
+                    0,
+                    "Kick",
+                    SampleSet::Soft,
+                    Hitsound::Normal,
+                )),
+                index: None,
+                events: vec![],
+                notes: vec![],
+            })
+            .unwrap();
+        session
+            .edit(&Edit::AddEvents {
+                diff: hard.clone(),
+                events: vec![(1, 6000)],
+            })
+            .unwrap();
+        assert_eq!(
+            session.playback.clock().length_ms,
+            session.workspace().length_ms
+        );
+        session.transport(Transport::Seek { ms: 9000.0 }).unwrap();
+        assert_eq!(session.playback.clock().position_ms, 7000.0);
+        session.select_diff(None).unwrap();
+        assert_eq!(session.playback.clock().position_ms, 4000.0);
+        session.select_diff(hard).unwrap();
+        assert_eq!(session.playback.clock().position_ms, 4000.0);
+        assert!(session.transport(Transport::Play).is_err());
     }
 
     #[test]

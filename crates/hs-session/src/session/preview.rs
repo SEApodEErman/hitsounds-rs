@@ -88,17 +88,24 @@ impl Session {
 
     pub(super) fn sync_preview(&mut self) {
         let shown = self.shown.as_ref().unwrap_or(&self.project);
-        let diff = self.active.as_ref().and_then(|f| {
-            let profile = shown.diff(f)?;
-            let d = self.mapset.diffs.get(f)?;
-            Some(PreviewDiff {
-                profile,
-                timeline: &d.timeline,
-                objects: &d.objects,
-                points: &d.points,
-                general_set: d.general_set,
-            })
+        let profile = self.active.as_deref().and_then(|file| shown.diff(file));
+        let difficulty = self
+            .active
+            .as_deref()
+            .and_then(|file| self.mapset.diffs.get(file));
+        let diff = profile.zip(difficulty).map(|(profile, d)| PreviewDiff {
+            profile,
+            timeline: &d.timeline,
+            objects: &d.objects,
+            points: &d.points,
+            general_set: d.general_set,
         });
+        // Refresh once per edit or layer change, keeping clock reads cheap (D-209).
+        if self.playback.device_error().is_some() {
+            let timing = difficulty.or_else(|| self.reference());
+            let (_, length_ms) = self.layer_events_and_length(profile, timing);
+            self.playback.set_silent_length(length_ms);
+        }
         // The base layer borrows the greenline sets of the reference difficulty (honoring
         // `audio.reference_diff` / majority audio, D-193), falling back to the first
         // enabled difficulty so lone additions sound as they will in export (D-91).
