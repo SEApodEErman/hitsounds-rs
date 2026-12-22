@@ -1,0 +1,107 @@
+//! The card over a timeline with nothing on it yet (D-155).
+
+use super::{Canvas, Timeline};
+use crate::{app::Intent, i18n, theme as t, views::Emit, widgets, worker::Job};
+use eframe::egui::{self, Align, Frame, Layout, Margin, Rect, Sense, Ui, UiBuilder, pos2};
+use egui_phosphor::regular as icons;
+
+impl Timeline {
+    /// The interactive card over an empty timeline (D-155).
+    pub(super) fn empty_card(&self, ui: &mut Ui, canvas: &Canvas<'_>, emit: Emit<'_>) {
+        let g = canvas.geometry;
+        if !canvas.view.project.channels.is_empty() || g.lanes.height() < 24.0 {
+            return;
+        }
+        // Centred in the lanes once its height is known (design.md §16.3), and never
+        // higher than 16 pt below their top when they are short.
+        let height_id = ui.id().with("empty-timeline-height");
+        let height: Option<f32> = ui.data(|d| d.get_temp(height_id));
+        let top = height.map_or(0.0, |height| {
+            g.lanes.center().y - height / 2.0 - g.lanes.top()
+        });
+        let area = Rect::from_min_max(
+            pos2(g.lanes.left() + t::SPACE, g.lanes.top() + top.max(16.0)),
+            pos2(g.lanes.right() - t::SPACE, g.lanes.bottom()),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .id_salt("empty-timeline")
+                .max_rect(area)
+                .layout(Layout::top_down(Align::Center)),
+            |ui| {
+                ui.set_clip_rect(g.lanes.intersect(ui.clip_rect()));
+                // The card takes the clicks and drags that miss its buttons, so they
+                // don't seek or box-select the timeline behind it. Its sense sits below
+                // the buttons' (egui's `UiBuilder::sense`).
+                let card =
+                    ui.scope_builder(UiBuilder::new().sense(Sense::click_and_drag()), |ui| {
+                        ui.add_enabled_ui(canvas.ready, |ui| {
+                            Frame::new()
+                                .fill(t::SURFACE)
+                                .stroke(t::stroke(t::EDGE))
+                                .corner_radius(t::CARD_RADIUS)
+                                .inner_margin(Margin::same(t::SPACE as i8))
+                                .show(ui, |ui| {
+                                    ui.set_width(
+                                        (area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0),
+                                    );
+                                    // The card sits centred, but reads from the left like the
+                                    // Home cards: wrapped button rows can't be centred.
+                                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                        empty_card_body(ui, emit);
+                                    });
+                                })
+                                .response
+                                .rect
+                                .height()
+                        })
+                        .inner
+                    });
+                let measured = card.inner;
+                if height != Some(measured) {
+                    ui.data_mut(|d| d.insert_temp(height_id, measured));
+                    // Place the card again now that its height is known.
+                    ui.ctx().request_repaint();
+                }
+            },
+        );
+    }
+}
+
+/// What the empty-timeline card says and offers (D-155): the starter kit first, then
+/// a blank channel and the two imports.
+fn empty_card_body(ui: &mut Ui, emit: Emit<'_>) {
+    ui.label(t::display(i18n::t("canvas-start-title"), t::TITLE_SIZE));
+    ui.add(egui::Label::new(t::muted(i18n::t("canvas-start-detail"))).wrap());
+    ui.add_space(t::SMALL);
+    ui.horizontal_wrapped(|ui| {
+        let kit = t::primary(
+            ui,
+            (t::icon(icons::PLUS), i18n::t("canvas-add-starter-kit")),
+        );
+        if widgets::describe(kit, &i18n::t("canvas-add-starter-kit-hint"), "").clicked() {
+            emit(Intent::Job(Job::AddStarterKit));
+        }
+        for (label, hint, job) in [
+            (
+                "canvas-add-blank-channel",
+                "canvas-add-blank-channel-hint",
+                Job::AddChannel,
+            ),
+            (
+                "canvas-import-hitsounds",
+                "canvas-import-hitsounds-hint",
+                Job::HitsoundImport(None),
+            ),
+            (
+                "canvas-import-midi",
+                "canvas-import-midi-hint",
+                Job::ImportMidi(None),
+            ),
+        ] {
+            if widgets::describe(ui.button(i18n::t(label)), &i18n::t(hint), "").clicked() {
+                emit(Intent::Job(job));
+            }
+        }
+    });
+}
