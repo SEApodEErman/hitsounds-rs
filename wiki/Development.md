@@ -19,6 +19,7 @@ it, everything except separation works.
 ## Test and lint
 
 ```sh
+cargo fmt --all                         # CI checks the formatting
 cargo test --workspace                  # all crates, including egui_kittest UI tests
 cargo clippy --workspace --all-targets  # CI treats warnings as errors
 ```
@@ -26,7 +27,7 @@ cargo clippy --workspace --all-targets  # CI treats warnings as errors
 Tests that need the real Demucs model are ignored by default; see the top of
 `crates/hs-separate/tests/parity.rs` and `crates/hs-session/tests/separation.rs`.
 
-CI runs clippy and the tests on Windows, macOS and Linux, and `cargo audit`, for every push to `main` and
+CI checks formatting, runs clippy and the tests on Windows, macOS and Linux, and `cargo audit`, for every push to `main` and
 every pull request.
 
 ## Layout
