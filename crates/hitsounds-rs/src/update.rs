@@ -592,12 +592,13 @@ fn writable(dir: &Path) -> bool {
 }
 
 /// Known release files that a portable update may rename to `<name>.old`.
-const RELEASE_OLD_FILES: [&str; 11] = [
+const RELEASE_OLD_FILES: [&str; 12] = [
     "hitsounds-rs.exe.old",
     "hitsounds_rs.pdb.old",
     "onnxruntime.dll.old",
     "LICENSE.txt.old",
     "THIRD_PARTY_NOTICES.md.old",
+    "THIRD_PARTY_LICENSES.txt.old",
     "onnxruntime-LICENSE.txt.old",
     "onnxruntime-ThirdPartyNotices.txt.old",
     "Inter-OFL.txt.old",

@@ -65,6 +65,8 @@ the app crate holds UI state only.
 - **Never commit model weights or `.onnx` files.**
 - Code ported from Mapping Tools (MIT) gets a header comment naming the source file and
   an entry in `THIRD_PARTY_NOTICES.md`.
+- After any change to `Cargo.lock`, run `python tools/third-party-licenses.py` and commit
+  the updated `THIRD_PARTY_LICENSES.txt`. CI fails if it is out of date.
 
 ## A demo mapset
 

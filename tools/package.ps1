@@ -42,7 +42,8 @@ $Files = @(
     (Join-Path $AssetsDir 'IBMPlexMono-OFL.txt'),
     (Join-Path $AssetsDir 'NotoSansCJK-OFL.txt'),
     (Join-Path $AssetsDir 'Phosphor-MIT.txt'),
-    (Join-Path $Root 'THIRD_PARTY_NOTICES.md')
+    (Join-Path $Root 'THIRD_PARTY_NOTICES.md'),
+    (Join-Path $Root 'THIRD_PARTY_LICENSES.txt')
 )
 foreach ($file in $Files) {
     if (-not (Test-Path $file)) { throw "Missing $file. Build the release and fetch ONNX Runtime first." }

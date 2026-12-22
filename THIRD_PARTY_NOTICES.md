@@ -1,5 +1,10 @@
 # Third-party notices
 
+This file covers the code hitsounds-rs is ported from, the fonts, icons and ONNX Runtime
+it ships, and the libraries that need a longer note. `THIRD_PARTY_LICENSES.txt`, next to
+it, lists **every** library compiled into hitsounds-rs with its copyright notices and full
+licence texts (D-208).
+
 ## Mapping Tools
 
 hitsounds-rs's hitsound merging, custom-index allocation, and greenline-merge
@@ -12,6 +17,10 @@ and the MIT notice below applies to that portion (Copyright (c) 2019-2026 OliBom
 and contributors).
 
 ```
+MIT License
+
+Copyright (c) 2019-2026 OliBomby and contributors
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -59,11 +68,12 @@ Ported so far:
 
 Drum separation runs on [ONNX Runtime](https://onnxruntime.ai)
 (Copyright (c) Microsoft Corporation, MIT License), through the `ort` crate (MIT or
-Apache-2.0). hitsounds-rs ships Microsoft's CPU build 1.31.1 unchanged as
-`onnxruntime.dll` next to the exe (D-74), together with its licence
-(`onnxruntime-LICENSE.txt`) and its own third-party notices
-(`onnxruntime-ThirdPartyNotices.txt`), as `tools/fetch-onnxruntime.ps1` fetches them
-from Microsoft's NuGet package `Microsoft.ML.OnnxRuntime`.
+Apache-2.0). hitsounds-rs ships Microsoft's CPU build 1.31.1 unchanged, as
+`onnxruntime.dll`, `libonnxruntime.dylib` or `libonnxruntime.so` (D-74, D-168), together
+with its licence (`onnxruntime-LICENSE.txt`) and its own third-party notices
+(`onnxruntime-ThirdPartyNotices.txt`), as `tools/fetch-onnxruntime.ps1` and
+`tools/fetch-onnxruntime.sh` fetch them from Microsoft's NuGet package
+`Microsoft.ML.OnnxRuntime`.
 The MIT notice above applies to it, with Microsoft's copyright line.
 
 ## rustysynth
@@ -127,6 +137,34 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Symphonia
+
+Audio files are decoded with [Symphonia](https://github.com/pdeljanov/Symphonia) by Philip
+Deljanov and contributors, licensed under the Mozilla Public License 2.0. It is used as a
+library, unchanged. `THIRD_PARTY_LICENSES.txt` has the licence, and links the source code
+of the exact versions used, as it does for the other MPL-2.0 library (`option-ext`).
+
+## egui
+
+The interface is drawn with [egui](https://github.com/emilk/egui) and eframe by Emil
+Ernerfeldt and contributors (MIT or Apache-2.0, used under MIT), as libraries, unchanged.
+
+## AppImage runtime
+
+The Linux AppImage starts with the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime),
+release 20251108, unchanged (MIT). It is a separate small program that mounts the image
+and starts hitsounds-rs. It has squashfuse (BSD-2-Clause), zstd (BSD-3-Clause), zlib,
+musl (MIT), mimalloc (MIT) and [libfuse](https://github.com/libfuse/libfuse) 3.15.0
+(LGPL-2.1) linked into it. The texts are in `THIRD_PARTY_LICENSES.txt`. The runtime's
+[source and build scripts](https://github.com/AppImage/type2-runtime/tree/20251108),
+which fetch and patch libfuse, are public, so it can be rebuilt with another libfuse.
+
+## KDE Plasma Wayland protocols
+
+On Linux the window library uses `wayland-protocols-plasma`, whose code is generated from
+KDE's [plasma-wayland-protocols](https://github.com/KDE/plasma-wayland-protocols). Some of
+those protocol descriptions are LGPL-2.1-or-later; `THIRD_PARTY_LICENSES.txt` has the text.
+
 ## osu! default samples
 
 The osu! default skin samples are not freely redistributable and are **not**
@@ -144,4 +182,4 @@ builds and live in `crates/hitsounds-rs/assets/` in source.
 | IBM Plex Mono Medium | [IBM Plex 6.4.0](https://github.com/IBM/plex/releases/tag/v6.4.0) | [SIL OFL 1.1](crates/hitsounds-rs/assets/IBMPlexMono-OFL.txt) (`IBMPlexMono-OFL.txt`) |
 | Noto Sans CJK Regular (`NotoSansCJK-Regular.ttc`, JP, KR and SC faces used; D-152) | [Noto Sans CJK 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004), `notofonts/noto-cjk`. © 2014-2021 Adobe (http://www.adobe.com/) | [SIL OFL 1.1](crates/hitsounds-rs/assets/NotoSansCJK-OFL.txt) (`NotoSansCJK-OFL.txt`) |
 | Phosphor Regular | [Phosphor Icons](https://github.com/phosphor-icons/web), via `egui-phosphor` | [MIT](crates/hitsounds-rs/assets/Phosphor-MIT.txt) (`Phosphor-MIT.txt`) |
-| egui fallback fonts (`Ubuntu-Light`, `Hack-Regular`, `NotoEmoji-Regular`, `emoji-icon-font`) | [egui / epaint](https://github.com/emilk/egui), via `eframe` `default_fonts` | Ubuntu Font License 1.0, MIT (Hack), Apache-2.0 (Noto Emoji), MIT/CC-BY (emoji-icon-font) |
+| egui fallback fonts (`Ubuntu-Light`, `Hack-Regular`, `NotoEmoji-Regular`, `emoji-icon-font`) | [egui / epaint](https://github.com/emilk/egui), via `eframe` `default_fonts` | Ubuntu Font License 1.0 (Ubuntu), MIT and Bitstream Vera (Hack), SIL OFL 1.1 (Noto Emoji), MIT (emoji-icon-font); texts in `THIRD_PARTY_LICENSES.txt` |

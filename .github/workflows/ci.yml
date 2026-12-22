@@ -3,7 +3,8 @@
 #
 #   check    rustfmt, clippy and the tests, on every run, on Windows, Linux and macOS.
 #   test-build  the macOS .dmg and the Linux AppImage to test by hand, on every run.
-#   audit    cargo audit against the RustSec advisories, on every run (D-129).
+#   audit    cargo audit against the RustSec advisories (D-129), and that
+#            THIRD_PARTY_LICENSES.txt matches Cargo.lock (D-208), on every run.
 #   release, release-unix
 #            only for a tag `v<version>` or a run by hand, and only once check and
 #            audit have passed. Build the release on each OS: the installer and portable
@@ -114,6 +115,8 @@ jobs:
         run: cargo install cargo-audit --locked --version 0.23.0
       - name: Audit dependencies
         run: cargo audit
+      - name: Check the third-party licences (D-208)
+        run: python3 tools/third-party-licenses.py --check
 
   release:
     needs: [check, audit]

@@ -112,5 +112,6 @@ documents in [`docs/`](docs/README.md) and how releases are made.
 
 MIT. The hitsound algorithms are modelled on, and partly ported from,
 [Mapping Tools](https://github.com/OliBomby/Mapping_Tools) (MIT). See
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for everything hitsounds-rs ships.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
+[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) for everything hitsounds-rs ships.
 hitsounds-rs is a fan-made tool and isn't affiliated with osu! or ppy.

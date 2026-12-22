@@ -26,7 +26,8 @@ trap 'rm -rf "$scratch"' EXIT
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 binary="${CARGO_TARGET_DIR:-target}/release/hitsounds-rs"
 runtime_dir=crates/hitsounds-rs/runtime
-icon=crates/hitsounds-rs/assets/icon.png
+assets_dir=crates/hitsounds-rs/assets
+icon="$assets_dir/icon.png"
 mkdir -p dist
 
 if [ ! -f "$binary" ]; then
@@ -46,10 +47,15 @@ require_runtime() {
     done
 }
 
-# Licenses go with every package. No `|| true`: a license that fails to copy must stop
-# the build, not ship a package without it.
+# Licenses go with every package, the same files as package.ps1 ships (D-208). No
+# `|| true`: a license that fails to copy must stop the build, not ship a package
+# without it.
 copy_licenses() {
-    cp LICENSE* THIRD_PARTY_NOTICES.md \
+    cp LICENSE* THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt \
+        "$assets_dir/Inter-OFL.txt" \
+        "$assets_dir/IBMPlexMono-OFL.txt" \
+        "$assets_dir/NotoSansCJK-OFL.txt" \
+        "$assets_dir/Phosphor-MIT.txt" \
         "$runtime_dir/onnxruntime-LICENSE.txt" \
         "$runtime_dir/onnxruntime-ThirdPartyNotices.txt" \
         "$1/"

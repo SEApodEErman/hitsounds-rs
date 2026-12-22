@@ -63,6 +63,8 @@ The UI bar is flagship polish (D-55).
   round-trip test.
 - Code ported from Mapping Tools (MIT) gets a header comment naming the source file and
   an entry in `THIRD_PARTY_NOTICES.md`.
+- After any change to `Cargo.lock`, run `python tools/third-party-licenses.py` and commit
+  `THIRD_PARTY_LICENSES.txt` with it (D-208). CI fails if it is out of date.
 - Never commit copyrighted test material (mapsets, songs, skins, samples). Use synthetic
   fixtures.
 - Never commit model weights or `.onnx` files (D-71).
