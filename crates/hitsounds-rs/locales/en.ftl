@@ -1115,7 +1115,7 @@ notice-diff-unreadable = Could not read { $file }: { $detail }
 # $difficulty and $reference are difficulty names; redlines are uninherited timing points.
 notice-different-timing = { $difficulty } has different timing. The base layer uses { $reference }'s redlines.
 notice-different-audio = { $difficulty } uses a different audio file. Monitoring uses { $reference }'s song.
-notice-audio-output = Audio output: { $detail }
+notice-audio-output = No sound: { $detail }. Reopen the project to try again.
 notice-no-audio-filename = The reference difficulty has no readable AudioFilename. Hitsound preview can play on its own.
 notice-song-failed = Song: { $detail }
 notice-stem-failed = Stem: { $detail }

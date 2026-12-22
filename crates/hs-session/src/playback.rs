@@ -156,6 +156,9 @@ pub struct Playback {
     /// A pattern loop playing instead of the song (D-206). Behind a lock so a transport
     /// command, which only reads the session, can end it.
     looping: std::sync::Mutex<Option<Looping>>,
+    /// The playhead and speed while there is no audio device (D-209). Behind a lock for
+    /// the same reason as `looping`.
+    silent: std::sync::Mutex<Clock>,
 }
 
 /// What a pattern loop replaced (D-206).
@@ -172,8 +175,12 @@ impl Playback {
         reason = "new() opens the audio device; Default would hide that"
     )]
     pub fn new() -> Self {
+        Self::with_engine(Engine::start().map_err(|e| e.to_string()))
+    }
+
+    fn with_engine(engine: Result<Engine, String>) -> Self {
         Self {
-            engine: Engine::start().map_err(|e| e.to_string()),
+            engine,
             original: Track::default(),
             stem: Track::default(),
             renders: HashMap::new(),
@@ -183,6 +190,10 @@ impl Playback {
             waveform_version: 0,
             song_schedule: Vec::new(),
             looping: std::sync::Mutex::new(None),
+            silent: std::sync::Mutex::new(Clock {
+                rate: 1.0,
+                ..Clock::default()
+            }),
         }
     }
 
@@ -493,17 +504,37 @@ impl Playback {
         Ok(())
     }
 
+    /// Without an audio device only [`Command::Play`] fails: the playhead, the speed and
+    /// the levels must still work for editing in silence (D-209).
     pub fn command(&self, command: Command) -> Result<(), String> {
-        self.engine.as_ref().map_err(Clone::clone)?.send(command);
+        let error = match &self.engine {
+            Ok(engine) => {
+                engine.send(command);
+                return Ok(());
+            }
+            Err(error) => error,
+        };
+        let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+        match command {
+            Command::Play => return Err(error.clone()),
+            Command::Seek(ms) => silent.position_ms = ms,
+            Command::SetRate(rate) => silent.rate = rate,
+            _ => {}
+        }
         Ok(())
     }
 
     pub fn clock(&self) -> Clock {
         self.engine.as_ref().map_or_else(
-            |_| Clock {
-                rate: 1.0,
-                length_ms: self.length_ms(),
-                ..Clock::default()
+            |_| {
+                let silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+                let length_ms = self.length_ms();
+                Clock {
+                    position_ms: silent.position_ms.min(length_ms),
+                    rate: silent.rate,
+                    length_ms,
+                    playing: false,
+                }
             },
             |engine| {
                 let state = engine.state();
@@ -637,6 +668,36 @@ mod tests {
     }
 
     #[test]
+    fn without_a_device_only_playing_fails() {
+        // D-209: a 2 s song and no audio device.
+        let root = tempfile::tempdir().unwrap();
+        let song = root.path().join("song.wav");
+        let silence = AudioBuffer::silent(44_100, 2, 88_200);
+        std::fs::write(&song, hs_export::wav::encode_pcm16(&silence)).unwrap();
+        let mut playback = Playback::with_engine(Err("no device".into()));
+        playback.sync_project_tracks(Some(&song), None, Monitor::Original, true);
+
+        assert!(
+            playback
+                .warnings()
+                .iter()
+                .any(|w| matches!(w, Notice::AudioOutput { detail } if detail == "no device"))
+        );
+        playback.command(Command::Seek(1500.0)).unwrap();
+        playback.command(Command::SetRate(0.5)).unwrap();
+        playback.command(Command::Pause).unwrap();
+        playback.command(Command::SetKeepPitch(true)).unwrap();
+        assert_eq!(playback.command(Command::Play), Err("no device".into()));
+        let clock = playback.clock();
+        assert_eq!((clock.position_ms, clock.rate), (1500.0, 0.5));
+        assert!(!clock.playing);
+        // Past the end stops at the end, as with a device.
+        playback.command(Command::Seek(9000.0)).unwrap();
+        let clock = playback.clock();
+        assert_eq!(clock.position_ms, clock.length_ms);
+    }
+
+    #[test]
     fn skin_defaults_keep_five_playbacks_and_files_eight() {
         use osu_format::{Hitsound, SampleSet};
         let mix = |source| SourceMix {
@@ -679,18 +740,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut playback = Playback {
-            engine: Err("no output device for this test".into()),
-            original: Track::default(),
-            stem: Track::default(),
-            renders: HashMap::new(),
-            render_gen: 0,
-            preview_warnings: BTreeSet::new(),
-            cut_short: Vec::new(),
-            waveform_version: 0,
-            song_schedule: Vec::new(),
-            looping: std::sync::Mutex::new(None),
-        };
+        let mut playback = Playback::with_engine(Err("no output device for this test".into()));
         let original = Some(song_path.as_path());
         let stem = Some(stem_path.as_path());
 

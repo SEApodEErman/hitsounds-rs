@@ -258,6 +258,10 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
     mixer's rate in a format we write, and asks the device for its list of configs only
     when it doesn't. A default the stream can't write (DSD) with no configs listed is
     refused with the format named (`dsdu8`), not "none listed".
+- **No device, or one that doesn't answer (D-209).** `Engine::start` gives the driver 5 s
+  to open the first device and closing waits at most 2 s, so a stuck driver can't hang
+  the app. `Playback` then runs without an engine: the project opens with a *No sound*
+  warning, the playhead, speed and levels still work, and only playing fails.
 - Linux builds need `libasound2-dev`. `vorbis_rs` builds C code, so CI needs a C
   compiler.
 

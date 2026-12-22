@@ -14,7 +14,7 @@ use cpal::{
     SupportedStreamConfig, SupportedStreamConfigRange, U24,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,9 @@ pub enum EngineError {
     Device(String),
     #[error("unsupported output sample format {0}")]
     Format(String),
+    /// The driver never came back from opening the device (D-209).
+    #[error("the audio device did not answer")]
+    Timeout,
 }
 
 /// What the listener hears at instant `at`.
@@ -52,6 +55,11 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const STABLE: Duration = Duration::from_secs(2);
 /// The longest wait before a device that keeps failing is opened again.
 const BACKOFF_MAX: Duration = Duration::from_secs(5);
+/// How long the first device may take to open before the app goes on without sound
+/// (D-209). Waking a Bluetooth headset can take a few seconds.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+/// How long closing the engine waits for a driver that is stuck (D-209).
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 struct RenderState {
     rx: Receiver<Command>,
@@ -199,8 +207,24 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Opens the default output device and starts the stream.
+    /// Opens the default output device and starts the stream. Gives up after
+    /// [`OPEN_WAIT`], so a stuck driver can't hold up the caller (D-209).
     pub fn start() -> Result<Self, EngineError> {
+        Self::start_with(OPEN_WAIT, run_output)
+    }
+
+    /// [`Engine::start`] with `run` as the audio thread's work, so a test can stand in
+    /// for a device.
+    fn start_with(
+        open_wait: Duration,
+        run: impl FnOnce(
+            Receiver<Command>,
+            Arc<Mutex<Clock>>,
+            Arc<AtomicBool>,
+            Sender<Result<u32, EngineError>>,
+        ) + Send
+        + 'static,
+    ) -> Result<Self, EngineError> {
         let (tx, rx) = mpsc::channel::<Command>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, EngineError>>();
         let clock = Arc::new(Mutex::new(Clock {
@@ -220,12 +244,21 @@ impl Engine {
             let stop = stop.clone();
             std::thread::Builder::new()
                 .name("hs-audio".into())
-                .spawn(move || run_output(rx, clock, stop, ready_tx))
+                .spawn(move || run(rx, clock, stop, ready_tx))
                 .map_err(|e| EngineError::Device(e.to_string()))?
         };
-        let sample_rate = ready_rx
-            .recv()
-            .map_err(|_| EngineError::Device("audio thread exited".into()))??;
+        let sample_rate = match ready_rx.recv_timeout(open_wait) {
+            Ok(opened) => opened?,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(EngineError::Device("audio thread exited".into()));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                // The thread is stuck in the driver and can't be interrupted. If the
+                // driver does come back, the thread sees this and closes the stream.
+                stop.store(true, Ordering::Release);
+                return Err(EngineError::Timeout);
+            }
+        };
         Ok(Self {
             tx,
             clock,
@@ -283,9 +316,23 @@ impl Drop for Engine {
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
             t.thread().unpark();
-            let _ = t.join();
+            finish(t, CLOSE_WAIT);
         }
     }
+}
+
+/// Waits for `thread` to end, but no longer than `wait`: one stuck in the driver is left
+/// behind rather than hanging the app (D-209). `true` when it ended.
+fn finish(thread: std::thread::JoinHandle<()>, wait: Duration) -> bool {
+    let give_up = Instant::now() + wait;
+    while !thread.is_finished() {
+        if Instant::now() >= give_up {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = thread.join();
+    true
 }
 
 /// The default output device and the config to open it with. `rate` is the mixer's
@@ -730,6 +777,51 @@ mod tests {
 
     fn summary(c: &SupportedStreamConfig) -> (u16, u32, SampleFormat) {
         (c.channels(), c.sample_rate(), c.sample_format())
+    }
+
+    #[test]
+    fn a_device_that_never_answers_is_an_error_and_stays_silent_when_it_does() {
+        // D-209: the driver blocks until `answer`, long after `start_with` gave up.
+        let (answer, driver) = mpsc::channel::<()>();
+        let (told_tx, told) = mpsc::channel();
+        let started = Engine::start_with(
+            Duration::from_millis(20),
+            move |_commands, _clock, stop, ready| {
+                let _ = driver.recv();
+                let heard = ready.send(Ok(48_000)).is_ok();
+                let _ = told_tx.send((heard, stop.load(Ordering::Acquire)));
+            },
+        );
+        assert!(matches!(started, Err(EngineError::Timeout)));
+        answer.send(()).unwrap();
+        // Nobody listens any more, and the thread is told to stop.
+        assert_eq!(told.recv(), Ok((false, true)));
+    }
+
+    #[test]
+    fn a_device_that_opens_or_fails_in_time_is_reported_as_it_is() {
+        let opened = Engine::start_with(OPEN_WAIT, |_, _, _, ready| {
+            let _ = ready.send(Ok(44_100));
+        });
+        assert_eq!(opened.unwrap().sample_rate(), 44_100);
+        let failed = Engine::start_with(OPEN_WAIT, |_, _, _, ready| {
+            let _ = ready.send(Err(EngineError::NoDevice));
+        });
+        assert!(matches!(failed, Err(EngineError::NoDevice)));
+        let died = Engine::start_with(OPEN_WAIT, |_, _, _, _| {});
+        assert!(matches!(died, Err(EngineError::Device(_))));
+    }
+
+    #[test]
+    fn closing_does_not_wait_for_a_stuck_driver() {
+        // D-209
+        let (answer, driver) = mpsc::channel::<()>();
+        let stuck = std::thread::spawn(move || {
+            let _ = driver.recv();
+        });
+        assert!(!finish(stuck, Duration::from_millis(20)));
+        drop(answer);
+        assert!(finish(std::thread::spawn(|| {}), CLOSE_WAIT));
     }
 
     #[test]

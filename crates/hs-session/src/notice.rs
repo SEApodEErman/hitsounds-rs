@@ -97,7 +97,9 @@ impl fmt::Display for Notice {
                 f,
                 "{diff} uses a different audio file. Monitoring uses {reference}'s song."
             ),
-            Self::AudioOutput { detail } => write!(f, "Audio output: {detail}"),
+            Self::AudioOutput { detail } => {
+                write!(f, "No sound: {detail}. Reopen the project to try again.")
+            }
             Self::NoAudioFilename => write!(
                 f,
                 "The reference difficulty has no readable AudioFilename. Hitsound preview can play on its own."

@@ -1146,7 +1146,7 @@ notice-diff-unreadable = No se pudo leer { $file }: { $detail }
 # $difficulty y $reference son nombres de dificultades; las líneas rojas son puntos de tiempo no heredados.
 notice-different-timing = { $difficulty } tiene un tiempo distinto. La capa base usa las líneas rojas de { $reference }.
 notice-different-audio = { $difficulty } usa un archivo de audio distinto. La escucha usa la canción de { $reference }.
-notice-audio-output = Salida de audio: { $detail }
+notice-audio-output = Sin sonido: { $detail }. Vuelve a abrir el proyecto para intentarlo de nuevo.
 notice-no-audio-filename = La dificultad de referencia no tiene un AudioFilename legible. La vista previa de hitsounds puede sonar sola.
 notice-song-failed = Canción: { $detail }
 notice-stem-failed = Stem: { $detail }
