@@ -1,6 +1,8 @@
 use super::*;
 use crate::import::source::{self, Folder};
+use crate::{Channel, SampleSource};
 use osu_format::OsuDocument;
+use std::path::PathBuf;
 
 fn folder(names: &[&str]) -> Folder {
     Folder::new(names.iter().map(|&n| (n.to_owned(), 5000)))
