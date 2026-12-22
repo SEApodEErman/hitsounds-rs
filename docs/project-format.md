@@ -1,4 +1,4 @@
-# Project file format (`project.json`, format_version 3)
+# Project file format (`project.json`, format_version 5)
 
 `hs_core::Project` is the authoritative definition. The file is serialised with
 serde, and fields with defaults may be omitted. Paths are relative to the project
@@ -6,7 +6,7 @@ folder unless absolute.
 
 ```jsonc
 {
-  "format_version": 3,
+  "format_version": 5,
   "name": "Artist - Title",
   "mapset_dir": "C:/Users/me/AppData/Local/osu!/Songs/123456 Artist - Title",
   "audio": {
@@ -26,6 +26,10 @@ folder unless absolute.
       "id": 1, "name": "Kick (acoustic)", "color": "#e5484d",
       "sample_set": "drum", "hitsound": "normal",
       "sample": { "kind": "file", "path": "samples/kick_acoustic.wav" },
+      "sample_fx": {                             // omitted when unshaped (D-203)
+        "gain": 2.0, "soft_clip": false, "start_ms": 0, "end_ms": 600, "fade_out_ms": 50,
+        "anti_click_in": false, "speed": 1.0, "keep_pitch": false
+      },
       "volume": 1.0, "muted": false, "solo": false,
       "events": [1234, 1696, 2158]
     },
@@ -62,7 +66,7 @@ folder unless absolute.
       ]
     }
   ],
-  "fallback": 5,
+  "fallback": 5,                               // a channel id, "default_hitnormal", or null for none (D-202)
   // Master volume envelope (D-44). Empty or missing = 100 % everywhere.
   // curve is the segment to the next point: "linear" (ramp) or "step" (hold).
   "volume": [
@@ -108,7 +112,13 @@ folder unless absolute.
     "first_custom_index": 1,
     "body_sample_first_index": 100,
     "grouping_leniency_ms": 15.0,
-    "addition_only_normal": "difficulty",       // D-91 default; or "additions_set" (D-31), "skin_soft", "skin_normal", "skin_drum" (D-78), "silent" (OQ-1). The old "skin_default" reads as "difficulty".
+    "default_hitnormal": {                      // D-202; replaces "addition_only_normal"
+      // "difficulty" (default, D-91), "additions_set", "skin_soft", "skin_normal",
+      // "skin_drum", "silent", or a file:
+      "source": { "file": { "path": "samples/my-hitnormal.wav" } },
+      "sample_set": "auto"                      // or "normal", "soft", "drum"
+      // optional "volume" (0.05 to 1.0; omitted = match the hit) and "merge_with_hitnormals"
+    },
     "allow_growth": true,
     "auto_fix": true,
     "take_over_samples": false,

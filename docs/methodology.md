@@ -26,8 +26,8 @@ removes the friction points:
   leniency and tick policy.
 - **Edge**: a clickable moment in a diff (circle, slider head/repeat/tail, spinner end).
 - **Projection**: base layer + diff overrides, intersected with the diff's edges.
-- **Fallback**: the channel used for edges that no event lands on (e.g. "this project
-  defaults to soft-hitnormal").
+- **Fallback**: what plays on edges that no event lands on: a channel or the project's
+  default hitnormal (D-202).
 - **Package**: everything that sounds at one edge.
 - **Custom index**: a numbered set of up to 12 sample files (3 sets × 4 sounds),
   shared across the mapset.
