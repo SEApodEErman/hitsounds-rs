@@ -177,8 +177,13 @@ fn chunks_fit(bytes: &[u8]) -> Result<(), String> {
     fn walk(body: &[u8], depth: u32) -> Result<(), String> {
         let mut at = 0;
         while at < body.len() {
-            // Fewer bytes than a header claim nothing; the reader ignores them too.
             let Some(header) = body.get(at..at + 8) else {
+                // Inside a LIST the reader goes on until it has read the list's size, so
+                // it would take the rest of this header from past the end, where no size
+                // was checked. At the end of the file nothing reads these bytes.
+                if depth > 0 {
+                    return Err("a list ends in the middle of a chunk".into());
+                }
                 break;
             };
             let id = &header[..4];
@@ -322,6 +327,37 @@ pub fn test_sine_sf2() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `RIFF sfbk` holding one LIST that claims `size` bytes, then `rest`.
+    fn one_list(size: u32, rest: &[u8]) -> Vec<u8> {
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&(12 + rest.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"sfbkLIST");
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(rest);
+        out
+    }
+
+    #[test]
+    fn a_list_that_ends_inside_a_chunk_header_is_refused() {
+        // 32 bytes that made the reader allocate 4 GiB: the list ends one byte into the
+        // ISFT header, so the size check never saw the size after it.
+        let mut rest = b"INFOISFT".to_vec();
+        rest.extend_from_slice(&u32::MAX.to_le_bytes());
+        for left in 1..=7 {
+            let bytes = one_list(4 + left, &rest);
+            assert_eq!(bytes.len(), 32);
+            let error = chunks_fit(&bytes).unwrap_err();
+            assert!(error.contains("middle of a chunk"), "{left}: {error}");
+            assert!(Font::read(&bytes).is_err());
+        }
+        // The whole header is in the list: its size is checked as before.
+        assert!(chunks_fit(&one_list(12, &rest)).is_err());
+        // Loose bytes after the last list claim nothing.
+        let mut font = test_sine_sf2();
+        font.extend_from_slice(b"ISFT\xff");
+        assert!(Font::read(&font).is_ok());
+    }
 
     #[test]
     fn a_chunk_claiming_more_than_the_file_is_refused_before_reading() {
