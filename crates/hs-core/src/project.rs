@@ -1146,6 +1146,33 @@ mod tests {
     }
 
     #[test]
+    fn a_kit_with_a_short_non_ascii_name_saves_and_opens_again() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["🎹", "да", "aあ", "1猫", "éé"] {
+            let mut p = Project::new("t", "m");
+            let mut c = Channel::new(0, "Keys", SampleSet::Soft, Hitsound::Normal);
+            c.kind = crate::ChannelKind::Instrument;
+            c.instrument = Some(crate::InstrumentSource::Kit(crate::instrument::Kit {
+                library_path: format!("lib/{name}").into(),
+                name: name.into(),
+                middle_c: None,
+                variants: vec![crate::instrument::KitVariant {
+                    name: name.into(),
+                    length_ms: 100,
+                    keys: [(60, format!("{name}.wav"))].into(),
+                }],
+                variant_rule: crate::instrument::VariantRule::ByLength,
+                cut_at_note_end: true,
+            }));
+            p.add_channel(c);
+            p.diffs.push(DiffProfile::new(format!("{name}.osu"), name));
+            let path = dir.path().join("project.json");
+            p.save(&path).unwrap();
+            assert_eq!(Project::load(&path).unwrap(), p, "{name}");
+        }
+    }
+
+    #[test]
     fn check_names_rejects_unsafe_diff_filenames_and_upgrade_normalizes_events_and_volume() {
         let mut bad = Project::new("t", "m");
         bad.diffs.push(DiffProfile::new(r"..\..\evil.osu", "Evil"));

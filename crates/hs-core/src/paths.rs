@@ -35,9 +35,10 @@ fn is_windows_device_name(stem: &str) -> bool {
                 || stem.eq_ignore_ascii_case("nul")
         }
         4 => {
-            let prefix = &stem[..3];
-            let digit = bytes[3];
-            (prefix.eq_ignore_ascii_case("com") || prefix.eq_ignore_ascii_case("lpt"))
+            // Compared as bytes: four bytes can be two letters (`да`) or one emoji, and
+            // cutting the text after the third would panic inside a character.
+            let (prefix, digit) = (&bytes[..3], bytes[3]);
+            (prefix.eq_ignore_ascii_case(b"com") || prefix.eq_ignore_ascii_case(b"lpt"))
                 && matches!(digit, b'1'..=b'9')
         }
         _ => false,
@@ -584,6 +585,18 @@ mod tests {
             "lpt9.ogg",
         ] {
             assert!(!is_plain_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn names_of_four_bytes_that_are_not_four_letters_are_plain() {
+        // A device name such as COM1 is four bytes, and so are these stems.
+        for name in ["да.mp3", "aあ.osu", "1猫.wav", "éé.osu", "🎵.wav", "🎹"] {
+            assert!(is_plain_name(name), "{name}");
+            assert!(is_inside(Path::new(name)), "{name}");
+        }
+        for name in ["com1", "LPT9.wav", "Com3 .ogg"] {
+            assert!(!is_plain_name(name), "{name}");
         }
     }
 
