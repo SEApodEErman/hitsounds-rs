@@ -66,6 +66,8 @@ The UI bar is flagship polish (D-55).
   - `hs-session` holds the editor session and has no GUI dependency (D-48).
     `hitsounds-rs` holds UI state only and calls `hs-session` directly.
   - OS-specific code goes only in `crates/hitsounds-rs/src/platform/` (D-163 to D-170).
+    The one exception is `crates/hs-export/src/same_file.rs`: the export must ask the
+    disk whether two names are one file (D-166), and `hs-export` can't call the app.
 - Untouched `.osu` lines must round-trip byte for byte. Any parser change needs a
   round-trip test.
 - Code ported from Mapping Tools (MIT) gets a header comment naming the source file and
