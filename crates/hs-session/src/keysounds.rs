@@ -214,18 +214,23 @@ pub struct KitScan {
 /// `C4?.wav` or `aux`, so those are kept under a plain name; [`LibraryFile::find`]
 /// goes back from it to the file. Where two would share a name, the one that is plain
 /// already has it.
-fn stored_names(on_disk: Vec<String>) -> Vec<(String, String)> {
+fn stored_names(mut on_disk: Vec<String>) -> Vec<(String, String)> {
+    // Sort first so collisions between two non-plain names are deterministic and pick
+    // the same lexicographically first entry that `on_disk` resolves back to (D-211).
+    on_disk.sort();
+    // Track taken names ignoring ASCII case so renamed entries can't collide with a
+    // sibling on case-insensitive disks (Windows, default macOS APFS, D-165).
     let mut taken: HashSet<String> = on_disk
         .iter()
         .filter(|name| matches!(plain_name(name), Cow::Borrowed(_)))
-        .cloned()
+        .map(|name| name.to_ascii_lowercase())
         .collect();
     let mut names: Vec<(String, String)> = on_disk
         .into_iter()
         .filter_map(|disk| {
             let stored = match plain_name(&disk) {
                 Cow::Borrowed(_) => disk.clone(),
-                Cow::Owned(plain) => taken.insert(plain.clone()).then_some(plain)?,
+                Cow::Owned(plain) => taken.insert(plain.to_ascii_lowercase()).then_some(plain)?,
             };
             Some((stored, disk))
         })
@@ -1350,6 +1355,24 @@ mod tests {
                 pair("D4.wav", "D4.wav"),
                 pair("Piano_ C4.wav", "Piano: C4.wav"),
             ]
+        );
+        // Colliding non-plain names resolve deterministically regardless of `read_dir`
+        // order, matching `on_disk`'s lexicographical pick, and never clash by case with
+        // an existing plain name (D-165, D-211).
+        for order in [["C4?.wav", "C4:.wav"], ["C4:.wav", "C4?.wav"]] {
+            assert_eq!(
+                stored_names(order.map(str::to_owned).to_vec()),
+                [pair("C4_.wav", "C4:.wav")],
+                "{order:?}"
+            );
+        }
+        assert_eq!(
+            stored_names(
+                ["aux", "_AUX", "c4_.wav", "C4?.wav"]
+                    .map(str::to_owned)
+                    .to_vec()
+            ),
+            [pair("_AUX", "_AUX"), pair("c4_.wav", "c4_.wav")]
         );
         // The Browser reads the same key from a name as the scan does.
         assert_eq!(stored_stem("Piano:C4.wav"), "Piano_C4");
