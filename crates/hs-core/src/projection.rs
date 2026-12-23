@@ -12,6 +12,7 @@
 
 use crate::diff_profile::TickPolicy;
 use crate::{ChannelId, DiffProfile, FallbackTarget, Ms, Project};
+use osu_format::hitobject::MAX_EDGES;
 use osu_format::timing::{HITSOUND_LOOKAHEAD_MS, active_point_sorted};
 use osu_format::{HitObject, HitObjectKind, OsuDocument, SampleSet, TimingPoint};
 use serde::Serialize;
@@ -47,6 +48,10 @@ pub struct Edge {
     /// and spinners (D-147).
     pub combo_number: u32,
 }
+
+/// The most slider ticks one difficulty may have (D-210), for the same reason as
+/// [`MAX_EDGES`]. The most in 11,439 difficulties measured was 3,585.
+const MAX_TICKS: usize = 500_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Tick {
@@ -173,21 +178,26 @@ impl DiffTimeline {
                     let px_per_beat = 100.0 * multiplier * sv;
                     let span = o.length / px_per_beat * beat;
                     let slides = o.slides.max(1) as usize;
+                    let duration = span * slides as f64;
                     let tick_px = px_per_beat / tick_rate;
                     let tick_count = if tick_rate > 0.0 {
                         o.length / tick_px * slides as f64
                     } else {
                         0.0
                     };
-                    if !span.is_finite()
-                        || span < 0.0
-                        || !tick_count.is_finite()
-                        || tick_count > 100_000.0
+                    let invalid = |message: &str| osu_format::ParseError::Invalid {
+                        line: i,
+                        message: message.into(),
+                    };
+                    if !duration.is_finite() || span < 0.0 || !tick_count.is_finite() {
+                        return Err(invalid("invalid slider timing"));
+                    }
+                    // Checked before anything is stored: running out of memory can't be
+                    // caught, and a file of a few KB could ask for gigabytes (D-210).
+                    if tl.edges.len() + slides >= MAX_EDGES
+                        || tl.ticks.len() as f64 + tick_count > MAX_TICKS as f64
                     {
-                        return Err(osu_format::ParseError::Invalid {
-                            line: i,
-                            message: "invalid slider timing".into(),
-                        });
+                        return Err(invalid("the sliders have too many repeats or ticks"));
                     }
                     for e in 0..=slides {
                         let kind = match e {
@@ -202,7 +212,7 @@ impl DiffTimeline {
                             object: i,
                             edge: e,
                             slides: slides as u32,
-                            object_duration_ms: span * slides as f64,
+                            object_duration_ms: duration,
                             point_set: SampleSet::Auto,
                             combo_number: if e == 0 { combo } else { 0 },
                         });
@@ -803,6 +813,51 @@ mod tests {
         OsuDocument::parse(&format!(
             "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:{tick_rate}\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n{slider}\n"
         ))
+    }
+
+    /// `count` lines of the slider `rest` describes, 10 ms apart.
+    fn many(count: usize, rest: &str) -> String {
+        (0..count)
+            .map(|i| format!("0,0,{},2,0,L|1:0,{rest}", i * 10))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn sliders_that_would_fill_memory_are_refused_and_their_file_is_left_alone() {
+        for (what, sliders, tick_rate) in [
+            // Under 2 KB of text that asked for hundreds of MB.
+            ("repeats", many(60, "9000,1"), 1),
+            // Few edges, but 200 sliders of 10,000 ticks.
+            ("ticks", many(200, "1,1000000"), 1),
+            ("ticks over repeats", many(1, "9000,10000"), 1),
+        ] {
+            let doc = doc(&sliders, tick_rate);
+            let text = doc.serialize();
+            assert!(DiffTimeline::from_document(&doc).is_err(), "{what}");
+            // D-126: refusing a file never changes it.
+            assert_eq!(OsuDocument::parse(&text).serialize(), text, "{what}");
+        }
+        // Objects parsed elsewhere are held to the same limit.
+        let doc = doc("", 0);
+        let one = osu_format::HitObject::parse("0,0,0,2,0,L|1:0,9000,1", 0).unwrap();
+        assert!(DiffTimeline::from_parts(&doc, &[], &vec![one; 60]).is_err());
+    }
+
+    #[test]
+    fn a_slider_that_never_ends_is_refused() {
+        // Each span is finite, but all of them together are not.
+        let doc = OsuDocument::parse(
+            "[Difficulty]\nSliderMultiplier:1\nSliderTickRate:0\n\n[TimingPoints]\n0,1e306,4,2,0,70,1,0\n\n[HitObjects]\n0,0,0,2,0,L|1:0,9000,1000\n",
+        );
+        assert!(DiffTimeline::from_document(&doc).is_err());
+    }
+
+    #[test]
+    fn a_long_but_playable_difficulty_still_opens() {
+        // More than twice the most slides measured in a played map, on 2,000 sliders.
+        let tl = DiffTimeline::from_document(&doc(&many(2000, "200,1"), 1)).unwrap();
+        assert_eq!(tl.edges.len(), 2000 * 201);
     }
 
     #[test]

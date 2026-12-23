@@ -6,6 +6,15 @@
 use crate::sample::{HitSample, HitsoundFlags, SampleSet};
 use crate::{Result, invalid};
 
+/// The most slides one slider may have (D-210). Each one is an edge with its own sounds,
+/// so a short line can ask for any amount of memory. Played beatmaps stay far below
+/// it: 190 was the most in 11,439 difficulties measured.
+pub const MAX_SLIDES: u32 = 9_000;
+
+/// The most slider edges one difficulty may have (D-210), for the many sliders that are
+/// each within [`MAX_SLIDES`]. The largest difficulty measured has 144,205 objects.
+pub const MAX_EDGES: usize = 500_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitObjectKind {
     Circle,
@@ -95,7 +104,7 @@ impl HitObject {
                     None => 0.0,
                 };
                 if obj.slides == 0
-                    || obj.slides > 100_000
+                    || obj.slides > MAX_SLIDES
                     || !obj.length.is_finite()
                     || obj.length < 0.0
                 {
@@ -245,11 +254,20 @@ mod tests {
             "256,192,1000,2,0,L|256:288,4294967295,100",
             "256,192,1000,2,0,L|256:288,4294967296,100",
             "256,192,1000,2,0,L|256:288,0,100",
+            "256,192,1000,2,0,L|256:288,9001,100",
             "NaN,192,1000,1,0",
         ] {
             assert!(HitObject::parse(line, 0).is_err(), "{line}");
             assert_eq!(crate::OsuDocument::parse(line).serialize(), line);
         }
+    }
+
+    #[test]
+    fn the_most_slides_allowed_parse_and_round_trip() {
+        let line = "256,192,1000,2,0,L|256:288,9000,100";
+        let o = HitObject::parse(line, 0).unwrap();
+        assert_eq!((o.slides, o.edge_sounds.len()), (MAX_SLIDES, 9001));
+        assert_eq!(crate::OsuDocument::parse(line).serialize(), line);
     }
 
     #[test]

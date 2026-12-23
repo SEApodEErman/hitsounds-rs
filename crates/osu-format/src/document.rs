@@ -1,8 +1,8 @@
 //! Line-preserving `.osu` document.
 
-use crate::Result;
-use crate::hitobject::HitObject;
+use crate::hitobject::{HitObject, HitObjectKind, MAX_EDGES};
 use crate::timing::TimingPoint;
+use crate::{Result, invalid};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
@@ -160,9 +160,24 @@ impl OsuDocument {
             .collect()
     }
 
+    /// Every object, in file order.
+    ///
+    /// An error when the sliders have more than [`MAX_EDGES`] edges between them (D-210):
+    /// a small file of them would otherwise take more memory than there is, which can't
+    /// be caught.
     pub fn hit_objects(&self) -> Result<Vec<HitObject>> {
+        let mut edges = 0;
         self.data_lines("HitObjects")
-            .map(|(i, l)| HitObject::parse(l, i))
+            .map(|(i, l)| {
+                let object = HitObject::parse(l, i)?;
+                if object.kind == HitObjectKind::Slider {
+                    edges += object.slides as usize + 1;
+                }
+                if edges > MAX_EDGES {
+                    return Err(invalid(i, "the sliders have too many repeats"));
+                }
+                Ok(object)
+            })
             .collect()
     }
 

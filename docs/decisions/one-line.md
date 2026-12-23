@@ -6,6 +6,7 @@ Each ID links to the file with the whole decision and its reasons.
 | ID | Decision |
 |---|---|
 | [D-211](security.md) | A kit's names are made plain when it is scanned |
+| [D-210](security.md) | A difficulty with absurdly many slider repeats or ticks is refused |
 | [D-209](releases-and-feedback.md) | No audio device means a warning, not a broken app |
 | [D-208](releases-and-feedback.md) | Every release carries the licences of everything compiled into it |
 | [D-207](timeline-qol.md) | A mixed sample keeps its exact volume |
