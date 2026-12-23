@@ -101,10 +101,13 @@ struct Voice {
     hit: bool,
     /// Output frame within the current block at which the voice starts.
     start: usize,
-    /// Output frame within the current block at which a newer playback of the same
-    /// file took this one over.
+    /// Output frame within the current block at which the voice is cut off: a newer
+    /// playback of the same file took it over, or a loop wrapped under a sustained one.
     stop: Option<usize>,
+    /// Song frame a sustained voice loops until; `None` plays the buffer once.
     end_frame: Option<f64>,
+    /// Song frame at output frame `start`. Only sustained voices use it.
+    from: f64,
 }
 
 impl Voice {
@@ -173,8 +176,15 @@ impl Mixer {
     }
 
     fn retire_buffer(&self, buffer: Option<Arc<AudioBuffer>>) {
-        if let (Some(tx), Some(buf)) = (&self.retire, buffer) {
-            let _ = tx.send(Retired::Buffer(buf));
+        if let Some(buffer) = buffer {
+            retire(self.retire.as_ref(), buffer);
+        }
+    }
+
+    /// Drops the voices `keep` says no to, off the audio thread where it matters.
+    fn keep_voices(&mut self, keep: impl Fn(&Voice) -> bool) {
+        for voice in self.voices.extract_if(.., |v| !keep(v)) {
+            retire(self.retire.as_ref(), voice.buffer);
         }
     }
 
@@ -241,7 +251,15 @@ impl Mixer {
         let pos = self.pos;
         let rate = f64::from(self.sample_rate) / 1000.0;
         self.cursor = self.schedule.partition_point(|s| s.time_ms * rate < pos);
-        self.voices.retain(|v| v.end_frame.is_none());
+        self.keep_voices(|v| v.end_frame.is_none());
+        self.resume_sustained(0);
+    }
+
+    /// Starts the sustained sounds that began before the playhead and still last, from
+    /// output frame `start` of the current block.
+    fn resume_sustained(&mut self, start: usize) {
+        let pos = self.pos;
+        let rate = f64::from(self.sample_rate) / 1000.0;
         for s in &self.schedule[..self.cursor] {
             if let Some(end) = s.end_ms.filter(|end| end * rate > pos) {
                 let elapsed = ((pos - s.time_ms * rate) / self.rate).max(0.0) as usize;
@@ -250,9 +268,10 @@ impl Mixer {
                     pos: elapsed % s.buffer.frames().max(1),
                     gain: s.gain,
                     hit: true,
-                    start: 0,
+                    start,
                     stop: None,
                     end_frame: Some(end * rate),
+                    from: pos,
                 });
             }
         }
@@ -276,7 +295,7 @@ impl Mixer {
                     0.0
                 };
                 self.pos = self.frame_of(ms);
-                self.voices.clear();
+                self.keep_voices(|_| false);
                 self.stretcher.reset();
                 self.reset_cursor();
             }
@@ -288,10 +307,18 @@ impl Mixer {
             MixerCommand::SetKeepPitch(on) => self.keep_pitch = on,
             MixerCommand::SetMonitor(monitor) => self.monitor = monitor,
             MixerCommand::SetMusic { original, stem } => {
-                let old_orig = std::mem::replace(&mut self.original, original.filter(is_stereo));
-                let old_stem = std::mem::replace(&mut self.stem, stem.filter(is_stereo));
-                self.retire_buffer(old_orig);
-                self.retire_buffer(old_stem);
+                // A song the mixer can't play is retired like the one it was to replace.
+                let playable = |song: Option<Arc<AudioBuffer>>| match song {
+                    Some(song) if !is_stereo(&song) => (None, Some(song)),
+                    song => (song, None),
+                };
+                let (original, bad_orig) = playable(original);
+                let (stem, bad_stem) = playable(stem);
+                let old_orig = std::mem::replace(&mut self.original, original);
+                let old_stem = std::mem::replace(&mut self.stem, stem);
+                for gone in [old_orig, old_stem, bad_orig, bad_stem] {
+                    self.retire_buffer(gone);
+                }
                 self.stretcher.reset();
             }
             MixerCommand::SetSchedule(schedule) => {
@@ -326,7 +353,7 @@ impl Mixer {
                     && !(start..end).contains(&self.pos)
                 {
                     self.pos = start;
-                    self.voices.retain(|v| !v.hit);
+                    self.keep_voices(|v| !v.hit);
                     self.stretcher.reset();
                     self.reset_cursor();
                 }
@@ -341,6 +368,7 @@ impl Mixer {
                         start: 0,
                         stop: None,
                         end_frame: None,
+                        from: 0.0,
                     });
                 } else {
                     self.retire_buffer(Some(buffer));
@@ -365,7 +393,9 @@ impl Mixer {
         self.scratch.clear();
         self.scratch.resize(frames * 2, 0.0);
 
-        let block_start = self.pos;
+        for v in &mut self.voices {
+            v.from = self.pos;
+        }
         let was_playing = self.playing;
         let mut played_frames = 0usize;
         if self.playing {
@@ -394,6 +424,7 @@ impl Mixer {
                             start: i,
                             stop: None,
                             end_frame: s.end_ms.map(|t| t * per_ms),
+                            from: self.pos,
                         });
                     }
                     self.cursor += 1;
@@ -416,6 +447,14 @@ impl Mixer {
                             .schedule
                             .partition_point(|s| s.time_ms * per_ms < start);
                         self.stretcher.reset();
+                        // A sustained sound lasts until a song time, which the wrap just
+                        // moved away from: left alone it would never end, and each pass
+                        // would add another. Stop it here; the ones that belong at the
+                        // new position start again.
+                        for v in self.voices.iter_mut().filter(|v| v.end_frame.is_some()) {
+                            v.stop.get_or_insert(i + 1);
+                        }
+                        self.resume_sustained(i + 1);
                     }
                 } else if self.pos >= end {
                     self.playing = false;
@@ -439,7 +478,11 @@ impl Mixer {
                 };
             if let Some(end) = v.end_frame {
                 if was_playing && total != 0 {
-                    let stop = (((end - block_start) / self.rate).ceil().max(0.0) as usize)
+                    let left = ((end - v.from) / self.rate).ceil().max(0.0) as usize;
+                    let stop = v
+                        .start
+                        .saturating_add(left)
+                        .min(v.stop.unwrap_or(played_frames))
                         .min(played_frames);
                     for i in v.start..stop {
                         self.scratch[i * 2] += v.buffer.samples[v.pos * 2] * gain;
@@ -464,15 +507,10 @@ impl Mixer {
             v.start = 0;
         }
         let pos = self.pos;
-        let retire = &self.retire;
-        self.voices.retain(|v| {
-            let keep = v.stop.is_none()
+        self.keep_voices(|v| {
+            v.stop.is_none()
                 && v.end_frame
-                    .map_or(v.pos < v.buffer.frames(), |end| pos < end);
-            if !keep && let Some(tx) = retire {
-                let _ = tx.send(Retired::Buffer(v.buffer.clone()));
-            }
-            keep
+                    .map_or(v.pos < v.buffer.frames(), |end| pos < end)
         });
 
         for (frame, lr) in out
@@ -497,6 +535,18 @@ impl Mixer {
                 [] => {}
             }
         }
+    }
+}
+
+/// Lets go of `buffer` on the audio thread. Freeing it there could make the sound skip,
+/// so the last owner sends it to the control thread to be freed. Sending can take memory
+/// too, so a buffer something else still holds, as the schedule holds most hits', is
+/// only let go of.
+fn retire(tx: Option<&Sender<Retired>>, buffer: Arc<AudioBuffer>) {
+    if let Some(tx) = tx
+        && Arc::strong_count(&buffer) == 1
+    {
+        let _ = tx.send(Retired::Buffer(buffer));
     }
 }
 
@@ -907,6 +957,155 @@ mod tests {
         mixer.handle(MixerCommand::Seek(17.0));
         mixer.handle(MixerCommand::Play);
         assert_eq!(render(&mut mixer, 6), vec![0.5, 0.5, 0.5, 0.0, 0.0, 0.0]);
+    }
+
+    /// A mixer that retires into the returned channel, with an empty song of 1 s.
+    fn retiring() -> (Mixer, std::sync::mpsc::Receiver<Retired>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut m = Mixer::with_retire(RATE, tx);
+        m.handle(MixerCommand::SetMusic {
+            original: Some(click(1000, 0.0)),
+            stem: None,
+        });
+        (m, rx)
+    }
+
+    #[test]
+    fn the_last_owner_of_a_buffer_never_frees_it_on_the_audio_thread() {
+        let one_shot = |m: &mut Mixer| {
+            m.handle(MixerCommand::OneShot {
+                buffer: click(500, 0.1),
+                gain: 1.0,
+            });
+        };
+        let hit = |time_ms: f64| Scheduled {
+            time_ms,
+            end_ms: Some(900.0),
+            buffer: click(4, 0.1),
+            gain: 1.0,
+            max_voices: 0,
+        };
+        type Step = fn(&mut Mixer);
+        let steps: [(&str, Step); 4] = [
+            ("seek", |m| m.handle(MixerCommand::Seek(100.0))),
+            ("finished", |m| {
+                render(m, 600);
+            }),
+            ("rejected song", |m| {
+                m.handle(MixerCommand::SetMusic {
+                    original: None,
+                    stem: Some(Arc::new(AudioBuffer {
+                        sample_rate: RATE,
+                        channels: 1,
+                        samples: vec![0.0; 4],
+                    })),
+                });
+            }),
+            ("new schedule", |m| {
+                m.handle(MixerCommand::SetSchedule(Vec::new()));
+            }),
+        ];
+        for (what, step) in steps {
+            let (mut m, rx) = retiring();
+            one_shot(&mut m);
+            m.handle(MixerCommand::SetSchedule(vec![hit(0.0)]));
+            m.handle(MixerCommand::Seek(0.0));
+            let _ = rx.try_iter().count();
+            one_shot(&mut m);
+            m.handle(MixerCommand::Play);
+            render(&mut m, 1);
+            // Everything the mixer lets go of, watched from outside it.
+            let held: Vec<std::sync::Weak<AudioBuffer>> = m
+                .voices
+                .iter()
+                .map(|v| Arc::downgrade(&v.buffer))
+                .chain(m.original.iter().map(Arc::downgrade))
+                .collect();
+            step(&mut m);
+            assert!(
+                held.iter().all(|b| b.strong_count() > 0),
+                "{what}: a buffer was freed in the mixer"
+            );
+            assert!(rx.try_iter().count() > 0, "{what}: nothing was retired");
+        }
+    }
+
+    #[test]
+    fn a_buffer_the_schedule_still_holds_is_not_retired() {
+        let (mut m, rx) = retiring();
+        m.handle(MixerCommand::SetSchedule(every_200_ms(
+            &click(10, 0.1),
+            3,
+            0,
+        )));
+        m.handle(MixerCommand::Play);
+        render(&mut m, 900);
+        assert!(m.voices.is_empty(), "every hit has ended");
+        assert_eq!(rx.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn a_sustained_sound_under_a_loop_neither_piles_up_nor_rings_past_its_end() {
+        for (time_ms, end_ms, sounding) in [
+            // To the end of the loop, past it, just short of it, and well inside.
+            (100.0, 1000.0, 900),
+            (100.0, 1200.0, 900),
+            (100.0, 995.0, 895),
+            (100.0, 500.0, 400),
+        ] {
+            let mut m = Mixer::new(RATE);
+            m.handle(MixerCommand::SetSchedule(vec![Scheduled {
+                time_ms,
+                end_ms: Some(end_ms),
+                buffer: click(50, 0.1),
+                gain: 1.0,
+                max_voices: 0,
+            }]));
+            m.handle(MixerCommand::SetLoop(Some(LoopRegion {
+                start_ms: 0.0,
+                end_ms: 1000.0,
+                music: false,
+            })));
+            m.handle(MixerCommand::Play);
+            // Blocks of 30 ms, so the wrap falls inside one.
+            let mut out = Vec::new();
+            while out.len() < 5000 {
+                out.extend(render(&mut m, 30));
+                assert!(m.voices.len() <= 1, "until {end_ms}: voices pile up");
+            }
+            for (i, pass) in out.as_chunks::<1000>().0.iter().enumerate() {
+                let from = pass.iter().position(|s| *s != 0.0);
+                assert_eq!(from, Some(100), "until {end_ms}, pass {i}");
+                let heard = pass.iter().filter(|s| **s == 0.1).count();
+                assert_eq!(heard, sounding, "until {end_ms}, pass {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sustained_sound_from_before_the_loop_comes_back_on_every_pass() {
+        let mut m = Mixer::new(RATE);
+        m.handle(MixerCommand::SetSchedule(vec![Scheduled {
+            time_ms: 50.0,
+            end_ms: Some(300.0),
+            buffer: click(7, 0.1),
+            gain: 1.0,
+            max_voices: 0,
+        }]));
+        m.handle(MixerCommand::SetLoop(Some(LoopRegion {
+            start_ms: 200.0,
+            end_ms: 600.0,
+            music: false,
+        })));
+        m.handle(MixerCommand::Play);
+        let mut out = Vec::new();
+        while out.len() < 1600 {
+            out.extend(render(&mut m, 30));
+        }
+        for pass in out.as_chunks::<400>().0 {
+            assert!(pass[..100].iter().all(|s| *s == 0.1));
+            assert!(pass[100..].iter().all(|s| *s == 0.0));
+        }
     }
 
     fn every_200_ms(buffer: &Arc<AudioBuffer>, count: usize, max_voices: u8) -> Vec<Scheduled> {
