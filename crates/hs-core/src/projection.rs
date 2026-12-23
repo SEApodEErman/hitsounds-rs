@@ -194,7 +194,7 @@ impl DiffTimeline {
                     }
                     // Checked before anything is stored: running out of memory can't be
                     // caught, and a file of a few KB could ask for gigabytes (D-210).
-                    if tl.edges.len() + slides >= MAX_EDGES
+                    if tl.edges.len().saturating_add(slides) >= MAX_EDGES
                         || tl.ticks.len() as f64 + tick_count > MAX_TICKS as f64
                     {
                         return Err(invalid("the sliders have too many repeats or ticks"));
@@ -838,10 +838,14 @@ mod tests {
             // D-126: refusing a file never changes it.
             assert_eq!(OsuDocument::parse(&text).serialize(), text, "{what}");
         }
-        // Objects parsed elsewhere are held to the same limit.
+        // Objects parsed elsewhere are held to the same limit, even if constructed with
+        // an extreme repeat count outside `HitObject::parse`.
         let doc = doc("", 0);
         let one = osu_format::HitObject::parse("0,0,0,2,0,L|1:0,9000,1", 0).unwrap();
-        assert!(DiffTimeline::from_parts(&doc, &[], &vec![one; 60]).is_err());
+        assert!(DiffTimeline::from_parts(&doc, &[], &vec![one.clone(); 60]).is_err());
+        let mut extreme = one;
+        extreme.slides = u32::MAX;
+        assert!(DiffTimeline::from_parts(&doc, &[], &[extreme]).is_err());
     }
 
     #[test]
