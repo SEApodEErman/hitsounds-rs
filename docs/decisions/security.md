@@ -1,4 +1,4 @@
-# Decisions: Security hardening (D-126 to D-133, D-210, D-211)
+# Decisions: Security hardening (D-126 to D-133, D-210, D-211, D-212)
 
 Index: [decisions.md](../decisions.md)
 
@@ -32,3 +32,4 @@ chunk's size, up to 4 GiB, from past the end of the list, where nothing had chec
 |---|---|
 | D-210 | **A difficulty with absurdly many slider repeats or ticks is refused** (extends D-130). Every repeat is an edge with its own sounds, so 25 bytes of text could ask for 6.5 MB, and a 30 KB `.osu` for more memory than there is, which can't be caught. A slider may have 9,000 slides (it was 100,000), and a difficulty 500,000 slider edges and 500,000 ticks. Each is counted before it is stored. A slider whose spans add up to an endless time is refused too. The limits are far above real maps: in 11,439 standard and catch difficulties of a local Songs folder the most was 190 slides, 144,205 edges and 3,585 ticks. Refusing a difficulty never changes its file. |
 | D-211 | **A kit's names are made plain when it is scanned** (extends D-126, D-165). A project with a name Windows doesn't allow is refused when it opens, but macOS and Linux let a kit be called `aux` or hold `C4?.wav`, and scanning one put those names in the project as they were: it saved, and never opened again. Now the scan stores a plain name instead (`_aux`, `C4_.wav`, from `hs_core::paths::plain_name`), and looks for the file whose plain name that is when it copies a key. The Browser reads keys from the same plain names. When a folder has both `C4?.wav` and `C4_.wav`, the second keeps its name and the first is left out. |
+| D-212 | **A hitsound import that can't copy a sample imports nothing, and tries again next time** (amends D-139). The first try already failed as a whole, but the second then left the file out without trying it, and its channel played the skin's sound. Now every *Import* copies whatever isn't in the project yet. To import without a file that stays unreadable, skip its sound; the message says so. |

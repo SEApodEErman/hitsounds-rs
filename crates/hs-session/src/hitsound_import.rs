@@ -186,7 +186,8 @@ pub struct PendingHitsounds {
     /// Where each mapset file was copied into the project's `samples/` (D-45).
     /// Populated only at commit time so Cancel leaves no orphan files on disk.
     pub copies: BTreeMap<String, PathBuf>,
-    /// Files whose copy failed; their channels play the skin's sound.
+    /// Files the last try to import couldn't copy. Nothing was imported, and the next
+    /// try copies them again (D-212).
     pub copy_failed: Vec<String>,
     /// Lowercased kit folder names already present on disk (`samples/kits/`) or in undo
     /// history so committing never overwrites a deleted/undone kit (D-192).
@@ -843,6 +844,7 @@ impl PendingHitsounds {
             }
             HsChange::Target { row, target } => {
                 self.targets.insert(row, target);
+                self.choices.skipped.remove(&row);
             }
             HsChange::Rename { row, name } => {
                 if name.trim().is_empty() {
@@ -954,6 +956,9 @@ impl PendingHitsounds {
             }
         }
         self.run(project);
+        // A file nothing plays any more isn't worth a warning.
+        let needed = self.samples_to_copy();
+        self.copy_failed.retain(|f| needed.contains(f));
         Ok(())
     }
 
@@ -984,11 +989,7 @@ impl PendingHitsounds {
                 }
             }
         }
-        out.retain(|f| {
-            !self.copies.contains_key(f)
-                && !self.copy_failed.contains(f)
-                && !self.unreadable.contains(f)
-        });
+        out.retain(|f| !self.copies.contains_key(f) && !self.unreadable.contains(f));
         out.sort();
         out.dedup();
         out

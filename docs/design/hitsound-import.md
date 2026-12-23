@@ -186,7 +186,7 @@ play with the song. Top to bottom:
 
    The home slot can be changed and rows can be dragged; either re-runs the channel
    order and the check. A row can be **merged** into another (two parts that are
-   really one sound) or skipped.
+   really one sound) or skipped. Choosing a target for a skipped row takes it back in.
 3. **Mixes:** a folded section with each mixed file, its components and gains, and how
    much was left over. A mix can be played next to its rebuilt version.
 4. **Options:** the volume curve row (§13.4) and, folded, the thresholds of §13.3.

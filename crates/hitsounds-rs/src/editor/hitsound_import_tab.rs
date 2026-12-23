@@ -803,15 +803,8 @@ fn target_combo(
                 .clicked()
                 && !new
             {
-                if row.row.skipped {
-                    change(
-                        emit,
-                        HsChange::Skip {
-                            row: key,
-                            skip: false,
-                        },
-                    );
-                }
+                // This takes a skipped row back in as well. The app starts one job at a
+                // time, so a second change from the same click would be lost.
                 change(
                     emit,
                     HsChange::Target {
@@ -856,15 +849,6 @@ fn target_combo(
                     ],
                 );
                 if ui.selectable_label(on, text).clicked() && !on {
-                    if row.row.skipped {
-                        change(
-                            emit,
-                            HsChange::Skip {
-                                row: key,
-                                skip: false,
-                            },
-                        );
-                    }
                     change(
                         emit,
                         HsChange::Target {

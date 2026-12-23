@@ -424,6 +424,35 @@ fn the_hitsound_import_tab_changes_rows_and_imports() {
             skip: true
         })
     );
+    // Picking a target for a skipped row is one change: a second from the same click
+    // would be dropped while the first runs.
+    let fixture = &mut h.state_mut().fixture;
+    let import = fixture.view.hs_import.as_mut().expect("the import");
+    Arc::get_mut(import).expect("only the view holds it").rows[1]
+        .row
+        .skipped = true;
+    let existing = &fixture.view.project.channels[0];
+    let (add_to, id) = (format!("Add to {}", existing.name), existing.id);
+    for (label, target) in [
+        ("New channel", Target::New),
+        (add_to.as_str(), Target::Existing(id)),
+    ] {
+        h.run_steps(2);
+        let before = changes(&h).len();
+        h.get(egui_kittest::kittest::By::new().value("Skip"))
+            .click();
+        h.run_steps(2);
+        h.get_all_by_label_contains(label)
+            .next()
+            .expect("the target")
+            .click();
+        h.run_steps(2);
+        assert_eq!(
+            changes(&h)[before..],
+            [HsChange::Target { row: hat, target }],
+            "{label}"
+        );
+    }
     // Reorder existing channels checkbox sends ReorderExisting(true).
     h.get_by_label("Reorder existing channels to match imported priority")
         .click();

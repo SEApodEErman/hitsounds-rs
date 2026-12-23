@@ -50,7 +50,8 @@ impl Session {
     }
 
     /// Copies the needed samples into `samples/` (D-45), imports as one undo step and
-    /// returns the base hits it added, to select.
+    /// returns the base hits it added, to select. When a file can't be copied nothing is
+    /// imported, and calling this again tries those files again (D-212).
     pub fn commit_hitsound_import(&mut self) -> Result<Vec<(hs_core::ChannelId, Ms)>, String> {
         let (files, kit_files, has_changes) = {
             let pending = self
@@ -72,6 +73,9 @@ impl Session {
             return Err("Nothing to import: every sound is skipped or already there.".into());
         }
         let mut failed: Vec<(String, String)> = Vec::new();
+        if let Some(pending) = &mut self.hs_import {
+            pending.copy_failed.clear();
+        }
         for (file, path) in files {
             let copied = self.import_audio(&path, false);
             let pending = self.hs_import.as_mut().expect("checked above");
@@ -80,9 +84,7 @@ impl Session {
                     pending.copies.insert(file, dest);
                 }
                 Err(reason) => {
-                    if !pending.copy_failed.contains(&file) {
-                        pending.copy_failed.push(file.clone());
-                    }
+                    pending.copy_failed.push(file.clone());
                     failed.push((file, reason));
                 }
             }

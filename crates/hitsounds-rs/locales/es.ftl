@@ -2505,8 +2505,8 @@ hsimport-unreadable =
     }
 hsimport-copy-failed =
     { $count ->
-        [one] No se pudo copiar { $files }; ese canal usa el sonido de la skin
-       *[other] No se pudieron copiar { $files }; esos canales usan el sonido de la skin
+        [one] No se pudo copiar { $files }. Importa de nuevo u omite ese sonido
+       *[other] No se pudieron copiar { $files }. Importa de nuevo u omite esos sonidos
     }
 hsimport-silent-normals =
     { $count ->

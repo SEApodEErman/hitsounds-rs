@@ -268,6 +268,81 @@ fn choices_in_the_tab_change_the_plan_and_the_ghosts() {
 }
 
 #[test]
+fn choosing_a_target_for_a_skipped_row_takes_it_back_in() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = mapset(root.path());
+    let mut s = session(root.path(), &dir);
+    s.begin_hitsound_import(&dir.join("Artist - Song (me) [Hitsounds].osu"), colour)
+        .unwrap();
+    let row = s.hs_import.as_ref().unwrap().plan.rows[1].key;
+    // Skipping a row can move it, so it is looked up again each time.
+    let skipped = |s: &Session| {
+        let rows = &s.hs_import.as_ref().unwrap().plan.rows;
+        rows.iter().find(|r| r.key == row).unwrap().skipped
+    };
+    s.change_hitsound_import(HsChange::Skip { row, skip: true })
+        .unwrap();
+    assert!(skipped(&s));
+    // One change does both: the app takes one job at a time, so a second would be lost.
+    s.change_hitsound_import(HsChange::Target {
+        row,
+        target: Target::New,
+    })
+    .unwrap();
+    assert!(!skipped(&s));
+}
+
+#[test]
+fn a_sample_that_failed_to_copy_is_tried_again() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = mapset(root.path());
+    let mut s = session(root.path(), &dir);
+    s.begin_hitsound_import(&dir.join("Artist - Song (me) [Hitsounds].osu"), colour)
+        .unwrap();
+    let (snare, away) = (dir.join("soft-hitclap.wav"), dir.join("away"));
+    std::fs::rename(&snare, &away).unwrap();
+    // Every try while the file is gone says so and imports nothing.
+    for _ in 0..2 {
+        let error = s.commit_hitsound_import().unwrap_err();
+        assert!(error.contains("soft-hitclap.wav"), "{error}");
+        let pending = s.hs_import.as_ref().unwrap();
+        assert_eq!(pending.copy_failed, ["soft-hitclap.wav"]);
+        assert!(s.project.channels.is_empty());
+    }
+    // Skipping the row is the way on without the file, and drops the warning.
+    let row = s
+        .hs_import
+        .as_ref()
+        .unwrap()
+        .plan
+        .rows
+        .iter()
+        .find(|r| r.name == "soft-hitclap")
+        .unwrap()
+        .key;
+    for skip in [true, false] {
+        s.change_hitsound_import(HsChange::Skip { row, skip })
+            .unwrap();
+        assert!(s.hs_import.as_ref().unwrap().copy_failed.is_empty());
+    }
+    std::fs::rename(&away, &snare).unwrap();
+    s.commit_hitsound_import().unwrap();
+    let channel = s
+        .project
+        .channels
+        .iter()
+        .find(|c| c.name == "soft-hitclap")
+        .unwrap();
+    let SampleSource::File { path } = &channel.sample else {
+        panic!("the channel plays the skin's sound, not its own");
+    };
+    assert!(
+        root.path().join("p.hsproj").join(path).is_file(),
+        "{path:?}"
+    );
+}
+
+#[test]
 fn a_mania_layer_diff_imports_into_an_open_project() {
     let root = tempfile::tempdir().unwrap();
     let dir = mapset(root.path());
