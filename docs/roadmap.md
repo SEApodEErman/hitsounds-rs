@@ -89,6 +89,16 @@ Active and planned milestones live here; each larger planned feature gets its ow
   install picks it up on every OS (unit test in `update.rs`).
 - [x] Push `main` and tag `v1.5.0`; published, with the wiki.
 
+## v1.5.1 patch
+- [x] Version `1.5.1` (2026-12-23): the fixes from a review of the whole codebase. No
+  crash on short names that aren't Latin letters (D-126), a limit on slider repeats and
+  ticks (D-210), kit names every OS can open again (D-211), hitsound imports that retry
+  a failed copy (D-212), portable updates that lose nothing when they fail (D-213), and
+  separation, Songs scan and SoundFont errors that no longer close the app (D-130).
+  Same project format 5 as 1.5.0. A `1.5.0` install picks it up on every OS (unit test
+  in `update.rs`).
+- [ ] Push `main` and tag `v1.5.1`; the user reviews the drafted notes and publishes.
+
 ## Planned milestones
 
 | Milestone | Decisions | Checklist |
