@@ -34,18 +34,6 @@ pub enum Produced {
 }
 
 impl Produced {
-    pub fn channel(self) -> ChannelId {
-        match self {
-            Self::Hit(c, _) | Self::Note(c, ..) => c,
-        }
-    }
-
-    pub fn time(self) -> Ms {
-        match self {
-            Self::Hit(_, t) | Self::Note(_, t, ..) => t,
-        }
-    }
-
     /// Its identity: channel, time, and key for a note (keysounds.md §12.12).
     fn id(self) -> (ChannelId, Ms, Option<u8>) {
         match self {

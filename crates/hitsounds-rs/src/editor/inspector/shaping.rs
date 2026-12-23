@@ -844,7 +844,6 @@ mod tests {
     fn wave(peaks: Vec<(f32, f32)>, duration_ms: f64) -> hs_session::SampleWave {
         hs_session::SampleWave {
             peaks,
-            raw_peak: 0.0,
             raw_stats: Default::default(),
             duration_ms,
             sample_rate: 44_100,

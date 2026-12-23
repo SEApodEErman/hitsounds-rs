@@ -281,26 +281,13 @@ impl Channel {
         self.kind == ChannelKind::Instrument
     }
 
-    /// Adds or replaces notes (a note landing on an existing time and key replaces it;
-    /// see [`Channel::merge_notes`] to merge instead) and updates the moments.
+    /// Adds or replaces notes (a note landing on an existing time and key replaces it)
+    /// and updates the moments.
     pub fn add_notes(&mut self, notes: impl IntoIterator<Item = Note>) {
         for note in notes {
             let note = note.normalized();
             match self.notes.binary_search_by_key(&note.id(), Note::id) {
                 Ok(i) => self.notes[i] = note,
-                Err(i) => self.notes.insert(i, note),
-            }
-        }
-        self.sync_moments();
-    }
-
-    /// Like [`Channel::add_notes`], but a note landing on an existing one merges with
-    /// it instead of replacing it (import and grouping, D-102, D-103).
-    pub fn merge_notes(&mut self, notes: impl IntoIterator<Item = Note>) {
-        for note in notes {
-            let note = note.normalized();
-            match self.notes.binary_search_by_key(&note.id(), Note::id) {
-                Ok(i) => self.notes[i].merge(&note),
                 Err(i) => self.notes.insert(i, note),
             }
         }
@@ -394,12 +381,6 @@ impl Channel {
         }
         let at = f64::from(time) + osu_format::timing::HITSOUND_LOOKAHEAD_MS;
         self.volume * (self.level.at(at) / 100.0) as f32
-    }
-
-    /// `soft-hitclap`-style label for UI and diagnostics.
-    pub fn slot_label(&self) -> String {
-        osu_format::sample::sample_file_stem(self.sample_set, self.hitsound, 1)
-            .unwrap_or_else(|| "auto".into())
     }
 }
 

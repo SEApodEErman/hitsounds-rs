@@ -239,38 +239,6 @@ pub enum DiffReason {
     UnmutedHitnormal,
 }
 
-impl DiffReason {
-    pub fn describe(&self) -> String {
-        let set_label = |s: SampleSet| match s {
-            SampleSet::Normal => "Normal",
-            SampleSet::Soft => "Soft",
-            SampleSet::Drum => "Drum",
-            SampleSet::Auto => "Auto",
-        };
-        let sound_label = |h: Hitsound| match h {
-            Hitsound::Normal => "hitnormal",
-            Hitsound::Whistle => "hitwhistle",
-            Hitsound::Finish => "hitfinish",
-            Hitsound::Clap => "hitclap",
-        };
-        match *self {
-            Self::WrongSet {
-                expected,
-                got,
-                sound,
-            } => format!(
-                "{} {} rebuilt in {}",
-                set_label(expected),
-                sound_label(sound),
-                set_label(got)
-            ),
-            Self::MissingPart => "a sound is missing here".into(),
-            Self::ExtraPart => "an extra sound plays here".into(),
-            Self::UnmutedHitnormal => "blank hitnormal rebuilds as skin hitnormal".into(),
-        }
-    }
-}
-
 /// Open-project context so [`plan_with_context`] checks the actual post-commit project
 /// (existing channels, their real slots/volumes/order, and `ExportSettings`).
 pub struct CheckContext<'a> {

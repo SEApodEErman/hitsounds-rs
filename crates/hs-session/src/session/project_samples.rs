@@ -53,22 +53,9 @@ impl Session {
 
     /// D-188, D-203: count the shown project once, then undo each shaped file in turn.
     pub fn fx_file_costs(&self) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
-        self.shaping_costs(None)
-    }
-
-    /// The cost of a single channel's shaping, if it changes the rendered file.
-    pub fn fx_file_cost(&self, channel: hs_core::ChannelId) -> Option<(usize, usize)> {
-        self.shaping_costs(Some(channel)).get(&channel).copied()
-    }
-
-    fn shaping_costs(
-        &self,
-        only: Option<hs_core::ChannelId>,
-    ) -> std::collections::BTreeMap<hs_core::ChannelId, (usize, usize)> {
         self.costs(
             |c| {
-                only.is_none_or(|id| id == c.id)
-                    && !c.is_instrument()
+                !c.is_instrument()
                     && matches!(c.sample, SampleSource::File { .. })
                     && c.sample_fx.to_key().is_some()
             },

@@ -11,8 +11,6 @@ pub const WAVE_BUCKETS: usize = 512;
 pub struct SampleWave {
     /// Min/max per bucket across channels, unclamped.
     pub peaks: Vec<(f32, f32)>,
-    /// The loudest sample of the file as it is (1.0 = 0 dBFS).
-    pub raw_peak: f32,
     /// D-203: the unshaped badges share the waveform's file lifetime.
     pub raw_stats: crate::ProcessStats,
     pub duration_ms: f64,
@@ -24,7 +22,6 @@ impl SampleWave {
         let (_, raw_stats) = hs_audio::fx::process(buf, &hs_audio::fx::FxParams::default());
         Self {
             peaks: hs_audio::peaks::float_peaks(buf, WAVE_BUCKETS),
-            raw_peak: raw_stats.pre_clip_peak,
             raw_stats,
             duration_ms: buf.duration_ms(),
             sample_rate: buf.sample_rate,
@@ -45,7 +42,7 @@ mod tests {
         };
         let wave = SampleWave::of(&buf);
         assert_eq!(wave.peaks.len(), WAVE_BUCKETS);
-        assert_eq!(wave.raw_peak, 0.75);
+        assert_eq!(wave.raw_stats.pre_clip_peak, 0.75);
         assert_eq!(wave.duration_ms, 4.0);
         assert_eq!(wave.sample_rate, 1000);
     }

@@ -1004,7 +1004,7 @@ fn sample_waves_are_cached_and_shaping_is_measured() {
     let root = tempfile::tempdir().unwrap();
     let (mut session, copy) = kick_session(root.path());
     let wave = session.sample_wave(&copy).unwrap();
-    assert!((wave.raw_peak - 0.5).abs() < 1e-3);
+    assert!((wave.raw_stats.pre_clip_peak - 0.5).abs() < 1e-3);
     assert!((wave.duration_ms - 100.0).abs() < 0.1);
     assert_eq!(wave.peaks.len(), crate::wave::WAVE_BUCKETS);
     assert!(Arc::ptr_eq(&wave, &session.sample_wave(&copy).unwrap()));
@@ -1044,7 +1044,6 @@ fn sample_waves_are_cached_and_shaping_is_measured() {
     session.edit(&Edit::SetChannel { id, props }).unwrap();
     assert_eq!(session.project.channels[0].sample_fx, loud.normalized());
     let (with, without) = session.fx_file_costs()[&id];
-    assert_eq!(session.fx_file_cost(id), Some((with, without)));
     assert_eq!(with, without, "one shaped kick still needs one index");
     session.playback.fake_loop(4000.0, 1000.0);
     session.refresh().unwrap();

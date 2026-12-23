@@ -113,19 +113,6 @@ impl AdditionOnlyNormal {
         Self::SkinDrum,
         Self::Silent,
     ];
-
-    /// The hitnormal's own sample set when it doesn't follow the additions (D-78, D-91).
-    /// `point_set` is the set the difficulty gives the object; `Auto` when there is no
-    /// difficulty (the base layer), which falls back to the additions' set.
-    pub fn hitnormal_set(self, point_set: SampleSet) -> Option<SampleSet> {
-        match self {
-            Self::Difficulty => (point_set != SampleSet::Auto).then_some(point_set),
-            Self::SkinNormal => Some(SampleSet::Normal),
-            Self::SkinSoft => Some(SampleSet::Soft),
-            Self::SkinDrum => Some(SampleSet::Drum),
-            Self::AdditionsSet | Self::Silent => None,
-        }
-    }
 }
 
 /// What the always-playing hitnormal is where no channel gives one (D-202): under lone
@@ -262,13 +249,6 @@ pub enum FallbackTarget {
 }
 
 impl FallbackTarget {
-    pub fn channel(self) -> Option<ChannelId> {
-        match self {
-            Self::Channel(id) => Some(id),
-            _ => None,
-        }
-    }
-
     pub fn is_none(self) -> bool {
         self == Self::None
     }
@@ -530,14 +510,6 @@ impl Project {
 
     pub fn diff_mut(&mut self, file: &str) -> Option<&mut DiffProfile> {
         self.diffs.iter_mut().find(|d| d.file == file)
-    }
-
-    /// Whether a channel is heard while monitoring: not muted, and soloed if any
-    /// channel is soloed. Monitoring never affects export (D-14a).
-    pub fn audible(&self, id: ChannelId) -> bool {
-        let any_solo = self.channels.iter().any(|c| c.solo);
-        self.channel(id)
-            .is_some_and(|c| !c.muted && (!any_solo || c.solo))
     }
 
     /// The volume envelope a difficulty plays with: its own override, or the base one (D-44).

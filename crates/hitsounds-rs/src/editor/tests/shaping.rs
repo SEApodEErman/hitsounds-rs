@@ -35,7 +35,6 @@ fn shape_wave() -> hs_session::SampleWave {
         .collect();
     hs_session::SampleWave {
         peaks,
-        raw_peak: 0.5,
         raw_stats: Default::default(),
         duration_ms: 100.0,
         sample_rate: 44_100,

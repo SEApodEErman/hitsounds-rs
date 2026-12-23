@@ -42,15 +42,6 @@ pub struct OverridesPlan {
     pub diffs: Vec<DiffOverridePlan>,
 }
 
-impl OverridesPlan {
-    pub fn total_overrides(&self) -> usize {
-        self.diffs
-            .iter()
-            .map(|d| d.add.len() + d.remove.len())
-            .sum()
-    }
-}
-
 /// Computes minimal per-diff overrides for each `(file, SourceDiff)` in `extras` against
 /// the planned Base `base_rows`, `base_instruments` and `base_volume`.
 pub fn plan_overrides(

@@ -227,18 +227,6 @@ impl LibraryFolder {
         parts.join("/")
     }
 
-    /// A folder's lowercased path from the root, for search.
-    pub fn folder_lower_relative(&self, folder: u32) -> String {
-        let mut parts = Vec::new();
-        let mut at = folder;
-        while at != 0 && at != NONE {
-            parts.push(self.folder_lower(at));
-            at = self.folders[at as usize].parent;
-        }
-        parts.reverse();
-        parts.join("/")
-    }
-
     pub fn folder_path(&self, folder: u32) -> PathBuf {
         let mut parts = Vec::new();
         let mut at = folder;

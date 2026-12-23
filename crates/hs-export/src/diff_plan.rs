@@ -500,10 +500,6 @@ pub(crate) fn fill_default_hitnormals(
 
 /// The content of the sample osu! would load for `playing`: the schema's mix if the
 /// export writes a file for that slot, else the skin's own sound.
-pub fn sound_content(playing: &Playing, schema: &[CustomIndex]) -> BTreeSet<SourceMix> {
-    sound_content_lookup(playing, |idx| schema.iter().find(|c| c.index == Some(idx)))
-}
-
 fn sound_content_lookup<'a>(
     playing: &Playing,
     find_index: impl FnOnce(u32) -> Option<&'a CustomIndex>,

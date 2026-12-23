@@ -5,7 +5,7 @@
 use crate::packing::{SliderSound, Source, SourceMix};
 use osu_format::SampleSet;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn one_f32() -> f32 {
     1.0
@@ -33,13 +33,6 @@ pub enum SliderSample {
 impl SliderSample {
     pub fn is_skin_default(&self) -> bool {
         matches!(self, Self::SkinDefault)
-    }
-
-    pub fn file_path(&self) -> Option<&Path> {
-        match self {
-            Self::File { path, .. } => Some(path.as_path()),
-            Self::SkinDefault | Self::Silent => None,
-        }
     }
 
     /// Clamps `volume` to `0.05..=1.0` (non-finite becomes `1.0`).
@@ -204,15 +197,6 @@ impl SliderDefaults {
             .into_iter()
             .flat_map(PerSet::iter)
             .all(SliderSample::is_skin_default)
-    }
-
-    /// All custom file paths configured across `slide`, `whistle` and `tick`.
-    pub fn custom_paths(&self) -> Vec<&Path> {
-        [&self.slide, &self.whistle, &self.tick]
-            .into_iter()
-            .flat_map(PerSet::iter)
-            .filter_map(SliderSample::file_path)
-            .collect()
     }
 }
 
