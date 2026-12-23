@@ -245,15 +245,6 @@ impl Kit {
         path.join(format!("{stem}-{length}ms.wav"))
     }
 
-    /// Where the library holds a variant's file.
-    pub fn library_file(&self, variant: &KitVariant, file: &str) -> PathBuf {
-        let mut path = self.library_path.clone();
-        if !variant.name.is_empty() {
-            path.push(&variant.name);
-        }
-        path.join(file)
-    }
-
     /// Whether any variant has a file for `key`.
     pub fn has_key(&self, key: u8) -> bool {
         self.variants.iter().any(|v| v.keys.contains_key(&key))

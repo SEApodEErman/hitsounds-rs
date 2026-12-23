@@ -13,8 +13,9 @@ use hs_core::instrument::{
     length_bucket,
 };
 use hs_core::kit::{self, Duplicate, KeyName};
-use hs_core::paths::{NetworkTrust, untrusted_message};
+use hs_core::paths::{NetworkTrust, plain_name, untrusted_message};
 use hs_core::{ChannelId, Project};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,15 @@ pub struct KitFolder {
 fn stem(file: &str) -> &str {
     let name = file.rsplit('/').next().unwrap_or(file);
     name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+/// The stem of a library file as a scan stores it ([`stored_names`]), so the Browser
+/// and [`scan_kit`] read the same key from a name.
+fn stored_stem(file: &str) -> Cow<'_, str> {
+    match plain_name(file) {
+        Cow::Borrowed(name) => Cow::Borrowed(stem(name)),
+        Cow::Owned(name) => Cow::Owned(stem(&name).to_owned()),
+    }
 }
 
 fn parent(file: &str) -> &str {
@@ -106,17 +116,17 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
         .filter(|(f, _)| listing.folders[*f].total > 0 || *f == 0)
         .map(|(f, path)| (path.as_str(), f as u32))
         .collect();
-    let mut by_dir: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut by_dir: BTreeMap<&str, Vec<Cow<'_, str>>> = BTreeMap::new();
     for (f, folder) in listing.folders.iter().enumerate() {
         if folder.file_count == 0 {
             continue;
         }
         let stems = by_dir.entry(relative[f].as_str()).or_default();
         for file in listing.own_files(f as u32) {
-            stems.push(stem(listing.file_name(file)));
+            stems.push(stored_stem(listing.file_name(file)));
         }
     }
-    let keys_of = |stems: &[&str]| -> BTreeSet<KeyName> {
+    let keys_of = |stems: &[Cow<'_, str>]| -> BTreeSet<KeyName> {
         stems
             .iter()
             .filter_map(|s| kit::parse_key_name(s))
@@ -124,7 +134,7 @@ pub fn kit_folders(listing: &LibraryFolder) -> Vec<KitFolder> {
     };
     let kits: BTreeMap<&str, BTreeSet<KeyName>> = by_dir
         .iter()
-        .filter(|(_, stems)| kit::is_kit(stems.iter().copied()))
+        .filter(|(_, stems)| kit::is_kit(stems.iter().map(AsRef::as_ref)))
         .map(|(dir, stems)| (*dir, keys_of(stems)))
         .collect();
     let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -197,34 +207,60 @@ pub struct KitScan {
     pub needs_middle_c: bool,
 }
 
-/// Audio files directly in `dir`, as `(file name, duration ms)` in natural order.
+/// The names a kit keeps for what is in a folder, each with its name on disk (D-211).
+///
+/// A project's names follow Windows rules on every OS (D-126, D-165), and one that holds
+/// any other name is refused when it opens. macOS and Linux allow names such as
+/// `C4?.wav` or `aux`, so those are kept under a plain name; [`LibraryFile::find`]
+/// goes back from it to the file. Where two would share a name, the one that is plain
+/// already has it.
+fn stored_names(on_disk: Vec<String>) -> Vec<(String, String)> {
+    let mut taken: HashSet<String> = on_disk
+        .iter()
+        .filter(|name| matches!(plain_name(name), Cow::Borrowed(_)))
+        .cloned()
+        .collect();
+    let mut names: Vec<(String, String)> = on_disk
+        .into_iter()
+        .filter_map(|disk| {
+            let stored = match plain_name(&disk) {
+                Cow::Borrowed(_) => disk.clone(),
+                Cow::Owned(plain) => taken.insert(plain.clone()).then_some(plain)?,
+            };
+            Some((stored, disk))
+        })
+        .collect();
+    names.sort_by_cached_key(|(stored, _)| natural_key(stored));
+    names
+}
+
+/// Audio files directly in `dir`, as `(stored name, duration ms)` in natural order.
 fn audio_files(dir: &Path) -> Result<Vec<(String, u32)>, String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
+    let names: Vec<String> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_audio(&e.path()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    names.sort_by_cached_key(|n| natural_key(n));
-    Ok(names
+    Ok(stored_names(names)
         .into_iter()
-        .map(|name| {
-            let ms = hs_audio::duration_ms(&dir.join(&name)).unwrap_or(0);
-            (name, ms)
+        .map(|(stored, disk)| {
+            let ms = hs_audio::duration_ms(&dir.join(disk)).unwrap_or(0);
+            (stored, ms)
         })
         .collect())
 }
 
-fn subfolders(dir: &Path) -> Vec<String> {
-    let mut dirs: Vec<String> = std::fs::read_dir(dir)
+/// Folders directly in `dir`, as `(stored name, name on disk)` in natural order.
+fn subfolders(dir: &Path) -> Vec<(String, String)> {
+    let dirs: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    dirs.sort_by_cached_key(|n| natural_key(n));
-    dirs
+    stored_names(dirs)
 }
 
 fn has_audio_recursive(dir: &Path) -> bool {
@@ -260,8 +296,8 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
         let subs = subfolders(dir);
         let mut audio_subs = 0usize;
         let mut candidates = Vec::new();
-        for sub in subs {
-            let sub_path = dir.join(&sub);
+        for (sub, disk) in subs {
+            let sub_path = dir.join(disk);
             let files = audio_files(&sub_path).unwrap_or_default();
             if !files.is_empty() || has_audio_recursive(&sub_path) {
                 audio_subs += 1;
@@ -322,9 +358,10 @@ pub fn scan_kit(dir: &Path, remembered: Option<MiddleC>) -> Result<KitScan, Stri
             variant
         })
         .collect();
-    let name = dir
-        .file_name()
-        .map_or_else(|| "Kit".to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = dir.file_name().map_or_else(
+        || "Kit".to_owned(),
+        |n| plain_name(&n.to_string_lossy()).into_owned(),
+    );
     Ok(KitScan {
         kit: Kit {
             library_path: dir.to_path_buf(),
@@ -360,31 +397,22 @@ pub fn preview_files(kit: &Kit) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = [0, 4, 7, 12]
         .into_iter()
         .filter_map(|step| variant.keys.get(&root.checked_add(step)?))
-        .map(|name| kit.library_file(variant, name))
+        .filter_map(|name| LibraryFile::of(kit, variant, name).find())
         .collect();
     if files.is_empty() {
-        files.push(kit.library_file(variant, &variant.keys[&root]));
+        files.extend(LibraryFile::of(kit, variant, &variant.keys[&root]).find());
     }
     files
 }
 
-/// A name for a kit's copies that no other kit in the project uses (D-106).
+/// A name for a kit's copies that no other kit in the project uses (D-106), and that the
+/// project can be opened again with (D-211).
 pub fn unique_kit_name(project: &Project, base: &str, library_path: &Path) -> String {
-    let base: String = base
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let base = base.trim_end_matches(['.', ' ']).trim().to_owned();
+    let base = base.trim_end_matches(['.', ' ']).trim();
     let base = if base.is_empty() {
         "Kit".to_owned()
     } else {
-        base
+        plain_name(base).into_owned()
     };
     // D-165: Windows ignores case here, other OSes don't.
     let path_key = hs_core::paths::host_key;
@@ -703,13 +731,58 @@ impl Keysounds {
     }
 }
 
+/// A key file in a kit's library folder, by the names the project stores.
+struct LibraryFile {
+    kit: PathBuf,
+    /// The variant's subfolder; empty for a kit without variants.
+    variant: String,
+    file: String,
+}
+
+impl LibraryFile {
+    fn of(kit: &Kit, variant: &KitVariant, file: &str) -> Self {
+        Self {
+            kit: kit.library_path.clone(),
+            variant: variant.name.clone(),
+            file: file.to_owned(),
+        }
+    }
+
+    /// The file, if the library still has it. Its name on disk is the stored one unless
+    /// that had to be made plain ([`stored_names`]).
+    fn find(&self) -> Option<PathBuf> {
+        let dir = if self.variant.is_empty() {
+            self.kit.clone()
+        } else {
+            on_disk(&self.kit, &self.variant, Path::is_dir)?
+        };
+        on_disk(&dir, &self.file, Path::is_file)
+    }
+}
+
+/// What `stored` names in `dir`: the entry of that name, else the first one whose plain
+/// name it is (D-211). `wanted` picks files or folders.
+fn on_disk(dir: &Path, stored: &str, wanted: fn(&Path) -> bool) -> Option<PathBuf> {
+    let exact = dir.join(stored);
+    if wanted(&exact) {
+        return Some(exact);
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| plain_name(&e.file_name().to_string_lossy()) == stored)
+        .map(|e| e.path())
+        .filter(|p| wanted(p))
+        .min()
+}
+
 enum Need {
     /// A kit key copied as it is, from the library.
-    Copy(PathBuf),
+    Copy(LibraryFile),
     /// A kit key cut at a note's end (D-107): from the library, or from the project's
     /// uncut copy (`copy`, project-relative) when the library is gone.
     Cut {
-        from: PathBuf,
+        from: LibraryFile,
         copy: PathBuf,
         length: u32,
     },
@@ -724,11 +797,11 @@ impl Need {
     /// Where a kit key can be read from now, if anywhere. A library file on an
     /// untrusted server is never looked at (D-127).
     fn kit_file(&self, root: &Path, trust: &NetworkTrust) -> Option<PathBuf> {
+        let library = |from: &LibraryFile| trust.allows(&from.kit).then(|| from.find())?;
         match self {
-            Self::Copy(from) => (trust.allows(from) && from.is_file()).then(|| from.clone()),
-            Self::Cut { from, copy, .. } => [from.clone(), root.join(copy)]
-                .into_iter()
-                .find(|p| trust.allows(p) && p.is_file()),
+            Self::Copy(from) => library(from),
+            Self::Cut { from, copy, .. } => library(from)
+                .or_else(|| Some(root.join(copy)).filter(|p| trust.allows(p) && p.is_file())),
             Self::Render { .. } => None,
         }
     }
@@ -736,7 +809,7 @@ impl Need {
 
 /// What a kit note needs on disk: its key copied, or cut at the note's end (D-107).
 fn kit_need(kit: &Kit, variant: &KitVariant, name: &str, length: hs_core::Ms) -> Need {
-    let from = kit.library_file(variant, name);
+    let from = LibraryFile::of(kit, variant, name);
     match kit.cut_for(variant, length) {
         Some(cut) => Need::Cut {
             from,
@@ -1220,6 +1293,115 @@ mod tests {
             .unwrap();
         let status = fresh.prepare(&root, &changed);
         assert!(status.errors[0].contains("changed since"), "{status:?}");
+    }
+
+    /// Saves a project that plays every key of `kit`, opens it again, and copies the
+    /// keys in from the library: what a scan accepts must survive all three (D-211).
+    fn saves_opens_and_plays(mut kit: Kit) {
+        let dir = tempfile::tempdir().unwrap();
+        let notes: Vec<Note> = kit
+            .variants
+            .iter()
+            .flat_map(|v| v.keys.keys().map(|&key| (key, v.length_ms)))
+            .zip(0..)
+            .map(|((key, length), i)| Note {
+                time: i * 100,
+                key,
+                length: length as hs_core::Ms,
+                volume: 1.0,
+            })
+            .collect();
+        kit.name = unique_kit_name(&Project::new("t", "m"), &kit.name, &kit.library_path);
+        kit.cut_at_note_end = false;
+        let project = project_with(InstrumentSource::Kit(kit), &notes);
+        let file = dir.path().join("project.json");
+        project.save(&file).unwrap();
+        let opened = Project::load(&file).expect("a scanned kit never locks its project");
+        let status = Keysounds::default().prepare(dir.path(), &opened);
+        assert_eq!(status, InstrumentStatus::default());
+    }
+
+    #[test]
+    fn a_kit_with_short_non_ascii_names_saves_opens_and_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = octave("", 4);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        for name in ["🎹", "да", "aあ", "1猫"] {
+            write(&dir.path().join(name).join("éé"), &names, 300);
+            write(&dir.path().join(name).join("🎵"), &names, 2000);
+            let scan = scan_kit(&dir.path().join(name), Some(MiddleC::C4)).unwrap();
+            assert_eq!(scan.kit.name, name);
+            assert_eq!(scan.kit.variants.len(), 2);
+            saves_opens_and_plays(scan.kit);
+        }
+    }
+
+    #[test]
+    fn names_windows_refuses_are_stored_as_plain_ones() {
+        let on_disk = ["Piano: C4.wav", "C4?.wav", "D4.wav", "C4_.wav", "aux"];
+        let names = stored_names(on_disk.map(str::to_owned).to_vec());
+        let pair = |stored: &str, disk: &str| (stored.to_owned(), disk.to_owned());
+        assert_eq!(
+            names,
+            [
+                pair("_aux", "aux"),
+                // `C4?.wav` would be `C4_.wav` too, which is a file of its own.
+                pair("C4_.wav", "C4_.wav"),
+                pair("D4.wav", "D4.wav"),
+                pair("Piano_ C4.wav", "Piano: C4.wav"),
+            ]
+        );
+        // The Browser reads the same key from a name as the scan does.
+        assert_eq!(stored_stem("Piano:C4.wav"), "Piano_C4");
+        assert_eq!(stored_stem("C#4.wav"), "C#4");
+
+        let project = Project::new("t", "m");
+        for (base, name) in [("aux", "_aux"), ("CON", "_CON"), (" com1 ", "_com1")] {
+            assert_eq!(unique_kit_name(&project, base, Path::new("c")), name);
+        }
+        assert_eq!(unique_kit_name(&project, " . ", Path::new("c")), "Kit");
+    }
+
+    /// Windows can't hold these names, so only the other systems can test real files.
+    #[cfg(unix)]
+    #[test]
+    fn a_kit_named_as_windows_forbids_saves_opens_and_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let asked: Vec<String> = octave("", 4)
+            .iter()
+            .map(|n| n.replace(".wav", "?.wav"))
+            .collect();
+        let labelled = octave("Piano: ", 4);
+        let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+        let labelled: Vec<&str> = labelled.iter().map(String::as_str).collect();
+        write(&root.join("aux"), &asked, 50);
+        write(&root.join("CON").join("aux"), &labelled, 300);
+        write(&root.join("CON").join("Long?"), &labelled, 2000);
+
+        let listing = crate::library_folders::scan(root);
+        let listed: Vec<(String, usize, usize)> = kit_folders(&listing)
+            .into_iter()
+            .map(|k| (k.path, k.keys, k.variants))
+            .collect();
+        assert!(listed.contains(&("aux".into(), 12, 1)), "{listed:?}");
+        assert!(listed.contains(&("CON".into(), 12, 2)), "{listed:?}");
+
+        for (folder, name, variants, first) in [
+            ("aux", "_aux", vec![""], "C4_.wav"),
+            ("CON", "_CON", vec!["_aux", "Long_"], "Piano_ C4.wav"),
+        ] {
+            let scan = scan_kit(&root.join(folder), Some(MiddleC::C4)).unwrap();
+            assert_eq!(scan.kit.name, name);
+            let found: Vec<&str> = scan.kit.variants.iter().map(|v| &*v.name).collect();
+            assert_eq!(found, variants);
+            assert_eq!(scan.kit.variants[0].keys[&60], first);
+            assert_eq!(scan.kit.variants[0].keys.len(), 12);
+            let preview = preview_files(&scan.kit);
+            assert_eq!(preview.len(), 3, "{preview:?}");
+            assert!(preview.iter().all(|p| p.is_file()), "{preview:?}");
+            saves_opens_and_plays(scan.kit);
+        }
     }
 
     /// `HITSOUNDS_RS_KIT_LIBRARY=<a sample library> cargo test -p hs-session -- --ignored

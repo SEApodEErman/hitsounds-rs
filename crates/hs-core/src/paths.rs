@@ -3,6 +3,7 @@
 //! write out of the project folder, and a path it gives must not reach the network
 //! unless the user trusts that place.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -15,14 +16,37 @@ pub fn is_plain_name(name: &str) -> bool {
         || name == "."
         || name == ".."
         || name.ends_with(['.', ' '])
-        || name
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+        || name.chars().any(is_reserved_char)
     {
         return false;
     }
     let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
     !is_windows_device_name(stem)
+}
+
+/// A character Windows doesn't allow in a file name.
+fn is_reserved_char(c: char) -> bool {
+    c.is_control() || r#"<>:"/\|?*"#.contains(c)
+}
+
+/// `name` as a plain name ([`is_plain_name`]), for a file or folder macOS or Linux let
+/// someone name in a way a project can't store (D-211). A plain name comes back as it
+/// is. Otherwise reserved characters become `_`, dots and spaces at the end go, and a
+/// device name gets a `_` in front, so `C4?.wav` gives `C4_.wav` and `aux` gives `_aux`.
+pub fn plain_name(name: &str) -> Cow<'_, str> {
+    if is_plain_name(name) {
+        return Cow::Borrowed(name);
+    }
+    let mut plain: String = name
+        .chars()
+        .map(|c| if is_reserved_char(c) { '_' } else { c })
+        .collect();
+    plain.truncate(plain.trim_end_matches(['.', ' ']).len());
+    // Only a device name or nothing at all is left to fix.
+    if !is_plain_name(&plain) {
+        plain.insert(0, '_');
+    }
+    Cow::Owned(plain)
 }
 
 fn is_windows_device_name(stem: &str) -> bool {
@@ -594,9 +618,31 @@ mod tests {
         for name in ["да.mp3", "aあ.osu", "1猫.wav", "éé.osu", "🎵.wav", "🎹"] {
             assert!(is_plain_name(name), "{name}");
             assert!(is_inside(Path::new(name)), "{name}");
+            assert_eq!(plain_name(name), name);
         }
         for name in ["com1", "LPT9.wav", "Com3 .ogg"] {
             assert!(!is_plain_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn any_name_can_be_made_plain() {
+        for (name, plain) in [
+            ("Piano", "Piano"),
+            ("C4?.wav", "C4_.wav"),
+            ("Piano: C4.wav", "Piano_ C4.wav"),
+            ("aux", "_aux"),
+            ("CON", "_CON"),
+            ("com1.wav", "_com1.wav"),
+            ("Soft. .", "Soft"),
+            ("aux.", "_aux"),
+            ("..", "_"),
+            ("", "_"),
+            (r"a\b", "a_b"),
+            ("tab\t", "tab_"),
+        ] {
+            assert_eq!(plain_name(name), plain, "{name:?}");
+            assert!(is_plain_name(plain), "{plain:?}");
         }
     }
 
