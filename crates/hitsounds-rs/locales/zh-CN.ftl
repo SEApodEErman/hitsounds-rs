@@ -918,10 +918,12 @@ update-error-archive-folders = 压缩包中包含子文件夹，而便携版不�
 update-error-archive-name = 压缩包中包含不安全的文件名。
 update-error-archive-twice = 压缩包中存在重复文件。
 update-error-archive-too-large = 压缩包解压后的体积超过正常发布包上限。
+update-error-not-put-back = 部分文件无法还原：{ $detail }。请在 hitsounds-rs 文件夹中删除这些文件名末尾的“.old”。
 update-exit-title = hitsounds-rs 更新
 update-exit-waiting = hitsounds-rs { $version } 将在所有 hitsounds-rs 窗口关闭后安装。
 update-exit-failed = 无法安装 hitsounds-rs { $version }：{ $error }
 update-exit-retry = hitsounds-rs 将在下次关闭时重试。
+update-exit-not-started = hitsounds-rs { $version } 已安装，但无法启动：{ $error }
 
 ## 崩溃与启动对话框（D-75）。crash.log 本身保持英文。
 

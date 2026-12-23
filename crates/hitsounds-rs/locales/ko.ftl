@@ -885,10 +885,12 @@ update-error-archive-folders = 포터블 빌드에는 포함되지 않는 폴더
 update-error-archive-name = 압축 파일에 안전하지 않은 파일 이름이 포함되어 있습니다.
 update-error-archive-twice = 압축 파일에 같은 파일이 중복 포함되어 있습니다.
 update-error-archive-too-large = 압축 해제 크기가 정상 릴리스 범위를 초과합니다.
+update-error-not-put-back = 일부 파일을 되돌리지 못했습니다: { $detail }. hitsounds-rs 폴더에서 파일 이름 끝의 ".old"를 지우세요.
 update-exit-title = hitsounds-rs 업데이트
 update-exit-waiting = 모든 hitsounds-rs 창이 닫히면 hitsounds-rs { $version }이(가) 설치됩니다.
 update-exit-failed = hitsounds-rs { $version }을(를) 설치하지 못했습니다: { $error }
 update-exit-retry = 다음에 hitsounds-rs를 닫을 때 다시 시도합니다.
+update-exit-not-started = hitsounds-rs { $version }이(가) 설치되었지만 시작하지 못했습니다: { $error }
 
 ## Crash and startup dialogs (D-75). crash.log itself stays in English.
 

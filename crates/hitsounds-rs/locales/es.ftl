@@ -1114,11 +1114,13 @@ update-error-archive-folders = el archivo comprimido contiene carpetas, lo cual 
 update-error-archive-name = el archivo comprimido contiene un archivo con un nombre inseguro.
 update-error-archive-twice = el archivo comprimido contiene el mismo archivo dos veces.
 update-error-archive-too-large = el archivo comprimido se descomprime a un tamaño mayor que cualquier lanzamiento.
+update-error-not-put-back = algunos archivos no se pudieron restaurar: { $detail }. Quita ".old" del final de sus nombres en la carpeta de hitsounds-rs.
 # Título del diálogo de Windows mostrado tras cerrar la ventana.
 update-exit-title = Actualización de hitsounds-rs
 update-exit-waiting = hitsounds-rs { $version } se instalará cuando se cierren todas las ventanas de hitsounds-rs.
 update-exit-failed = No se pudo instalar hitsounds-rs { $version }: { $error }
 update-exit-retry = hitsounds-rs lo intentará de nuevo la próxima vez que se cierre.
+update-exit-not-started = hitsounds-rs { $version } está instalado, pero no se pudo iniciar: { $error }
 
 ## Diálogos de fallo e inicio (D-75). crash.log permanece en inglés.
 

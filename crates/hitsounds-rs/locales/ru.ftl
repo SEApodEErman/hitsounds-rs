@@ -1041,10 +1041,12 @@ update-error-archive-folders = архив содержит папки, кото�
 update-error-archive-name = архив содержит файл с небезопасным именем.
 update-error-archive-twice = один и тот же файл встречается в архиве дважды.
 update-error-archive-too-large = распакованный архив больше любого допустимого релиза.
+update-error-not-put-back = не удалось вернуть на место некоторые файлы: { $detail }. Уберите «.old» в конце их имён в папке hitsounds-rs.
 update-exit-title = Обновление hitsounds-rs
 update-exit-waiting = hitsounds-rs { $version } установится, когда будут закрыты все окна hitsounds-rs.
 update-exit-failed = Не удалось установить hitsounds-rs { $version }: { $error }
 update-exit-retry = hitsounds-rs попробует снова при следующем закрытии.
+update-exit-not-started = hitsounds-rs { $version } установлен, но не запустился: { $error }
 
 ## Диалоги сбоев и запуска (D-75). Сам файл crash.log остаётся на английском.
 

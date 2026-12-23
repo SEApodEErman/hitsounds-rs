@@ -1083,11 +1083,13 @@ update-error-archive-folders = the archive has folders, which the portable build
 update-error-archive-name = the archive has a file with an unsafe name.
 update-error-archive-twice = the archive has the same file twice.
 update-error-archive-too-large = the archive unpacks to more than any release does.
+update-error-not-put-back = some files could not be put back: { $detail }. Remove ".old" from the end of their names in the hitsounds-rs folder.
 # Title of the Windows dialog shown after the window has closed.
 update-exit-title = hitsounds-rs update
 update-exit-waiting = hitsounds-rs { $version } will install when every hitsounds-rs window is closed.
 update-exit-failed = hitsounds-rs { $version } could not be installed: { $error }
 update-exit-retry = hitsounds-rs will try again the next time it closes.
+update-exit-not-started = hitsounds-rs { $version } is installed, but could not be started: { $error }
 
 ## Crash and startup dialogs (D-75). crash.log itself stays in English.
 

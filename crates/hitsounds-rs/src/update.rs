@@ -608,7 +608,9 @@ const RELEASE_OLD_FILES: [&str; 12] = [
 ];
 
 /// Removes what a portable update left behind: the old files it renamed and its
-/// staging folder. Runs at startup, when the old exe is no longer running.
+/// staging folder. Runs at startup, when the old exe is no longer running. An old file
+/// whose new one is missing stays: an update that failed and couldn't put it back left
+/// the only copy there (D-213).
 pub fn tidy() {
     tidy_in(
         crate::worker::config_folder(),
@@ -642,6 +644,7 @@ fn tidy_in(
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_file()
+                && path.with_extension("").is_file()
                 && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
                     RELEASE_OLD_FILES
                         .iter()
@@ -679,21 +682,32 @@ pub fn apply_on_exit() {
         return;
     }
     let result = open_verified(&ready.file, &ready.sha256).and_then(|file| match ready.install {
-        Install::Installed => {
-            run_installer(&ready.file, file, relaunch).map_err(UpdateError::other)
-        }
+        Install::Installed => run_installer(&ready.file, file, relaunch)
+            .map(|()| None)
+            .map_err(UpdateError::other),
         Install::Portable => swap_portable(file, relaunch),
-        Install::Notify => Ok(()),
+        Install::Notify => Ok(None),
     });
-    if let Err(error) = result {
-        let failed = i18n::tf(
-            "update-exit-failed",
+    let said = |key: &str, error: String| {
+        i18n::tf(
+            key,
             &[
                 ("version", ready.version.as_str().into()),
-                ("error", error.text().into()),
+                ("error", error.into()),
             ],
-        );
-        message(&format!("{failed}\n\n{}", i18n::t("update-exit-retry")));
+        )
+    };
+    match result {
+        Ok(None) => {}
+        Ok(Some(error)) => message(&said("update-exit-not-started", error.to_string())),
+        Err(error) => {
+            let mut text = said("update-exit-failed", error.text());
+            // Files are missing until the user puts them back, so don't promise a retry.
+            if error.key != NOT_PUT_BACK {
+                text = format!("{text}\n\n{}", i18n::t("update-exit-retry"));
+            }
+            message(&text);
+        }
     }
 }
 
@@ -752,11 +766,27 @@ fn run_installer(setup: &Path, verified: fs::File, relaunch: bool) -> io::Result
 }
 
 #[cfg(windows)]
-/// Unpacks the portable archive next to the exe and swaps each file in by renaming
-/// the current one to `.old` (Windows allows renaming a running exe or loaded DLL).
-/// Any failure puts back the files already swapped.
-fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), UpdateError> {
+/// Updates the portable copy this exe runs from, and starts the new one when
+/// `relaunch`. See [`swap_and_start`].
+fn swap_portable(archive: fs::File, relaunch: bool) -> Result<Option<io::Error>, UpdateError> {
     let dir = exe_dir().ok_or(UpdateError::new("update-unavailable-folder"))?;
+    swap_and_start(&dir, archive, |exe| {
+        if relaunch {
+            std::process::Command::new(exe).spawn()?;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(any(windows, test))]
+/// Unpacks the portable archive in `dir`, swaps its files in ([`swap_files`]), then
+/// calls `start` with the new exe. The update is done once the files are swapped, so a
+/// `start` that fails is given back beside the success, not as a failed update (D-213).
+fn swap_and_start(
+    dir: &Path,
+    archive: impl Read + io::Seek,
+    start: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<Option<io::Error>, UpdateError> {
     let staging = dir.join(STAGING);
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(UpdateError::other)?;
@@ -771,37 +801,82 @@ fn swap_portable(archive: fs::File, relaunch: bool) -> Result<(), UpdateError> {
         let _ = fs::remove_dir_all(&staging);
         return Err(UpdateError::with("update-error-archive-no-exe", EXE));
     }
-    let mut swapped: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
-    let result = names.iter().try_for_each(|name| -> io::Result<()> {
-        let target = dir.join(name);
-        let old = dir.join(format!("{name}.old"));
-        let _ = fs::remove_file(&old);
-        let kept = if target.exists() {
-            fs::rename(&target, &old)?;
-            Some(old)
-        } else {
-            None
-        };
-        swapped.push((target.clone(), kept));
-        fs::rename(staging.join(name), &target)
-    });
-    if let Err(error) = result {
-        for (target, old) in swapped.into_iter().rev() {
-            let _ = fs::remove_file(&target);
-            if let Some(old) = old {
-                let _ = fs::rename(old, &target);
-            }
-        }
-        let _ = fs::remove_dir_all(&staging);
-        return Err(UpdateError::other(error));
-    }
+    let result = swap_files(dir, &staging, &names);
     let _ = fs::remove_dir_all(&staging);
-    if relaunch {
-        std::process::Command::new(dir.join(EXE))
-            .spawn()
-            .map_err(UpdateError::other)?;
+    result?;
+    Ok(start(&dir.join(EXE)).err())
+}
+
+/// The error of an update that failed and couldn't put every old file back.
+#[cfg(any(windows, test))]
+const NOT_PUT_BACK: &str = "update-error-not-put-back";
+
+#[cfg(any(windows, test))]
+/// One file an update is replacing.
+struct Swap {
+    /// Where the new file came from, and goes back to when the update fails.
+    staged: PathBuf,
+    target: PathBuf,
+    /// The file it replaces, renamed. `None` for a file the old version didn't have.
+    old: Option<PathBuf>,
+}
+
+#[cfg(any(windows, test))]
+/// Moves each of `names` from `staging` into `dir`, renaming the current file to `.old`
+/// first (Windows allows renaming a running exe or loaded DLL). Any failure puts back
+/// the files already swapped.
+fn swap_files(dir: &Path, staging: &Path, names: &[String]) -> Result<(), UpdateError> {
+    let mut swaps: Vec<Swap> = Vec::new();
+    let result = names.iter().try_for_each(|name| -> io::Result<()> {
+        let (staged, target) = (staging.join(name), dir.join(name));
+        let old = dir.join(format!("{name}.old"));
+        // The rename replaces an `.old` from before. With no current file, an `.old` is
+        // what an earlier failed update couldn't put back: the only copy, so keep it.
+        if target.exists() {
+            fs::rename(&target, &old)?;
+        }
+        let old = old.exists().then_some(old);
+        swaps.push(Swap {
+            staged: staged.clone(),
+            target: target.clone(),
+            old,
+        });
+        fs::rename(staged, target)
+    });
+    result.map_err(|error| {
+        let stuck = put_back(&swaps);
+        if stuck.is_empty() {
+            UpdateError::other(error)
+        } else {
+            UpdateError::with(NOT_PUT_BACK, format!("{error}; {}", stuck.join("; ")))
+        }
+    })
+}
+
+#[cfg(any(windows, test))]
+/// Undoes `swaps`, last first: each new file goes back to staging, then the old one to
+/// its place. Returns what could not be done, for the user. The old file stays under its
+/// `.old` name then, and [`tidy_in`] leaves it there.
+fn put_back(swaps: &[Swap]) -> Vec<String> {
+    let mut stuck = Vec::new();
+    for swap in swaps.iter().rev() {
+        let moved = if swap.target.exists() {
+            fs::rename(&swap.target, &swap.staged)
+        } else {
+            Ok(())
+        };
+        let done = match &swap.old {
+            // Tried even if the new file wouldn't move, since this replaces it.
+            Some(old) => fs::rename(old, &swap.target),
+            None => moved,
+        };
+        if let Err(error) = done {
+            let path = swap.old.as_ref().unwrap_or(&swap.target);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            stuck.push(format!("{name}: {error}"));
+        }
     }
-    Ok(())
+    stuck
 }
 
 #[cfg(any(windows, test))]
@@ -967,6 +1042,7 @@ mod tests {
             }
             fs::create_dir_all(exe.join(STAGING)).unwrap();
             fs::write(exe.join("onnxruntime.dll.old"), b"old").unwrap();
+            fs::write(exe.join("onnxruntime.dll"), b"new").unwrap();
             fs::write(exe.join("hitsounds-rs.exe"), b"exe").unwrap();
             fs::write(exe.join("unrelated.old"), b"mine").unwrap();
             tidy_in(
@@ -989,6 +1065,105 @@ mod tests {
             assert!(!config.join("updates").exists(), "windows {windows}");
             assert!(cache.is_dir());
         }
+    }
+
+    #[test]
+    fn tidy_keeps_an_old_file_whose_new_one_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path();
+        for name in [
+            "hitsounds-rs.exe",
+            "hitsounds-rs.exe.old",
+            "onnxruntime.dll.old",
+        ] {
+            fs::write(exe.join(name), name).unwrap();
+        }
+        tidy_in(None, None, Some(exe.to_path_buf()), true);
+        assert!(!exe.join("hitsounds-rs.exe.old").exists());
+        // A failed update left the only copy of the runtime here (D-213).
+        assert!(exe.join("onnxruntime.dll.old").is_file());
+    }
+
+    /// An app folder with `current` in it and the update's `new` files staged, each
+    /// holding `old <name>` or `new <name>`.
+    fn swap_folder(current: &[&str], new: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join(STAGING);
+        fs::create_dir(&staging).unwrap();
+        for name in current {
+            fs::write(dir.path().join(name), format!("old {name}")).unwrap();
+        }
+        for name in new {
+            fs::write(staging.join(name), format!("new {name}")).unwrap();
+        }
+        (dir, staging)
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_failed_swap_puts_every_old_file_back() {
+        // `b` was never unpacked, so the swap fails after `a` and `new.txt` are in.
+        let (dir, staging) = swap_folder(&["a", "b"], &["a", "new.txt"]);
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).ok();
+        let error = swap_files(dir.path(), &staging, &names(&["a", "new.txt", "b"])).unwrap_err();
+        assert_eq!(error.key, "update-error-other");
+        assert_eq!(read("a").as_deref(), Some("old a"));
+        assert_eq!(read("b").as_deref(), Some("old b"));
+        assert_eq!(read("new.txt"), None);
+        for old in ["a.old", "b.old", "new.txt.old"] {
+            assert_eq!(read(old), None, "{old}");
+        }
+        // The new files are back in staging, not deleted.
+        assert_eq!(fs::read(staging.join("a")).unwrap(), b"new a");
+        assert_eq!(fs::read(staging.join("new.txt")).unwrap(), b"new new.txt");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_put_back_is_named() {
+        let (dir, staging) = swap_folder(&["a"], &[]);
+        let swap = |name: &str| Swap {
+            staged: staging.join(name),
+            target: dir.path().join(name),
+            old: Some(dir.path().join(format!("{name}.old"))),
+        };
+        // Nothing is at `gone.old`, so it can't be moved. The rest still is.
+        fs::rename(dir.path().join("a"), dir.path().join("a.old")).unwrap();
+        let stuck = put_back(&[swap("a"), swap("gone")]);
+        assert_eq!(stuck.len(), 1, "{stuck:?}");
+        assert!(stuck[0].starts_with("gone.old: "), "{stuck:?}");
+        assert_eq!(fs::read(dir.path().join("a")).unwrap(), b"old a");
+    }
+
+    #[test]
+    fn a_swap_keeps_the_only_copy_an_earlier_failure_left() {
+        let (dir, staging) = swap_folder(&["a.old"], &["a"]);
+        // The second name fails, so `a` goes back to what the earlier update left.
+        assert!(swap_files(dir.path(), &staging, &names(&["a", "missing"])).is_err());
+        assert_eq!(fs::read(dir.path().join("a")).unwrap(), b"old a.old");
+    }
+
+    #[test]
+    fn an_update_that_cannot_start_the_new_version_is_still_an_update() {
+        let (dir, _) = swap_folder(&[EXE], &[]);
+        let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        zip.start_file(EXE, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        io::Write::write_all(&mut zip, b"new exe").unwrap();
+        let archive = zip.finish().unwrap();
+        let started = swap_and_start(dir.path(), archive, |exe| {
+            assert_eq!(
+                fs::read(exe).unwrap(),
+                b"new exe",
+                "swapped before it starts"
+            );
+            Err(io::Error::other("blocked"))
+        });
+        assert_eq!(started.unwrap().unwrap().to_string(), "blocked");
+        assert_eq!(fs::read(dir.path().join(EXE)).unwrap(), b"new exe");
+        assert!(!dir.path().join(STAGING).exists());
     }
 
     fn both(version: &str) -> [String; 2] {

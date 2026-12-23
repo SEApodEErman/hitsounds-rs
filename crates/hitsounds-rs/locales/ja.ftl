@@ -892,10 +892,12 @@ update-error-archive-folders = ポータブル版には存在しないはずの�
 update-error-archive-name = 安全でないファイル名がアーカイブに含まれています。
 update-error-archive-twice = アーカイブ内に同じファイルが重複しています。
 update-error-archive-too-large = アーカイブの展開サイズが通常の上限を超えています。
+update-error-not-put-back = 一部のファイルを元に戻せませんでした: { $detail }。hitsounds-rs フォルダーで、ファイル名の末尾の「.old」を削除してください。
 update-exit-title = hitsounds-rs アップデート
 update-exit-waiting = すべての hitsounds-rs ウィンドウを閉じると、hitsounds-rs { $version } がインストールされます。
 update-exit-failed = hitsounds-rs { $version } をインストールできませんでした: { $error }
 update-exit-retry = 次回の終了時に再度試行します。
+update-exit-not-started = hitsounds-rs { $version } はインストールされましたが、起動できませんでした: { $error }
 
 ## Crash and startup dialogs (D-75). crash.log itself stays in English.
 
