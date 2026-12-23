@@ -6,9 +6,10 @@ use crate::midi_import::{ColourFor, PendingImport};
 use crate::separation;
 use hs_core::Edit;
 use hs_core::paths::untrusted_message;
-use notify::{Event, EventKind, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// What reloading one linked MIDI file does or did (keysounds.md §12.12), for the toast.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -25,6 +26,30 @@ pub struct LinkReport {
     pub missing: usize,
     /// Sources the link has no mapping for, such as a new drum key.
     pub new_sources: usize,
+}
+
+/// How long to wait before watching a linked file's folder is tried again.
+const FIRST_RETRY: Duration = Duration::from_secs(2);
+/// The longest that wait gets, for a folder that stays away.
+const LAST_RETRY: Duration = Duration::from_secs(60);
+
+/// The watcher on the folders of the linked MIDI files (D-104).
+#[derive(Default)]
+pub(super) struct LinkWatch {
+    /// Held to keep watching: dropping it stops.
+    _watcher: Option<RecommendedWatcher>,
+    /// The files it was set up for.
+    paths: Vec<PathBuf>,
+    /// Set while a folder couldn't be watched, such as one on a drive that is away.
+    retry: Option<Retry>,
+}
+
+/// When to try a folder again. Links are looked at after every edit, and setting up a
+/// watcher starts a thread, so each failure in a row doubles the wait.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Retry {
+    at: Instant,
+    wait: Duration,
 }
 
 /// A link's file run through the stored import: its hash, the reload, and what it
@@ -63,8 +88,13 @@ impl Session {
     }
 
     /// Watches the folders of the linked files, and calls the change callback with the
-    /// file's path when one of them changes (D-104). Rebuilt only when the links do.
+    /// file's path when one of them changes (D-104). Rebuilt only when the links do, or
+    /// when a folder that couldn't be watched is due another try.
     pub(super) fn watch_links(&mut self) {
+        self.watch_links_at(Instant::now());
+    }
+
+    fn watch_links_at(&mut self, now: Instant) {
         let paths: Vec<PathBuf> = self
             .project
             .midi_links
@@ -72,11 +102,13 @@ impl Session {
             .map(|l| self.link_path(l))
             .filter(|p| self.trust.allows(p))
             .collect();
-        if paths == self.watched_links {
+        let same = paths == self.link_watch.paths;
+        let retry = self.link_watch.retry.filter(|_| same);
+        if same && retry.is_none_or(|r| now < r.at) {
             return;
         }
-        self.link_watcher = None;
-        self.watched_links.clear();
+        // The old watcher goes before the new one starts.
+        self.link_watch = LinkWatch::default();
         if paths.is_empty() {
             return;
         }
@@ -111,19 +143,23 @@ impl Session {
             dirs.sort();
             dirs.dedup();
             for dir in dirs {
-                // A missing folder is reported by the next check; keep retrying watch setup.
+                // A missing folder is reported by the next check, and tried again later.
                 if watcher.watch(dir, RecursiveMode::NonRecursive).is_err() {
                     all_watched = false;
                 }
             }
             watcher
         });
-        if let Ok(watcher) = watch {
-            self.link_watcher = Some(watcher);
-            if all_watched {
-                self.watched_links = paths;
-            }
-        }
+        let watcher = watch.ok();
+        let wait = retry.map_or(FIRST_RETRY, |r| (r.wait * 2).min(LAST_RETRY));
+        self.link_watch = LinkWatch {
+            retry: (watcher.is_none() || !all_watched).then_some(Retry {
+                at: now + wait,
+                wait,
+            }),
+            _watcher: watcher,
+            paths,
+        };
     }
 
     fn link_name(&self, index: usize) -> String {
@@ -318,5 +354,59 @@ impl Session {
         })?;
         self.link_warnings.clear();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_folder_is_tried_less_and_less_often_until_it_is_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mapset = root.path().join("mapset");
+        std::fs::create_dir(&mapset).unwrap();
+        std::fs::write(
+            mapset.join("a.osu"),
+            "osu file format v14\n\n[General]\nMode: 0\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let project = root.path().join("p");
+        let mut session = Session::create(Arc::new(|_| {}), &mapset, &project, None).unwrap();
+        let folder = root.path().join("away");
+        session.project.midi_links.push(hs_core::midi::MidiLink {
+            path: folder.join("song.mid"),
+            sha256: String::new(),
+            settings: hs_core::midi::ImportSettings::new(5.0),
+            mapping: Vec::new(),
+            produced: Vec::new(),
+        });
+
+        let start = Instant::now();
+        session.watch_links_at(start);
+        let mut retry = session.link_watch.retry.expect("the folder is missing");
+        assert_eq!(retry.wait, FIRST_RETRY);
+        for _ in 0..8 {
+            // An edit in the meantime starts nothing.
+            session.watch_links_at(retry.at - Duration::from_millis(1));
+            assert_eq!(session.link_watch.retry, Some(retry));
+            session.watch_links_at(retry.at);
+            let next = session.link_watch.retry.expect("still missing");
+            assert_eq!(next.wait, (retry.wait * 2).min(LAST_RETRY));
+            assert_eq!(next.at, retry.at + next.wait);
+            retry = next;
+        }
+        assert_eq!(retry.wait, LAST_RETRY);
+
+        std::fs::create_dir(&folder).unwrap();
+        session.watch_links_at(retry.at);
+        assert_eq!(session.link_watch.retry, None);
+        assert!(session.link_watch._watcher.is_some());
+
+        // Another link is watched at once, whatever the last one was waiting for.
+        std::fs::remove_dir(&folder).unwrap();
+        session.project.midi_links[0].path = root.path().join("song.mid");
+        session.watch_links_at(start);
+        assert_eq!(session.link_watch.retry, None);
     }
 }

@@ -75,9 +75,8 @@ pub struct Session {
     /// What the import summary reports beyond the import's own counts.
     pub import_status: ImportStatus,
     import_colour: ColourFor,
-    /// Watches the linked MIDI files (D-104) and the paths it watches.
-    link_watcher: Option<RecommendedWatcher>,
-    watched_links: Vec<PathBuf>,
+    /// Watches the linked MIDI files (D-104).
+    link_watch: links::LinkWatch,
     /// Linked files that are missing or don't parse, by link index; the link is kept
     /// and tried again when the file changes (keysounds.md §12.12).
     pub link_warnings: std::collections::BTreeMap<usize, Notice>,
@@ -186,8 +185,7 @@ impl Session {
             import_status: ImportStatus::default(),
             trimmed: None,
             import_colour: |_| "#4dd6c8",
-            link_watcher: None,
-            watched_links: Vec::new(),
+            link_watch: links::LinkWatch::default(),
             link_warnings: std::collections::BTreeMap::new(),
             trust,
             slider_plays: std::collections::BTreeMap::new(),
@@ -231,7 +229,7 @@ impl Session {
         self.trust = trust;
         self.library.set_trust(self.trust.clone());
         self.keysounds.set_trust(self.trust.clone());
-        self.watched_links.clear();
+        self.link_watch = links::LinkWatch::default();
         self.pending_export = None;
         self.sync_playback();
     }
@@ -439,7 +437,7 @@ impl Session {
         {
             self.active = None;
         }
-        self.watched_links.clear();
+        self.link_watch = links::LinkWatch::default();
         self.sync_playback();
     }
 
