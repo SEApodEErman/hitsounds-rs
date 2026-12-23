@@ -87,8 +87,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
   there is no audio device (D-209), with shorter wiki pages and new screenshots.
   **Project format 5**: 1.4.0 and older can't open a project saved by 1.5.0. A `1.4.0`
   install picks it up on every OS (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.5.0`; the user reviews the drafted notes and publishes,
-  then run `tools/publish-wiki.ps1`.
+- [x] Push `main` and tag `v1.5.0`; published, with the wiki.
 
 ## Planned milestones
 
