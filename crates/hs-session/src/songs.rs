@@ -212,7 +212,9 @@ pub fn scan(
         db: &|| {
             db.get_or_init(|| {
                 let bytes = std::fs::read(db_path.as_ref()?).ok()?;
-                osudb::read(&bytes).ok()
+                crate::catch_panic::catch("osu!.db", || osudb::read(&bytes))
+                    .ok()?
+                    .ok()
             })
             .as_ref()
         },
@@ -233,21 +235,25 @@ pub fn scan(
                         break;
                     }
                     let (name, path) = &folders[i];
-                    let mut found = Vec::new();
-                    let mut bad = 0;
-                    let osu = osu_files(path);
-                    if osu.is_empty() {
-                        // osu! also reads mapsets one folder further down, as packs unpack.
-                        for (folder, path) in subfolders(name, path) {
-                            if progress.cancel.load(Ordering::Relaxed) {
-                                break;
+                    let (found, bad) = guard_folder(|| {
+                        let mut found = Vec::new();
+                        let mut bad = 0;
+                        let osu = osu_files(path);
+                        if osu.is_empty() {
+                            // osu! also reads mapsets one folder further down, as packs
+                            // unpack.
+                            for (folder, path) in subfolders(name, path) {
+                                if progress.cancel.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let osu = osu_files(&path);
+                                add(&mut found, &mut bad, folder, &path, &osu, &source);
                             }
-                            let osu = osu_files(&path);
-                            add(&mut found, &mut bad, folder, &path, &osu, &source);
+                        } else {
+                            add(&mut found, &mut bad, name.clone(), path, &osu, &source);
                         }
-                    } else {
-                        add(&mut found, &mut bad, name.clone(), path, &osu, &source);
-                    }
+                        (found, bad)
+                    });
                     *results[i].lock().expect("one writer per folder") = found;
                     unreadable.fetch_add(bad, Ordering::Relaxed);
                     progress.done.fetch_add(1, Ordering::Relaxed);
@@ -267,6 +273,19 @@ pub fn scan(
             .collect(),
         unreadable: unreadable.into_inner(),
     })
+}
+
+/// Reads one folder of Songs, which counts as unreadable if that panics (D-130). The
+/// guard has to be here, on the thread that reads: it only covers its own thread.
+fn guard_folder(read: impl FnOnce() -> (Vec<MapsetEntry>, usize)) -> (Vec<MapsetEntry>, usize) {
+    crate::catch_panic::catch("The mapset", read).unwrap_or_else(|_| (Vec::new(), 1))
+}
+
+/// Runs a whole scan, so a panic outside [`guard_folder`] fails the scan and leaves the
+/// app open (D-130).
+fn guard_scan(scan: impl FnOnce() -> Result<SongIndex, String>) -> Result<SongIndex, String> {
+    crate::catch_panic::catch("The Songs folder", scan)
+        .unwrap_or_else(|_| Err("The mapset scan stopped unexpectedly.".into()))
 }
 
 type OsuDb = HashMap<String, Vec<osudb::DbBeatmap>>;
@@ -625,7 +644,7 @@ impl Scan {
         let spawned = std::thread::Builder::new()
             .name("hitsounds-rs-songs".into())
             .spawn(move || {
-                let scanned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let scanned = guard_scan(|| {
                     let scanned = scan(&thread_root, previous.as_deref(), &thread_progress);
                     if let (Ok(index), Some(cache)) = (&scanned, &cache)
                         && previous.as_deref() != Some(index)
@@ -634,8 +653,7 @@ impl Scan {
                         let _ = index.save(cache);
                     }
                     scanned
-                }))
-                .unwrap_or_else(|_| Err("The mapset scan stopped unexpectedly.".into()));
+                });
                 *thread_result.lock().unwrap_or_else(|e| e.into_inner()) = Some(scanned);
                 notify();
             });
@@ -1016,6 +1034,26 @@ mod tests {
             first.unreadable,
             std::fs::metadata(&cache).unwrap().len() / 1024,
         );
+    }
+
+    #[test]
+    fn a_panic_costs_one_folder_or_the_scan_inside_the_guard_the_crash_hook_asks() {
+        let index = |guarded: bool| SongIndex {
+            version: CACHE_VERSION,
+            root: PathBuf::new(),
+            mapsets: Vec::new(),
+            unreadable: usize::from(guarded),
+        };
+        let scanned = guard_scan(|| Ok(index(crate::catch_panic::active())));
+        assert_eq!(scanned.unwrap().unreadable, 1, "the scan is guarded");
+        assert_eq!(
+            guard_scan(|| panic!("a bug in the scan")).unwrap_err(),
+            "The mapset scan stopped unexpectedly."
+        );
+
+        let read = guard_folder(|| (Vec::new(), usize::from(crate::catch_panic::active()) * 7));
+        assert_eq!(read.1, 7, "each folder is guarded");
+        assert_eq!(guard_folder(|| panic!("a bug in one mapset")).1, 1);
     }
 
     #[test]

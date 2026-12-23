@@ -21,7 +21,12 @@ the app write outside its folders, reach the network or crash it.
 
 ## After the code review (2026-12-23)
 
-From a review of the whole codebase (user, 2026-12-23: fix what it found).
+From a review of the whole codebase (user, 2026-12-23: fix what it found). D-130 also got
+three fixes that change no decision: drum separation and the Songs scan now run inside its
+guard, which they didn't, so a panic there closed a release build; the Songs scan guards
+each folder on the thread that reads it, so one bad mapset counts as unreadable; and a
+SoundFont list that ends in the middle of a chunk is refused, since the reader took that
+chunk's size, up to 4 GiB, from past the end of the list, where nothing had checked it.
 
 | ID | Decision |
 |---|---|

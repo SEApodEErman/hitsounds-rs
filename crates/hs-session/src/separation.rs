@@ -337,12 +337,14 @@ impl Separation {
             .name("hs-separate".into())
             .spawn(move || {
                 let set = |s| *shared.lock().unwrap_or_else(|e| e.into_inner()) = s;
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // The guard, not a plain `catch_unwind`: the crash hook closes a release
+                // build on any panic it doesn't see the guard around (D-130).
+                let result = crate::catch_panic::catch("The drum separation", || {
                     request.run(&flag, &mut |stage| {
                         set(Status::Running(stage));
                         notify();
                     })
-                }))
+                })
                 .unwrap_or_else(|_| Err("Drum separation stopped unexpectedly.".into()));
                 set(Status::Done(result));
                 notify();
@@ -517,6 +519,44 @@ mod tests {
         };
         let err = short.run(&AtomicBool::new(false), &mut |_| {}).unwrap_err();
         assert!(err.contains("missing.dll"), "{err}");
+    }
+
+    /// Starts a separation of files that aren't there. `at_first` runs on its thread in
+    /// the first `notify`, which the work itself calls.
+    fn start_with(at_first: fn()) -> Result<SeparatedStem, String> {
+        let root = tempfile::tempdir().unwrap();
+        let request = Request {
+            root: root.path().to_path_buf(),
+            song: root.path().join("song.wav"),
+            model: root.path().join("drums.onnx"),
+            runtime: root.path().join("missing.dll"),
+            known: Vec::new(),
+        };
+        let first = AtomicBool::new(true);
+        let notify = move || {
+            if first.swap(false, Ordering::Relaxed) {
+                at_first();
+            }
+        };
+        let mut job = Separation::start(request, Arc::new(notify)).unwrap();
+        job.thread.take().unwrap().join().unwrap();
+        job.take_result().unwrap()
+    }
+
+    #[test]
+    fn a_panic_in_a_separation_fails_it_inside_the_guard_the_crash_hook_asks() {
+        static GUARDED: AtomicBool = AtomicBool::new(false);
+        let missing = start_with(|| {
+            GUARDED.store(crate::catch_panic::active(), Ordering::Relaxed);
+        });
+        assert!(missing.unwrap_err().contains("drums.onnx"));
+        assert!(GUARDED.load(Ordering::Relaxed));
+
+        let panicked = start_with(|| panic!("a bug in the separation"));
+        assert_eq!(
+            panicked.unwrap_err(),
+            "Drum separation stopped unexpectedly."
+        );
     }
 
     #[test]
