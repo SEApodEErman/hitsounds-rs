@@ -50,7 +50,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
   (D-181): 1.2.0 and older can't open a project saved by 1.3.0. A `1.2.0` install
   picks it up on every OS (unit test in `update.rs`).
 - [x] Push `main` and tag `v1.3.0`; published.
-- [ ] The hand checks under *Before release* in
+- [ ] The osu!stable check under *Checks* in
   [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) (the user may ship
   before them, as for v1.2.0).
 
@@ -105,8 +105,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
 |---|---|---|
 | macOS and Linux | [D-163 to D-170](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
 | Song overview seek bar (issue #3) and playhead lock (issue #4) | [D-172, D-194](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
-| Tester feedback after v1.2.0 (built, project format 4; hand checks to come) | [D-173 to D-181](decisions/tester-feedback-1-2.md) | [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) |
-| UX pass on the tester-feedback round (built; hand checks to come) | [D-182 to D-191](decisions/tester-feedback-1-2-ux.md) | [roadmap/tester-feedback-1-2-ux.md](roadmap/tester-feedback-1-2-ux.md) |
+| Tester feedback after v1.2.0 (built, project format 4; one osu!stable check to come) | [D-173 to D-181](decisions/tester-feedback-1-2.md) | [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) |
+| UX pass on the tester-feedback round (built and checked) | [D-182 to D-191](decisions/tester-feedback-1-2-ux.md) | [roadmap/tester-feedback-1-2-ux.md](roadmap/tester-feedback-1-2-ux.md) |
 | Large sample libraries (built; hand checks to come; for a tester with more than 20,000 samples) | [D-195 to D-199](decisions/large-libraries.md) | [roadmap/large-libraries.md](roadmap/large-libraries.md) |
 | v1.5.0 release (built, project format 5; hand checks to come): Default hitnormal, Sample shaping (>100 % gain, waveform, cut, speed), edge auto-scroll, precise volume entry, FL-style patterns | [D-202 to D-206](decisions/default-hitnormal.md) | [roadmap/v1-5-0.md](roadmap/v1-5-0.md) |
 

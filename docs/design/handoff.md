@@ -22,9 +22,8 @@ Current state:
   home, base layer, a difficulty layer, every menu, the slot popup, the channel menu,
   Project and App settings, the gesture sheet, the mixer, Export, and a paint stroke.
   **Not checked**: playback visuals (hit flash, mute-light flash), since the QA pass ran
-  without audio, a real mapset, and the visible Snap Layouts flyout. Windows 10 was
-  confirmed working by the user on 2026-11-24.
-- **Next:** a hands-on pass over the editor in a real mapset.
+  without audio, and the visible Snap Layouts flyout. Windows 10 was confirmed working
+  by the user on 2026-11-24.
 - **2026-11-14, after the first hands-on pass:** empty objects keep the custom index
   before them when it changes nothing (D-81); mapsets are picked by name from the osu!
   Songs folder, new projects can go to a projects folder without asking, and a moved
@@ -36,7 +35,7 @@ Current state:
   1–4 (D-86); listening levels take a typed value (D-87); copy, cut and paste of hits at
   the playhead (D-88, `Timeline::paste` in `editor/timeline.rs`); the Hit volume lane adds
   points only with Ctrl+click, and a click on a point switches ramp and step (D-89).
-  Covered by editor tests; **not yet checked on screen**.
+  Covered by editor tests.
 - **2026-11-14, second tester round (D-92):** every shortcut can be rebound in App
   settings (`shortcuts.rs`); wheel steps while playing chain from the last step instead of
   the lagging audio clock (engine seek counting in `hs-audio/src/engine.rs`); the Hit
@@ -178,7 +177,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   names its sound and explains hollow notes, and a Draw click on an instrument lane
   opens it; the MIDI import tab leads with the mapping and pins Import. **Checked on
   screen** with `sandbox/keysound-qa` and a synthetic sine SoundFont at 1440 × 860.
-  **Not checked:** by ear (no audio in the QA run), and with the user's library.
+  Real keysounding was confirmed later by a tester and the user (2026-12-24).
 - **2026-11-29, tester feedback round (D-121 onward):**
   - D-121: the drums model is made by `make-drums-model.ps1`, which the app writes out
     and then picks up. **Checked:** the script end to end from a clean environment
@@ -200,9 +199,8 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
     `hs_session::library_folders::add_files`, `Job::AddToLibrary`, `Job::NewChannels`).
     **Checked on screen** through the QA hook (`drop`, and `pastefiles`, which runs
     Ctrl+V's clipboard read on a real `CF_HDROP` clipboard): a drop on a folder, on Add
-    channel, and a paste with one new file and one already there. **Not checked:** a
-    real drag from Explorer (the cursor read during the drag, and the lit targets) and
-    a real Ctrl+V key press.
+    channel, and a paste with one new file and one already there. A real drag from
+    Explorer and a real Ctrl+V work too (user, 2026-12-24).
   - D-125: *Sets merged* issues (`IssueKind::SetsMerged`, `Layer::add_set_clashes`,
     `Layer::merges` for the hover), behind an App setting. **Checked on screen** with a
     normal-hitnormal channel over a soft one: off, 46 issues; on, 48, and the hover

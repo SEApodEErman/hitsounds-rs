@@ -10,10 +10,9 @@ Decisions: [decisions/tester-feedback-1-2.md](../decisions/tester-feedback-1-2.m
 - [x] Left and Right step the playhead a snap (D-174).
 
 ## Feature requests (built 2026-12-12)
-Each has a spec in `docs/design/` (§19 to §23) and decisions D-175 to D-181. Nothing
-here has been checked by hand in the running app or in osu!stable yet: that, and new
-screenshots for the wiki, come before the release that ships them. Their channel
-fields and patterns need project format 4 (D-181).
+Each has a spec in `docs/design/` (§19 to §23) and decisions D-175 to D-181. They were
+checked by hand in the app (user, 2026-12-24); the osu!stable check below remains. Their
+channel fields and patterns need project format 4 (D-181).
 
 - [x] **Resizable channel rows**: drag a row's bottom edge. Rows were a fixed
   `theme::ROW_HEIGHT` (30 pt); each channel now keeps its own height (D-176, §19.2).
@@ -45,14 +44,10 @@ fields and patterns need project format 4 (D-181).
   (D-182 to D-191): see
   [roadmap/tester-feedback-1-2-ux.md](tester-feedback-1-2-ux.md).
 
-## Before release
-- [ ] Hand checks in the running app on a real mapset copy: row tints and heights,
-  groups, the *when stacked* switch and lane marks, a level curve on the Hit volume
-  lane, trimmed loads, and making, moving, stretching and editing pattern clips.
-- [ ] Hand checks of the UX pass (D-182 to D-191): the pattern editor (ruler, pinned
-  names, drag painting, resize), clip colours and overlap bars, the Drop veil and
-  Mix in cap at several zooms, tall rows, state icons on the rack and mixer, the
-  mixer tint with a light custom colour, the group drop hint, and the trim toast.
+## Checks
+- [x] In the running app: row tints and heights, groups, the *when stacked* switch,
+  level curves, silence trimming and the UX pass (user, 2026-12-24). The pattern
+  clips and editor were rebuilt in v1.5.0 (D-206) and blind-tested there.
 - [ ] In osu!stable: an export with a *Mix in* hat (D-178) and a level curve (D-179),
   with beatmap hitsounds on and off.
 - [x] Screenshots for the wiki sections these changed (First project, Keysounds), plus

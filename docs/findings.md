@@ -336,8 +336,8 @@ leading frames and the trailing padding signalled by the affected song's LAME
 tag. A synthetic tagged MP3 matched the same rule. A synthetic MP3 without the
 tag kept its full frame count with option 68 enabled. hitsounds-rs uses Symphonia's
 packet trim metadata to follow this timing in both Song and Stem monitoring
-(D-26, D-73). This was verified against decoded PCM. In-game playback was
-unverified.
+(D-26, D-73). This was verified against decoded PCM, and the user finds MP3 songs in
+sync in osu! (2026-12-24, by ear).
 
 For the affected song, 829 identifiable drum transients matched the original
 sample for sample. The first full-mix attack loses much of its level during
@@ -359,7 +359,7 @@ per-packet trims and cuts the track's delay and padding at the ends only.
 
 Verified against decoded PCM: the installed BASS 2.4.15.2, called with stable's stream
 flags, ffmpeg and hitsounds-rs all gave the song's 14,450,295 frames, matching to within
-4e-7. **Unverified:** the in-game sync was not measured, only reported by ear.
+4e-7. The user finds Ogg songs in sync in osu! too (2026-12-24, by ear, not measured).
 
 ## 12. The Songs folder and `osu!.db` (D-82)
 

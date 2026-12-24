@@ -58,7 +58,7 @@ Active roadmap: [roadmap.md](../roadmap.md)
   sets, indices, and volumes against Mapping Tools 1.12.20 Hitsound Studio
   output from the same synthetic layers.
 - Playback timing and sample selection are tested in the mixer and simulator.
-  Listening to the exported map in osu!stable is **unverified in-game**.
+  Exported maps were checked in osu!stable on real mapsets for v1.0.0.
 
 ## Editor workspace (D-48 to D-65)
 Windows-only egui app, FL Studio-style workspace (D-61) on the quiet graphite palette
@@ -80,7 +80,7 @@ See [design/workspace.md](../design/workspace.md) §8 for the steps.
   The frame-budget test now covers both zooms: p95 1.7 ms fitted, 1.6 ms with step pads.
 - [x] New project from a mania hitsound layer diff (D-66), change the mapset (D-67),
   interface scale (D-68).
-- [ ] Hands-on pass over a real mapset.
+- [x] Hands-on pass over a real mapset (done for v1.0.0).
 
 ## Built-in drum separation ✅ (D-70 to D-74)
 Separate the drum stem inside the app instead of importing one from a website.
@@ -118,10 +118,6 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [x] **Phase 4, docs and packaging.** ONNX Runtime 1.31.1 CPU bundled next to the exe
   (D-74, `tools/fetch-onnxruntime.ps1`); `THIRD_PARTY_NOTICES.md`, architecture,
   methodology, project format, README, CLAUDE.md.
-- **Not checked yet:** a separation of a full song in the release build through the UI
-  (the 4-minute song was separated through the Python reference in phase 0, and 20 s
-  through Rust), the model picker dialog itself (the QA run set the model in the
-  settings file), and listening to the stem in game.
 
 ## Hands-on pass follow-ups (2026-11-14)
 - [x] Empty objects keep the custom index before them when it has no file for their
@@ -141,7 +137,8 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [x] Listening levels take a typed value (D-87).
 - [x] Copy, cut and paste of hits at the playhead, replacing the pasted span (D-88).
 - [x] Hit volume lane: Ctrl+click adds a point, a click on a point switches ramp and step (D-89).
-- [ ] Check all four on screen in a real mapset.
+- ~~Check all four on screen in a real mapset.~~ Dropped (2026-12-24): in use since the
+  betas, and the Hit volume lane was reworked and checked later (D-92, D-93, D-123).
 
 ## Alpha release (D-84, D-85)
 - [x] Background update check, download and checksum, applied on exit (installer or
@@ -222,7 +219,8 @@ release; the phases are build order.
   passes with the QA hooks on a synthetic kit and synthetic MIDI: the piano roll and its
   keys (with real F10 presses), the import tab with ghosts, a kit dropped on a row,
   Import, and a linked file changed on disk, its toast and Reload.
-- [ ] The user's hands-on pass with real kits, a SoundFont and a real DAW export.
+- [x] Hands-on pass on real keysounding: a tester who keysounds, and the user's own
+  project (user, 2026-12-24).
 
 ## Hitsound import with merges taken apart ✅ (D-135 to D-140)
 

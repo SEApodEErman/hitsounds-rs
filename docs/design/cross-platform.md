@@ -222,9 +222,8 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
   - optionally, the `.osz` association in the prefix's `system.reg`
 - `songs_dir_of` joins the `BeatmapDirectory` value directly. Under Wine it is a
   Windows path (`Z:\home\…\Songs`), which must go through `<prefix>/dosdevices/z:`.
-- **Unverified:** the prefix locations, the `BeatmapDirectory` styles, and whether
-  osu! under Wine saves `.osu` files in place or by rename (the file-watcher events
-  differ). Record what we confirm in `findings.md`.
+- **Unverified:** whether osu! under Wine saves `.osu` files in place or by rename (the
+  file-watcher events differ). Record what we confirm in `findings.md`.
 
 ### 17.6 Audio
 

@@ -27,4 +27,4 @@ Fixes issue #3 (D-172) and issue #4 (D-194).
   pressed bookmark) without touching the transport.
 - [x] Hint bar reads *Move the view* while locked; strings in all six locales.
 - [x] Tests in `editor/tests.rs`: view only, playback left running, bookmark centred.
-- [ ] Check by hand in the app, then close issue #4 once a release has it.
+- [x] Close issue #4 once a release has it (v1.3.2, closed 2026-12-18).

@@ -14,20 +14,19 @@ Active roadmap: [roadmap.md](../roadmap.md) · Spec: [design/cross-platform.md](
 - **Phase 3b is closed for Linux by decision** (D-164 amended): it keeps the stock frame.
 - **Phase 3b (macOS) and Phase 7 are built** (2026-12-12): the traffic lights in the
   top bar, the `.dmg`, the AppImage, the release jobs and the update notice. The
-  AppImage was built and started under WSLg. Nothing of the macOS side has run on a
-  real Mac yet, and the release jobs run in full only on a tag.
+  AppImage was built and started under WSLg. The release jobs have run on every tag
+  since v1.2.0, and a tester has run the published `.dmg` build on a Mac.
 - **v1.2.0 ships without waiting for the hand checks** (user, 2026-12-12; it replaced a 1.1.1 patch). Run them on the published build; a problem they find goes in a 1.2.1.
+- **The `.dmg` is checked.** A tester on macOS 27.2 (2026-12-18): the 1.3.1 app
+  bounced in the Dock with no prompt, held at `_dyld_start` by syspolicyd/XProtect;
+  *Open Anyway* did not help, and removing the quarantine flag (`xattr -dr`, with
+  Terminal allowed under App Management) did. The release notes and wiki give that
+  step.
 - **Hand checks still owed:**
   - **The macOS title bar:** the traffic lights sit centred in the top bar at 80 %,
     100 % and 150 % UI scale, and after resizing and leaving full screen; the menus
     still open from a click near the top edge; the empty bar drags the window and a
     double-click zooms it; files dropped on a row land under the pointer.
-  - **The `.dmg`:** it opens, the app drags to Applications, and *Open Anyway* in
-    Privacy & Security lets it start (unverified on macOS 15 and later). A tester on
-    macOS 27.2 (2026-12-18): the 1.3.1 app bounced in the Dock with no prompt, held at
-    `_dyld_start` by syspolicyd/XProtect; *Open Anyway* did not help, and removing
-    the quarantine flag (`xattr -dr`, with Terminal allowed under App Management) did.
-    The release notes and wiki now give that step.
   - **Quit on macOS with unsaved changes:** Cmd+Q, Quit from the menu bar and the Dock,
     and a logout, answering *Cancel*, *Discard changes* and *Save and continue*
     (`NSTerminateLater`, §17.9). Never run on a real Mac yet.
@@ -101,8 +100,8 @@ and §17.15 lists what is settled.
   --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings` pass on
   Windows (NTFS) and in WSL Ubuntu on ext4, and the export, core and session crates
   pass with the temp folder on `/mnt/c`, an NTFS mount that ignores case under Linux.
-  CI is green on Windows, macOS (APFS) and Linux. The Wine and Wine-prefix behaviour is
-  still **unverified** (Phase 4); edge cases left open are in the [Backlog](#backlog).
+  CI is green on Windows, macOS (APFS) and Linux. Edge cases left open are in the
+  [Backlog](#backlog).
 - [x] **Phase 2, compiles everywhere (§17.11, §17.6).**
   - Remove the `cfg(windows)` gates and add `platform/` with no-op versions.
   - Fix the Cargo features (`eframe` x11/wayland, `rfd` portal) and `build.rs`
@@ -316,7 +315,7 @@ and §17.15 lists what is settled.
   machine (Phase 8):** running `make-drums-model.sh` end-to-end and separating drums
   on Apple Silicon and Linux aarch64.
 - [x] **Phase 7, packaging and updates (§17.11, D-169, D-170).** Built 2026-12-12
-  (§17.11): every item below. The `.dmg` and a tagged release run are unverified.
+  (§17.11): every item below. Tagged releases and the `.dmg` have worked since.
   - An ad-hoc-signed `.app` in a `.dmg`, with `Info.plist`/`.icns`.
   - An AppImage (static runtime, glibc 2.35 floor) with a `.desktop` file.
   - `package.sh` and debug symbols for each OS.

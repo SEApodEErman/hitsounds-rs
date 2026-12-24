@@ -19,12 +19,8 @@ tests, in all six languages: part A in `94ae80d` to `fabd74a`, part B and D-191 
 trimming* became *Choose again without trimming…*, since a channel keeps only its
 project copy (D-189, design §22.1a).
 
-Nothing here has been seen in the running app yet. Before the release that ships it,
-add to the hand checks in [tester-feedback-1-2.md](tester-feedback-1-2.md) *Before
-release*: the pattern editor (ruler, pinned names, drag painting, resize), clip colours
-and overlap bars, the Drop veil and Mix in cap at several zooms, tall rows, state icons
-on the rack and mixer, the mixer tint with a light custom colour, the group drop hint,
-and the trim toast.
+Checked by hand in the running app (user, 2026-12-24). v1.5.0 rebuilt the pattern clips
+and editor after this (D-206).
 
 ## A. Bugs: fix without asking (after confirming)
 - [x] **Pattern Length field deletes steps while you type** (blocker). `clips.rs` about
