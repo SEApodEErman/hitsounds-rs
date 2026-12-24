@@ -46,6 +46,17 @@ pub fn is_drive_root(path: &std::path::Path) -> bool {
         || (cfg!(target_os = "macos") && path.parent() == Some(std::path::Path::new("/Volumes")))
 }
 
+/// A wall-clock time in the user's time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
 /// How often the app refused a quit the OS was waiting on, recorded on the calling
 /// thread for the app's tests. Every OS's `refuse_quit` notes a call here in test
 /// builds, so the tests can check the app's side of the exchange on any OS. There is
@@ -66,15 +77,4 @@ pub(crate) mod quit_answers {
     pub fn take() -> usize {
         REFUSALS.replace(0)
     }
-}
-
-/// A wall-clock time in the user's time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LocalTime {
-    pub year: i32,
-    pub month: u32,
-    pub day: u32,
-    pub hour: u32,
-    pub minute: u32,
-    pub second: u32,
 }

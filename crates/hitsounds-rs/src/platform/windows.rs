@@ -284,7 +284,7 @@ pub fn scale_factor() -> Option<f32> {
     let hwnd = STATE.with_borrow(|s| s.as_ref().map(|s| s.hwnd))?;
     // SAFETY: as in `restore_rect`.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
-    (dpi > 0).then(|| dpi as f32 / 96.0)
+    (dpi > 0).then_some(dpi as f32 / 96.0)
 }
 
 pub fn maximize_hovered() -> bool {
