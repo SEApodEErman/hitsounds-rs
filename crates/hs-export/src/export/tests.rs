@@ -247,6 +247,7 @@ fn hitsound_only_export_isolated_and_includes_song_and_tick_circle() {
         .unwrap();
     assert_eq!(circle.kind, osu_format::HitObjectKind::Circle);
     assert_eq!(circle.hit_sample.index, 100);
+    assert_new_combos_without_stacking(&doc);
     assert!(report.out_dir.join("drum-hitnormal100.wav").is_file());
     assert!(report.out_dir.join("audio.wav").is_file());
     assert_eq!(fs::read_to_string(fixture.map()).unwrap(), MAP);
@@ -322,7 +323,7 @@ fn export_digest(plan: &ExportPlan) -> u64 {
     hash
 }
 
-/// A base hitsound difficulty as it was written before D-214: the template's (missing)
+/// A difficulty made for hitsounds alone as it was written before D-214: the template's (missing)
 /// stack leniency, and a new combo on the first circle only.
 fn before_d_214(text: &str) -> String {
     let text = text.replacen("StackLeniency: 0\r\n", "", 1);
@@ -365,9 +366,11 @@ fn a_format_4_project_exports_bit_for_bit_as_before() {
         "{:?}",
         hitsound_only.problems
     );
-    // Only the base difficulty's stack leniency and new combos changed since (D-214).
-    let base = hitsound_only.diffs.iter_mut().find(|d| d.base).unwrap();
-    base.updated = before_d_214(&base.updated);
+    // Only the stack leniency and new combos of both files changed since (D-214).
+    assert_eq!(hitsound_only.diffs.len(), 2);
+    for diff in &mut hitsound_only.diffs {
+        diff.updated = before_d_214(&diff.updated);
+    }
     assert_eq!(export_digest(&hitsound_only), 0xdf08_193e_1abf_4e4c);
 }
 
@@ -1324,6 +1327,19 @@ fn base_document_drops_events_and_objects_but_keeps_its_sections_apart() {
     );
 }
 
+/// D-214: a new combo on every hit and no stacking, as Mapping Tools writes it.
+fn assert_new_combos_without_stacking(doc: &OsuDocument) {
+    assert_eq!(doc.value("General", "StackLeniency"), Some("0"));
+    let lines = &doc.section("HitObjects").unwrap().lines;
+    assert!(
+        lines
+            .iter()
+            .filter(|line| !line.is_empty())
+            .all(|line| line.split(',').nth(3) == Some("5")),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn base_document_never_stacks_its_circles() {
     // D-214: the template's own value is replaced, and a missing one is added.
@@ -1381,18 +1397,7 @@ fn base_hitsound_difficulty_is_written_beside_untouched_difficulties() {
             .iter()
             .all(|o| o.hit_sample.normal_set == SampleSet::Drum)
     );
-    // D-214: a new combo on every hit and no stacking, as Mapping Tools writes it.
-    assert_eq!(doc.value("General", "StackLeniency"), Some("0"));
-    let section = doc.section("HitObjects").unwrap();
-    assert!(
-        section
-            .lines
-            .iter()
-            .filter(|line| !line.is_empty())
-            .all(|line| line.split(',').nth(3) == Some("5")),
-        "{:?}",
-        section.lines
-    );
+    assert_new_combos_without_stacking(&doc);
     let sample = &plan.samples[0].name;
     assert!(mapset.join(sample).is_file(), "{sample}");
     let manifest = Manifest::load(&fixture.root);

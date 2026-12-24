@@ -38,7 +38,7 @@ file in `docs/decisions/` and one row below. After adding a decision, run
 | D-207 | A mixed sample keeps its exact 1 % volume in the export instead of 5 % steps; fixes from the v1.5.0 blind test | [decisions/timeline-qol.md](decisions/timeline-qol.md) |
 | D-208 | Every release ships the licences of everything compiled into it: generated `THIRD_PARTY_LICENSES.txt`, checked in CI; font licences in the macOS and Linux packages | [decisions/releases-and-feedback.md](decisions/releases-and-feedback.md) |
 | D-209 | No audio device, or one that doesn't answer: the project opens with a *No sound* warning and only playing fails | [decisions/releases-and-feedback.md](decisions/releases-and-feedback.md) |
-| D-214 | The base hitsound difficulty has stack leniency 0 and a new combo on every hit, as Mapping Tools writes it | [decisions/releases-and-feedback.md](decisions/releases-and-feedback.md) |
+| D-214 | The base hitsound difficulty and hitsound-only copies have stack leniency 0 and a new combo on every hit, as Mapping Tools writes it | [decisions/releases-and-feedback.md](decisions/releases-and-feedback.md) |
 
 ## Answered questions
 

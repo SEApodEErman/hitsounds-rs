@@ -31,7 +31,8 @@ pub(super) fn base_file_name(template: &str) -> String {
 }
 
 /// A copy of the difficulty holding nothing but its timing and one circle per hit,
-/// for mappers who copy hitsounds by hand (D-19).
+/// for mappers who copy hitsounds by hand (D-19). Every circle starts a combo and nothing
+/// stacks, as in [`base_document`] (D-214).
 pub(super) fn hitsound_only(
     written: &OsuDocument,
     timeline: &DiffTimeline,
@@ -62,10 +63,8 @@ pub(super) fn hitsound_only(
     circles.sort_by_key(|circle| circle.0);
     let lines = circles
         .iter()
-        .enumerate()
-        .map(|(i, &(time, flags, set, addition, index, volume))| {
-            let kind = if i == 0 { 5 } else { 1 };
-            format!("256,192,{time},{kind},{flags},{set}:{addition}:{index}:{volume}:")
+        .map(|&(time, flags, set, addition, index, volume)| {
+            format!("256,192,{time},5,{flags},{set}:{addition}:{index}:{volume}:")
         })
         .collect();
     if let Some(section) = doc.section_mut("HitObjects") {
@@ -74,6 +73,7 @@ pub(super) fn hitsound_only(
     if let Some(section) = doc.section_mut("Events") {
         section.replace_lines(vec![String::new()]);
     }
+    no_stacking(&mut doc);
     rename(&mut doc, |version| format!("{version} (hitsounds)"));
     let out_file = match file.rsplit_once('.') {
         Some((stem, ext)) if stem.ends_with(']') => {

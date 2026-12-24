@@ -77,4 +77,4 @@ Getting builds to alpha testers and keeping them current without a reinstall.
 
 | ID | Decision |
 |---|---|
-| D-214 | **The base hitsound difficulty has stack leniency 0 and a new combo on every hit** (user, 2026-12-24; refines D-95), as Mapping Tools' Hitsound Studio writes its hitsound difficulty. All its circles sit on one spot, so with the template's stack leniency osu! shifted close ones apart as a stack, and only the first started a combo. `[General] StackLeniency` is now always `0`, added when the template has none. Hitsound-only copies are unchanged. Covered by tests; not loaded in osu! yet. |
+| D-214 | **The base hitsound difficulty and hitsound-only copies have stack leniency 0 and a new combo on every hit** (user, 2026-12-24; refines D-19 and D-95), as Mapping Tools' Hitsound Studio writes its hitsound difficulty. All their circles sit on one spot, so with the template's stack leniency osu! shifted close ones apart as a stack, and only the first started a combo. `[General] StackLeniency` is now always `0`, added when the template has none. Covered by tests; not loaded in osu! yet. |
