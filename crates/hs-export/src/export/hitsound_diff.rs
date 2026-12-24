@@ -180,16 +180,15 @@ pub(super) fn base_template(
 /// The base layer as a difficulty of its own (D-95): the template's settings and timing,
 /// no storyboard or breaks, and one circle per base-layer moment, as in a hitsound
 /// difficulty made by hand. Its hitsounds are then applied like any difficulty's.
+///
+/// Every circle starts a combo and nothing stacks, as in Mapping Tools' Hitsound Studio
+/// export: the circles share one spot, so stacking would only shift them (D-214).
 pub(super) fn base_document(template: &OsuDocument, timeline: &DiffTimeline) -> OsuDocument {
     let mut doc = template.clone();
     let circles = timeline
         .edges
         .iter()
-        .enumerate()
-        .map(|(i, edge)| {
-            let kind = if i == 0 { 5 } else { 1 };
-            format!("256,192,{},{kind},0,0:0:0:0:", edge.time)
-        })
+        .map(|edge| format!("256,192,{},5,0,0:0:0:0:", edge.time))
         .collect();
     if let Some(section) = doc.section_mut("HitObjects") {
         section.replace_lines(circles);
@@ -198,6 +197,32 @@ pub(super) fn base_document(template: &OsuDocument, timeline: &DiffTimeline) -> 
         // Keep the blank line that separates it from the next section.
         section.replace_lines(vec![String::new()]);
     }
+    no_stacking(&mut doc);
     rename(&mut doc, |_| BASE_VERSION.into());
     doc
+}
+
+/// Sets `[General] StackLeniency` to 0, adding the line when the template has none, since
+/// osu! would then use its own default.
+fn no_stacking(doc: &mut OsuDocument) {
+    const LINE: &str = "StackLeniency: 0";
+    let Some(section) = doc.section_mut("General") else {
+        return;
+    };
+    let mut lines = section.lines.clone();
+    let is_key = |line: &String| {
+        line.split_once(':')
+            .is_some_and(|(key, _)| key.trim() == "StackLeniency")
+    };
+    if let Some(line) = lines.iter_mut().find(|line| is_key(line)) {
+        *line = LINE.into();
+    } else {
+        // Before the blank line that separates it from the next section.
+        let end = lines
+            .iter()
+            .rposition(|line| !line.trim().is_empty())
+            .map_or(0, |last| last + 1);
+        lines.insert(end, LINE.into());
+    }
+    section.replace_lines(lines);
 }

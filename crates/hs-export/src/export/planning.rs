@@ -534,7 +534,12 @@ fn prepare_base<'a>(
     direct: bool,
     out: &mut ExportPlan,
 ) -> Option<Prepared<'a>> {
-    let plan = DiffPlan::for_base(project, Some(&template.timeline));
+    let mut plan = DiffPlan::for_base(project, Some(&template.timeline));
+    // Every circle is written as a new combo (D-214), and the read-back check compares
+    // combo numbers too.
+    for edge in &mut plan.timeline.edges {
+        edge.combo_number = 1;
+    }
     let file = base_file_name(&template.file);
     // Ours, if it is the file this export writes, under its own spelling of the name.
     // osu! reads names by `name_key`, so that is the test, as it is for samples.

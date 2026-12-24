@@ -5,6 +5,7 @@ Each ID links to the file with the whole decision and its reasons.
 
 | ID | Decision |
 |---|---|
+| [D-214](releases-and-feedback.md) | The base hitsound difficulty has stack leniency 0 and a new combo on every hit |
 | [D-213](security.md) | A failed portable update loses nothing and says what it couldn't undo |
 | [D-212](security.md) | A hitsound import that can't copy a sample imports nothing, and tries again next time |
 | [D-211](security.md) | A kit's names are made plain when it is scanned |

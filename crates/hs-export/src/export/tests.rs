@@ -322,6 +322,24 @@ fn export_digest(plan: &ExportPlan) -> u64 {
     hash
 }
 
+/// A base hitsound difficulty as it was written before D-214: the template's (missing)
+/// stack leniency, and a new combo on the first circle only.
+fn before_d_214(text: &str) -> String {
+    let text = text.replacen("StackLeniency: 0\r\n", "", 1);
+    let (head, objects) = text.split_once("[HitObjects]\r\n").unwrap();
+    let (first, rest) = objects.split_once("\r\n").unwrap();
+    let rest: String = rest
+        .split_inclusive("\r\n")
+        .map(|line| {
+            let mut fields: Vec<&str> = line.split(',').collect();
+            assert_eq!(fields[3], "5");
+            fields[3] = "1";
+            fields.join(",")
+        })
+        .collect();
+    format!("{head}[HitObjects]\r\n{first}\r\n{rest}")
+}
+
 #[test]
 fn a_format_4_project_exports_bit_for_bit_as_before() {
     // D-202: the digests are of this export made by the format-4 build (1a65c2d),
@@ -341,12 +359,15 @@ fn a_format_4_project_exports_bit_for_bit_as_before() {
     assert_eq!(export_digest(&direct), 0xe2d1_be18_856d_aa04);
     fixture.project.export.write_mode = WriteMode::HitsoundOnly;
     fixture.project.export.base_hitsound_diff = true;
-    let hitsound_only = fixture.plan();
+    let mut hitsound_only = fixture.plan();
     assert!(
         hitsound_only.problems.is_empty(),
         "{:?}",
         hitsound_only.problems
     );
+    // Only the base difficulty's stack leniency and new combos changed since (D-214).
+    let base = hitsound_only.diffs.iter_mut().find(|d| d.base).unwrap();
+    base.updated = before_d_214(&base.updated);
     assert_eq!(export_digest(&hitsound_only), 0xdf08_193e_1abf_4e4c);
 }
 
@@ -1299,8 +1320,32 @@ fn base_document_drops_events_and_objects_but_keeps_its_sections_apart() {
     }
     assert_eq!(
         base_document(&template, &timeline).serialize(),
-        "osu file format v14\r\n\r\n[Metadata]\r\nVersion:Hitsounds (base layer)\r\nBeatmapID:0\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,0,75,1,0\r\n\r\n[HitObjects]\r\n256,192,500,5,0,0:0:0:0:\r\n256,192,750,1,0,0:0:0:0:\r\n"
+        "osu file format v14\r\n\r\n[Metadata]\r\nVersion:Hitsounds (base layer)\r\nBeatmapID:0\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,0,75,1,0\r\n\r\n[HitObjects]\r\n256,192,500,5,0,0:0:0:0:\r\n256,192,750,5,0,0:0:0:0:\r\n"
     );
+}
+
+#[test]
+fn base_document_never_stacks_its_circles() {
+    // D-214: the template's own value is replaced, and a missing one is added.
+    for (general, expected) in [
+        (
+            "StackLeniency: 0.7\r\nMode: 0\r\n",
+            "StackLeniency: 0\r\nMode: 0\r\n",
+        ),
+        ("Mode: 0\r\n", "Mode: 0\r\nStackLeniency: 0\r\n"),
+    ] {
+        let text = |general: &str| {
+            format!("osu file format v14\r\n\r\n[General]\r\n{general}\r\n[HitObjects]\r\n")
+        };
+        assert_eq!(
+            base_document(
+                &OsuDocument::parse(&text(general)),
+                &DiffTimeline::default()
+            )
+            .serialize(),
+            text(expected)
+        );
+    }
 }
 
 #[test]
@@ -1335,6 +1380,18 @@ fn base_hitsound_difficulty_is_written_beside_untouched_difficulties() {
         objects
             .iter()
             .all(|o| o.hit_sample.normal_set == SampleSet::Drum)
+    );
+    // D-214: a new combo on every hit and no stacking, as Mapping Tools writes it.
+    assert_eq!(doc.value("General", "StackLeniency"), Some("0"));
+    let section = doc.section("HitObjects").unwrap();
+    assert!(
+        section
+            .lines
+            .iter()
+            .filter(|line| !line.is_empty())
+            .all(|line| line.split(',').nth(3) == Some("5")),
+        "{:?}",
+        section.lines
     );
     let sample = &plan.samples[0].name;
     assert!(mapset.join(sample).is_file(), "{sample}");

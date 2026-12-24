@@ -72,3 +72,9 @@ Getting builds to alpha testers and keeping them current without a reinstall.
 | ID | Decision |
 |---|---|
 | D-209 | **No audio device means a warning, not a broken app** (user, 2026-12-22). Opening a project waited without a limit for the driver to open the output device, so a driver that never answered left the project opening forever. The app now waits 5 s, then goes on without sound; closing a project waits at most 2 s for a stuck driver. A thread left behind closes the stream itself if the driver comes back. With no sound, everything but playing works: moving the playhead and changing the speed, the levels or *keep pitch* used to fail too, and the levels weren't saved. The warning says *No sound*, why, and that reopening the project tries again. The app doesn't retry by itself, because the project's audio is converted to the device's sample rate when it opens. |
+
+## Base hitsound difficulty, as Mapping Tools writes it (2026-12-24)
+
+| ID | Decision |
+|---|---|
+| D-214 | **The base hitsound difficulty has stack leniency 0 and a new combo on every hit** (user, 2026-12-24; refines D-95), as Mapping Tools' Hitsound Studio writes its hitsound difficulty. All its circles sit on one spot, so with the template's stack leniency osu! shifted close ones apart as a stack, and only the first started a combo. `[General] StackLeniency` is now always `0`, added when the template has none. Hitsound-only copies are unchanged. Covered by tests; not loaded in osu! yet. |
