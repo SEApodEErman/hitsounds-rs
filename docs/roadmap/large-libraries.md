@@ -3,7 +3,7 @@
 Index: [roadmap.md](../roadmap.md) · Decisions: [decisions/large-libraries.md](../decisions/large-libraries.md) · Spec: [design/large-libraries.md](../design/large-libraries.md)
 
 For a tester whose library holds more than 20,000 samples (D-195 to D-199). Built on
-`main` on 2026-12-19, not pushed; the hand checks below remain.
+`main` on 2026-12-19, released in v1.4.0 and checked by hand (2026-12-24).
 
 ## 1. Listing model (D-197)
 
@@ -144,9 +144,6 @@ For a tester whose library holds more than 20,000 samples (D-195 to D-199). Buil
   thread, and the folder rows show at once, so nothing waits on it; decoding names
   without a `String` each and skipping kit detection until the check would bring it
   down.
-- [ ] By hand: the tester's library opens, lists every file, and its index size is
-  noted here.
-- [ ] By hand: Stop and Resume on a slow drive, a drive root's question, a USB stick
-  (exFAT) with Rescan.
+- [x] By hand: the tester's library, and slow and USB drives (user, 2026-12-24).
 - [x] Wiki: *Setting Up* covers Recent, Favourites, search in a folder, Alt+click and
   Rescan.

@@ -118,6 +118,8 @@ Separate the drum stem inside the app instead of importing one from a website.
 - [x] **Phase 4, docs and packaging.** ONNX Runtime 1.31.1 CPU bundled next to the exe
   (D-74, `tools/fetch-onnxruntime.ps1`); `THIRD_PARTY_NOTICES.md`, architecture,
   methodology, project format, README, CLAUDE.md.
+- **Not checked yet:** separating the drums of a full song in the release build through
+  the UI, and the model picker dialog itself.
 
 ## Hands-on pass follow-ups (2026-11-14)
 - [x] Empty objects keep the custom index before them when it has no file for their

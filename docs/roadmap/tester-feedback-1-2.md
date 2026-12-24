@@ -11,8 +11,8 @@ Decisions: [decisions/tester-feedback-1-2.md](../decisions/tester-feedback-1-2.m
 
 ## Feature requests (built 2026-12-12)
 Each has a spec in `docs/design/` (§19 to §23) and decisions D-175 to D-181. They were
-checked by hand in the app (user, 2026-12-24); the osu!stable check below remains. Their
-channel fields and patterns need project format 4 (D-181).
+checked by hand in the app and in osu!stable (user, 2026-12-24). Their channel fields
+and patterns need project format 4 (D-181).
 
 - [x] **Resizable channel rows**: drag a row's bottom edge. Rows were a fixed
   `theme::ROW_HEIGHT` (30 pt); each channel now keeps its own height (D-176, §19.2).
@@ -48,7 +48,7 @@ channel fields and patterns need project format 4 (D-181).
 - [x] In the running app: row tints and heights, groups, the *when stacked* switch,
   level curves, silence trimming and the UX pass (user, 2026-12-24). The pattern
   clips and editor were rebuilt in v1.5.0 (D-206) and blind-tested there.
-- [ ] In osu!stable: an export with a *Mix in* hat (D-178) and a level curve (D-179),
-  with beatmap hitsounds on and off.
+- [x] In osu!stable: an export with a *Mix in* hat (D-178) and a level curve (D-179),
+  with beatmap hitsounds on and off (user, 2026-12-24).
 - [x] Screenshots for the wiki sections these changed (First project, Keysounds), plus
   keysound folding (D-192) and the song audio chooser (D-193), 2026-12-13.

@@ -235,9 +235,8 @@ copying.
    Filling a custom `<set>-hitnormal<index>` slot on indices ridden by empty objects
    (or across all exported indices in Hitsound-only / Base diff export) and optionally
    mixing the default hitnormal underneath explicit hitnormal channels in `resolve()`
-   follow §1–§2's lookup and hierarchy rules. **Unverified in game:** real-mapset
-   playback of filled custom-index default hitnormal slots and merged hitnormals in
-   osu!stable.
+   follow §1–§2's lookup and hierarchy rules. Both work in osu!stable (user,
+   2026-12-24).
 
 ## 9. Editor conventions hitsounds-rs mirrors (UI only)
 
@@ -302,10 +301,9 @@ turns a Hitsound Preview Helper style difficulty into channels. Verified unless 
 
 - **Ogg Vorbis samples.** osu! loads them through BASS like WAV. libvorbis output decodes
   to exactly the input length with the onset in place (tested with hs-audio's decoder
-  in `hs_export::encode`). **Unverified in game:** that BASS decodes them with
-  the same alignment, and that 32-bit float WAVs are converted to 16-bit on load (BASS
-  documents this for `BASS_SampleLoad` without `BASS_SAMPLE_FLOAT`, which stable doesn't
-  pass).
+  in `hs_export::encode`). Ogg and 32-bit float WAV samples play fine in osu!stable
+  (user, 2026-12-24, by ear). BASS documents that it converts float WAVs to 16-bit on load
+  for `BASS_SampleLoad` without `BASS_SAMPLE_FLOAT`, which stable doesn't pass.
 
 **What the importer keeps.** Each distinct sound (slot, mapset file or skin, note
 volume) becomes one channel, in column order. Greenline volume becomes step points of
@@ -457,9 +455,9 @@ layout cited elsewhere in this file). It uses NAudio's `MidiFile`.
   can reach it: a 2 s sample retriggered every 200 ms has 10 playbacks due at once,
   so the oldest 2 are cut. The preview applies the same limit, and the Difficulty
   review lists the moments it cuts (*Cut short*, D-108 (9)).
-- **unverified:** whether stable plays 32-bit float or 32-bit integer PCM WAVs. The
+- 32-bit float WAVs play in stable (§10). **Unverified:** 32-bit integer PCM WAVs. The
   user converted such keysounds to 16-bit by hand before using them. hitsounds-rs
-  never writes them anyway: export writes 16-bit by default (D-69), and *Same as
+  never writes integer ones: export writes 16-bit by default (D-69), and *Same as
   source* writes kit keys and renders as 16-bit PCM WAV (OQ-12, answered). So no
   hitsounds-rs output depends on the answer.
 

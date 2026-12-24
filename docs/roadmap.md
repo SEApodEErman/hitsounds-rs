@@ -50,9 +50,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
   (D-181): 1.2.0 and older can't open a project saved by 1.3.0. A `1.2.0` install
   picks it up on every OS (unit test in `update.rs`).
 - [x] Push `main` and tag `v1.3.0`; published.
-- [ ] The osu!stable check under *Checks* in
-  [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) (the user may ship
-  before them, as for v1.2.0).
+- [x] The checks in
+  [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) (2026-12-24).
 
 ## v1.3.1 hotfix
 - [x] Version `1.3.1` (2026-12-13): keeps piano roll drags active through note previews,
@@ -77,8 +76,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
   mouse wheel (D-200) and the mascot app icon (D-201). Same project format 4 as 1.3.0.
   A `1.3.2` install picks it up on every OS (unit test in `update.rs`).
 - [x] Push `main` and tag `v1.4.0`; published.
-- [ ] The hand checks in [roadmap/large-libraries.md](roadmap/large-libraries.md) (the
-  user may ship before them, as for v1.2.0).
+- [x] The hand checks in [roadmap/large-libraries.md](roadmap/large-libraries.md)
+  (2026-12-24).
 
 ## v1.5.0 release
 - [x] Version `1.5.0` (2026-12-22): a custom default hitnormal and fallback (D-202),
@@ -105,10 +104,10 @@ Active and planned milestones live here; each larger planned feature gets its ow
 |---|---|---|
 | macOS and Linux | [D-163 to D-170](decisions/cross-platform.md) | [roadmap/cross-platform.md](roadmap/cross-platform.md) |
 | Song overview seek bar (issue #3) and playhead lock (issue #4) | [D-172, D-194](decisions/song-overview.md) | [roadmap/song-overview.md](roadmap/song-overview.md) |
-| Tester feedback after v1.2.0 (built, project format 4; one osu!stable check to come) | [D-173 to D-181](decisions/tester-feedback-1-2.md) | [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) |
+| Tester feedback after v1.2.0 (built and checked, project format 4) | [D-173 to D-181](decisions/tester-feedback-1-2.md) | [roadmap/tester-feedback-1-2.md](roadmap/tester-feedback-1-2.md) |
 | UX pass on the tester-feedback round (built and checked) | [D-182 to D-191](decisions/tester-feedback-1-2-ux.md) | [roadmap/tester-feedback-1-2-ux.md](roadmap/tester-feedback-1-2-ux.md) |
-| Large sample libraries (built; hand checks to come; for a tester with more than 20,000 samples) | [D-195 to D-199](decisions/large-libraries.md) | [roadmap/large-libraries.md](roadmap/large-libraries.md) |
-| v1.5.0 release (built, project format 5; hand checks to come): Default hitnormal, Sample shaping (>100 % gain, waveform, cut, speed), edge auto-scroll, precise volume entry, FL-style patterns | [D-202 to D-206](decisions/default-hitnormal.md) | [roadmap/v1-5-0.md](roadmap/v1-5-0.md) |
+| Large sample libraries (built and checked; for a tester with more than 20,000 samples) | [D-195 to D-199](decisions/large-libraries.md) | [roadmap/large-libraries.md](roadmap/large-libraries.md) |
+| v1.5.0 release (built and checked, project format 5): Default hitnormal, Sample shaping (>100 % gain, waveform, cut, speed), edge auto-scroll, precise volume entry, FL-style patterns | [D-202 to D-206](decisions/default-hitnormal.md) | [roadmap/v1-5-0.md](roadmap/v1-5-0.md) |
 
 **The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
 user's choice). The macOS title bar and packaging are built too; they go out in

@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/large-libraries.md](../decisions/large-libraries.md) · Checklist: [roadmap/large-libraries.md](../roadmap/large-libraries.md)
 
-Status: **built** (D-195 to D-199) on `main`; the hand checks in the checklist remain.
+Status: **built** (D-195 to D-199) on `main`, and checked by hand.
 Reviewed 2026-12-19 by a second model, and the build again on 2026-12-20; both reviews'
 findings are folded in. §24.7 says what was measured.
 

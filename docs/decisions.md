@@ -14,7 +14,7 @@ file in `docs/decisions/` and one row below. After adding a decision, run
 |---|---|---|
 | D-01 to D-47 | Core model, osu! semantics, merging, multi-diff, audio, storage, MVP feedback | [decisions/core-and-mvp.md](decisions/core-and-mvp.md) |
 | D-48 to D-69 | `hs-session`, quiet graphite palette, FL-style workspace, mania import, mapset change, scale, WAV/OGG export | [decisions/editor-workspace.md](decisions/editor-workspace.md) |
-| D-70 to D-74 | Built-in HT-Demucs FT drum separation and ONNX Runtime | [decisions/drum-separation.md](decisions/drum-separation.md) |
+| D-70 to D-74, D-215 | Built-in HT-Demucs FT drum separation and ONNX Runtime; drums only | [decisions/drum-separation.md](decisions/drum-separation.md) |
 | D-75 to D-95 | Crash reports, rename, listening levels, lone additions, empty-object indices, mapset picker, auto-updater, tester feedback (keys, copy/paste, WSOLA, Hit volume, base diff) | [decisions/releases-and-feedback.md](decisions/releases-and-feedback.md) |
 | D-96 to D-118 | Keysounds, instrument channels, piano roll, kits, SoundFonts, MIDI import, linked reload, format 2, Ogg decode fix, new-user pass | [decisions/keysounds-and-midi.md](decisions/keysounds-and-midi.md) |
 | D-119 to D-125 | Difficulty removals following moves/deletes, drums model script, kept playhead, step volume curve, Explorer drop/paste, set-merge review | [decisions/beta-feedback.md](decisions/beta-feedback.md) |

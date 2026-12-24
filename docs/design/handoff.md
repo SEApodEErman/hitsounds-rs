@@ -21,9 +21,8 @@ Current state:
 - **Checked on screen** with the synthetic smoke project at 1440 × 860 and 960 × 600:
   home, base layer, a difficulty layer, every menu, the slot popup, the channel menu,
   Project and App settings, the gesture sheet, the mixer, Export, and a paint stroke.
-  **Not checked**: playback visuals (hit flash, mute-light flash), since the QA pass ran
-  without audio, and the visible Snap Layouts flyout. Windows 10 was confirmed working
-  by the user on 2026-11-24.
+  **Not checked**: the visible Snap Layouts flyout. Windows 10 was confirmed working by
+  the user on 2026-11-24, and the playback flashes on 2026-12-24.
 - **2026-11-14, after the first hands-on pass:** empty objects keep the custom index
   before them when it changes nothing (D-81); mapsets are picked by name from the osu!
   Songs folder, new projects can go to a projects folder without asking, and a moved
@@ -43,8 +42,8 @@ Current state:
   hint, and the waveform is neutral grey; the waveform can be hidden (button beside
   Follow, View menu, palette). **Checked on screen** with the synthetic demo
   (`tools/demo-mapset`) at 1440 × 860: the lane, hiding the waveform, the shortcut
-  list, a rebind with a conflict, and the rebound key playing. **Not checked by ear**:
-  wheel steps during real playback (covered by an editor test with a lagging clock).
+  list, a rebind with a conflict, and the rebound key playing. Wheel
+  steps during real playback work too (user, 2026-12-24).
 - **2026-11-15, Hit volume readout (D-93):** hovering the lane shows the value in a
   bubble at the curve (the point under the pointer, or the curve where the pointer is),
   and a double-click on a point opens a typed-value field over it. A click's ramp/step
@@ -58,7 +57,8 @@ Current state:
   Copier. **Checked on screen** with the synthetic demo at 1440 × 860: leaving Hard out
   and adding the base difficulty rebuilt the preview and renamed the write button; the
   written file landed in the mapset, and the editor's layer strip did not list it.
-  **Not checked** in osu! or with Hitsound Copier.
+  **Not checked** in osu! or with Hitsound Copier since D-214 changed its stack leniency
+  and combos.
 - **Debug-only QA hooks** in `app.rs` and `main.rs`: `HITSOUNDS_RS_QA_INPUT` (a file with
   one pointer, key or wheel event per write), `HITSOUNDS_RS_QA_CAPTURE` (a file naming the
   PNG to write) and `HITSOUNDS_RS_QA_SIZE` (`960x600`). They are compiled out of release
