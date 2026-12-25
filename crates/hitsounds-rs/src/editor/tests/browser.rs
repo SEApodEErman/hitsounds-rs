@@ -529,3 +529,53 @@ fn ctrl_v_pastes_files_only_into_the_library() {
     h.run_steps(3);
     assert_eq!(paste(&mut h).len(), 1);
 }
+
+#[test]
+fn escape_in_samples_search_clears_without_deselecting_timeline() {
+    use hs_session::library_folders::LibraryFolder;
+    let root = PathBuf::from("Library");
+    let listing = LibraryFolder::from_paths(
+        &root,
+        ["Pack/kick.wav".to_owned(), "Other/snare.wav".to_owned()],
+    );
+    let mut h = workspace(Fixture::new(1), crate::editor::Editor::new(None));
+    h.state_mut().state.settings.library.push(root);
+    h.state_mut().state.library = Some(Arc::new(vec![Arc::new(listing)]));
+    let hit = (1, 500);
+    h.state_mut().editor.timeline.selection.insert(hit);
+    h.run_steps(3);
+
+    h.get_by_label_contains(" Pack").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("in Pack").is_some());
+    h.event(Event::Text("kick".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("kick.wav").is_some());
+
+    // First Esc clears the query, keeping the scope, focus, and timeline selection.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("in Pack").is_some());
+    assert!(h.state().editor.browser_has_focus());
+    assert!(h.state().editor.timeline.selection.contains(&hit));
+
+    // Second Esc drops the scope chip, still keeping focus and timeline selection.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("in Pack").is_none());
+    assert!(h.state().editor.browser_has_focus());
+    assert!(h.state().editor.timeline.selection.contains(&hit));
+
+    // Third Esc leaves the empty search box without clearing the timeline selection.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().editor.browser_has_focus());
+    assert!(h.state().editor.timeline.selection.contains(&hit));
+
+    // Once focus has left the search box, Esc clears the timeline selection again.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().editor.timeline.selection.is_empty());
+}

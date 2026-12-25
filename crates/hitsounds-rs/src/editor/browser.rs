@@ -14,7 +14,7 @@ use crate::{
     widgets,
     worker::{Job, Snapshot},
 };
-use eframe::egui::{self, Button, Id, Key, Modifiers, Pos2, Rect, TextEdit, Ui};
+use eframe::egui::{self, Button, EventFilter, Id, Key, Modifiers, Pos2, Rect, TextEdit, Ui};
 use egui_phosphor::regular as icons;
 use hs_core::{Channel, PatternId};
 use hs_session::library_folders::Libraries;
@@ -288,6 +288,19 @@ impl Browser {
             && search_focused
             && self.selected_row.is_some()
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        // Esc clears the query, then any folder scope, then leaves the box without
+        // reaching the timeline to drop its hit selection.
+        if search_focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if !self.query.is_empty() {
+                self.query.clear();
+                dirty = true;
+            } else if self.scope.is_some() {
+                self.scope = None;
+                dirty = true;
+            } else {
+                ui.memory_mut(|memory| memory.surrender_focus(search_id()));
+            }
+        }
         // Backspace in an empty box drops the folder chip.
         if search_focused
             && self.query.is_empty()
@@ -335,6 +348,19 @@ impl Browser {
                     .desired_width(ui.available_width()),
             );
             dirty |= search.changed();
+            // egui drops a text box's focus on Esc before widgets run, which would let
+            // the editor consume Esc to clear its selection instead.
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    search.id,
+                    EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                        ..Default::default()
+                    },
+                );
+            });
         });
         if dirty {
             self.rebuild();
