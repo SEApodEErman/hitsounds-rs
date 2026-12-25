@@ -42,6 +42,7 @@ fn project_settings_fit_in_every_language() {
             library: None,
             library_status: Vec::new(),
             soundfonts: Arc::default(),
+            templates: Arc::default(),
         };
         let mut logo = None;
         let mut modal = Harness::builder().with_size(size).build_ui(move |ui| {
@@ -120,6 +121,7 @@ fn project_settings_modal_at(
         library: None,
         library_status: Vec::new(),
         soundfonts: Arc::default(),
+        templates: Arc::default(),
     };
     let mut logo = None;
     let mut h = Harness::builder().with_size(size).build_ui_state(

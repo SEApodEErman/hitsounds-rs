@@ -1,15 +1,19 @@
 //! Channel groups: a group's header row, and adding, naming and reordering (D-177).
 
 use super::{ChannelRack, DragItem, row::STATE_MARK};
-use crate::editor::timeline::{Canvas, edit};
+use crate::editor::{
+    template_menu::can_save,
+    timeline::{Canvas, edit},
+};
 use crate::{
+    app::Intent,
     i18n, theme as t,
     views::Emit,
     widgets::{self, Hint},
-    worker::ProjectView,
+    worker::{Job, ProjectView},
 };
 use eframe::egui::{
-    self, Align2, CursorIcon, FontId, Id, Painter, Rect, Response, Sense, Ui, WidgetInfo,
+    self, Align2, Button, CursorIcon, FontId, Id, Painter, Rect, Response, Sense, Ui, WidgetInfo,
     WidgetType, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
@@ -143,12 +147,13 @@ impl ChannelRack {
             };
             widgets::hint(ui.ctx(), hint);
         }
-        self.group_menu(&response, id, group, emit);
+        self.group_menu(&response, view, id, group, emit);
     }
 
     fn group_menu(
         &mut self,
         response: &Response,
+        view: &ProjectView,
         id: GroupId,
         group: &ChannelGroup,
         emit: Emit<'_>,
@@ -173,6 +178,12 @@ impl ChannelRack {
             }
             if ui.button(i18n::t("rail-rename")).clicked() {
                 rename = true;
+                ui.close();
+            }
+            // D-216: one group is a setup of its own.
+            let save = Button::new(i18n::t("rail-save-group-template"));
+            if ui.add_enabled(can_save(view, Some(id)), save).clicked() {
+                emit(Intent::Job(Job::SaveTemplate { group: Some(id) }));
                 ui.close();
             }
             ui.separator();

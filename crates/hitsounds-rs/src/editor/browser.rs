@@ -30,6 +30,7 @@ mod keyboard;
 mod listing;
 mod pattern_list;
 mod rows;
+mod template_list;
 use actions::add_files;
 pub(super) use actions::kit_path;
 use listing::{Found, same_listing};
@@ -164,18 +165,20 @@ pub struct Browser {
     /// The dock's area while it shows the library, for drops and pastes: the other tabs
     /// take no files.
     panel: Option<Rect>,
-    /// Samples or Patterns (D-206).
     pub(crate) tab: BrowserTab,
     /// A pattern being renamed in the Patterns list.
     renaming: Option<widgets::InlineRename<PatternId>>,
+    templates: template_list::TemplateList,
 }
 
-/// The Browser's two lists (D-206): the sample library, or the project's patterns.
+/// The Browser's lists: the sample library, the project's patterns (D-206) and the
+/// hitsound templates (D-216).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BrowserTab {
     #[default]
     Samples,
     Patterns,
+    Templates,
 }
 
 impl Browser {

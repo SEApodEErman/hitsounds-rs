@@ -54,6 +54,7 @@ fn snapshot() -> Snapshot {
         library: None,
         library_status: Vec::new(),
         soundfonts: Default::default(),
+        templates: Default::default(),
     }
 }
 

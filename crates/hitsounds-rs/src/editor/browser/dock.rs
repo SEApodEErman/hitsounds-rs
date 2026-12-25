@@ -2,7 +2,9 @@
 //! the list under it (D-206, D-216).
 
 use super::{Browser, BrowserTab};
-use crate::editor::{EditorAction, Panel, dock_heading, timeline::Timeline};
+use crate::editor::{
+    EditorAction, Panel, dock_heading, template_menu::can_save, timeline::Timeline,
+};
 use crate::{
     app::Intent,
     i18n, theme as t,
@@ -33,6 +35,7 @@ impl Browser {
         let close = dock_heading(ui, &Panel::Browser.label(), |ui| match self.tab {
             BrowserTab::Samples => self.sample_buttons(ui, ready, emit),
             BrowserTab::Patterns => pattern_buttons(ui, view, ready, emit),
+            BrowserTab::Templates => template_buttons(ui, view, ready, emit),
         });
         match self.tabs(ui) {
             BrowserTab::Samples => {
@@ -49,6 +52,9 @@ impl Browser {
                     emit,
                 );
             }
+            BrowserTab::Templates => {
+                self.template_list(ui, &state.templates, view, ready, emit);
+            }
         }
         close
     }
@@ -62,18 +68,20 @@ impl Browser {
         self.nav_ids.clear();
     }
 
-    /// The `Samples | Patterns` switch at the top of the Browser (D-206), and the list
-    /// it shows.
+    /// The `Samples | Patterns | Templates` switch at the top of the Browser, and the list
+    /// it shows (D-206, D-216).
     pub(crate) fn tabs(&mut self, ui: &mut Ui) -> BrowserTab {
         let words = [
             ("browser-tab-samples", "browser-tab-samples-hint"),
             ("browser-tab-patterns", "browser-tab-patterns-hint"),
+            ("browser-tab-templates", "browser-tab-templates-hint"),
         ]
         .map(|(label, hint)| (i18n::t(label), i18n::t(hint)));
         let mut segments = Vec::new();
         for ((value, icon), (label, hint)) in [
             (BrowserTab::Samples, icons::WAVEFORM),
             (BrowserTab::Patterns, icons::REPEAT),
+            (BrowserTab::Templates, icons::ROWS),
         ]
         .into_iter()
         .zip(&words)
@@ -122,6 +130,22 @@ fn pattern_buttons(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>)
     ui.add_enabled_ui(ready && view.layer.file.is_none(), |ui| {
         if t::icon_button(ui, icons::PLUS, &i18n::t("browser-new-pattern")).clicked() {
             emit(Intent::Editor(EditorAction::NewPattern));
+        }
+    });
+}
+
+fn template_buttons(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>) {
+    ui.add_enabled_ui(ready, |ui| {
+        if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("template-rescan")).clicked() {
+            emit(Intent::Job(Job::RescanTemplates));
+        }
+    });
+    if t::icon_button(ui, icons::FOLDER_OPEN, &i18n::t("template-open-folder")).clicked() {
+        emit(Intent::OpenTemplates);
+    }
+    ui.add_enabled_ui(ready && can_save(view, None), |ui| {
+        if t::icon_button(ui, icons::FLOPPY_DISK, &i18n::t("template-save-setup")).clicked() {
+            emit(Intent::Job(Job::SaveTemplate { group: None }));
         }
     });
 }

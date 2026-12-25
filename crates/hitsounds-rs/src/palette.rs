@@ -5,24 +5,25 @@
 
 use crate::{
     app::{Dialog, Intent},
-    editor::{EditorAction, Panel, Tool},
+    editor::{EditorAction, Panel, Tool, template_menu},
     i18n::{self, Locale},
     shortcuts::{self, Shortcut},
     theme as t,
     views::Emit,
-    worker::{Job, ProjectView},
+    worker::{Job, ProjectView, TemplateSource},
 };
 use eframe::egui::{
     self, Align2, Button, Context, Id, Key, Modifiers, RichText, ScrollArea, TextEdit, vec2,
 };
 use egui_phosphor::regular as icons;
 use fluent_bundle::FluentValue;
-use hs_core::project::Monitor;
+use hs_core::{BuiltinTemplate, project::Monitor};
+use hs_session::template_folder::SavedTemplate;
 
 const MAX_LIST_HEIGHT: f32 = 340.0;
 
 pub struct Command {
-    label: String,
+    pub(crate) label: String,
     /// The English label, when the active language's differs, so English searches
     /// still find the command (D-153).
     english: Option<String>,
@@ -168,6 +169,8 @@ pub struct Offer<'a> {
     pub smaller: Option<f32>,
     /// Listening levels, for the mute commands (D-77).
     pub levels: hs_session::Levels,
+    /// The user's hitsound templates (D-216).
+    pub templates: &'a [SavedTemplate],
     /// The workspace's selection and channel, while the editor is on screen.
     pub editor: Option<crate::editor::Status>,
 }
@@ -324,12 +327,7 @@ pub fn commands(cx: &Offer<'_>) -> Vec<Command> {
         icons::PLUS,
         Intent::Job(Job::AddChannel),
     ));
-    list.push(Command::text(
-        "palette-add-starter-kit",
-        "",
-        icons::PLUS,
-        Intent::Job(Job::AddStarterKit),
-    ));
+    template_commands(cx, project, &mut list);
     list.push(Command::text(
         "palette-next-bookmark",
         shortcuts::label(Shortcut::NextBookmark),
@@ -578,6 +576,48 @@ fn channel_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Comman
             Intent::Editor(EditorAction::EditLevel(Some(channel.id))),
         ));
     }
+}
+
+/// Adding each hitsound template, saving the setup as one, and reading the folder again
+/// (D-216).
+fn template_commands(cx: &Offer<'_>, project: &ProjectView, list: &mut Vec<Command>) {
+    for builtin in BuiltinTemplate::ALL {
+        let english = match builtin {
+            BuiltinTemplate::StarterDrumKit => i18n::t_en("template-starter-kit"),
+        };
+        list.push(Command::args_en(
+            "palette-add-template",
+            &[("template", template_menu::builtin_name(builtin).into())],
+            &[("template", english.into())],
+            "",
+            icons::PLUS,
+            template_menu::add(TemplateSource::Builtin(builtin)),
+        ));
+    }
+    for saved in cx.templates {
+        let name = template_menu::shown_name(&saved.template.name, &saved.dir);
+        list.push(Command::args(
+            "palette-add-template",
+            &[("template", name.into())],
+            "",
+            icons::PLUS,
+            template_menu::add(TemplateSource::Saved(saved.dir.clone())),
+        ));
+    }
+    if template_menu::can_save(project, None) {
+        list.push(Command::text(
+            "palette-save-template",
+            "",
+            icons::FLOPPY_DISK,
+            Intent::Job(Job::SaveTemplate { group: None }),
+        ));
+    }
+    list.push(Command::text(
+        "palette-rescan-templates",
+        "",
+        icons::ARROWS_CLOCKWISE,
+        Intent::Job(Job::RescanTemplates),
+    ));
 }
 
 /// Patterns and the Clips strip (D-181, D-206).
@@ -961,6 +1001,7 @@ mod tests {
             larger: Some(1.1),
             smaller: None,
             levels: hs_session::Levels::default(),
+            templates: &[],
             editor: None,
         };
         let labels: Vec<_> = commands(&cx).into_iter().map(|c| c.label).collect();
@@ -985,6 +1026,7 @@ mod tests {
             larger: None,
             smaller: None,
             levels: hs_session::Levels::default(),
+            templates: &[],
             editor: None,
         };
         let list = commands(&cx);
@@ -1027,6 +1069,7 @@ mod tests {
             larger: Some(1.1),
             smaller: None,
             levels: hs_session::Levels::default(),
+            templates: &[],
             editor: None,
         };
         // A synthetic catalog, so the test doesn't depend on the shipped translations.
@@ -1114,6 +1157,7 @@ mod tests {
             larger: Some(1.1),
             smaller: None,
             levels: hs_session::Levels::default(),
+            templates: &[],
             editor: None,
         };
         let list = commands(&cx);
@@ -1138,6 +1182,7 @@ mod tests {
                         larger: Some(1.1),
                         smaller: None,
                         levels: hs_session::Levels::default(),
+                        templates: &[],
                         editor: None,
                     };
                     let mut intents = Vec::new();

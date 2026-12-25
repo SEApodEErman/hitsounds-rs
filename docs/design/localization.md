@@ -203,8 +203,9 @@ What shipped, where it differs from or adds to the plan above.
   it; `cjk_glyphs_centre_on_the_latin_line` checks the glyphs centre within 0.05 em at
   body, title and heading sizes (they were 1.5 px low at 13 px).
 - **Starter drum kit names stay English.** They come from
-  `hs_core::channel::starter_drum_kit()` and are saved in the project as channel
-  names, so a project reads the same whoever opens it.
+  `hs_core::Template::starter_drum_kit()` and are saved in the project as channel
+  names, so a project reads the same whoever opens it. The kit's own title in the
+  Browser and the menus is translated (D-216).
 - **Core boundary (D-48):** `hs_session::Notice` and `hs_export::Notice` are structured
   enums that `notice_text.rs` maps to Fluent keys. `update::UpdateError` keeps an
   `update-error-*` key plus any detail the system wrote, and formats only when shown,

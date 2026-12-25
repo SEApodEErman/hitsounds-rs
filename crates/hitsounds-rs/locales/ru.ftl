@@ -77,7 +77,6 @@ menu-paste-at-the-playhead = Вставить в позицию курсора
 menu-place-hit-at-the-playhead = Поставить удар в позицию курсора
 menu-group-selected-notes-into-moments = Сгруппировать ноты в моменты
 menu-add-channel = Добавить канал
-menu-add-starter-drum-kit = Добавить базовый набор ударных
 menu-rename-selected-channel = Переименовать канал
 menu-view = Вид
 menu-zoom-in = Приблизить
@@ -653,7 +652,6 @@ palette-previous-issue = Предыдущая проблема
 palette-edit-base-layer = Редактировать базовый слой
 palette-edit-volume-curve = Изменить кривую громкости: { $channel }
 palette-add-channel = Добавить канал
-palette-add-starter-kit = Добавить базовый набор ударных
 palette-next-bookmark = Следующая закладка
 palette-previous-bookmark = Предыдущая закладка
 palette-export = Обзор и экспорт
@@ -1799,7 +1797,6 @@ rail-slot-help = Строки — наборы сэмплов, столбцы �
 ## Меню «Добавить канал» (D-115, D-155), меню наборов, SoundFont и контекстное меню канала
 
 rail-sample-channel = Канал сэмплов
-rail-starter-kit = Базовый набор ударных (4 канала)
 rail-instrument-from-kit = Инструмент из набора
 rail-instrument-from-soundfont = Инструмент из SoundFont
 rail-no-kits = В папках библиотеки нет наборов
@@ -2445,7 +2442,6 @@ busy-updating-stem = Обновление дорожки ударных
 busy-checking-model = Проверка модели ударных
 busy-copying-to-library = Копирование в библиотеку
 busy-adding-channels = Добавление каналов
-busy-adding-starter-kit = Добавление базового набора ударных
 busy-writing-model-script = Создание скрипта модели
 busy-preparing-separation = Подготовка отделения ударных
 busy-updating-fallback = Обновление запасного канала
@@ -2880,3 +2876,74 @@ help-sheet-picker-location = Браузер › Паттерны или спис
 help-sheet-clip-select = { $ctrl }+щелчок меняет выделение, инструмент выделения рисует рамку
 help-sheet-clip-clipboard = Копировать / вырезать / вставить клипы на Base
 help-sheet-in-place = Щёлкните клип правой кнопкой и правьте подсвеченную область. Esc для выхода
+
+## Hitsound templates (D-216)
+
+browser-tab-templates = Шаблоны
+browser-tab-templates-hint = Наборы каналов для любых проектов
+template-starter-kit = Базовый набор ударных
+template-built-in = Встроенные
+template-none = Сохранённых шаблонов пока нет.
+template-help = Двойной щелчок по шаблону добавит его каналы.
+template-channels =
+    { $count ->
+        [one] { $count } канал
+        [few] { $count } канала
+        [many] { $count } каналов
+       *[other] { $count } канала
+    }
+template-samples =
+    { $count ->
+        [one] { $count } сэмпл
+        [few] { $count } сэмпла
+        [many] { $count } сэмплов
+       *[other] { $count } сэмпла
+    }
+template-save-setup = Сохранить текущий набор
+template-save-as = Сохранить текущий набор как шаблон
+template-open-folder = Открыть папку шаблонов
+template-rescan = Перечитать шаблоны
+template-expand = Показать каналы: { $template }
+template-collapse = Скрыть каналы: { $template }
+template-add = Добавить в проект
+template-add-hint = Добавить каналы под вашими одним шагом отмены
+template-add-layout = Добавить без сэмплов
+template-update = Обновить из текущего набора
+template-delete = Удалить…
+template-delete-ask = Удалить «{ $template }» вместе с сэмплами?
+template-delete-yes = Удалить
+template-from = Из шаблона
+template-use = Взять шаблон
+rail-save-group-template = Сохранить группу как шаблон
+palette-add-template = Добавить шаблон: { $template }
+palette-save-template = Сохранить набор как шаблон
+palette-rescan-templates = Перечитать шаблоны
+busy-adding-template = Добавление шаблона
+busy-saving-template = Сохранение шаблона
+busy-updating-templates = Обновление шаблонов
+worker-no-templates-folder = На этом компьютере нет папки данных приложений, где можно хранить шаблоны.
+worker-template-added =
+    { $count ->
+        [one] Добавлен шаблон «{ $template }» ({ $count } канал)
+        [few] Добавлен шаблон «{ $template }» ({ $count } канала)
+        [many] Добавлен шаблон «{ $template }» ({ $count } каналов)
+       *[other] Добавлен шаблон «{ $template }» ({ $count } канала)
+    }
+worker-template-hitnormal = Задан hitnormal по умолчанию
+worker-template-sliders = Заданы звуки слайдеров
+worker-template-saved = Шаблон «{ $template }» сохранён
+worker-template-updated = Шаблон «{ $template }» обновлён
+worker-template-left-out =
+    { $count ->
+        [one] Не вошёл { $count } инструментальный канал
+        [few] Не вошли { $count } инструментальных канала
+        [many] Не вошло { $count } инструментальных каналов
+       *[other] Не вошло { $count } инструментального канала
+    }
+worker-template-deleted = Шаблон «{ $template }» удалён
+worker-templates-found = Сохранённых шаблонов: { $count }
+worker-templates-skipped = Пропущено нечитаемых: { $count }
+help-sheet-template-save = Браузер › Шаблоны или меню «Правка»
+help-sheet-template-hear = Прослушать канал шаблона
+help-sheet-template-open-and-click = Раскройте шаблон и щёлкните канал
+help-sheet-template-change = Переименовать, обновить или удалить шаблон

@@ -1,6 +1,6 @@
 //! What the worker sends back when a job is done, and what the app does with it.
 
-use super::{Departure, Dialog, Studio, Toast, ToastAction, restore_notice};
+use super::{Departure, Dialog, Intent, Studio, Toast, ToastAction, restore_notice};
 use crate::{
     i18n,
     mapset_picker::Purpose,
@@ -170,6 +170,19 @@ impl Studio {
             }
             Outcome::Selected { id, notice } => {
                 self.editor.select_channel(id);
+                if let Some(message) = notice {
+                    self.announce(message, false, now);
+                }
+            }
+            Outcome::TemplateAdded { first, notice } => {
+                // Its rows are below all the others, so the first is brought into view.
+                self.dispatch(Intent::SelectChannel(first), ctx, now);
+                if let Some(message) = notice {
+                    self.announce(message, false, now);
+                }
+            }
+            Outcome::TemplateSaved { dir, name, notice } => {
+                self.editor.show_template(dir, &name);
                 if let Some(message) = notice {
                     self.announce(message, false, now);
                 }

@@ -30,8 +30,13 @@ pub(super) fn recovery_folder() -> Option<PathBuf> {
     local_folder().map(|d| d.join("recovery"))
 }
 
+/// Where the user's hitsound templates are kept, one folder each (D-216).
+pub fn templates_folder() -> Option<PathBuf> {
+    local_folder().map(|d| d.join("templates"))
+}
+
 /// The app's folder in local (not roaming) app data, for large or machine-bound files:
-/// the drums model (D-121) and downloaded updates (D-128).
+/// the drums model (D-121), downloaded updates (D-128) and templates (D-216).
 pub fn local_folder() -> Option<PathBuf> {
     std::env::var_os("HITSOUNDS_RS_CONFIG_DIR")
         .filter(|v| !v.is_empty())

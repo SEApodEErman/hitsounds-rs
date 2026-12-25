@@ -1,7 +1,10 @@
 //! What the interface can ask the worker to do, and how the app describes a running job.
 
 use crate::{export_view::ExportRequest, i18n};
-use hs_core::{ChannelId, Edit, instrument::MiddleC, midi::SourceKey, project::Monitor};
+use hs_core::{
+    BuiltinTemplate, ChannelId, Edit, GroupId, instrument::MiddleC, midi::SourceKey,
+    project::Monitor,
+};
 use hs_session::midi_import::ImportChange;
 use hs_session::{Levels, separation::SeparatedStem};
 use osu_format::SampleSet;
@@ -36,7 +39,9 @@ pub enum Busy {
     CheckingModel,
     CopyingToLibrary,
     AddingChannels,
-    AddingStarterKit,
+    AddingTemplate,
+    SavingTemplate,
+    UpdatingTemplates,
     WritingModelScript,
     PreparingSeparation,
     UpdatingFallback,
@@ -91,7 +96,9 @@ impl Busy {
             Self::CheckingModel => "busy-checking-model",
             Self::CopyingToLibrary => "busy-copying-to-library",
             Self::AddingChannels => "busy-adding-channels",
-            Self::AddingStarterKit => "busy-adding-starter-kit",
+            Self::AddingTemplate => "busy-adding-template",
+            Self::SavingTemplate => "busy-saving-template",
+            Self::UpdatingTemplates => "busy-updating-templates",
             Self::WritingModelScript => "busy-writing-model-script",
             Self::PreparingSeparation => "busy-preparing-separation",
             Self::UpdatingFallback => "busy-updating-fallback",
@@ -135,6 +142,14 @@ impl Busy {
                 | Self::RestoringBackup
         )
     }
+}
+
+/// Which hitsound template: one that comes with the app, or one the user saved, known by
+/// its folder (D-216).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TemplateSource {
+    Builtin(BuiltinTemplate),
+    Saved(PathBuf),
 }
 
 pub enum Job {
@@ -243,8 +258,31 @@ pub enum Job {
     },
     /// A sample channel for each file, as one undo step (D-124).
     NewChannels(Vec<PathBuf>),
-    /// The four starter drum kit channels, as one undo step (D-155).
-    AddStarterKit,
+    /// Add a template's channels below the project's, as one undo step (D-216).
+    ApplyTemplate {
+        template: TemplateSource,
+        /// Off: the layout alone, on the skin's samples.
+        with_samples: bool,
+    },
+    /// Save the project's sample channels, or one group's, as a new template (D-216).
+    SaveTemplate {
+        group: Option<GroupId>,
+    },
+    /// Replace what the template in this folder holds with the project's sample channels.
+    UpdateTemplate(PathBuf),
+    RenameTemplate {
+        dir: PathBuf,
+        name: String,
+    },
+    /// Delete the template in this folder, samples and all.
+    DeleteTemplate(PathBuf),
+    /// Read the templates folder again, after files were put in it by hand.
+    RescanTemplates,
+    /// Play a template's channel once, as it would sound in the project (D-203, D-216).
+    AuditionTemplateChannel {
+        dir: PathBuf,
+        channel: usize,
+    },
     /// Use the user's drums model file for separation (D-71): this file, or one picked
     /// in a file dialog.
     ChooseModel(Option<PathBuf>),
@@ -475,7 +513,11 @@ impl Job {
             Self::ChooseModel(_) => Busy::CheckingModel,
             Self::AddToLibrary { .. } => Busy::CopyingToLibrary,
             Self::NewChannels(_) => Busy::AddingChannels,
-            Self::AddStarterKit => Busy::AddingStarterKit,
+            Self::ApplyTemplate { .. } => Busy::AddingTemplate,
+            Self::SaveTemplate { .. } | Self::UpdateTemplate(_) => Busy::SavingTemplate,
+            Self::RenameTemplate { .. } | Self::DeleteTemplate(_) | Self::RescanTemplates => {
+                Busy::UpdatingTemplates
+            }
             Self::MakeModelScript => Busy::WritingModelScript,
             Self::ClearModel => Busy::SavingSettings,
             Self::Separate => Busy::PreparingSeparation,
@@ -498,7 +540,8 @@ impl Job {
             | Self::StartPatternLoop(..)
             | Self::StopPatternLoop
             | Self::AuditionNote { .. }
-            | Self::AuditionSliderSample { .. } => Busy::Auditioning,
+            | Self::AuditionSliderSample { .. }
+            | Self::AuditionTemplateChannel { .. } => Busy::Auditioning,
             Self::UseKit { .. } => Busy::LoadingKit,
             Self::UseSoundFont { .. } => Busy::RenderingSoundFont,
             Self::KitMiddleC { .. } => Busy::UpdatingKit,
@@ -550,6 +593,12 @@ impl Job {
                 | Self::StopPatternLoop
                 | Self::AuditionNote { .. }
                 | Self::AuditionSliderSample { .. }
+                | Self::AuditionTemplateChannel { .. }
+                | Self::SaveTemplate { .. }
+                | Self::UpdateTemplate(_)
+                | Self::RenameTemplate { .. }
+                | Self::DeleteTemplate(_)
+                | Self::RescanTemplates
                 | Self::HsAudition(_)
                 | Self::HsAuditionInstrument(_)
                 | Self::HsAuditionMix { .. }

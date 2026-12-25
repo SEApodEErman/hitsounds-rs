@@ -41,6 +41,7 @@ fn workspace_survives_tiny_frames_during_refresh_and_restore() {
             library: None,
             library_status: Vec::new(),
             soundfonts: Arc::default(),
+            templates: Arc::default(),
         };
         let view = state.active.as_ref().unwrap();
         let project_before = view.project.clone();

@@ -51,7 +51,6 @@ menu-paste-at-the-playhead = Paste at the playhead
 menu-place-hit-at-the-playhead = Place hit at the playhead
 menu-group-selected-notes-into-moments = Group selected notes into moments
 menu-add-channel = Add channel
-menu-add-starter-drum-kit = Add starter drum kit
 menu-rename-selected-channel = Rename selected channel
 menu-view = View
 menu-zoom-in = Zoom in
@@ -681,7 +680,6 @@ palette-previous-issue = Previous issue
 palette-edit-base-layer = Edit the base layer
 palette-edit-volume-curve = Edit volume curve: { $channel }
 palette-add-channel = Add channel
-palette-add-starter-kit = Add starter drum kit
 palette-next-bookmark = Next bookmark
 palette-previous-bookmark = Previous bookmark
 palette-export = Review and export
@@ -1889,7 +1887,6 @@ rail-slot-help = Rows are sample sets, columns are sounds. The channel exports t
 ## Add channel menu (D-115, D-155), kit and SoundFont menus, channel context menu
 
 rail-sample-channel = Sample channel
-rail-starter-kit = Starter drum kit (4 channels)
 rail-instrument-from-kit = Instrument from a kit
 rail-instrument-from-soundfont = Instrument from a SoundFont
 rail-no-kits = No kits in your library folders
@@ -2493,7 +2490,6 @@ busy-updating-stem = Updating drum stem
 busy-checking-model = Checking the drums model
 busy-copying-to-library = Copying into the library
 busy-adding-channels = Adding channels
-busy-adding-starter-kit = Adding starter drum kit
 busy-writing-model-script = Writing the model script
 busy-preparing-separation = Preparing drum separation
 busy-updating-fallback = Updating default fallback
@@ -2928,3 +2924,81 @@ help-sheet-picker-location = Browser › Patterns or the Clips dropdown
 help-sheet-clip-select = { $ctrl }+click to toggle, or drag a box with Select
 help-sheet-clip-clipboard = Copy / cut / paste clips on Base
 help-sheet-in-place = Right-click a clip, then edit the lit span. Esc to finish
+
+## Hitsound templates (D-216)
+
+browser-tab-templates = Templates
+browser-tab-templates-hint = Channel setups to reuse in any project
+# The starter kit's channel names stay in English in every language.
+template-starter-kit = Starter drum kit
+# The heading over the templates that come with the app.
+template-built-in = Built-in
+template-none = No saved templates yet.
+template-help = Double-click a template to add its channels.
+template-channels =
+    { $count ->
+        [one] { $count } channel
+       *[other] { $count } channels
+    }
+template-samples =
+    { $count ->
+        [one] { $count } sample
+       *[other] { $count } samples
+    }
+# The setup is the project's sample channels with their groups and samples.
+template-save-setup = Save current setup
+template-save-as = Save current setup as template
+template-open-folder = Open templates folder
+template-rescan = Rescan templates
+template-expand = Show the channels of { $template }
+template-collapse = Hide the channels of { $template }
+template-add = Add to project
+template-add-hint = Add its channels below yours, as one undo step
+template-add-layout = Add without samples
+template-update = Update from current setup
+template-delete = Delete…
+template-delete-ask = Delete { $template } and its samples?
+template-delete-yes = Delete
+# A menu that lists the templates to add.
+template-from = From template
+template-use = Use template
+rail-save-group-template = Save group as template
+palette-add-template = Add template: { $template }
+palette-save-template = Save setup as template
+palette-rescan-templates = Rescan templates
+busy-adding-template = Adding template
+busy-saving-template = Saving template
+busy-updating-templates = Updating templates
+worker-no-templates-folder = This computer has no app data folder to keep templates in.
+worker-template-added =
+    { $count ->
+        [one] Added { $template } ({ $count } channel)
+       *[other] Added { $template } ({ $count } channels)
+    }
+# These two follow "Added …" when the template also set the project's own sounds.
+worker-template-hitnormal = Default hitnormal set
+worker-template-sliders = Slider sounds set
+worker-template-saved = Saved { $template }
+worker-template-updated = Updated { $template }
+# Follows "Saved …" or "Updated …": templates hold sample channels only.
+worker-template-left-out =
+    { $count ->
+        [one] Left out { $count } instrument channel
+       *[other] Left out { $count } instrument channels
+    }
+worker-template-deleted = Deleted { $template }
+worker-templates-found =
+    { $count ->
+        [0] No saved templates
+        [one] { $count } saved template
+       *[other] { $count } saved templates
+    }
+worker-templates-skipped =
+    { $count ->
+        [one] Skipped { $count } that can't be read
+       *[other] Skipped { $count } that can't be read
+    }
+help-sheet-template-save = Browser › Templates or the Edit menu
+help-sheet-template-hear = Hear a template's channel
+help-sheet-template-open-and-click = Open the template and click the channel
+help-sheet-template-change = Rename, update or delete a template

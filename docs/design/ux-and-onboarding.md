@@ -36,24 +36,26 @@ difficulty's `DiffTimeline`, built once per mapset alongside `guides` and `guide
 
 ## 16.3 Starter drum kit & interactive empty timeline (D-155)
 
-- **`hs_core::channel::starter_drum_kit()`** defines 4 starter channels:
+- **`hs_core::Template::starter_drum_kit()`**, a built-in hitsound template
+  ([templates.md](templates.md), D-216), defines 4 starter channels:
   1. `Kick` — `Drum / Normal`
   2. `Snare` — `Normal / Clap`
   3. `Hat` — `Soft / Whistle`
   4. `Finish` — `Soft / Finish`
-- **`Job::AddStarterKit`** creates all 4 channels in one `Edit::Batch` undo step with
+- **`Job::ApplyTemplate`** creates all 4 channels in one `Edit::Batch` undo step with
   distinct palette colours (`theme::CHANNEL_COLORS`) and `SampleSource::SkinDefault`,
   selecting the first created channel.
 - **Empty timeline**: when `view.project.channels.is_empty()`, replace the static painted
   notice with an interactive card centred over the empty lanes offering:
   - *Add starter drum kit* (primary)
+  - *Use template ▾*, once the user has saved templates (D-216)
   - *Add blank channel*
   - *Import hitsounds…*
   - *Import MIDI…*
   plus a one-line note that starter channels use skin samples until custom samples are
   dropped onto them.
-- **Menus**: add *Starter drum kit (4 channels)* to the `Add channel ▾` split menu and the
-  `Edit` menu.
+- **Menus**: *Starter drum kit* is the first entry of *From template* in the
+  `Add channel ▾` split menu and the `Edit` menu (D-216).
 
 ## 16.4 Smart initial osu! slot inference (D-156)
 

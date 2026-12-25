@@ -3,7 +3,7 @@
 use super::{Emit, Shell};
 use crate::{
     app::{Dialog, Intent},
-    editor::{EditorAction, Panel, Status, Tool, ruler::DIVISORS},
+    editor::{EditorAction, Panel, Status, Tool, ruler::DIVISORS, template_menu::template_items},
     i18n,
     shortcuts::{self, Shortcut},
     theme as t,
@@ -271,6 +271,7 @@ impl Menus<'_> {
 
     fn edit(self, ui: &mut Ui, emit: Emit<'_>) {
         let Menus {
+            shell,
             project,
             editor,
             open,
@@ -388,10 +389,14 @@ impl Menus<'_> {
         if item(ui, &i18n::t("menu-add-channel"), "", editing) {
             emit(Intent::Job(Job::AddChannel));
         }
-        // D-155: four skin-default channels in one undo step.
-        if item(ui, &i18n::t("menu-add-starter-drum-kit"), "", editing) {
-            emit(Intent::Job(Job::AddStarterKit));
-        }
+        // The starter drum kit, the user's templates, and saving one (D-155, D-216).
+        ui.add_enabled_ui(editing, |ui| {
+            submenu(ui, &i18n::t("template-from"), |ui| {
+                if let (Some(state), Some(project)) = (shell.state, project) {
+                    template_items(ui, &state.templates, project, emit);
+                }
+            });
+        });
         if item(
             ui,
             &i18n::t("menu-rename-selected-channel"),

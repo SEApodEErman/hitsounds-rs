@@ -440,6 +440,7 @@ fn os_drop_reaches_rack_when_browser_is_closed() {
         library: None,
         library_status: Vec::new(),
         soundfonts: Arc::default(),
+        templates: Arc::default(),
     };
     let mut editor = crate::editor::Editor::new(None);
     editor.browser_open = false;
@@ -496,14 +497,9 @@ fn os_drop_reaches_rack_when_browser_is_closed() {
     );
 }
 
-#[test]
-fn pending_import_rows_in_rack_are_non_interactive() {
-    let mut fixture = Fixture::new(1);
-    let pending_id = fixture.view.project.next_channel_id;
-    let ch = Channel::new(pending_id, "New Kick", SampleSet::Drum, Hitsound::Normal);
-    fixture.view.project.add_channel(ch);
-    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
-    fixture.view.import = Some(Arc::new(crate::worker::ImportView {
+/// A pending MIDI import that would make the channel `pending_id`.
+pub(super) fn pending_midi(pending_id: hs_core::ChannelId) -> crate::worker::ImportView {
+    crate::worker::ImportView {
         file_name: "drums.mid".into(),
         format: 1,
         division: hs_core::midi::Division::Ticks(480),
@@ -523,7 +519,17 @@ fn pending_import_rows_in_rack_are_non_interactive() {
         new_ids: [pending_id].into(),
         ghosts: Default::default(),
         grouped: Default::default(),
-    }));
+    }
+}
+
+#[test]
+fn pending_import_rows_in_rack_are_non_interactive() {
+    let mut fixture = Fixture::new(1);
+    let pending_id = fixture.view.project.next_channel_id;
+    let ch = Channel::new(pending_id, "New Kick", SampleSet::Drum, Hitsound::Normal);
+    fixture.view.project.add_channel(ch);
+    fixture.view.layer = Layer::new(&fixture.view.project, None, BeatGrid::default(), None, None);
+    fixture.view.import = Some(Arc::new(pending_midi(pending_id)));
     let mut h = harness(fixture);
     let row1 = h.state().geometry().row(1, 0.0);
     let row_center = pos2(h.state().geometry().rack.center().x, row1.center().y);

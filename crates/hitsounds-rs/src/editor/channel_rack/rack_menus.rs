@@ -3,7 +3,8 @@
 
 use super::{ChannelRack, groups::group_items, slider_menu::slider_body_menu_items};
 use crate::editor::{
-    EditorAction, Panel, preset_picker::PresetFor, ruler::timecode, timeline::edit,
+    EditorAction, Panel, preset_picker::PresetFor, ruler::timecode, template_menu::template_items,
+    timeline::edit,
 };
 use crate::{
     app::Intent,
@@ -15,19 +16,23 @@ use crate::{
 use eframe::egui::{self, Button, Ui};
 use hs_core::{Channel, ChannelId, ChannelProps, Edit, Override, SampleSource, Target, TimeRange};
 
-/// What *Add channel* offers: a sample channel, or an instrument from a library kit,
-/// a kit folder or a SoundFont preset (D-115).
-pub(super) fn add_channel_items(ui: &mut Ui, rack: &ChannelRack, emit: Emit<'_>) {
+/// What *Add channel* offers: a sample channel, a template's channels (D-216), or an
+/// instrument from a library kit, a kit folder or a SoundFont preset (D-115).
+pub(super) fn add_channel_items(
+    ui: &mut Ui,
+    rack: &ChannelRack,
+    view: &ProjectView,
+    emit: Emit<'_>,
+) {
     ui.set_min_width(t::MENU_WIDTH - 40.0);
     if ui.button(i18n::t("rail-sample-channel")).clicked() {
         emit(Intent::Job(Job::AddChannel));
         ui.close();
     }
-    // D-155: four skin-sample channels in one undo step.
-    if ui.button(i18n::t("rail-starter-kit")).clicked() {
-        emit(Intent::Job(Job::AddStarterKit));
-        ui.close();
-    }
+    // The starter drum kit is one of these (D-155, D-216).
+    ui.menu_button(i18n::t("template-from"), |ui| {
+        template_items(ui, &rack.templates, view, emit);
+    });
     kit_menu(
         ui,
         rack.library.as_deref(),

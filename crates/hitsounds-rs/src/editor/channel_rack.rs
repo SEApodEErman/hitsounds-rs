@@ -31,9 +31,10 @@ pub(super) use rack_menus::{kit_menu, kit_menu_with, kit_summary, soundfont_menu
 use resize::Resize;
 pub(super) use row::{paint_state_marks, state_marks};
 pub use slider_menu::slider_body_menu;
-pub use slots::{SETS, sample_name, set_name, slot_file, slot_matrix, sound_name};
+pub(super) use slots::slot_code;
 #[cfg(test)]
-pub(super) use slots::{slot_code, slot_sharers};
+pub(super) use slots::slot_sharers;
+pub use slots::{SETS, sample_name, set_name, slot_file, slot_matrix, sound_name};
 
 #[derive(Clone)]
 pub enum DragItem {
@@ -70,6 +71,8 @@ pub struct ChannelRack {
     pub soundfonts: SoundFonts,
     /// The library listing, whose kits the *Add channel* menu offers (D-115).
     pub library: Option<std::sync::Arc<hs_session::library_folders::Libraries>>,
+    /// The saved hitsound templates, for the *Add channel* menu (D-216).
+    pub templates: std::sync::Arc<hs_session::template_folder::Listing>,
     /// A row being resized by its bottom edge (D-176).
     resize: Option<Resize>,
     /// A group being renamed on its header (D-177).
@@ -392,7 +395,7 @@ impl ChannelRack {
                     ui.add_enabled_ui(canvas.ready, |ui| {
                         let arrow = ui
                             .menu_button(t::icon(icons::CARET_DOWN).color(t::MUTED), |ui| {
-                                add_channel_items(ui, self, emit)
+                                add_channel_items(ui, self, canvas.view, emit)
                             });
                         widgets::describe(arrow.response, &i18n::t("rail-add-instrument-hint"), "");
                     });
@@ -416,7 +419,7 @@ impl ChannelRack {
                     }
                 }
                 if canvas.ready {
-                    response.context_menu(|ui| add_channel_items(ui, self, emit));
+                    response.context_menu(|ui| add_channel_items(ui, self, canvas.view, emit));
                 }
                 if canvas.ready
                     && let Some(item) = response.dnd_release_payload::<DragItem>()

@@ -2,7 +2,7 @@
 
 Index: [design.md](../design.md) · Decisions: [decisions/templates.md](../decisions/templates.md) · Checklist: [roadmap/templates.md](../roadmap/templates.md)
 
-Status: **in progress** (D-216).
+Status: **Built** (D-216).
 
 ## 28.1 Why
 

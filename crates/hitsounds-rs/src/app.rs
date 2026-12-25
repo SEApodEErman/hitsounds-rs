@@ -84,6 +84,9 @@ pub enum Intent {
     OpenWiki,
     /// Show a folder in File Explorer (D-160).
     OpenFolder(std::path::PathBuf),
+    /// Show the folder the hitsound templates are in, to share one or put one there
+    /// (D-216).
+    OpenTemplates,
     /// Show a file or folder selected in File Explorer, Finder or the file manager.
     Reveal(std::path::PathBuf),
     /// Read a library folder, or every one, again from the start (D-195).

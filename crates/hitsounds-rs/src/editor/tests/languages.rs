@@ -174,6 +174,81 @@ fn groups_and_the_stacked_rule_fit_in_every_language() {
     });
 }
 
+/// localization.md §15.3, D-216: the Browser's three tabs and its Templates list, with a
+/// template open and selected, fit in every language at both window sizes. So does the
+/// question before one is deleted.
+#[test]
+fn the_templates_tab_fits_in_every_language() {
+    use super::templates::{dir, listing};
+    use crate::editor::browser::BrowserTab;
+    use crate::layout_check::{self, placed};
+    use egui::{Id, containers::panel::PanelState};
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Templates", locale, size);
+        let mut editor = crate::editor::Editor::new(None);
+        editor.show_template(dir("My rack"), "My rack");
+        let mut h = workspace_at(Fixture::new(2), editor, size, true);
+        h.state_mut().state.templates = listing();
+        h.state_mut()
+            .editor
+            .show_template(dir("My rack"), "My rack");
+        h.run_steps(3);
+        // Leave the name as it is.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        let named = |key| crate::i18n::tf(key, &[("template", "My rack".into())]);
+        h.get_by_label(&named("template-expand")).click();
+        h.run_steps(6);
+        check_workspace(&mut problems, &h);
+        for label in ["Clap", "Kick", "base.wav"] {
+            if h.query_all_by_label_contains(label).next().is_none() {
+                problems.fail(format_args!("{label:?} is not drawn"));
+            }
+        }
+        // The tabs are drawn whole, and in words when the dock has its usual width.
+        let dock = PanelState::load(&h.ctx, Id::new("library-pane")).unwrap();
+        let widgets = placed(&h);
+        for (tab, key) in [
+            (BrowserTab::Samples, "browser-tab-samples"),
+            (BrowserTab::Patterns, "browser-tab-patterns"),
+            (BrowserTab::Templates, "browser-tab-templates"),
+        ] {
+            let label = crate::i18n::t(key);
+            let Some(button) = widgets
+                .iter()
+                .find(|w| w.control() && w.text == label && dock.rect.contains_rect(w.rect))
+            else {
+                problems.fail(format_args!("the {tab:?} tab is cut off or missing"));
+                continue;
+            };
+            let words = button.rect.width() > theme::CONTROL_HEIGHT + 8.0;
+            let roomy = size.x >= theme::INITIAL_WIDTH
+                && !matches!(locale, crate::i18n::Locale::Es | crate::i18n::Locale::Ru);
+            if roomy && !words {
+                problems.fail(format_args!("the {tab:?} tab lost its name"));
+            }
+        }
+        let row = h.get_by_label_contains("My rack 3").rect().center();
+        h.hover_at(row);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: row,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+        h.get_by_label(&crate::i18n::t("template-delete")).click();
+        h.run_steps(4);
+        check_workspace(&mut problems, &h);
+        if h.query_by_label(&named("template-delete-ask")).is_none() {
+            problems.fail(format_args!("nothing asks before deleting"));
+        }
+        problems.into_report()
+    });
+}
+
 /// localization.md §15.3: the Clips strip and the pattern editor fit in every language at
 /// both window sizes (D-181).
 #[test]
@@ -238,6 +313,7 @@ fn the_palette_offers_patterns_groups_rows_and_the_volume_curve() {
         larger: None,
         smaller: None,
         levels: Default::default(),
+        templates: &[],
         editor: Some(editor.status(view)),
     };
     let acts: Vec<EditorAction> = crate::palette::editor_acts(&offer(&fixture.view, &editor))

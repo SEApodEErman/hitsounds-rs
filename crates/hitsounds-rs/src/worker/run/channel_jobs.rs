@@ -284,18 +284,6 @@ pub(super) fn add_empty_channel(slot: &mut Option<Session>) -> Reply {
     Ok(Some(Outcome::SelectChannel(id)))
 }
 
-/// Adds the four starter drum channels as one undo step (D-155).
-pub(super) fn add_starter_kit(slot: &mut Option<Session>) -> Reply {
-    let session = active(slot)?;
-    let kit = hs_core::Template::starter_drum_kit().to_edits(
-        &session.project,
-        &theme::CHANNEL_COLORS,
-        true,
-    );
-    session.edit(&kit.edit)?;
-    Ok(Some(Outcome::SelectChannel(kit.first)))
-}
-
 fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Result<(), String> {
     let id = session.project.next_channel_id;
     session.edit(&new_channel(

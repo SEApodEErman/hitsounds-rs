@@ -56,7 +56,8 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Timeline: how it looks | `editor/timeline/paint_timeline.rs` |
 | Volume lane | `editor/timeline/volume_lane.rs` |
 | Channel rack (the rows on the left) | `editor/channel_rack/` |
-| Browser | `editor/browser/` |
+| Browser | `editor/browser/`: `dock.rs` for its heading and tabs, then a file for each list |
+| The *From template* menus | `editor/template_menu.rs` |
 | Channel settings, Difficulty review | `editor/inspector/` |
 | Mixer | `editor/mixer.rs` |
 | Piano roll | `editor/piano_roll/` |
@@ -65,7 +66,7 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Export page | `export_view.rs` |
 | Shortcuts and their default keys | `shortcuts.rs` |
 | Command palette (Ctrl+K) | `palette.rs` |
-| Colours, sizes and fonts; shared controls | `theme.rs`, `widgets.rs` |
+| Colours, sizes and fonts; shared controls | `theme.rs`, `widgets.rs` and `widgets/` |
 | Any text | `../locales/en.ftl` and the five other languages beside it |
 | Anything that differs between Windows, macOS and Linux | `platform/` |
 
@@ -78,6 +79,8 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | What osu! would play | [`hs-core/src/resolve.rs`](../crates/hs-core/src/resolve.rs) |
 | What the preview plays | [`hs-session/src/session/preview.rs`](../crates/hs-session/src/session/preview.rs) |
 | Reading an already hitsounded map | [`hs-core/src/import/`](../crates/hs-core/src/import), [`hs-session/src/hitsound_import.rs`](../crates/hs-session/src/hitsound_import.rs) |
+| What a hitsound template holds and adds | [`hs-core/src/template.rs`](../crates/hs-core/src/template.rs), [`hs-session/src/session/apply_template.rs`](../crates/hs-session/src/session/apply_template.rs) |
+| Where templates are kept | [`hs-session/src/template_folder.rs`](../crates/hs-session/src/template_folder.rs) |
 | Reading a MIDI file | [`hs-core/src/midi/`](../crates/hs-core/src/midi), [`hs-session/src/midi_import.rs`](../crates/hs-session/src/midi_import.rs) |
 | Writing files into the mapset | [`hs-export/src/export/`](../crates/hs-export/src/export) |
 | Reading and writing `.osu` text | [`osu-format/src/`](../crates/osu-format/src) |

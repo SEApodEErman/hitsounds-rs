@@ -387,7 +387,13 @@ fn state_with_open_project(root: &Path) -> (State, Option<Session>, PathBuf) {
     let opener = Owner::for_test();
     #[cfg(not(windows))]
     let (opener, _host) = file_dialog::channel(&ctx);
-    let state = State::new(ctx, opener, None, Some(root.join("recovery")));
+    let state = State::new(
+        ctx,
+        opener,
+        None,
+        Some(root.join("recovery")),
+        Some(root.join("templates")),
+    );
     let session = synthetic_session(root);
     let file = session.file().to_path_buf();
     (state, Some(session), file)
@@ -754,4 +760,91 @@ fn a_default_hitnormal_file_is_imported_as_one_step() {
     let view = reply.snapshot.active.unwrap();
     assert_eq!(view.project.export.default_hitnormal.file(), None);
     assert_eq!(view.project.fallback, hs_core::FallbackTarget::None);
+}
+
+/// D-216: a setup is saved, named, added to the project and deleted, and the list follows
+/// each time. Only adding one builds the project's picture again.
+#[test]
+fn templates_are_saved_listed_added_and_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let (worker, _, _) = start_dirty_worker(root.path());
+    let run = |job| {
+        worker.jobs.send(job).unwrap();
+        let reply = worker.replies.recv_timeout(Duration::from_secs(10));
+        reply.unwrap()
+    };
+    let names = |snapshot: &Snapshot| -> Vec<String> {
+        let templates = snapshot.templates.templates.iter();
+        templates.map(|t| t.template.name.clone()).collect()
+    };
+    let saved = run(Job::SaveTemplate { group: None });
+    let Ok(Some(Outcome::TemplateSaved { dir, name, notice })) = saved.result else {
+        panic!("it is saved");
+    };
+    assert!(dir.starts_with(root.path().join("templates")), "{dir:?}");
+    assert_eq!(names(&saved.snapshot), [name.as_str()]);
+    assert_eq!(notice, None, "nothing was left out");
+    let picture = saved.snapshot.active.unwrap();
+
+    let renamed = run(Job::RenameTemplate {
+        dir: dir.clone(),
+        name: "Mine".into(),
+    });
+    assert!(renamed.result.is_ok());
+    assert_eq!(names(&renamed.snapshot), ["Mine"]);
+    assert!(
+        Arc::ptr_eq(&picture, renamed.snapshot.active.as_ref().unwrap()),
+        "the project didn't change"
+    );
+
+    let added = run(Job::ApplyTemplate {
+        template: TemplateSource::Saved(dir.clone()),
+        with_samples: true,
+    });
+    match added.result {
+        Ok(Some(Outcome::TemplateAdded {
+            first: 2,
+            notice: Some(text),
+        })) => assert_eq!(text, "Added Mine (1 channel)"),
+        _ => panic!("it is added and said"),
+    }
+    assert_eq!(added.snapshot.active.unwrap().project.channels.len(), 2);
+
+    let kit = run(Job::ApplyTemplate {
+        template: TemplateSource::Builtin(hs_core::BuiltinTemplate::StarterDrumKit),
+        with_samples: true,
+    });
+    assert!(matches!(
+        kit.result,
+        Ok(Some(Outcome::TemplateAdded {
+            first: 3,
+            notice: None
+        }))
+    ));
+    assert_eq!(kit.snapshot.active.unwrap().project.channels.len(), 6);
+    let undone = run(Job::History { redo: false });
+    assert_eq!(undone.snapshot.active.unwrap().project.channels.len(), 2);
+
+    // One put in the folder that can't be read is counted, not hidden.
+    let junk = root.path().join("templates").join("junk");
+    std::fs::create_dir(&junk).unwrap();
+    std::fs::write(junk.join("template.json"), "{}").unwrap();
+    match run(Job::RescanTemplates).result {
+        Ok(Some(Outcome::Notice(text))) => {
+            assert_eq!(text, "1 saved template · Skipped 1 that can't be read");
+        }
+        _ => panic!("the rescan says what it found"),
+    }
+
+    let deleted = run(Job::DeleteTemplate(dir.clone()));
+    assert!(names(&deleted.snapshot).is_empty() && !dir.exists());
+    match deleted.result {
+        Ok(Some(Outcome::Notice(text))) => assert_eq!(text, "Deleted Mine"),
+        _ => panic!("it is deleted and said"),
+    }
+    let gone = run(Job::ApplyTemplate {
+        template: TemplateSource::Saved(dir),
+        with_samples: true,
+    });
+    assert!(gone.result.is_err());
 }

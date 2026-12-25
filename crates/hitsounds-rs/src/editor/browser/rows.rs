@@ -777,7 +777,7 @@ fn favourite_item(ui: &mut Ui, path: &Path, favourite: bool, emit: Emit<'_>) {
 }
 
 #[allow(clippy::too_many_arguments)] // A row's parts, passed flat.
-fn row_button<'a>(
+pub(super) fn row_button<'a>(
     ui: &mut Ui,
     depth: usize,
     atoms: impl egui::IntoAtoms<'a>,

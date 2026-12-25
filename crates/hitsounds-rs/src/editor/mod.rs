@@ -12,6 +12,7 @@ pub(crate) mod piano_roll;
 pub(crate) mod preset_picker;
 pub(crate) mod render_data;
 pub(crate) mod ruler;
+pub(crate) mod template_menu;
 mod timeline;
 mod timeline_rows;
 
@@ -454,6 +455,13 @@ impl Editor {
         self.browser_open = true;
         self.browser.tab = browser::BrowserTab::Samples;
         self.browser.show_file(path);
+    }
+
+    /// Shows a hitsound template that was just saved, with its name ready to be typed over
+    /// (D-216).
+    pub fn show_template(&mut self, dir: std::path::PathBuf, name: &str) {
+        self.browser_open = true;
+        self.browser.show_template(dir, name);
     }
 
     /// Whether an editor modal (such as the SoundFont preset picker) is open.
@@ -972,6 +980,7 @@ impl Editor {
             self.timeline.rack.soundfonts = state.soundfonts.clone();
         }
         self.timeline.rack.library = state.library.clone();
+        self.timeline.rack.templates = state.templates.clone();
         // D-106 (8): the piano roll's own panel goes after the side panels, so it spans
         // the timeline's column and its time axis lines up with the timeline's.
         let mut close_piano = false;

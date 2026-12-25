@@ -84,6 +84,7 @@ fn the_browser_marks_kits_and_uses_them_on_instrument_channels() {
             library: Some(Arc::new(vec![Arc::new(listing)])),
             library_status: Vec::new(),
             soundfonts: Arc::default(),
+            templates: Arc::default(),
         },
         channel,
         kits: Vec::new(),
@@ -165,6 +166,7 @@ fn the_browser_arrows_open_folders_while_it_has_the_keyboard() {
             library: Some(Arc::new(vec![Arc::new(listing)])),
             library_status: Vec::new(),
             soundfonts: Arc::default(),
+            templates: Arc::default(),
         },
     };
     let mut initialized = false;
@@ -256,6 +258,7 @@ fn a_kit_in_recent_loads_on_double_click_and_opens_nothing() {
             library: Some(Arc::new(vec![Arc::new(listing)])),
             library_status: Vec::new(),
             soundfonts: Arc::default(),
+            templates: Arc::default(),
         },
         intents: Vec::new(),
     };
@@ -340,6 +343,7 @@ fn browser(
             library: Some(Arc::new(listings.into_iter().map(Arc::new).collect())),
             library_status: Vec::new(),
             soundfonts: Arc::default(),
+            templates: Arc::default(),
         },
         intents: Vec::new(),
     };

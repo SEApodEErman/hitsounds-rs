@@ -71,7 +71,7 @@ pub const EXPORT_OPTIONS_WIDTH: f32 = 320.0;
 pub const DIFF_VIEW_HEIGHT: f32 = 216.0;
 pub const DIFF_LINE_HEIGHT: f32 = 20.0;
 pub const EDITOR_PANEL_MIN: f32 = 220.0;
-pub const LIBRARY_WIDTH: f32 = 248.0;
+pub const LIBRARY_WIDTH: f32 = 264.0;
 pub const INSPECTOR_WIDTH: f32 = 300.0;
 pub const ROW_HEIGHT: f32 = 30.0;
 /// A channel group's header row in the rack and the lanes (D-177).

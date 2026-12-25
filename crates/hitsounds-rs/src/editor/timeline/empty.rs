@@ -1,9 +1,18 @@
 //! The card over a timeline with nothing on it yet (D-155).
 
 use super::{Canvas, Timeline};
-use crate::{app::Intent, i18n, theme as t, views::Emit, widgets, worker::Job};
+use crate::editor::template_menu::{add, saved_items};
+use crate::{
+    app::Intent,
+    i18n, theme as t,
+    views::Emit,
+    widgets,
+    worker::{Job, TemplateSource},
+};
 use eframe::egui::{self, Align, Frame, Layout, Margin, Rect, Sense, Ui, UiBuilder, pos2};
 use egui_phosphor::regular as icons;
+use hs_core::BuiltinTemplate;
+use hs_session::template_folder::Listing;
 
 impl Timeline {
     /// The interactive card over an empty timeline (D-155).
@@ -48,7 +57,7 @@ impl Timeline {
                                     // The card sits centred, but reads from the left like the
                                     // Home cards: wrapped button rows can't be centred.
                                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                                        empty_card_body(ui, emit);
+                                        empty_card_body(ui, &self.rack.templates, emit);
                                     });
                                 })
                                 .response
@@ -68,9 +77,10 @@ impl Timeline {
     }
 }
 
-/// What the empty-timeline card says and offers (D-155): the starter kit first, then
-/// a blank channel and the two imports.
-fn empty_card_body(ui: &mut Ui, emit: Emit<'_>) {
+/// What the empty-timeline card says and offers (D-155): the starter kit first, the
+/// user's own templates when there are any (D-216), then a blank channel and the two
+/// imports.
+fn empty_card_body(ui: &mut Ui, templates: &Listing, emit: Emit<'_>) {
     ui.label(t::display(i18n::t("canvas-start-title"), t::TITLE_SIZE));
     ui.add(egui::Label::new(t::muted(i18n::t("canvas-start-detail"))).wrap());
     ui.add_space(t::SMALL);
@@ -80,7 +90,13 @@ fn empty_card_body(ui: &mut Ui, emit: Emit<'_>) {
             (t::icon(icons::PLUS), i18n::t("canvas-add-starter-kit")),
         );
         if widgets::describe(kit, &i18n::t("canvas-add-starter-kit-hint"), "").clicked() {
-            emit(Intent::Job(Job::AddStarterKit));
+            emit(add(TemplateSource::Builtin(
+                BuiltinTemplate::StarterDrumKit,
+            )));
+        }
+        if !templates.templates.is_empty() {
+            let label = (i18n::t("template-use"), t::icon(icons::CARET_DOWN));
+            ui.menu_button(label, |ui| saved_items(ui, templates, emit));
         }
         for (label, hint, job) in [
             (

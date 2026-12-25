@@ -24,6 +24,20 @@ impl Studio {
                     self.announce(i18n::t("app-folder-gone"), false, now);
                 }
             }
+            Intent::OpenTemplates => {
+                // Made on the first save, so it may not be there yet.
+                if let Some(path) = crate::worker::templates_folder()
+                    && let Err(error) = std::fs::create_dir_all(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                        .and_then(|()| {
+                            crate::platform::open_folder(&path)
+                                .then_some(())
+                                .ok_or_else(|| i18n::t("app-folder-gone"))
+                        })
+                {
+                    self.announce(error, true, now);
+                }
+            }
             Intent::Reveal(path) => {
                 if path.exists() {
                     crate::platform::reveal(&path);

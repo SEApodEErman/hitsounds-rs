@@ -19,7 +19,9 @@ use crate::{
 };
 use eframe::egui::Context;
 use hs_core::project::Monitor;
-use hs_session::{OnMapsetChange, Session, Settings, recovery, songs::SongIndex};
+use hs_session::{
+    OnMapsetChange, Session, Settings, recovery, songs::SongIndex, template_folder::Listing,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::{
@@ -55,6 +57,9 @@ pub(super) struct State {
     /// The Songs folder of the standard osu! install, looked up once (D-82).
     pub(super) detected_songs: Option<PathBuf>,
     soundfonts: SoundFonts,
+    /// Where templates are kept, and the list of them (D-216).
+    pub(super) templates_dir: Option<PathBuf>,
+    pub(super) templates: Arc<Listing>,
     /// What the file dialogs of the current job returned (D-127).
     pub(super) picked: RefCell<Vec<PathBuf>>,
     pub(super) recovery_dir: Option<PathBuf>,
@@ -130,10 +135,11 @@ impl State {
         #[cfg(not(windows))] dialogs: file_dialog::Client,
         settings_path: Option<PathBuf>,
         recovery_dir: Option<PathBuf>,
+        templates_dir: Option<PathBuf>,
     ) -> Self {
         // App-wide settings: skin folder, recent projects, library (D-40, D-41, D-45).
         let settings = Settings::load(settings_path);
-        Self {
+        let mut state = Self {
             ctx,
             #[cfg(windows)]
             owner,
@@ -151,10 +157,14 @@ impl State {
             project_view: None,
             detected_songs: detect_songs_dir(),
             soundfonts: Arc::default(),
+            templates_dir,
+            templates: Arc::default(),
             picked: RefCell::default(),
             recovery_dir,
             autosave: Autosave::default(),
-        }
+        };
+        state.list_templates();
+        state
     }
 
     /// The Songs folder in use and whether it was found rather than chosen.
@@ -261,6 +271,7 @@ impl State {
             library: None,
             library_status: Vec::new(),
             soundfonts: self.soundfonts.clone(),
+            templates: self.templates.clone(),
         };
         let sent = replies.send(Reply { snapshot, result }).is_ok();
         self.ctx.request_repaint();

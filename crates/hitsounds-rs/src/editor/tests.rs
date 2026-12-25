@@ -8,7 +8,7 @@ use super::{
 use crate::{
     app::Intent,
     theme,
-    worker::{Job, ProjectView, Snapshot},
+    worker::{Job, ProjectView, Snapshot, TemplateSource},
 };
 use eframe::egui::{
     self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, pos2, vec2,
@@ -34,6 +34,7 @@ mod project_settings;
 mod rack;
 mod roll;
 mod shaping;
+mod templates;
 mod timeline;
 mod volume;
 
@@ -76,6 +77,8 @@ struct Fixture {
     )>,
     /// Starter drum kits asked for, from the empty timeline or Add channel (D-155).
     starter_kits: usize,
+    /// The saved templates asked for there, by folder (D-216).
+    templates: Vec<PathBuf>,
     /// Drum separations asked for from the rack's Stem menu (D-158).
     separations: usize,
     /// Drum stem imports asked for from the rack's Stem menu (D-158).
@@ -163,6 +166,7 @@ impl Fixture {
             slider_body_samples: Vec::new(),
             acts: Vec::new(),
             starter_kits: 0,
+            templates: Vec::new(),
             separations: 0,
             stem_imports: 0,
             separation_cancels: 0,
@@ -293,7 +297,14 @@ impl Fixture {
                     .slider_body_samples
                     .push((file, slider_times, sound, path)),
                 Intent::Editor(act) => self.acts.push(act),
-                Intent::Job(Job::AddStarterKit) => self.starter_kits += 1,
+                Intent::Job(Job::ApplyTemplate {
+                    template: TemplateSource::Builtin(_),
+                    ..
+                }) => self.starter_kits += 1,
+                Intent::Job(Job::ApplyTemplate {
+                    template: TemplateSource::Saved(dir),
+                    ..
+                }) => self.templates.push(dir),
                 Intent::Job(Job::Separate) => self.separations += 1,
                 Intent::Job(Job::ImportStem) => self.stem_imports += 1,
                 Intent::CancelSeparation => self.separation_cancels += 1,
@@ -540,6 +551,7 @@ fn workspace_at(
         library: None,
         library_status: Vec::new(),
         soundfonts: Arc::default(),
+        templates: Arc::default(),
     };
     let mut installed = false;
     let mut h = Harness::builder()

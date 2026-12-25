@@ -16,6 +16,7 @@ mod midi_jobs;
 mod project_jobs;
 mod slider_jobs;
 mod stem_jobs;
+mod template_jobs;
 pub(super) use folder_jobs::is_under;
 use folder_jobs::readable_dir;
 #[cfg(test)]
@@ -189,7 +190,18 @@ impl State {
                 Ok(None)
             }
             Job::AddChannel => channel_jobs::add_empty_channel(slot),
-            Job::AddStarterKit => channel_jobs::add_starter_kit(slot),
+            Job::ApplyTemplate {
+                template,
+                with_samples,
+            } => self.apply_template(slot, template, with_samples),
+            Job::SaveTemplate { group } => self.save_template(slot, group),
+            Job::UpdateTemplate(dir) => self.update_template(slot, &dir),
+            Job::RenameTemplate { dir, name } => self.rename_template(&dir, &name),
+            Job::DeleteTemplate(dir) => self.delete_template(&dir),
+            Job::RescanTemplates => self.rescan_templates(),
+            Job::AuditionTemplateChannel { dir, channel } => {
+                self.audition_template(slot, &dir, channel)
+            }
             Job::UseSample { channel, path } => self.use_sample(slot, channel, path),
             Job::UseSampleWhole(id) => self.use_sample_whole(slot, id),
             Job::AuditionFile(path) => {

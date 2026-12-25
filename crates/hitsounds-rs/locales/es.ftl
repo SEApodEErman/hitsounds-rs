@@ -75,7 +75,6 @@ menu-paste-at-the-playhead = Pegar en el cabezal
 menu-place-hit-at-the-playhead = Colocar golpe en el cabezal
 menu-group-selected-notes-into-moments = Agrupar notas seleccionadas en momentos
 menu-add-channel = Añadir canal
-menu-add-starter-drum-kit = Añadir kit de batería inicial
 menu-rename-selected-channel = Renombrar canal seleccionado
 menu-view = Ver
 menu-zoom-in = Acercar
@@ -709,7 +708,6 @@ palette-previous-issue = Problema anterior
 palette-edit-base-layer = Editar la capa base
 palette-edit-volume-curve = Editar la curva de volumen: { $channel }
 palette-add-channel = Añadir canal
-palette-add-starter-kit = Añadir kit de batería inicial
 palette-next-bookmark = Siguiente marcador
 palette-previous-bookmark = Marcador anterior
 palette-export = Revisar y exportar
@@ -1923,7 +1921,6 @@ rail-slot-help = Las filas son sample sets; las columnas, sonidos. El canal expo
 ## Menú Añadir canal (D-115, D-155), menús de kit y SoundFont, menú contextual del canal
 
 rail-sample-channel = Canal de sample
-rail-starter-kit = Kit de batería inicial (4 canales)
 rail-instrument-from-kit = Instrumento desde un kit
 rail-instrument-from-soundfont = Instrumento desde un SoundFont
 rail-no-kits = No hay kits en tus carpetas de biblioteca
@@ -2549,7 +2546,6 @@ busy-updating-stem = Actualizando stem de batería
 busy-checking-model = Comprobando modelo de batería
 busy-copying-to-library = Copiando a la biblioteca
 busy-adding-channels = Añadiendo canales
-busy-adding-starter-kit = Añadiendo kit de batería inicial
 busy-writing-model-script = Escribiendo script del modelo
 busy-preparing-separation = Preparando separación de batería
 busy-updating-fallback = Actualizando canal alternativo
@@ -2991,3 +2987,75 @@ help-sheet-picker-location = Explorador › Patrones o el menú de Clips
 help-sheet-clip-select = { $ctrl }+clic para añadir o quitar, o arrastra un marco con Seleccionar
 help-sheet-clip-clipboard = Copiar / cortar / pegar clips en Base
 help-sheet-in-place = Clic derecho en un clip y edita la zona iluminada. Esc para salir
+
+## Hitsound templates (D-216)
+
+browser-tab-templates = Plantillas
+browser-tab-templates-hint = Configuraciones de canales para reutilizar en cualquier proyecto
+template-starter-kit = Kit de batería inicial
+template-built-in = Incluidas
+template-none = Aún no hay plantillas guardadas.
+template-help = Haz doble clic en una plantilla para añadir sus canales.
+template-channels =
+    { $count ->
+        [one] { $count } canal
+       *[other] { $count } canales
+    }
+template-samples =
+    { $count ->
+        [one] { $count } sample
+       *[other] { $count } samples
+    }
+template-save-setup = Guardar configuración actual
+template-save-as = Guardar configuración como plantilla
+template-open-folder = Abrir la carpeta de plantillas
+template-rescan = Volver a leer las plantillas
+template-expand = Mostrar los canales de { $template }
+template-collapse = Ocultar los canales de { $template }
+template-add = Añadir al proyecto
+template-add-hint = Añade sus canales debajo de los tuyos, en un solo paso de deshacer
+template-add-layout = Añadir sin samples
+template-update = Actualizar con la configuración actual
+template-delete = Eliminar…
+template-delete-ask = ¿Eliminar { $template } y sus samples?
+template-delete-yes = Eliminar
+template-from = Desde plantilla
+template-use = Usar plantilla
+rail-save-group-template = Guardar grupo como plantilla
+palette-add-template = Añadir plantilla: { $template }
+palette-save-template = Guardar configuración como plantilla
+palette-rescan-templates = Volver a leer las plantillas
+busy-adding-template = Añadiendo plantilla
+busy-saving-template = Guardando plantilla
+busy-updating-templates = Actualizando plantillas
+worker-no-templates-folder = Este equipo no tiene una carpeta de datos de la aplicación donde guardar plantillas.
+worker-template-added =
+    { $count ->
+        [one] Se añadió { $template } ({ $count } canal)
+       *[other] Se añadió { $template } ({ $count } canales)
+    }
+worker-template-hitnormal = Hitnormal por defecto aplicado
+worker-template-sliders = Sonidos de slider aplicados
+worker-template-saved = Se guardó { $template }
+worker-template-updated = Se actualizó { $template }
+worker-template-left-out =
+    { $count ->
+        [one] Se omitió { $count } canal de instrumento
+       *[other] Se omitieron { $count } canales de instrumento
+    }
+worker-template-deleted = Se eliminó { $template }
+worker-templates-found =
+    { $count ->
+        [0] No hay plantillas guardadas
+        [one] { $count } plantilla guardada
+       *[other] { $count } plantillas guardadas
+    }
+worker-templates-skipped =
+    { $count ->
+        [one] Se omitió { $count } que no se puede leer
+       *[other] Se omitieron { $count } que no se pueden leer
+    }
+help-sheet-template-save = Explorador › Plantillas o el menú Edición
+help-sheet-template-hear = Escuchar un canal de una plantilla
+help-sheet-template-open-and-click = Abre la plantilla y haz clic en el canal
+help-sheet-template-change = Renombrar, actualizar o eliminar una plantilla

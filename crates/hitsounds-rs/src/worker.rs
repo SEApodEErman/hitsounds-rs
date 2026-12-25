@@ -32,9 +32,9 @@ pub use drums_model::made_model;
 #[cfg(test)]
 pub use drums_model::runtime_lib_name;
 use folders::recovery_folder;
-pub use folders::{config_folder, local_folder, settings_file, songs_cache};
+pub use folders::{config_folder, local_folder, settings_file, songs_cache, templates_folder};
 pub use import_view::{HsImportView, HsRowView, ImportView};
-pub use job::{Busy, Job};
+pub use job::{Busy, Job, TemplateSource};
 pub use snapshot::{
     ProjectView, SampleShape, Snapshot, SoundFonts, reload_summary, replaced_sample_fx,
 };
@@ -73,6 +73,18 @@ pub enum Outcome {
     Separate(Box<Request>),
     /// A project was just created; the shell may offer to separate its drums.
     Created(String),
+    /// A template was added (D-216): select its first channel.
+    TemplateAdded {
+        first: ChannelId,
+        notice: Option<String>,
+    },
+    /// The setup was saved as a template (D-216): show it in the Browser, ready to be
+    /// named.
+    TemplateSaved {
+        dir: PathBuf,
+        name: String,
+        notice: Option<String>,
+    },
     /// Files went into the library (D-124): say so and show this one in the Browser.
     LibraryAdded {
         notice: String,
@@ -127,12 +139,25 @@ pub struct Worker {
 
 impl Worker {
     pub fn start(ctx: Context, owner: Owner) -> std::io::Result<Self> {
-        Self::start_in(ctx, owner, settings_file(), recovery_folder())
+        Self::start_in(
+            ctx,
+            owner,
+            settings_file(),
+            recovery_folder(),
+            templates_folder(),
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn start_for_test(ctx: Context, recovery_dir: PathBuf) -> std::io::Result<Self> {
-        Self::start_in(ctx, Owner::for_test(), None, Some(recovery_dir))
+        let templates = recovery_dir.with_file_name("templates");
+        Self::start_in(
+            ctx,
+            Owner::for_test(),
+            None,
+            Some(recovery_dir),
+            Some(templates),
+        )
     }
 
     fn start_in(
@@ -140,6 +165,7 @@ impl Worker {
         owner: Owner,
         settings_path: Option<PathBuf>,
         recovery_dir: Option<PathBuf>,
+        templates_dir: Option<PathBuf>,
     ) -> std::io::Result<Self> {
         let (send_job, jobs) = mpsc::channel::<Job>();
         let (replies, receive_reply) = mpsc::channel();
@@ -157,7 +183,7 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("hitsounds-rs-worker".into())
             .spawn(move || {
-                let mut state = State::new(ctx, opener, settings_path, recovery_dir);
+                let mut state = State::new(ctx, opener, settings_path, recovery_dir, templates_dir);
                 let offer = state.recovery_offer();
                 if !state.reply(&replies, &mut None, Ok(offer)) {
                     return;

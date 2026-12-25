@@ -204,6 +204,10 @@ impl Studio {
                     .as_ref()
                     .map(|s| s.settings.levels)
                     .unwrap_or_default(),
+                templates: self
+                    .state
+                    .as_ref()
+                    .map_or(&[], |s| s.templates.templates.as_slice()),
                 editor: status,
             };
             self.palette.show(ctx, &offer, reduced, emit);
