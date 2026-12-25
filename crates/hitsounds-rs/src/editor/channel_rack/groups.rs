@@ -77,7 +77,10 @@ impl ChannelRack {
                 .channel(*c)
                 .is_some_and(|c| c.group != Some(id)),
             DragItem::Group(g) => *g != id,
-            DragItem::Sample(_) | DragItem::Kit(_) => false,
+            DragItem::Sample(_)
+            | DragItem::Kit(_)
+            | DragItem::Template(_)
+            | DragItem::TemplateChannel { .. } => false,
         };
         let lit = ready
             && response
@@ -132,7 +135,10 @@ impl ChannelRack {
                         },
                     );
                 }
-                DragItem::Sample(_) | DragItem::Kit(_) => {}
+                DragItem::Sample(_)
+                | DragItem::Kit(_)
+                | DragItem::Template(_)
+                | DragItem::TemplateChannel { .. } => {}
             }
         }
         if response.contains_pointer() {

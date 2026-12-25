@@ -79,6 +79,8 @@ struct Fixture {
     starter_kits: usize,
     /// The saved templates asked for there, by folder (D-216).
     templates: Vec<PathBuf>,
+    /// Single channels of templates asked for there, by place, and whether with samples.
+    template_channels: Vec<(TemplateSource, usize, bool)>,
     /// Drum separations asked for from the rack's Stem menu (D-158).
     separations: usize,
     /// Drum stem imports asked for from the rack's Stem menu (D-158).
@@ -167,6 +169,7 @@ impl Fixture {
             acts: Vec::new(),
             starter_kits: 0,
             templates: Vec::new(),
+            template_channels: Vec::new(),
             separations: 0,
             stem_imports: 0,
             separation_cancels: 0,
@@ -305,6 +308,13 @@ impl Fixture {
                     template: TemplateSource::Saved(dir),
                     ..
                 }) => self.templates.push(dir),
+                Intent::Job(Job::ApplyTemplateChannel {
+                    template,
+                    channel,
+                    with_samples,
+                }) => self
+                    .template_channels
+                    .push((template, channel, with_samples)),
                 Intent::Job(Job::Separate) => self.separations += 1,
                 Intent::Job(Job::ImportStem) => self.stem_imports += 1,
                 Intent::CancelSeparation => self.separation_cancels += 1,
@@ -414,6 +424,12 @@ fn click(h: &mut Harness<'_, Fixture>, pos: Pos2, button: PointerButton, mods: M
     pointer(h, pos, button, true, mods);
     pointer(h, pos, button, false, mods);
     h.step();
+}
+
+/// The hint the last frames offered the hint bar, which no harness shows or clears.
+fn take_hint(ctx: &egui::Context) -> String {
+    ctx.data_mut(|d| d.remove_temp::<crate::widgets::Hint>(egui::Id::new("hint-next")))
+        .map_or_else(String::new, |hint| hint.text)
 }
 
 /// Waits out the double-click time, after which a click on a volume point is sent (D-93).

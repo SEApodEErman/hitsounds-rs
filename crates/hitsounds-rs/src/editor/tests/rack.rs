@@ -823,18 +823,14 @@ fn dragging_a_channel_into_a_group_says_it_joins() {
         h.event(Event::PointerMoved(grip + (target - grip) * t));
         h.run_steps(1);
     }
-    // The harness never clears the hint bar's offer: start from nothing over the target.
-    h.ctx
-        .data_mut(|d| d.remove::<crate::widgets::Hint>(egui::Id::new("hint-next")));
+    // Start from nothing over the target.
+    super::take_hint(&h.ctx);
     h.event(Event::PointerMoved(target + vec2(1.0, 0.0)));
     h.run_steps(2);
-    let hint = h.ctx.data(|d| {
-        d.get_temp::<crate::widgets::Hint>(egui::Id::new("hint-next"))
-            .map(|hint| hint.text)
-    });
+    let hint = super::take_hint(&h.ctx);
     pointer(&h, target, PointerButton::Primary, false, Modifiers::NONE);
     h.run_steps(2);
-    assert_eq!(hint.as_deref(), Some("Drop to join Hats"));
+    assert_eq!(hint, "Drop to join Hats");
     assert_eq!(h.state().view.project.channels[2].group, Some(1));
 }
 

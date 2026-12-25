@@ -1198,6 +1198,7 @@ key-ctrl-click = { $ctrl }+Клик
 key-shift-drag = { $shift }+Перетащить
 key-alt-click = { $alt }+Клик
 key-paste = { $paste }
+key-find = { $find }
 key-click-or-drag = Клик или протяжка
 key-drag-across = Протяжка
 key-release = Отпустить
@@ -2885,6 +2886,8 @@ template-starter-kit = Базовый набор ударных
 template-built-in = Встроенные
 template-none = Сохранённых шаблонов пока нет.
 template-help = Двойной щелчок по шаблону добавит его каналы.
+template-search = Поиск шаблонов
+template-no-match = Подходящих шаблонов нет.
 template-channels =
     { $count ->
         [one] { $count } канал
@@ -2913,6 +2916,13 @@ template-add-hint = Добавить каналы под вашими одним
 template-add-layout = Добавить без сэмплов
 template-without-samples = Без сэмплов
 template-add-layout-hint = Добавить только каналы и группы со звуками скина
+# One channel of an open template, from its own menu.
+template-add-channel = Добавить канал в проект
+template-add-channel-layout = Добавить без сэмпла
+# What dragging a template or its channel does, then what letting go of it does.
+template-do-drop = Бросить на таймлайн
+template-drop = Отпустите, чтобы добавить каналы под вашими
+template-drop-channel = Отпустите, чтобы добавить канал под вашими
 template-update = Обновить из текущего набора…
 template-update-ask =
     { $new ->
@@ -2952,6 +2962,9 @@ worker-template-added-layout =
         [many] Добавлен шаблон «{ $template }» ({ $count } каналов, без сэмплов)
        *[other] Добавлен шаблон «{ $template }» ({ $count } канала, без сэмплов)
     }
+worker-template-channel-added = Добавлен канал «{ $channel }» из шаблона «{ $template }»
+worker-template-channel-added-layout = Добавлен канал «{ $channel }» из шаблона «{ $template }» (без сэмпла)
+worker-template-channel-gone = Этого канала больше нет в шаблоне.
 worker-template-hitnormal = Задан hitnormal по умолчанию
 worker-template-fallback = Задан запасной канал
 worker-template-sliders = Заданы звуки слайдеров
@@ -2968,6 +2981,9 @@ worker-template-deleted = Шаблон «{ $template }» удалён
 worker-templates-found = Сохранённых шаблонов: { $count }
 worker-templates-skipped = Пропущено нечитаемых: { $count } ({ $names })
 help-sheet-template-save = Браузер › Шаблоны или меню «Правка»
+help-sheet-template-add = Двойной щелчок или перетащить на таймлайн
+help-sheet-template-add-channel = Добавить один канал шаблона
+help-sheet-template-open-and-add = Раскройте шаблон и дважды щёлкните канал или перетащите его
 help-sheet-template-hear = Прослушать канал шаблона
 help-sheet-template-open-and-click = Раскройте шаблон и щёлкните канал
 help-sheet-template-change = Переименовать, обновить или удалить шаблон

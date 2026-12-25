@@ -1283,6 +1283,7 @@ key-ctrl-click = { $ctrl }+Clic
 key-shift-drag = { $shift }+Arrastrar
 key-alt-click = { $alt }+Clic
 key-paste = { $paste }
+key-find = { $find }
 key-click-or-drag = Clic o arrastrar
 key-drag-across = Arrastrar sobre
 key-release = Soltar
@@ -2996,6 +2997,8 @@ template-starter-kit = Kit de batería inicial
 template-built-in = Incluidas
 template-none = Aún no hay plantillas guardadas.
 template-help = Haz doble clic en una plantilla para añadir sus canales.
+template-search = Buscar plantillas
+template-no-match = Ninguna plantilla coincide.
 template-channels =
     { $count ->
         [one] { $count } canal
@@ -3020,6 +3023,13 @@ template-add-hint = Añade sus canales debajo de los tuyos, en un solo paso de d
 template-add-layout = Añadir sin samples
 template-without-samples = Sin samples
 template-add-layout-hint = Añade solo sus canales y grupos, usando los samples del skin
+# One channel of an open template, from its own menu.
+template-add-channel = Añadir canal al proyecto
+template-add-channel-layout = Añadir sin sample
+# What dragging a template or its channel does, then what letting go of it does.
+template-do-drop = Soltar en la línea de tiempo
+template-drop = Suelta para añadir los canales debajo de los tuyos
+template-drop-channel = Suelta para añadir el canal debajo de los tuyos
 template-update = Actualizar con la configuración actual…
 template-update-ask =
     { $new ->
@@ -3053,6 +3063,9 @@ worker-template-added-layout =
         [one] Se añadió { $template } ({ $count } canal, sin samples)
        *[other] Se añadió { $template } ({ $count } canales, sin samples)
     }
+worker-template-channel-added = Se añadió { $channel } de { $template }
+worker-template-channel-added-layout = Se añadió { $channel } de { $template } (sin sample)
+worker-template-channel-gone = Ese canal ya no está en la plantilla.
 worker-template-hitnormal = Hitnormal por defecto aplicado
 worker-template-fallback = Respaldo aplicado
 worker-template-sliders = Sonidos de slider aplicados
@@ -3076,6 +3089,9 @@ worker-templates-skipped =
        *[other] Se omitieron { $count } que no se pueden leer ({ $names })
     }
 help-sheet-template-save = Explorador › Plantillas o el menú Edición
+help-sheet-template-add = Doble clic, o arrastrarla a la línea de tiempo
+help-sheet-template-add-channel = Añadir un solo canal de una plantilla
+help-sheet-template-open-and-add = Abre la plantilla y haz doble clic en el canal o arrástralo
 help-sheet-template-hear = Escuchar un canal de una plantilla
 help-sheet-template-open-and-click = Abre la plantilla y haz clic en el canal
 help-sheet-template-change = Renombrar, actualizar o eliminar una plantilla

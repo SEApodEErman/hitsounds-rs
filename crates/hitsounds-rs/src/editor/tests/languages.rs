@@ -195,9 +195,9 @@ fn groups_and_the_stacked_rule_fit_in_every_language() {
     });
 }
 
-/// localization.md §15.3, D-216: the Browser's three tabs and its Templates list, with a
-/// template open and selected, fit in every language at both window sizes. So does the
-/// question before one is deleted.
+/// localization.md §15.3, D-216: the Browser's three tabs and its Templates list fit in
+/// every language at both window sizes: all of it, a search that finds nothing, and one
+/// that finds a template, open and selected. So does the question before one is deleted.
 #[test]
 fn the_templates_tab_fits_in_every_language() {
     use super::templates::{dir, listing};
@@ -218,6 +218,34 @@ fn the_templates_tab_fits_in_every_language() {
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         let named = |key| crate::i18n::tf(key, &[("template", "My rack".into())]);
+        check_workspace(&mut problems, &h);
+        // The search box, with its hint text whole, and what it says when nothing matches.
+        let hint = crate::i18n::t("template-search");
+        let box_rect = h.get_by_role(egui::accesskit::Role::TextInput).rect();
+        let font = egui::TextStyle::Body.resolve(&h.ctx.style());
+        let words = h.ctx.fonts_mut(|fonts| {
+            let galley = fonts.layout_no_wrap(hint.clone(), font, egui::Color32::WHITE);
+            galley.size().x
+        });
+        if words > box_rect.width() - 8.0 {
+            problems.fail(format_args!("{hint:?} doesn't fit the search box"));
+        }
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+        h.run_steps(3);
+        h.event(egui::Event::Text("zzz".into()));
+        h.run_steps(3);
+        check_workspace(&mut problems, &h);
+        if h.query_by_label(&crate::i18n::t("template-no-match"))
+            .is_none()
+        {
+            problems.fail(format_args!("nothing says that no template matches"));
+        }
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        // Opened alone: at the smallest window the rows after an open template scroll out
+        // of sight, and the accessibility tree would still place them over the action bar.
+        h.event(egui::Event::Text("rack".into()));
+        h.run_steps(3);
         h.get_by_label(&named("template-expand")).click();
         h.run_steps(6);
         check_workspace(&mut problems, &h);
@@ -249,17 +277,30 @@ fn the_templates_tab_fits_in_every_language() {
                 problems.fail(format_args!("the {tab:?} tab lost its name"));
             }
         }
-        let row = h.get_by_label_contains("My rack 3").rect().center();
-        h.hover_at(row);
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerButton {
-                pos: row,
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
+        let right_click = |h: &mut Harness<'_, Workspace>, label: &str| {
+            let row = h.get_by_label_contains(label).rect().center();
+            h.hover_at(row);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos: row,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            h.run_steps(3);
+        };
+        // A channel's own menu, which opens over the timeline beside it.
+        right_click(&mut h, "kick.wav");
+        problems.on_screen(&placed(&h), size);
+        for key in ["template-add-channel", "template-add-channel-layout"] {
+            if h.query_by_label(&crate::i18n::t(key)).is_none() {
+                problems.fail(format_args!("a channel's menu has no {key}"));
+            }
         }
+        h.key_press(egui::Key::Escape);
         h.run_steps(3);
+        right_click(&mut h, "My rack 3");
         h.get_by_label(&crate::i18n::t("template-delete")).click();
         h.run_steps(4);
         check_workspace(&mut problems, &h);

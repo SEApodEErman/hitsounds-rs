@@ -845,6 +845,42 @@ fn templates_are_saved_listed_added_and_deleted() {
     let undone = run(Job::History { redo: false });
     assert_eq!(undone.snapshot.active.unwrap().project.channels.len(), 2);
 
+    // One channel comes alone, and leaves the project's fallback and groups as they are.
+    let channel = |template: TemplateSource, channel, with_samples| {
+        run(Job::ApplyTemplateChannel {
+            template,
+            channel,
+            with_samples,
+        })
+    };
+    for (with_samples, said) in [
+        (true, "Added Channel 1 from Mine"),
+        (false, "Added Channel 1 from Mine (without sample)"),
+    ] {
+        let added = channel(TemplateSource::Saved(dir.clone()), 0, with_samples);
+        match added.result {
+            Ok(Some(Outcome::TemplateAdded {
+                notice: Some(text), ..
+            })) => assert_eq!(text, said),
+            _ => panic!("one channel is added and said"),
+        }
+        let project = &added.snapshot.active.unwrap().project;
+        assert_eq!(project.channels.len(), 3);
+        let undone = run(Job::History { redo: false });
+        assert_eq!(undone.snapshot.active.unwrap().project.channels.len(), 2);
+    }
+    let kit = TemplateSource::Builtin(hs_core::BuiltinTemplate::StarterDrumKit);
+    let snare = channel(kit, 1, true);
+    assert!(matches!(
+        snare.result,
+        Ok(Some(Outcome::TemplateAdded { notice: None, .. }))
+    ));
+    let project = &snare.snapshot.active.unwrap().project;
+    assert_eq!(project.channels.last().unwrap().name, "Snare");
+    let _ = run(Job::History { redo: false });
+    let gone = channel(TemplateSource::Saved(dir.clone()), 9, true);
+    assert!(gone.result.is_err(), "no such channel");
+
     // One put in the folder that can't be read is named and flagged as a warning.
     let junk = root.path().join("templates").join("junk");
     std::fs::create_dir(&junk).unwrap();

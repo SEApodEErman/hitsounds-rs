@@ -308,7 +308,15 @@ fn shortcut_sheet(ui: &mut Ui) {
                     i18n::t("rail-save-group-template"),
                     text(i18n::t("help-sheet-right-click-the-header")),
                 ),
-                (i18n::t("template-add"), text(i18n::t("key-double-click"))),
+                (
+                    i18n::t("template-add"),
+                    text(i18n::t("help-sheet-template-add")),
+                ),
+                (
+                    i18n::t("help-sheet-template-add-channel"),
+                    text(i18n::t("help-sheet-template-open-and-add")),
+                ),
+                (i18n::t("template-search"), gesture("key-find")),
                 (
                     i18n::t("help-sheet-template-hear"),
                     text(i18n::t("help-sheet-template-open-and-click")),

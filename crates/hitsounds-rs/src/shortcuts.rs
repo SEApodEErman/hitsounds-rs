@@ -605,6 +605,7 @@ pub fn t_for(key: &str, macos: bool, os: &str) -> String {
     let copy = Binding::ctrl(Key::C).display_for(macos);
     let cut = Binding::ctrl(Key::X).display_for(macos);
     let paste = Binding::ctrl(Key::V).display_for(macos);
+    let find = Binding::ctrl(Key::F).display_for(macos);
     let undo = Binding::ctrl(Key::Z).display_for(macos);
     let larger = Binding::ctrl(Key::Equals).display_for(macos);
     let smaller = Binding::ctrl(Key::Minus).display_for(macos);
@@ -617,6 +618,7 @@ pub fn t_for(key: &str, macos: bool, os: &str) -> String {
             ("copy", copy.into()),
             ("cut", cut.into()),
             ("paste", paste.into()),
+            ("find", find.into()),
             ("undo", undo.into()),
             ("larger", larger.into()),
             ("smaller", smaller.into()),

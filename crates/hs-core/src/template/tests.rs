@@ -133,6 +133,43 @@ fn a_group_is_saved_without_the_project_wide_sounds() {
 }
 
 #[test]
+fn one_channel_is_added_without_its_group_or_the_project_wide_sounds() {
+    let (template, _) = Template::from_project(&project(), "My rack", None);
+    let hat = template.single_channel(0).unwrap();
+    assert_eq!(
+        hat,
+        Template {
+            format_version: FORMAT_VERSION,
+            name: "Hat".into(),
+            groups: Vec::new(),
+            channels: vec![TemplateChannel {
+                props: template.channels[0].props.clone(),
+                group: None,
+            }],
+            default_hitnormal: None,
+            fallback: TemplateFallback::None,
+            slider_samples: None,
+        }
+    );
+    hat.check_names().unwrap();
+    assert!(template.single_channel(template.channels.len()).is_none());
+
+    let mut target = Project::new("Other", "elsewhere");
+    let edits = apply(&hat, &mut target, true);
+    assert!(!edits.default_hitnormal && !edits.fallback && !edits.sliders);
+    assert_eq!(target.channels.len(), 1);
+    assert_eq!(target.channels[0].sample, sample("samples/hat.wav"));
+    assert!(target.groups.is_empty() && target.fallback.is_none());
+
+    // Without its sample it keeps its slot and colour, on the skin's sound unshaped.
+    apply(&hat, &mut target, false);
+    let layout = &target.channels[1];
+    assert_eq!(layout.color, "#111111");
+    assert_eq!(layout.sample, SampleSource::SkinDefault);
+    assert_eq!(layout.sample_fx, SampleFx::default());
+}
+
+#[test]
 fn an_instrument_can_not_be_the_saved_fallback() {
     // The app refuses one, but a hand-edited project can hold it.
     let mut source = project();

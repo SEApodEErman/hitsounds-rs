@@ -10,7 +10,7 @@ use crate::{
     i18n, theme as t,
     views::Emit,
     widgets::{self, Hint},
-    worker::{Job, SoundFonts},
+    worker::{Job, SoundFonts, TemplateSource},
 };
 use eframe::egui::{self, Button, FontId, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_phosphor::regular as icons;
@@ -44,6 +44,14 @@ pub enum DragItem {
     Sample(PathBuf),
     /// A keysound kit folder from the Browser (D-99).
     Kit(PathBuf),
+    /// A hitsound template from the Browser. Templates always go below the last channel,
+    /// so the whole rack and the lanes take one, and no row does (D-216).
+    Template(TemplateSource),
+    /// One channel of a hitsound template, by its place in it (D-216).
+    TemplateChannel {
+        template: TemplateSource,
+        channel: usize,
+    },
 }
 
 impl DragItem {
@@ -55,6 +63,7 @@ impl DragItem {
             Self::Group(id) => channel.group != Some(*id),
             Self::Sample(_) => !channel.is_instrument(),
             Self::Kit(_) => channel.is_instrument(),
+            Self::Template(_) | Self::TemplateChannel { .. } => false,
         }
     }
 }
@@ -305,6 +314,7 @@ impl ChannelRack {
                     channel: Some(channel.id),
                     path: Some(path.clone()),
                 })),
+                DragItem::Template(_) | DragItem::TemplateChannel { .. } => {}
             }
         }
         // D-191: a channel dragged over a row shows where it lands, and
@@ -348,7 +358,7 @@ impl ChannelRack {
         }
         if let Some(item) = response.dnd_hover_payload::<DragItem>()
             && !item.fits(channel)
-            && !matches!(*item, DragItem::Channel(_) | DragItem::Group(_))
+            && matches!(*item, DragItem::Sample(_) | DragItem::Kit(_))
         {
             widgets::hint(
                 ui.ctx(),
@@ -444,7 +454,9 @@ impl ChannelRack {
                                 to: usize::MAX,
                             },
                         ),
-                        DragItem::Channel(_) => {}
+                        DragItem::Channel(_)
+                        | DragItem::Template(_)
+                        | DragItem::TemplateChannel { .. } => {}
                     }
                 }
                 widgets::describe(response, &i18n::t("rail-add-channel-hint"), "");

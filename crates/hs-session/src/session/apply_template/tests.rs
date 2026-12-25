@@ -133,6 +133,35 @@ fn a_layout_copies_no_samples() {
 }
 
 /// The project-wide sounds a project has already keep the template's out, files and all.
+/// One channel of a template brings its own sample and nothing else, as one undo step.
+#[test]
+fn one_channel_brings_only_its_own_sample() {
+    let root = tempfile::tempdir().unwrap();
+    let source = rack(root.path());
+    let saved = source
+        .save_template(&root.path().join("templates"), None)
+        .unwrap()
+        .saved;
+    let kick = saved.template.single_channel(0).unwrap();
+    let mut other = empty_session(&root.path().join("other"));
+    let before = other.project.clone();
+    let added = other
+        .apply_template(&kick, Some(&saved.dir), true, &PALETTE)
+        .unwrap();
+    assert_eq!(added.channels, 1);
+    assert!(!added.default_hitnormal && !added.fallback && !added.sliders);
+    assert_eq!(sample_files(&other), ["kick.wav"]);
+    assert_eq!(
+        ChannelProps::from(&other.project.channels[0]),
+        ChannelProps::from(&source.project.channels[0])
+    );
+    assert!(other.project.groups.is_empty());
+    assert_eq!(other.project.export, before.export);
+    other.step_history(false);
+    assert_eq!(other.project.channels, before.channels);
+    assert!(!other.history.can_undo(), "it was one undo step");
+}
+
 #[test]
 fn sounds_that_are_not_used_are_not_copied() {
     let root = tempfile::tempdir().unwrap();

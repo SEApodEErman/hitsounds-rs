@@ -34,6 +34,15 @@ pub(crate) fn add(template: TemplateSource) -> Intent {
     })
 }
 
+/// Adds one channel of a template, by its place in it.
+pub(crate) fn add_channel(template: TemplateSource, channel: usize, with_samples: bool) -> Intent {
+    Intent::Job(Job::ApplyTemplateChannel {
+        template,
+        channel,
+        with_samples,
+    })
+}
+
 /// Whether there is a setup to save: a sample channel, of `group` when given. A pending
 /// import's channels aren't in the project yet, so it has to be finished first.
 pub(crate) fn can_save(view: &ProjectView, group: Option<GroupId>) -> bool {

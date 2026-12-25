@@ -203,6 +203,18 @@ impl Template {
         (template, instruments.len())
     }
 
+    /// The channel at `index` as a template of its own, so one channel is added the way a
+    /// whole template is (D-216). Like a group's, it brings no project-wide sounds, and it
+    /// leaves its group behind.
+    pub fn single_channel(&self, index: usize) -> Option<Self> {
+        let props = self.channels.get(index)?.props.clone();
+        let name = props.name.clone();
+        Some(Self::new(
+            name,
+            vec![TemplateChannel { props, group: None }],
+        ))
+    }
+
     /// A template read from JSON. It can be hand-edited or come from someone else, so it
     /// is checked as a project file is (D-126).
     pub fn from_value(value: serde_json::Value) -> Result<Self, TemplateError> {

@@ -27,6 +27,7 @@ mod overview;
 pub(super) mod paint_timeline;
 mod selection;
 mod slider_drop;
+mod template_drop;
 mod timeline_gestures;
 mod timeline_input;
 mod timeline_readout;
@@ -481,6 +482,7 @@ impl Timeline {
         }
         let previous_hover = std::mem::take(&mut self.hover);
         self.handle_slider_drop(ui, &canvas, emit);
+        template_drop::take(ui, &canvas, emit);
         let hover = self.input(ui, &response, &canvas, now, emit);
         if self.hover != previous_hover {
             ui.ctx().request_repaint();
@@ -523,6 +525,7 @@ impl Timeline {
             self.scrollbar(ui, geometry, max_scroll);
         }
         self.overview(ui, &canvas);
+        template_drop::show(ui, &canvas, self.scroll);
         self.clips.editor(ui.ctx(), view, ready, emit);
     }
 

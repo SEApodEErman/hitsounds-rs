@@ -1252,6 +1252,7 @@ key-ctrl-click = { $ctrl }+Click
 key-shift-drag = { $shift }+Drag
 key-alt-click = { $alt }+Click
 key-paste = { $paste }
+key-find = { $find }
 key-click-or-drag = Click or drag
 key-drag-across = Drag across
 key-release = Release
@@ -2935,6 +2936,8 @@ template-starter-kit = Starter drum kit
 template-built-in = Built-in
 template-none = No saved templates yet.
 template-help = Double-click a template to add its channels.
+template-search = Search templates
+template-no-match = No templates match.
 template-channels =
     { $count ->
         [one] { $count } channel
@@ -2960,6 +2963,13 @@ template-add-hint = Add its channels below yours, as one undo step
 template-add-layout = Add without samples
 template-without-samples = Without samples
 template-add-layout-hint = Add only its channels and groups, using skin samples
+# One channel of an open template, from its own menu.
+template-add-channel = Add channel to project
+template-add-channel-layout = Add without sample
+# What dragging a template or its channel does, then what letting go of it does.
+template-do-drop = Drop on the timeline
+template-drop = Drop to add channels below yours
+template-drop-channel = Drop to add channel below yours
 template-update = Update from current setup…
 template-update-ask =
     { $new ->
@@ -2994,6 +3004,9 @@ worker-template-added-layout =
         [one] Added { $template } ({ $count } channel, without samples)
        *[other] Added { $template } ({ $count } channels, without samples)
     }
+worker-template-channel-added = Added { $channel } from { $template }
+worker-template-channel-added-layout = Added { $channel } from { $template } (without sample)
+worker-template-channel-gone = That channel isn't in the template any more.
 # These follow "Added …" when the template also set the project's own sounds.
 worker-template-hitnormal = Default hitnormal set
 worker-template-fallback = Fallback set
@@ -3019,6 +3032,9 @@ worker-templates-skipped =
        *[other] Skipped { $count } that can't be read ({ $names })
     }
 help-sheet-template-save = Browser › Templates or the Edit menu
+help-sheet-template-add = Double-click it, or drag it onto the timeline
+help-sheet-template-add-channel = Add one channel of a template
+help-sheet-template-open-and-add = Open the template, then double-click or drag the channel
 help-sheet-template-hear = Hear a template's channel
 help-sheet-template-open-and-click = Open the template and click the channel
 help-sheet-template-change = Rename, update or delete a template

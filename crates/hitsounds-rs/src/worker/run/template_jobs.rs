@@ -6,7 +6,7 @@ use crate::{
     i18n, theme,
     worker::{TemplateSource, state::State},
 };
-use hs_core::{GroupId, SampleSource};
+use hs_core::{GroupId, SampleSource, Template};
 use hs_session::{
     SavedSetup, Session,
     template_folder::{self, SavedTemplate},
@@ -38,16 +38,24 @@ impl State {
         template_folder::load(&root, dir).inspect_err(|_| self.list_templates())
     }
 
+    /// A template to add, and the folder its samples are in: the app's own have none.
+    fn read_source(
+        &mut self,
+        source: TemplateSource,
+    ) -> Result<(Template, Option<PathBuf>), String> {
+        Ok(match source {
+            TemplateSource::Builtin(kit) => (kit.template(), None),
+            TemplateSource::Saved(dir) => (self.load_template(&dir)?.template, Some(dir)),
+        })
+    }
+
     pub(super) fn apply_template(
         &mut self,
         slot: &mut Option<Session>,
         source: TemplateSource,
         with_samples: bool,
     ) -> Reply {
-        let (template, dir) = match source {
-            TemplateSource::Builtin(kit) => (kit.template(), None),
-            TemplateSource::Saved(dir) => (self.load_template(&dir)?.template, Some(dir)),
-        };
+        let (template, dir) = self.read_source(source)?;
         let added = active(slot)?.apply_template(
             &template,
             dir.as_deref(),
@@ -80,6 +88,51 @@ impl State {
             }
             parts.join(" · ")
         });
+        Ok(Some(Outcome::TemplateAdded {
+            first: added.first,
+            notice,
+        }))
+    }
+
+    /// Adds one channel of a template, as a template that holds nothing else.
+    pub(super) fn apply_template_channel(
+        &mut self,
+        slot: &mut Option<Session>,
+        source: TemplateSource,
+        channel: usize,
+        with_samples: bool,
+    ) -> Reply {
+        let (template, dir) = self.read_source(source)?;
+        let Some(single) = template.single_channel(channel) else {
+            // Its file was changed since it was listed.
+            self.list_templates();
+            return Err(i18n::t("worker-template-channel-gone"));
+        };
+        let notice = dir.as_deref().map(|dir| {
+            let key = if with_samples {
+                "worker-template-channel-added"
+            } else {
+                "worker-template-channel-added-layout"
+            };
+            i18n::tf(
+                key,
+                &[
+                    ("channel", single.name.as_str().into()),
+                    ("template", shown_name(&template.name, dir).into()),
+                ],
+            )
+        });
+        // A sample that can't be read is reported with the template the user knows.
+        let single = Template {
+            name: template.name,
+            ..single
+        };
+        let added = active(slot)?.apply_template(
+            &single,
+            dir.as_deref(),
+            with_samples,
+            &theme::CHANNEL_COLORS,
+        )?;
         Ok(Some(Outcome::TemplateAdded {
             first: added.first,
             notice,

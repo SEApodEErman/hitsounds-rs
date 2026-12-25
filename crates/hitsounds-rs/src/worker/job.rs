@@ -264,6 +264,12 @@ pub enum Job {
         /// Off: the layout alone, on the skin's samples.
         with_samples: bool,
     },
+    /// Add one channel of a template the same way: its place in the template (D-216).
+    ApplyTemplateChannel {
+        template: TemplateSource,
+        channel: usize,
+        with_samples: bool,
+    },
     /// Save the project's sample channels, or one group's, as a new template (D-216).
     SaveTemplate {
         group: Option<GroupId>,
@@ -513,7 +519,7 @@ impl Job {
             Self::ChooseModel(_) => Busy::CheckingModel,
             Self::AddToLibrary { .. } => Busy::CopyingToLibrary,
             Self::NewChannels(_) => Busy::AddingChannels,
-            Self::ApplyTemplate { .. } => Busy::AddingTemplate,
+            Self::ApplyTemplate { .. } | Self::ApplyTemplateChannel { .. } => Busy::AddingTemplate,
             Self::SaveTemplate { .. } | Self::UpdateTemplate(_) => Busy::SavingTemplate,
             Self::RenameTemplate { .. } | Self::DeleteTemplate(_) | Self::RescanTemplates => {
                 Busy::UpdatingTemplates

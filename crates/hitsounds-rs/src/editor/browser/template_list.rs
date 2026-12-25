@@ -1,11 +1,11 @@
-//! The Browser's Templates list (D-216, templates.md §28.5): the rows, what each template
-//! holds, and the action bar for the selected one.
+//! The Browser's Templates list (D-216, templates.md §28.5): the search box, the rows, and
+//! the action bar for the selected one.
 
 use super::{
     Browser, BrowserTab,
     rows::{ROW, row_button},
 };
-use crate::editor::channel_rack::{sample_name, set_name, slot_code, sound_name};
+use crate::editor::channel_rack::DragItem;
 use crate::editor::template_menu::{self, builtin_name, can_save, channel_count, shown_name};
 use crate::{
     app::Intent,
@@ -15,17 +15,19 @@ use crate::{
     worker::{Job, ProjectView, TemplateSource},
 };
 use eframe::egui::{
-    self, Align2, AtomExt as _, Button, Color32, EventFilter, FontId, Id, Key, Modifiers, Rect,
-    RichText, ScrollArea, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    self, AtomExt as _, Button, EventFilter, Id, Key, Modifiers, Response, RichText, ScrollArea,
+    Sense, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icons;
-use hs_core::{BuiltinTemplate, ChannelProps, SampleSource, Template, template::TemplateFallback};
+use hs_core::{BuiltinTemplate, Template};
 use hs_session::template_folder::Listing;
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
 };
+
+mod contents;
 
 /// How wide the caret in front of a template is, in points.
 const CARET: f32 = 18.0;
@@ -38,7 +40,7 @@ enum Confirm {
 }
 
 impl Confirm {
-    fn dir(&self) -> &PathBuf {
+    fn dir(&self) -> &Path {
         match self {
             Self::Delete(dir) | Self::Update(dir) => dir,
         }
@@ -54,7 +56,11 @@ impl Confirm {
 /// The list's state between frames.
 #[derive(Default)]
 pub(super) struct TemplateList {
+    /// What the search box holds. Every word of it has to be in a template that shows.
+    query: String,
     selected: Option<TemplateSource>,
+    /// The row clicked last: a template, or a channel of it by its place.
+    clicked: Option<(TemplateSource, Option<usize>)>,
     /// The templates whose channels show.
     open: HashSet<TemplateSource>,
     renaming: Option<InlineRename<PathBuf>>,
@@ -96,12 +102,31 @@ impl Shown<'_> {
         }
         parts.join(" · ")
     }
+
+    /// Whether every word, in lower case, is in its name, a group's or a channel's.
+    fn matches(&self, words: &[String]) -> bool {
+        let channels = self.template.channels.iter().map(|c| &c.props.name);
+        let names: Vec<String> = std::iter::once(&self.name)
+            .chain(&self.template.groups)
+            .chain(channels)
+            .map(|name| name.to_lowercase())
+            .collect();
+        words
+            .iter()
+            .all(|word| names.iter().any(|name| name.contains(word)))
+    }
+}
+
+fn search_id() -> Id {
+    Id::new("template-search")
 }
 
 impl Browser {
     /// Opens Templates on one that was just saved, ready to be named (D-191).
     pub(in crate::editor) fn show_template(&mut self, dir: PathBuf, name: &str) {
         self.tab = BrowserTab::Templates;
+        // A search would hide a template it doesn't match.
+        self.templates.query.clear();
         self.templates.selected = Some(TemplateSource::Saved(dir.clone()));
         self.templates.renaming = Some(InlineRename::new(dir, name));
         self.templates.confirm = None;
@@ -131,7 +156,8 @@ impl Browser {
         }
     }
 
-    /// The Templates list: the user's, then the app's, with an action bar under them.
+    /// The Templates list: a search box, the user's templates, then the app's, with an
+    /// action bar under them.
     pub(crate) fn template_list(
         &mut self,
         ui: &mut Ui,
@@ -141,28 +167,35 @@ impl Browser {
         emit: Emit<'_>,
     ) {
         self.leave_library();
-        let saved: Vec<Shown<'_>> = templates
-            .templates
-            .iter()
-            .map(|saved| Shown {
-                source: TemplateSource::Saved(saved.dir.clone()),
-                name: shown_name(&saved.template.name, &saved.dir),
-                template: Cow::Borrowed(&saved.template),
-            })
-            .collect();
+        let saved = templates.templates.iter().map(|saved| Shown {
+            source: TemplateSource::Saved(saved.dir.clone()),
+            name: shown_name(&saved.template.name, &saved.dir),
+            template: Cow::Borrowed(&saved.template),
+        });
         let builtin = BuiltinTemplate::ALL.map(|builtin| Shown {
             source: TemplateSource::Builtin(builtin),
             name: builtin_name(builtin),
             template: Cow::Owned(builtin.template()),
         });
+        let all: Vec<Shown<'_>> = saved.chain(builtin).collect();
         let list = &mut self.templates;
-        list.forget_gone(&saved);
-        let focused = ui.memory(|memory| memory.focused());
-        let has_focus = focused.is_some_and(|id| list.row_ids.contains(&id));
-        self.has_focus = has_focus;
-        if ready && has_focus && !list.is_renaming() && !list.has_confirm() {
-            list.keyboard(ui, &saved, &builtin, emit);
+        list.forget_gone(&all);
+        // Ctrl+F (Cmd+F) searches, as it does for samples (D-198).
+        let free = ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && !egui::Popup::is_any_open(ui.ctx());
+        if free && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            ui.memory_mut(|memory| memory.request_focus(search_id()));
         }
+        let focused = ui.memory(|memory| memory.focused());
+        let searching = focused == Some(search_id());
+        self.has_focus = searching || focused.is_some_and(|id| list.row_ids.contains(&id));
+        // Taken before the box sees the keys: Enter would only let go of the keyboard.
+        if ready && self.has_focus && !list.is_renaming() && !list.has_confirm() {
+            list.keyboard(ui, &list.found(&all), searching, emit);
+        }
+        list.search_box(ui, searching);
+        let found = list.found(&all);
+        let (saved, builtin) = found.split_at(found.partition_point(|s| s.dir().is_some()));
         // The action bar stays at the bottom of the dock, whatever the list scrolls to.
         egui::TopBottomPanel::bottom("template-actions")
             .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -171,14 +204,17 @@ impl Browser {
             }))
             .show_separator_line(true)
             .show_inside(ui, |ui| {
-                let picked = saved
+                let picked = found
                     .iter()
-                    .chain(&builtin)
+                    .copied()
                     .find(|shown| list.selected.as_ref() == Some(&shown.source));
                 list.actions(ui, picked, view, ready, emit);
             });
         egui::CentralPanel::default()
-            .frame(egui::Frame::new())
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                top: t::SMALL as i8,
+                ..Default::default()
+            }))
             .show_inside(ui, |ui| {
                 // Keep the scrollbar beside the rows rather than over counts and slot codes.
                 ui.style_mut().spacing.scroll.floating = false;
@@ -189,15 +225,21 @@ impl Browser {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.spacing_mut().interact_size.y = ROW;
                         list.row_ids.clear();
-                        if saved.is_empty() {
+                        if found.is_empty() {
+                            widgets::help(ui, &i18n::t("template-no-match"));
+                            return;
+                        }
+                        if templates.templates.is_empty() && !list.is_searching() {
                             nothing_saved(ui, view, ready, emit);
                         }
-                        for shown in &saved {
+                        for shown in saved {
                             list.template(ui, shown, view, ready, emit);
                         }
-                        ui.add_space(t::GAP);
-                        ui.label(t::meta(i18n::t("template-built-in"), t::DIM));
-                        for shown in &builtin {
+                        if !builtin.is_empty() {
+                            ui.add_space(t::GAP);
+                            ui.label(t::meta(i18n::t("template-built-in"), t::DIM));
+                        }
+                        for shown in builtin {
                             list.template(ui, shown, view, ready, emit);
                         }
                     });
@@ -233,9 +275,64 @@ impl TemplateList {
         self.focus_selected = true;
     }
 
+    fn is_searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// The templates the search leaves, in the list's order. The one being renamed stays,
+    /// or its box would never close.
+    fn found<'s, 'a>(&self, all: &'s [Shown<'a>]) -> Vec<&'s Shown<'a>> {
+        let query = self.query.to_lowercase();
+        let words: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
+        let renamed = self.renaming.as_ref().map(|typing| typing.id.as_path());
+        all.iter()
+            .filter(|shown| {
+                words.is_empty()
+                    || (renamed.is_some() && shown.dir() == renamed)
+                    || shown.matches(&words)
+            })
+            .collect()
+    }
+
+    /// The search box. Esc clears it, and leaves it once it is empty.
+    fn search_box(&mut self, ui: &mut Ui, focused: bool) {
+        if focused
+            && !self.has_confirm()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            if self.query.is_empty() {
+                ui.memory_mut(|memory| memory.surrender_focus(search_id()));
+            } else {
+                self.query.clear();
+            }
+        }
+        let search = ui.add(
+            TextEdit::singleline(&mut self.query)
+                .id(search_id())
+                .hint_text(i18n::t("template-search"))
+                .desired_width(ui.available_width()),
+        );
+        if search.changed() {
+            self.confirm = None;
+        }
+        // egui takes the keyboard from a text box on Esc before anything else runs, and
+        // the editor would then use the key to clear its selection.
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                search.id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+
     /// Drops what is about a template that isn't there any more.
-    fn forget_gone(&mut self, saved: &[Shown<'_>]) {
-        let here = |dir: &PathBuf| saved.iter().any(|shown| shown.dir() == Some(dir));
+    fn forget_gone(&mut self, all: &[Shown<'_>]) {
+        let here = |dir: &Path| all.iter().any(|shown| shown.dir() == Some(dir));
         if let Some(TemplateSource::Saved(dir)) = &self.selected
             && !here(dir)
         {
@@ -249,6 +346,27 @@ impl TemplateList {
         });
     }
 
+    /// Selects the template of a row that was clicked. Returns whether that was the second
+    /// click of a double-click on the row: egui also counts two quick clicks on different
+    /// rows as one, which must not add anything.
+    fn click(
+        &mut self,
+        response: &Response,
+        source: &TemplateSource,
+        channel: Option<usize>,
+    ) -> bool {
+        if response.clicked() || response.secondary_clicked() {
+            self.select(source);
+        }
+        if !response.clicked() {
+            return false;
+        }
+        let row = Some((source.clone(), channel));
+        let again = self.clicked == row;
+        self.clicked = row;
+        again && response.double_clicked()
+    }
+
     fn select(&mut self, source: &TemplateSource) {
         if self.selected.as_ref() != Some(source) {
             self.confirm = None;
@@ -257,26 +375,20 @@ impl TemplateList {
     }
 
     /// Keyboard navigation and actions while a template row has focus: arrows step and
-    /// open/close, Enter adds, F2 renames and Delete asks to delete.
-    fn keyboard(
-        &mut self,
-        ui: &mut Ui,
-        saved: &[Shown<'_>],
-        builtin: &[Shown<'_>],
-        emit: Emit<'_>,
-    ) {
+    /// open/close, Enter adds, F2 renames and Delete asks to delete. While `searching`,
+    /// only stepping and adding: the other keys, and the keyboard, stay the box's.
+    fn keyboard(&mut self, ui: &mut Ui, all: &[&Shown<'_>], searching: bool, emit: Emit<'_>) {
         let (down, up, right, left, enter, f2, delete) = ui.input_mut(|i| {
             (
                 i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::ArrowRight),
-                i.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                !searching && i.consume_key(Modifiers::NONE, Key::ArrowRight),
+                !searching && i.consume_key(Modifiers::NONE, Key::ArrowLeft),
                 i.consume_key(Modifiers::NONE, Key::Enter),
-                i.consume_key(Modifiers::NONE, Key::F2),
-                i.consume_key(Modifiers::NONE, Key::Delete),
+                !searching && i.consume_key(Modifiers::NONE, Key::F2),
+                !searching && i.consume_key(Modifiers::NONE, Key::Delete),
             )
         });
-        let all: Vec<&Shown<'_>> = saved.iter().chain(builtin).collect();
         if all.is_empty() {
             return;
         }
@@ -292,7 +404,7 @@ impl TemplateList {
             };
             self.select(&all[next].source);
             self.reveal = true;
-            self.focus_selected = true;
+            self.focus_selected = !searching;
             return;
         }
         let Some(shown) = current.map(|idx| all[idx]) else {
@@ -306,7 +418,7 @@ impl TemplateList {
             self.focus_selected = true;
         } else if enter {
             emit(template_menu::add(shown.source.clone()));
-            self.focus_selected = true;
+            self.focus_selected = !searching;
         } else if f2 && let Some(dir) = shown.dir() {
             self.renaming = Some(InlineRename::new(dir.to_path_buf(), &shown.name));
         } else if delete && let Some(dir) = shown.dir() {
@@ -335,13 +447,7 @@ impl TemplateList {
             row.scroll_to_me(None);
         }
         if self.open.contains(&shown.source) {
-            let mut select_parent = false;
-            ui.push_id(&shown.source, |ui| {
-                select_parent = contents(ui, shown, ready, emit);
-            });
-            if select_parent {
-                self.select(&shown.source);
-            }
+            self.contents(ui, shown, ready, emit);
         }
     }
 
@@ -368,6 +474,7 @@ impl TemplateList {
         caret.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
         if widgets::describe(caret, &label, "").clicked() {
             self.select(&shown.source);
+            self.clicked = None;
             if open {
                 self.open.remove(&shown.source);
             } else {
@@ -420,7 +527,7 @@ impl TemplateList {
             false,
             selected,
             Id::new(("browser-template", &shown.source)),
-            Sense::click(),
+            Sense::click_and_drag(),
         );
         self.row_ids.insert(response.id);
         if selected && std::mem::take(&mut self.focus_selected) {
@@ -440,15 +547,14 @@ impl TemplateList {
                 );
             });
         }
-        let was_selected = selected;
         if response.clicked() || response.secondary_clicked() {
             response.request_focus();
-            self.select(&shown.source);
         }
-        // Only treat a double-click as adding when click #1 was already on this row, so
-        // clicking another row's caret and immediately clicking here never adds it.
-        if ready && was_selected && response.double_clicked() {
+        if self.click(&response, &shown.source, None) && ready {
             emit(template_menu::add(shown.source.clone()));
+        }
+        if ready {
+            response.dnd_set_drag_payload(DragItem::Template(shown.source.clone()));
         }
         if response.contains_pointer() {
             widgets::hint(
@@ -456,6 +562,7 @@ impl TemplateList {
                 Hint::new(format!("{} · {}", shown.name, shown.summary()))
                     .key(i18n::t("key-click"), i18n::t("browser-do-select"))
                     .key(i18n::t("key-double-click"), i18n::t("template-add"))
+                    .key(i18n::t("key-drag"), i18n::t("template-do-drop"))
                     .key(i18n::t("key-right-click"), i18n::t("browser-do-menu")),
             );
         }
@@ -604,220 +711,4 @@ fn menu_item(ui: &mut Ui, key: &str, enabled: bool) -> bool {
         ui.close();
     }
     clicked
-}
-
-/// The rows under an open template: its channels in their groups, then the project-wide
-/// sounds it brings. Returns whether any child row was clicked (to select its template).
-fn contents(ui: &mut Ui, shown: &Shown<'_>, ready: bool, emit: Emit<'_>) -> bool {
-    let template = &*shown.template;
-    let mut clicked = false;
-    let mut drawn = BTreeSet::new();
-    for (index, channel) in template.channels.iter().enumerate() {
-        let Some(group) = channel.group else {
-            clicked |= channel_row(ui, shown, index, 1, ready, emit);
-            continue;
-        };
-        // A group's channels are together, as they are once added (D-177).
-        if !drawn.insert(group) {
-            continue;
-        }
-        let name = template.groups.get(group).map_or("", String::as_str);
-        clicked |= line(ui, 1, (icons::FOLDER_SIMPLE, t::DIM), name, "", None);
-        for (index, member) in template.channels.iter().enumerate() {
-            if member.group == Some(group) {
-                clicked |= channel_row(ui, shown, index, 2, ready, emit);
-            }
-        }
-    }
-    let gear = (icons::SLIDERS_HORIZONTAL, t::DIM);
-    if let Some(hitnormal) = &template.default_hitnormal {
-        let sound = crate::export_view::addition_only_label(&hitnormal.source);
-        let label = i18n::t("project-default-hitnormal");
-        let tip = i18n::t("template-default-hitnormal-hint");
-        clicked |= line(ui, 1, gear, &label, &sound, Some(&tip));
-    }
-    let fallback = match template.fallback {
-        TemplateFallback::None => None,
-        TemplateFallback::DefaultHitnormal => Some(i18n::t("project-default-hitnormal")),
-        TemplateFallback::Channel(index) => {
-            template.channels.get(index).map(|c| c.props.name.clone())
-        }
-    };
-    if let Some(sound) = fallback {
-        let tip = i18n::t("template-fallback-hint");
-        clicked |= line(
-            ui,
-            1,
-            gear,
-            &i18n::t("project-fallback"),
-            &sound,
-            Some(&tip),
-        );
-    }
-    if template.slider_samples.is_some() {
-        let tip = i18n::t("template-slider-sounds-hint");
-        clicked |= line(
-            ui,
-            1,
-            gear,
-            &i18n::t("project-slider-sounds"),
-            "",
-            Some(&tip),
-        );
-    }
-    ui.add_space(t::SMALL);
-    clicked
-}
-
-/// A channel of an open template. One with a sample file is heard on a click, as it will
-/// sound in the project; the skin's own sounds are not (D-157). Returns whether clicked.
-fn channel_row(
-    ui: &mut Ui,
-    shown: &Shown<'_>,
-    index: usize,
-    depth: usize,
-    ready: bool,
-    emit: Emit<'_>,
-) -> bool {
-    let props: &ChannelProps = &shown.template.channels[index].props;
-    let sample = sample_name(&props.sample);
-    let slot = format!(
-        "{} · {}",
-        set_name(props.sample_set),
-        sound_name(props.hitsound)
-    );
-    let label = format!("{} · {slot} · {sample}", props.name);
-    let heard = shown
-        .dir()
-        .filter(|_| matches!(props.sample, SampleSource::File { .. }));
-    let size = vec2(ui.available_width(), ROW);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| {
-        let kind = if heard.is_some() {
-            WidgetType::Button
-        } else {
-            WidgetType::Label
-        };
-        WidgetInfo::labeled(kind, ready, &label)
-    });
-    if heard.is_some() && response.hovered() {
-        ui.painter().rect_filled(rect, t::SMALL, t::HOVER);
-    }
-    let colour = if props.color.is_empty() {
-        t::DIM
-    } else {
-        t::channel_color(&props.color)
-    };
-    let glyph = if heard.is_some() {
-        icons::FILE_AUDIO
-    } else {
-        icons::CIRCLE
-    };
-    let code = slot_code(props.sample_set, props.hitsound);
-    let detail = if heard.is_some() { sample.as_str() } else { "" };
-    paint_line(
-        ui,
-        rect,
-        depth,
-        (glyph, colour),
-        (&props.name, t::TEXT),
-        detail,
-        &code,
-    );
-    if response.contains_pointer() {
-        let hint = Hint::new(label);
-        widgets::hint(
-            ui.ctx(),
-            if heard.is_some() {
-                hint.key(i18n::t("key-click"), i18n::t("browser-do-preview"))
-            } else {
-                hint
-            },
-        );
-    }
-    if ready
-        && response.clicked()
-        && let Some(dir) = heard
-    {
-        emit(Intent::Job(Job::AuditionTemplateChannel {
-            dir: dir.to_path_buf(),
-            channel: index,
-        }));
-    }
-    response.clicked()
-}
-
-/// A row that only says something: a group, or a project-wide sound and its value.
-/// Returns whether clicked so the parent template becomes selected.
-fn line(
-    ui: &mut Ui,
-    depth: usize,
-    icon: (&str, Color32),
-    text: &str,
-    value: &str,
-    tip: Option<&str>,
-) -> bool {
-    let size = vec2(ui.available_width(), ROW);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let label = if value.is_empty() {
-        text.to_owned()
-    } else {
-        format!("{text} · {value}")
-    };
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &label));
-    paint_line(ui, rect, depth, icon, (text, t::MUTED), value, "");
-    if response.contains_pointer() {
-        let hint = match tip {
-            Some(tip) => format!("{label} — {tip}"),
-            None => label,
-        };
-        widgets::hint(ui.ctx(), Hint::new(hint));
-    }
-    response.clicked()
-}
-
-/// Paints an icon, a name, a dimmed detail and a code at the row's end. The name takes up
-/// to 60 % of the room and the detail what is left, each cut short with an ellipsis.
-fn paint_line(
-    ui: &Ui,
-    rect: Rect,
-    depth: usize,
-    (glyph, colour): (&str, Color32),
-    (name, name_colour): (&str, Color32),
-    detail: &str,
-    code: &str,
-) {
-    let p = ui.painter();
-    let y = rect.center().y;
-    let left = rect.left() + CARET + (depth as f32 - 1.0) * t::GAP;
-    let icon = FontId::new(t::META_SIZE + 1.0, t::icon_family());
-    p.text(pos2(left, y), Align2::LEFT_CENTER, glyph, icon, colour);
-    let left = left + t::META_SIZE + 6.0;
-    let mut right = rect.right() - t::SMALL;
-    if !code.is_empty() {
-        let font = FontId::monospace(t::META_SIZE);
-        let at = pos2(right, y);
-        let code = p.text(at, Align2::RIGHT_CENTER, code, font, t::DIM);
-        right = code.left() - 6.0;
-    }
-    let room = right - left;
-    let most = if detail.is_empty() { room } else { room * 0.6 };
-    let font = FontId::proportional(t::BODY_SIZE);
-    let at = pos2(left, y);
-    let (drawn, _) =
-        widgets::fitted_text(p, at, Align2::LEFT_CENTER, name, font, name_colour, most);
-    let from = drawn.right() + 6.0;
-    if !detail.is_empty() && right - from > 12.0 {
-        let font = FontId::proportional(t::META_SIZE);
-        let at = pos2(from, y);
-        widgets::fitted_text(
-            p,
-            at,
-            Align2::LEFT_CENTER,
-            detail,
-            font,
-            t::DIM,
-            right - from,
-        );
-    }
 }

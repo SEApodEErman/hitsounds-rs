@@ -667,7 +667,7 @@ fn mapping_row(
                 t::stroke(t::ACCENT),
                 egui::StrokeKind::Inside,
             );
-        } else {
+        } else if matches!(*item, DragItem::Sample(_) | DragItem::Kit(_)) {
             widgets::hint(
                 ui.ctx(),
                 Hint::new(i18n::t(if drum {

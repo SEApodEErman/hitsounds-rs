@@ -130,10 +130,15 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
   2. **`slider_samples` (second unit)**: applied only when `include_samples` is true, the
      template specifies non-default `slider_samples`, AND the target project still has
      `slider_samples.is_all_default()`.
-  - Group templates never carry either unit. Applying clones current `ExportSettings` and
+  - Group templates never carry either unit, and neither does a single channel. Applying clones current `ExportSettings` and
     replaces only the applied unit(s), noting separately in the toast whether
     *Default hitnormal*, *Fallback*, and/or *Slider sounds* were set (and whether samples
     were omitted).
+
+- **One channel**: `Template::single_channel` makes a template of one channel, without its
+  group or any project default, and `Job::ApplyTemplateChannel` applies it through
+  `Session::apply_template` like any other. The toast reads *Added Kick from My rack*, or
+  *(without sample)*; one from a built-in template stays silent, as the whole kit does.
 
 ## 28.5 In the editor (`hitsounds-rs`)
 
@@ -164,6 +169,11 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
     with `fx_params` and `volume` (never going through the project's `SampleLibrary`, so
     updating a template never plays stale cached audio). `SkinDefault` rows do not
     audition (D-157).
+  - Double-clicking a channel row adds that channel alone, with its sample. A right-click
+    selects its template and offers *Add channel to project* and, for a channel with a
+    file, *Add without sample*.
+  - The list remembers the row clicked last, and a double-click adds only when both clicks
+    were on it: egui also counts two quick clicks on neighbouring rows as a double-click.
   - Bottom action bar shows the selected template's name, summary, primary **Add to
     project** button, and (when samples exist) a secondary **Without samples** button.
   - Context menu on a saved template (6 items): *Add to project*, *Add without samples*
@@ -172,6 +182,19 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
     (confirming in the action bar; `Esc` cancels either confirmation).
   - Built-in section at the bottom lists *Starter drum kit* (expandable, double-clickable,
     cannot be renamed or deleted).
+- **Search box**: above the list, as on *Samples*. A template shows when every word of the
+  query is in its name, a group's or a channel's, in any case; each word can be in another
+  one. `Ctrl+F` focuses it. While it has the keyboard, `↑`/`↓` step through what it found
+  and `Enter` adds the selected one, unless the search hides it. `Esc` clears it, then
+  leaves it, and never reaches the editor. Saving a template clears it, and the one being
+  renamed always shows, so a name box is never out of sight.
+- **Drag and drop**: a template or one of its channels drags out of the list
+  (`DragItem::Template`, `DragItem::TemplateChannel`). Templates always go below the last
+  channel, so the rack's rows, *Add channel* and the lanes are one target
+  (`editor/timeline/template_drop.rs`), and no single row takes or refuses one. While it is
+  held there, *Add channel*'s row lights up under a line below the last channel (at the
+  lanes' edge while that row is scrolled out of view), and the hint bar says what letting
+  go adds.
 - **Other entry points (D-185)**:
   - **Empty timeline card**: keeps 1-click *Add starter drum kit* primary button + compact
     *Use template ▾* menu button when saved templates exist.
@@ -181,7 +204,8 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
   - **Group header menu**: *Save group as template*.
   - **Command Palette (`Ctrl+K`)**: *Save setup as template*, *Rescan templates*, and
     *Add template: \<name\>* (including Starter drum kit).
-  - **`?` Help sheet**: adds a short *Templates* section (D-185).
+  - **`?` Help sheet**: a short *Templates* section (D-185), with adding one channel,
+    dragging and `Ctrl+F`.
 
 ## 28.6 Settled in planning
 
@@ -193,5 +217,6 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
 | Instrument channels in templates? | **Skip them** (with count in save toast) and drop instrument-only groups, keeping templates self-contained and portable. |
 | Project defaults (`default_hitnormal`, `fallback`, `slider_samples`)? | **Include on whole-rack save** as two atomic units (`default_hitnormal` + `fallback`, and `slider_samples`), applied only when target is still default. On *Add without samples*, only a channel-based fallback (`TemplateFallback::Channel`) carries over when target empty-object settings are at defaults. Never on group templates. |
 | Sharing / importing? | **Self-contained folders** under `<local_folder>/templates/` + *Open templates folder* and *Rescan* (no `.hstpl` archive or separate Import flow). |
+| Drop a template between two channels? | **No**: it goes below the last one wherever it is let go, as every other way of adding it does. |
 | Which folder does a renamed template have? | **One named after it**, so *Open templates folder* and a shared folder show the name the app does. |
 | Built-in templates? | **Starter drum kit only** (no extra 3-set empty layout). |

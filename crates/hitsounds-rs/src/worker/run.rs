@@ -194,6 +194,11 @@ impl State {
                 template,
                 with_samples,
             } => self.apply_template(slot, template, with_samples),
+            Job::ApplyTemplateChannel {
+                template,
+                channel,
+                with_samples,
+            } => self.apply_template_channel(slot, template, channel, with_samples),
             Job::SaveTemplate { group } => self.save_template(slot, group),
             Job::UpdateTemplate(dir) => self.update_template(slot, &dir),
             Job::RenameTemplate { dir, name } => self.rename_template(&dir, &name),
