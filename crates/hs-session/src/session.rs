@@ -15,6 +15,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod apply_template;
 mod audition;
 mod hitsounds;
 mod instruments;
@@ -27,6 +28,7 @@ mod preview;
 mod project_samples;
 mod run_export;
 mod stem;
+pub use apply_template::{AppliedTemplate, SavedSetup};
 pub use links::LinkReport;
 pub use mapset_folder::GuideCues;
 pub use midi::ImportStatus;

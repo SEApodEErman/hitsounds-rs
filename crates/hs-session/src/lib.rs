@@ -20,6 +20,7 @@ pub mod session;
 pub mod session_notice;
 pub mod settings;
 pub mod songs;
+pub mod template_folder;
 mod trim;
 pub mod wave;
 pub use trim::{Cut, Trimmed};
@@ -31,8 +32,8 @@ pub use hs_audio::unmix;
 pub use mapset::AudioChoice;
 pub use playback::{Clock, Waveform};
 pub use session::{
-    CompletedExport, GuideCues, ImportStatus, LinkReport, MovedMapset, OnMapsetChange, OpenOutcome,
-    Session, Transport, Workspace, moved_mapset,
+    AppliedTemplate, CompletedExport, GuideCues, ImportStatus, LinkReport, MovedMapset,
+    OnMapsetChange, OpenOutcome, SavedSetup, Session, Transport, Workspace, moved_mapset,
 };
 pub use session_notice::Notice;
 pub use settings::{Levels, Settings};

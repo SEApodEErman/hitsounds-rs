@@ -10,7 +10,7 @@ fn diff(version: &str) -> String {
     )
 }
 
-fn mapset(root: &Path, name: &str, diffs: &[&str]) -> PathBuf {
+pub(super) fn mapset(root: &Path, name: &str, diffs: &[&str]) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     for version in diffs {
@@ -962,7 +962,7 @@ fn restore_backup_reloads_mapset_and_updates_backup_list() {
     assert_eq!(session.backups().len(), 2);
 }
 
-fn tone_wav(amp: f32, frames: usize) -> Vec<u8> {
+pub(super) fn tone_wav(amp: f32, frames: usize) -> Vec<u8> {
     hs_export::wav::encode_pcm16(&hs_audio::AudioBuffer {
         sample_rate: 44_100,
         channels: 1,
@@ -973,7 +973,7 @@ fn tone_wav(amp: f32, frames: usize) -> Vec<u8> {
 }
 
 /// A session on a one-difficulty mapset with a Kick sample channel hitting 1000.
-fn kick_session(root: &Path) -> (Session, PathBuf) {
+pub(super) fn kick_session(root: &Path) -> (Session, PathBuf) {
     let dir = mapset(root, "1 A - B", &["Hard"]);
     let mut session = Session::create(Arc::new(|_| {}), &dir, &root.join("p"), None).unwrap();
     let file = root.join("kick.wav");
