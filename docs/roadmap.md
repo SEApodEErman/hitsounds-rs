@@ -108,6 +108,7 @@ Active and planned milestones live here; each larger planned feature gets its ow
 | UX pass on the tester-feedback round (built and checked) | [D-182 to D-191](decisions/tester-feedback-1-2-ux.md) | [roadmap/tester-feedback-1-2-ux.md](roadmap/tester-feedback-1-2-ux.md) |
 | Large sample libraries (built and checked; for a tester with more than 20,000 samples) | [D-195 to D-199](decisions/large-libraries.md) | [roadmap/large-libraries.md](roadmap/large-libraries.md) |
 | v1.5.0 release (built and checked, project format 5): Default hitnormal, Sample shaping (>100 % gain, waveform, cut, speed), edge auto-scroll, precise volume entry, FL-style patterns | [D-202 to D-206](decisions/default-hitnormal.md) | [roadmap/v1-5-0.md](roadmap/v1-5-0.md) |
+| Hitsound templates in the Browser (unifying the D-155 starter drum kit) | [D-216](decisions/templates.md) | [roadmap/templates.md](roadmap/templates.md) |
 
 **The macOS and Linux port is on `main`** (merged 2026-12-12, before packaging, by the
 user's choice). The macOS title bar and packaging are built too; they go out in

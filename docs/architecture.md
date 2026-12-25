@@ -182,6 +182,14 @@ check, menu label and tooltip reads it.
 
 Nothing hitsounds-rs needs internally goes into the mapset folder (RC: no unused files).
 
+App-wide hitsound templates (D-216) live outside projects in the local app data folder:
+
+```text
+<local app data>/templates/<slug>/
+├── template.json         # hs_core::template::Template (versioned)
+└── samples/              # deduplicated audio copies bundled with the template
+```
+
 ## Testing strategy
 
 - Unit tests next to the code (`cargo test`). The core rules have tests that mirror
