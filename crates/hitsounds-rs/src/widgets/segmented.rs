@@ -40,10 +40,9 @@ impl SegmentFit {
     }
 }
 
-/// The most of the row that fits in what is left of `ui`: a translation can be far wider
-/// than the English words, and a dock can be narrow (localization.md §15.3).
-pub fn segment_fit<T>(ui: &Ui, segments: &[Segment<'_, T>]) -> SegmentFit {
-    let room = ui.available_width();
+/// The most of the row that fits in `room`: a translation can be far wider than the
+/// English words, and a dock can be narrow (localization.md §15.3).
+pub fn segment_fit<T>(ui: &Ui, segments: &[Segment<'_, T>], room: f32) -> SegmentFit {
     SegmentFit::ALL
         .into_iter()
         .find(|&fit| segmented_width(ui, segments, fit) <= room)
@@ -172,10 +171,7 @@ mod tests {
                             (width + 0.5, fit),
                             (width - 0.5, SegmentFit::ALL[(fit as usize + 1).min(2)]),
                         ] {
-                            ui.scope(|ui| {
-                                ui.set_max_width(room);
-                                assert_eq!(segment_fit(ui, &segments), wanted, "in {room}");
-                            });
+                            assert_eq!(segment_fit(ui, &segments, room), wanted, "in {room}");
                         }
                     }
                 },

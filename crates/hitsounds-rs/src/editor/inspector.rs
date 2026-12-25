@@ -121,7 +121,10 @@ impl Inspector {
                     enabled: true,
                 });
             }
-            let picked = widgets::segmented(ui, self.tab, &tabs, widgets::SegmentFit::IconAndLabel);
+            // The close button keeps its place at the end, however narrow the dock is.
+            let close_button = t::CONTROL_HEIGHT + ui.spacing().item_spacing.x;
+            let fit = widgets::segment_fit(ui, &tabs, ui.available_width() - close_button);
+            let picked = widgets::segmented(ui, self.tab, &tabs, fit);
             if let Some(tab) = picked {
                 self.tab = tab;
             }

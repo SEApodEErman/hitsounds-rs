@@ -87,7 +87,7 @@ impl Browser {
                 enabled: true,
             });
         }
-        let fit = widgets::segment_fit(ui, &segments);
+        let fit = widgets::segment_fit(ui, &segments, ui.available_width());
         if let Some(tab) = widgets::segmented(ui, self.tab, &segments, fit) {
             self.tab = tab;
         }

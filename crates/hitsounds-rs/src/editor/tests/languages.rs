@@ -70,6 +70,21 @@ fn difficulty_workspace_fits_in_every_language() {
     });
 }
 
+/// localization.md §15.3: with no channel selected nothing holds the right dock open, so
+/// at the smallest window its tabs have the least room beside the close button.
+#[test]
+fn an_empty_right_dock_fits_in_every_language() {
+    use crate::layout_check;
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Right dock", locale, size);
+        let editor = crate::editor::Editor::new(None);
+        let mut h = workspace_at(Fixture::new(2), editor, size, true);
+        h.run_steps(6);
+        check_workspace(&mut problems, &h);
+        problems.into_report()
+    });
+}
+
 /// localization.md §15.3, §15.6: the Base layer with Channel settings and the piano roll
 /// open on an instrument fits in every language at both window sizes.
 #[test]
