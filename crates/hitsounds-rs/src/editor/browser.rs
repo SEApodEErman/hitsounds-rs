@@ -25,6 +25,7 @@ use std::{
 };
 
 mod actions;
+mod dock;
 mod keyboard;
 mod listing;
 mod pattern_list;
@@ -160,12 +161,13 @@ pub struct Browser {
     folder: Option<PathBuf>,
     /// A file to select and scroll to once the listing has it (D-124).
     pending: Option<PathBuf>,
-    /// The dock's area, for drops and pastes.
+    /// The dock's area while it shows the library, for drops and pastes: the other tabs
+    /// take no files.
     panel: Option<Rect>,
     /// Samples or Patterns (D-206).
     pub(crate) tab: BrowserTab,
-    /// A pattern being renamed in the Patterns list, with the name typed so far.
-    renaming: Option<(PatternId, String)>,
+    /// A pattern being renamed in the Patterns list.
+    renaming: Option<widgets::InlineRename<PatternId>>,
 }
 
 /// The Browser's two lists (D-206): the sample library, or the project's patterns.
@@ -373,43 +375,6 @@ impl Browser {
         self.has_focus
     }
 
-    /// The `Samples | Patterns` switch at the top of the Browser (D-206), and the list
-    /// it shows.
-    pub(crate) fn tabs(&mut self, ui: &mut Ui) -> BrowserTab {
-        let (samples, patterns) = (
-            i18n::t("browser-tab-samples"),
-            i18n::t("browser-tab-patterns"),
-        );
-        let (samples_hint, patterns_hint) = (
-            i18n::t("browser-tab-samples-hint"),
-            i18n::t("browser-tab-patterns-hint"),
-        );
-        let segments = [
-            widgets::Segment {
-                value: BrowserTab::Samples,
-                icon: icons::WAVEFORM,
-                label: &samples,
-                hint: &samples_hint,
-                shortcut: "",
-                enabled: true,
-            },
-            widgets::Segment {
-                value: BrowserTab::Patterns,
-                icon: icons::REPEAT,
-                label: &patterns,
-                hint: &patterns_hint,
-                shortcut: "",
-                enabled: true,
-            },
-        ];
-        let labels = widgets::segmented_width(ui, &segments, true) <= ui.available_width();
-        if let Some(tab) = widgets::segmented(ui, self.tab, &segments, labels) {
-            self.tab = tab;
-        }
-        ui.add_space(t::SMALL);
-        self.tab
-    }
-
     /// Closes every folder but the library folders themselves, favourites' included
     /// (D-198).
     pub fn collapse_all(&mut self) {
@@ -424,7 +389,7 @@ impl Browser {
             .is_some_and(|drop| self.panel.is_some_and(|panel| panel.contains(drop.pos)))
     }
 
-    /// Whether `at` is over the Browser dock.
+    /// Whether `at` is over the library: over the dock, with Samples open.
     pub fn contains(&self, at: Pos2) -> bool {
         self.panel.is_some_and(|panel| panel.contains(at))
     }

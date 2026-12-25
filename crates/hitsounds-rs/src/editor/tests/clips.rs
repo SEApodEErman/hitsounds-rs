@@ -1049,14 +1049,6 @@ fn the_patterns_tab_lists_patterns_and_picks_the_active_one() {
             .iter()
             .any(|i| matches!(i, Intent::Job(Job::StartPatternLoop(id, _)) if *id == ids[0]))
     );
-    h.get_by_label_contains("New pattern").click();
-    h.run_steps(2);
-    assert!(
-        h.state()
-            .intents
-            .iter()
-            .any(|i| matches!(i, Intent::Editor(EditorAction::NewPattern)))
-    );
 }
 
 /// D-206: the loop command starts the active pattern at the playhead, or stops the

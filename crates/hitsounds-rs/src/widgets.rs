@@ -10,6 +10,11 @@ use eframe::egui::{
     epaint::PathShape, pos2, vec2,
 };
 
+mod inline_rename;
+mod segmented;
+pub use inline_rename::{InlineRename, rename_box};
+pub use segmented::{Segment, SegmentFit, segment_fit, segmented, segmented_width};
+
 /// What the hint bar says about the thing under the pointer: a plain sentence, then the
 /// keys or mouse gestures that act on it.
 #[derive(Clone, Default, PartialEq)]
@@ -669,15 +674,6 @@ pub fn percent_entry(
     (response, None)
 }
 
-pub struct Segment<'a, T> {
-    pub value: T,
-    pub icon: &'a str,
-    pub label: &'a str,
-    pub hint: &'a str,
-    pub shortcut: &'a str,
-    pub enabled: bool,
-}
-
 /// How wide `text` is on one line in `font`.
 pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
     ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, t::TEXT).size().x)
@@ -687,31 +683,6 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
 /// before drawing it (localization.md §15.3).
 pub fn button_width(ui: &Ui, text: &str) -> f32 {
     text_width(ui, text, FontId::proportional(t::BODY_SIZE)) + 2.0 * ui.spacing().button_padding.x
-}
-
-/// The width [`segmented`] takes, so a caller can make room for it before drawing it:
-/// a translated label can be far wider than the English one (localization.md §15.3).
-pub fn segmented_width<T>(ui: &Ui, segments: &[Segment<'_, T>], labels: bool) -> f32 {
-    let measure = |text: &str, font: FontId| text_width(ui, text, font);
-    let padding = if labels { 8.0 } else { 6.0 };
-    let buttons: f32 = segments
-        .iter()
-        .map(|segment| {
-            let icon = (!segment.icon.is_empty())
-                .then(|| measure(segment.icon, FontId::new(t::ICON_SIZE, t::icon_family())));
-            let label = (labels || segment.icon.is_empty())
-                .then(|| measure(segment.label, FontId::proportional(t::BODY_SIZE)));
-            let content = match (icon, label) {
-                (Some(icon), Some(label)) => icon + ui.spacing().icon_spacing + label,
-                (Some(only), None) | (None, Some(only)) => only,
-                (None, None) => 0.0,
-            };
-            (content + 2.0 * padding).max(t::CONTROL_HEIGHT)
-        })
-        .sum();
-    let gaps = 2.0 * segments.len().saturating_sub(1) as f32;
-    // The well's 2 px margin and hairline border, both sides.
-    buttons + gaps + 2.0 * (2.0 + t::HAIRLINE)
 }
 
 /// Paints one line of `text` anchored at `pos`, ending in "…" past `max_width` so a
@@ -734,65 +705,6 @@ pub fn fitted_text(
     let cut = galley.elided;
     painter.galley(rect.min, galley, colour);
     (rect, cut)
-}
-
-/// A row of mutually exclusive buttons in one recessed well. Returns the newly picked value.
-pub fn segmented<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    current: T,
-    segments: &[Segment<'_, T>],
-    labels: bool,
-) -> Option<T> {
-    let mut picked = None;
-    Frame::new()
-        .fill(t::INSET)
-        .stroke(t::stroke(t::EDGE))
-        .corner_radius(t::CONTROL_RADIUS + 1)
-        .inner_margin(Margin::same(2))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.spacing_mut().button_padding = vec2(if labels { 8.0 } else { 6.0 }, 3.0);
-                for segment in segments {
-                    let selected = segment.value == current;
-                    let colour = if selected { t::ACCENT } else { t::MUTED };
-                    let button = match (segment.icon.is_empty(), labels || segment.icon.is_empty())
-                    {
-                        (true, _) => {
-                            Button::selectable(selected, RichText::new(segment.label).color(colour))
-                        }
-                        (false, true) => Button::selectable(
-                            selected,
-                            (
-                                t::icon(segment.icon).color(colour),
-                                RichText::new(segment.label).color(colour),
-                            ),
-                        ),
-                        (false, false) => {
-                            Button::selectable(selected, t::icon(segment.icon).color(colour))
-                        }
-                    };
-                    let response = ui.add_enabled(
-                        segment.enabled,
-                        button
-                            .frame_when_inactive(false)
-                            .min_size(vec2(t::CONTROL_HEIGHT, t::CONTROL_HEIGHT - 2.0)),
-                    );
-                    response.widget_info(|| {
-                        WidgetInfo::selected(
-                            WidgetType::Button,
-                            segment.enabled,
-                            selected,
-                            segment.label,
-                        )
-                    });
-                    if describe(response, segment.hint, segment.shortcut).clicked() && !selected {
-                        picked = Some(segment.value);
-                    }
-                }
-            });
-        });
-    picked
 }
 
 /// A titled block of a side panel. Sections are separated by one hairline.

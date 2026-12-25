@@ -1,7 +1,7 @@
 //! The Browser: the library's rows, kits, search and the keyboard (D-198).
 
-use super::{Fixture, clips::with_clip, harness, pointer};
-use crate::editor::{channel_rack::DragItem, render_data::Layer, ruler::BeatGrid};
+use super::{Fixture, Workspace, clips::with_clip, harness, pointer, workspace};
+use crate::editor::{EditorAction, channel_rack::DragItem, render_data::Layer, ruler::BeatGrid};
 use crate::{
     app::Intent,
     theme,
@@ -477,4 +477,51 @@ fn ctrl_f_in_the_search_box_keeps_a_cleared_scope_cleared() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::F);
     h.run_steps(3);
     assert!(h.query_by_label_contains("in Pack").is_none());
+}
+
+/// D-216: the heading's buttons are the open tab's own.
+#[test]
+fn the_browser_heading_follows_its_tab() {
+    let mut h = workspace(with_clip(), crate::editor::Editor::new(None));
+    let shown = |h: &Harness<'_, Workspace>, label: &str| h.query_by_label(label).is_some();
+    let library = ["Rescan the sample folders", "Collapse all folders"];
+    assert!(library.iter().all(|label| shown(&h, label)));
+    assert!(!shown(&h, "New pattern"));
+    h.get_by_label("Patterns").click();
+    h.run_steps(3);
+    assert!(!library.iter().any(|label| shown(&h, label)));
+    h.get_by_label("New pattern").click();
+    h.run_steps(3);
+    let asked = |i: &Intent| matches!(i, Intent::Editor(EditorAction::NewPattern));
+    assert!(h.state().intents.iter().any(asked));
+}
+
+/// D-124, D-216: only the library takes pasted files. On another tab they would land in a
+/// folder that isn't on screen.
+#[test]
+fn ctrl_v_pastes_files_only_into_the_library() {
+    let root = PathBuf::from("Library");
+    let mut h = workspace(with_clip(), crate::editor::Editor::new(None));
+    h.state_mut().state.settings.library.push(root.clone());
+    h.run_steps(3);
+    let over = h.get_by_label("Samples").rect().center();
+    let paste = |h: &mut Harness<'_, Workspace>| {
+        let mut sent = Vec::new();
+        let files = vec![PathBuf::from("kick.wav")];
+        let roots = [root.clone()];
+        h.state_mut()
+            .editor
+            .paste_files(files, Some(over), &roots, &mut |i| sent.push(i));
+        sent
+    };
+    assert!(matches!(
+        paste(&mut h).as_slice(),
+        [Intent::Job(Job::AddToLibrary { folder, .. })] if *folder == root
+    ));
+    h.get_by_label("Patterns").click();
+    h.run_steps(3);
+    assert!(paste(&mut h).is_empty());
+    h.get_by_label("Samples").click();
+    h.run_steps(3);
+    assert_eq!(paste(&mut h).len(), 1);
 }

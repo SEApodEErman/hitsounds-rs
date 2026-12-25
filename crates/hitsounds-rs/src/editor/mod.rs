@@ -423,7 +423,7 @@ impl Editor {
     }
 
     /// Files copied in Explorer and pasted with Ctrl+V (D-124) go into a Browser folder
-    /// when the pointer is over the Browser.
+    /// when the pointer is over the Browser's library. Its other tabs take no files.
     pub fn paste_files(
         &mut self,
         files: Vec<std::path::PathBuf>,
@@ -443,15 +443,16 @@ impl Editor {
         }
     }
 
-    /// Selects a file just copied into the library (D-124).
     /// The Browser has the keyboard: Left and Right are its own, not the playhead's
     /// (D-198, D-174).
     pub fn browser_has_focus(&self) -> bool {
         self.browser_open && self.browser.has_focus()
     }
 
+    /// Selects a file just copied into the library (D-124).
     pub fn show_library_file(&mut self, path: std::path::PathBuf) {
         self.browser_open = true;
+        self.browser.tab = browser::BrowserTab::Samples;
         self.browser.show_file(path);
     }
 
@@ -930,7 +931,11 @@ impl Editor {
                 .width_range(min..=max)
                 .frame(frame()),
             self.browser_open,
-            &mut |ui| close_browser = self.browser_panel(ui, state, view, clock, ready, emit),
+            &mut |ui| {
+                close_browser =
+                    self.browser
+                        .dock(ui, state, view, &mut self.timeline, clock, ready, emit);
+            },
         );
         if close_browser {
             self.browser_open = false;
@@ -1000,63 +1005,6 @@ impl Editor {
             emit(Intent::Notice(i18n::t("editor-drop-where")));
         }
         self.show_preset_picker(ctx, state, view, emit);
-    }
-
-    /// The Browser and its heading. Returns whether it was closed.
-    fn browser_panel(
-        &mut self,
-        ui: &mut Ui,
-        state: &Snapshot,
-        view: &ProjectView,
-        clock: &Clock,
-        ready: bool,
-        emit: Emit<'_>,
-    ) -> bool {
-        let mut collapse = false;
-        let close = dock_heading(ui, &Panel::Browser.label(), |ui| {
-            // D-195: a rescan runs off the job worker, so it is always there.
-            if t::icon_button(ui, icons::ARROWS_CLOCKWISE, &i18n::t("editor-rescan")).clicked() {
-                emit(Intent::RescanLibrary(None));
-            }
-            if t::icon_button(
-                ui,
-                icons::ARROWS_IN_LINE_VERTICAL,
-                &i18n::t("browser-collapse-all"),
-            )
-            .clicked()
-            {
-                collapse = true;
-            }
-            ui.add_enabled_ui(ready, |ui| {
-                if t::icon_button(ui, icons::FOLDER_PLUS, &i18n::t("editor-add-folder")).clicked() {
-                    emit(Intent::Job(Job::AddLibrary));
-                }
-            });
-        });
-        if collapse {
-            self.browser.collapse_all();
-        }
-        // The Browser lists samples or patterns, by its tab (D-206).
-        match self.browser.tabs(ui) {
-            browser::BrowserTab::Samples => {
-                let target = self
-                    .timeline
-                    .channel
-                    .and_then(|id| view.project.channel(id));
-                self.browser.show(ui, state, target, ready, emit);
-            }
-            browser::BrowserTab::Patterns => {
-                self.browser.patterns(
-                    ui,
-                    view,
-                    &mut self.timeline.clips,
-                    clock.position_ms,
-                    ready,
-                    emit,
-                );
-            }
-        }
-        close
     }
 
     /// The SoundFont preset picker, while it is open (D-116).
@@ -1231,9 +1179,12 @@ impl Editor {
                             enabled: true,
                         })
                         .collect();
-                    if let Some(tool) =
-                        widgets::segmented(ui, self.timeline.tool, &tools, tool_labels)
-                    {
+                    let fit = if tool_labels {
+                        widgets::SegmentFit::IconAndLabel
+                    } else {
+                        widgets::SegmentFit::IconOnly
+                    };
+                    if let Some(tool) = widgets::segmented(ui, self.timeline.tool, &tools, fit) {
                         self.timeline.tool = tool;
                     }
                     widgets::divider(ui);

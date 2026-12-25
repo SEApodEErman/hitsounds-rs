@@ -371,7 +371,12 @@ impl Picker {
                         .iter()
                         .map(|(value, label, hint)| segment(*value, label, hint))
                         .collect();
-                    let sort = widgets::segmented(ui, self.sort, &segments, true);
+                    let sort = widgets::segmented(
+                        ui,
+                        self.sort,
+                        &segments,
+                        widgets::SegmentFit::IconAndLabel,
+                    );
                     if let Some(sort) = sort {
                         self.sort = sort;
                     }

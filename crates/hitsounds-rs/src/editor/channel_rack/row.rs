@@ -17,19 +17,13 @@ use crate::{
     worker::ProjectView,
 };
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Response, Sense, StrokeKind,
-    TextEdit, TextFormat, Ui, WidgetInfo, WidgetType, pos2,
+    self, Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, StrokeKind,
+    TextFormat, Ui, WidgetInfo, WidgetType, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
 use egui_phosphor::regular as icons;
-use hs_core::{Channel, ChannelId, ChannelProps, Edit};
-
-pub(super) struct Rename {
-    pub(super) id: ChannelId,
-    pub(super) draft: String,
-    pub(super) focus: bool,
-}
+use hs_core::{Channel, ChannelProps, Edit};
 
 impl ChannelRack {
     #[expect(
@@ -100,41 +94,26 @@ impl ChannelRack {
         rect: Rect,
         emit: Emit<'_>,
     ) {
-        if let Some(rename) = self
-            .rename
-            .as_mut()
-            .filter(|rename| rename.id == channel.id)
-        {
-            let response = ui.put(
-                rect,
-                TextEdit::singleline(&mut rename.draft)
-                    .id(ui.id().with("rename"))
-                    .desired_width(rect.width()),
-            );
-            let just_opened = rename.focus;
-            if just_opened {
-                rename.focus = false;
-                response.request_focus();
-            }
-            if !just_opened {
-                let escape = ui.input(|i| i.key_pressed(Key::Escape));
-                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                if escape || response.lost_focus() || enter {
-                    let new = rename.draft.trim();
-                    if !escape && !new.is_empty() && new != channel.name {
-                        let mut props = ChannelProps::from(channel);
-                        props.name = new.into();
-                        edit(
-                            emit,
-                            Edit::SetChannel {
-                                id: channel.id,
-                                props,
-                            },
-                        );
-                    }
-                    self.rename = None;
-                }
-            }
+        let renaming = widgets::rename_box(
+            ui,
+            &mut self.rename,
+            &channel.id,
+            rect,
+            &channel.name,
+            ui.is_enabled(),
+            |name| {
+                let mut props = ChannelProps::from(channel);
+                props.name = name;
+                edit(
+                    emit,
+                    Edit::SetChannel {
+                        id: channel.id,
+                        props,
+                    },
+                );
+            },
+        );
+        if renaming {
             return;
         }
         // The channel button: FL's coloured name plate. Click selects, double-click renames.

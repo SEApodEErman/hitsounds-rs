@@ -9,8 +9,8 @@ use crate::{
     worker::ProjectView,
 };
 use eframe::egui::{
-    self, Align2, CursorIcon, FontId, Id, Key, Painter, Rect, Response, Sense, TextEdit, Ui,
-    UiBuilder, WidgetInfo, WidgetType, pos2,
+    self, Align2, CursorIcon, FontId, Id, Painter, Rect, Response, Sense, Ui, WidgetInfo,
+    WidgetType, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -37,7 +37,16 @@ impl ChannelRack {
         let ready = canvas.ready;
         let area = rect.intersect(bounds);
         let p = ui.painter().with_clip_rect(bounds);
-        if self.rename_field(ui, id, group, rect, emit) {
+        let field = rect.shrink2(vec2(t::GAP, 1.0));
+        if widgets::rename_box(
+            ui,
+            &mut self.group_rename,
+            &id,
+            field,
+            &group.name,
+            ready,
+            |name| edit(emit, Edit::RenameGroup { id, name }),
+        ) {
             return;
         }
         let response = ui.interact(
@@ -137,46 +146,6 @@ impl ChannelRack {
         self.group_menu(&response, id, group, emit);
     }
 
-    /// The box that renames the group, while it is open. Returns whether it is.
-    fn rename_field(
-        &mut self,
-        ui: &mut Ui,
-        id: GroupId,
-        group: &ChannelGroup,
-        rect: Rect,
-        emit: Emit<'_>,
-    ) -> bool {
-        let Some((_, draft, focus)) = self.group_rename.as_mut().filter(|r| r.0 == id) else {
-            return false;
-        };
-        let field = rect.shrink2(vec2(t::GAP, 1.0));
-        let field_id = Id::new(("rail-group-rename", id));
-        let mut output = TextEdit::singleline(draft)
-            .id(field_id)
-            .desired_width(field.width())
-            .show(&mut ui.new_child(UiBuilder::new().max_rect(field)));
-        let response = output.response.clone();
-        if *focus {
-            *focus = false;
-            response.request_focus();
-            // The whole name is selected, so typing replaces it (D-191).
-            let all = egui::text::CCursorRange::select_all(&output.galley);
-            output.state.cursor.set_char_range(Some(all));
-            output.state.store(ui.ctx(), field_id);
-        } else {
-            let escape = ui.input(|i| i.key_pressed(Key::Escape));
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
-            if escape || enter || response.lost_focus() {
-                let name = draft.trim().to_string();
-                if !escape && !name.is_empty() && name != group.name {
-                    edit(emit, Edit::RenameGroup { id, name });
-                }
-                self.group_rename = None;
-            }
-        }
-        true
-    }
-
     fn group_menu(
         &mut self,
         response: &Response,
@@ -213,9 +182,10 @@ impl ChannelRack {
             }
         });
         if rename {
-            self.group_rename = Some((id, group.name.clone(), true));
+            self.group_rename = Some(widgets::InlineRename::new(id, &group.name));
         }
     }
+
     /// Opens a group made from the channel menu for renaming once the project has it
     /// (D-191).
     pub(super) fn name_new_group(&mut self, ctx: &egui::Context, project: &Project) {
@@ -223,7 +193,7 @@ impl ChannelRack {
             return;
         };
         if let Some(group) = project.group(id) {
-            self.group_rename = Some((id, group.name.clone(), true));
+            self.group_rename = Some(widgets::InlineRename::new(id, &group.name));
             ctx.data_mut(|d| d.remove::<GroupId>(new_group_id()));
         } else if project.next_group_id > id {
             // Made and gone again before it showed.

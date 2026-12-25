@@ -250,7 +250,12 @@ fn default_hitnormal_section(ui: &mut Ui, export: &ExportSettings, emit: Emit<'_
                 enabled: true,
             })
             .collect();
-            if let Some(set) = widgets::segmented(ui, current.sample_set, &segments, true) {
+            if let Some(set) = widgets::segmented(
+                ui,
+                current.sample_set,
+                &segments,
+                widgets::SegmentFit::IconAndLabel,
+            ) {
                 next.sample_set = set;
             }
         });
@@ -277,7 +282,9 @@ fn default_hitnormal_section(ui: &mut Ui, export: &ExportSettings, emit: Emit<'_
                     enabled: true,
                 }
             });
-            if let Some(fixed) = widgets::segmented(ui, fixed, &segments, true) {
+            if let Some(fixed) =
+                widgets::segmented(ui, fixed, &segments, widgets::SegmentFit::IconAndLabel)
+            {
                 next.volume = fixed.then_some(1.0);
             }
             if let Some(volume) = current.volume {

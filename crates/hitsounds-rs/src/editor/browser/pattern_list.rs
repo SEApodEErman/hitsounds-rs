@@ -10,8 +10,8 @@ use crate::{
     worker::{Job, ProjectView},
 };
 use eframe::egui::{
-    Align2, Button, FontId, Key, Rect, RichText, ScrollArea, Sense, StrokeKind, TextEdit, Ui,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align2, Button, FontId, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui, WidgetInfo,
+    WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icons;
 use hs_core::{Edit, Pattern};
@@ -20,9 +20,10 @@ use hs_core::{Edit, Pattern};
 const PATTERN_ROW: f32 = 34.0;
 
 impl Browser {
-    /// The Patterns list (D-206): *New pattern*, then every pattern with its colour,
-    /// length, clip count and loop button. A click makes it the brush the Clips strip
-    /// stamps, a double-click opens it, and a right-click offers the rest.
+    /// The Patterns list (D-206): every pattern with its colour, length, clip count and
+    /// loop button. A click makes it the brush the Clips strip stamps, a double-click opens
+    /// it, and a right-click offers the rest. *New pattern* is in the dock's heading, and
+    /// here too while there are none.
     pub(crate) fn patterns(
         &mut self,
         ui: &mut Ui,
@@ -32,26 +33,25 @@ impl Browser {
         ready: bool,
         emit: Emit<'_>,
     ) {
-        self.has_focus = false;
-        self.row_ids.clear();
-        self.nav_ids.clear();
+        self.leave_library();
         let base = view.layer.file.is_none();
-        if ui
-            .add_enabled(
-                ready && base,
-                Button::new((t::icon(icons::PLUS), i18n::t("browser-new-pattern"))),
-            )
-            .clicked()
-        {
-            emit(Intent::Editor(EditorAction::NewPattern));
-        }
         if !base {
             self.renaming = None;
             widgets::help(ui, &i18n::t("browser-patterns-base-only"));
+            ui.add_space(t::SMALL);
         }
-        ui.add_space(t::SMALL);
         if view.project.patterns.is_empty() {
             widgets::help(ui, &i18n::t("browser-no-patterns"));
+            ui.add_space(t::SMALL);
+            if ui
+                .add_enabled(
+                    ready && base,
+                    Button::new((t::icon(icons::PLUS), i18n::t("browser-new-pattern"))),
+                )
+                .clicked()
+            {
+                emit(Intent::Editor(EditorAction::NewPattern));
+            }
             return;
         }
         ScrollArea::vertical()
@@ -113,34 +113,28 @@ impl Browser {
         let button =
             Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(24.0, 24.0));
         let text_width = button.left() - rect.left() - 20.0;
-        let renaming = self.renaming.as_mut().filter(|(id, _)| *id == pattern.id);
-        if let Some((_, name)) = renaming {
-            let field = Rect::from_min_size(rect.min + vec2(14.0, 6.0), vec2(text_width, 22.0));
-            let edited = ui.put(field, TextEdit::singleline(name).desired_width(text_width));
-            if !edited.has_focus() && !edited.lost_focus() {
-                edited.request_focus();
-            }
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
-            let escape = ui.input(|i| i.key_pressed(Key::Escape));
-            if escape {
-                self.renaming = None;
-            } else if edited.lost_focus() || enter {
-                let name = name.trim().to_owned();
-                self.renaming = None;
-                if !name.is_empty() && name != pattern.name {
-                    edit(
-                        emit,
-                        Edit::PutPattern {
-                            pattern: Pattern {
-                                name,
-                                ..pattern.clone()
-                            },
-                            clips: Vec::new(),
+        let field = Rect::from_min_size(rect.min + vec2(14.0, 6.0), vec2(text_width, 22.0));
+        let renaming = widgets::rename_box(
+            ui,
+            &mut self.renaming,
+            &pattern.id,
+            field,
+            &pattern.name,
+            ready,
+            |name| {
+                edit(
+                    emit,
+                    Edit::PutPattern {
+                        pattern: Pattern {
+                            name,
+                            ..pattern.clone()
                         },
-                    );
-                }
-            }
-        } else {
+                        clips: Vec::new(),
+                    },
+                );
+            },
+        );
+        if !renaming {
             let p = ui.painter();
             widgets::fitted_text(
                 p,
@@ -229,7 +223,7 @@ impl Browser {
                 ui.close();
             }
             if ui.button(i18n::t("browser-rename-pattern")).clicked() {
-                self.renaming = Some((pattern.id, pattern.name.clone()));
+                self.renaming = Some(widgets::InlineRename::new(pattern.id, &pattern.name));
                 ui.close();
             }
             if ui.button(i18n::t("browser-duplicate-pattern")).clicked() {

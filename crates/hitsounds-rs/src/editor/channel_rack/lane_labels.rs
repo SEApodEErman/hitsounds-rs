@@ -282,7 +282,7 @@ fn audio_row(ui: &mut Ui, canvas: &Canvas<'_>, state: &RackState, labels: &Label
     ];
     // As wide as Song / Stem read in this language, so the switch never runs past
     // the rack (localization.md §15.3).
-    let switch = widgets::segmented_width(ui, &segments, true);
+    let switch = widgets::segmented_width(ui, &segments, widgets::SegmentFit::IconAndLabel);
     let until = labels.right - switch - t::GAP;
     labels.title(g.wave, &i18n::t("rail-listen-to"), t::TEXT, until);
     if state.wave {
@@ -313,7 +313,8 @@ fn audio_row(ui: &mut Ui, canvas: &Canvas<'_>, state: &RackState, labels: &Label
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.add_enabled_ui(canvas.ready, |ui| {
-                let picked = widgets::segmented(ui, current, &segments, true);
+                let picked =
+                    widgets::segmented(ui, current, &segments, widgets::SegmentFit::IconAndLabel);
                 match picked {
                     Some(Monitor::Stems) if !view.stem_ready && !view.active_audio_differs => {
                         stem_setup = true;

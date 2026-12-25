@@ -856,3 +856,45 @@ fn a_rack_knob_takes_a_typed_volume_from_its_menu() {
     assert!((h.state().view.project.channels[1].volume - 0.62).abs() < 1e-6);
     assert_eq!(h.state().edits.len(), 1);
 }
+
+/// D-191: renaming in place starts with the old name selected. Enter keeps what was typed,
+/// Esc keeps the old name, and a name left empty changes nothing.
+#[test]
+fn channels_and_groups_are_renamed_in_place() {
+    let mut fixture = Fixture::new(2);
+    let second = fixture.view.project.channels[1].id;
+    fixture.apply(&Edit::AddGroup {
+        name: "Drums".into(),
+        channels: vec![second],
+    });
+    let mut h = harness(fixture);
+    let open = |h: &mut Harness<'_, Fixture>| {
+        // egui counts a click within 0.6 s of the one before last as a triple.
+        h.run_steps(80);
+        let at = h.get_by_label("Track 1").rect().center();
+        double_click(h, at);
+        let role = egui::accesskit::Role::TextInput;
+        let boxes = h.query_all_by_role(role).count();
+        assert_eq!(boxes, 1, "the name is a box");
+    };
+    let name = |h: &Harness<'_, Fixture>| h.state().view.project.channels[0].name.clone();
+    open(&mut h);
+    type_value(&mut h, "Other", Key::Escape);
+    assert_eq!(name(&h), "Track 1");
+    open(&mut h);
+    type_value(&mut h, " ", Key::Enter);
+    assert_eq!(name(&h), "Track 1");
+    open(&mut h);
+    type_value(&mut h, "Kick", Key::Enter);
+    assert_eq!(name(&h), "Kick", "the typed name replaces the old one");
+
+    let fold = crate::i18n::tf("rail-group-fold", &[("group", "Drums".into())]);
+    let header = h.get_by_label(&fold).rect().center();
+    click(&mut h, header, PointerButton::Secondary, Modifiers::NONE);
+    h.run_steps(2);
+    h.get_by_label("Rename").click();
+    h.run_steps(3);
+    type_value(&mut h, "Perc", Key::Enter);
+    assert_eq!(h.state().view.project.groups[0].name, "Perc");
+    assert_eq!(h.state().edits.len(), 2, "one undo step each");
+}

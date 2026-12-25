@@ -121,7 +121,7 @@ impl Inspector {
                     enabled: true,
                 });
             }
-            let picked = widgets::segmented(ui, self.tab, &tabs, true);
+            let picked = widgets::segmented(ui, self.tab, &tabs, widgets::SegmentFit::IconAndLabel);
             if let Some(tab) = picked {
                 self.tab = tab;
             }

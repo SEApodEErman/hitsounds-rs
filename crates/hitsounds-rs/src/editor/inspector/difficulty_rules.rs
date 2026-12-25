@@ -111,7 +111,7 @@ pub(super) fn diff_settings(
                         enabled: true,
                     },
                 ],
-                true,
+                widgets::SegmentFit::IconAndLabel,
             );
             if let Some(policy) = picked {
                 props.tick_policy = policy;

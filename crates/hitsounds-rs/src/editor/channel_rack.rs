@@ -29,7 +29,6 @@ pub use rack_menus::object_menu;
 use rack_menus::{add_channel_items, channel_menu};
 pub(super) use rack_menus::{kit_menu, kit_menu_with, kit_summary, soundfont_menu};
 use resize::Resize;
-use row::Rename;
 pub(super) use row::{paint_state_marks, state_marks};
 pub use slider_menu::slider_body_menu;
 pub use slots::{SETS, sample_name, set_name, slot_file, slot_matrix, sound_name};
@@ -61,7 +60,8 @@ impl DragItem {
 
 #[derive(Default)]
 pub struct ChannelRack {
-    rename: Option<Rename>,
+    /// A channel being renamed on its row.
+    rename: Option<widgets::InlineRename<ChannelId>>,
     /// Where files from another app are being dragged, in points (D-124).
     pub drag: Option<egui::Pos2>,
     /// Files from another app dropped this frame, for a row to take (D-124).
@@ -72,9 +72,8 @@ pub struct ChannelRack {
     pub library: Option<std::sync::Arc<hs_session::library_folders::Libraries>>,
     /// A row being resized by its bottom edge (D-176).
     resize: Option<Resize>,
-    /// A group whose header is being renamed (D-177): its id, the draft, and whether
-    /// the field still has to take focus.
-    group_rename: Option<(GroupId, String, bool)>,
+    /// A group being renamed on its header (D-177).
+    group_rename: Option<widgets::InlineRename<GroupId>>,
 }
 
 /// What the rack needs to know about the timeline it sits beside.
@@ -99,11 +98,7 @@ pub(super) struct RackState {
 
 impl ChannelRack {
     pub fn start_rename(&mut self, channel: &Channel) {
-        self.rename = Some(Rename {
-            id: channel.id,
-            draft: channel.name.clone(),
-            focus: true,
-        });
+        self.rename = Some(widgets::InlineRename::new(channel.id, &channel.name));
     }
 
     /// Draws the rack. Returns a new Reference Objects choice when the Base layer's

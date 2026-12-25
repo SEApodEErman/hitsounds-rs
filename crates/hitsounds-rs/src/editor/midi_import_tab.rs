@@ -241,7 +241,7 @@ fn timing(ui: &mut Ui, import: &ImportView, clock: &Clock, emit: Emit<'_>) {
                     enabled: !smpte,
                 },
             ],
-            true,
+            widgets::SegmentFit::IconAndLabel,
         );
         if let Some(mode) = picked {
             let mut next = Timing { mode, ..timing };

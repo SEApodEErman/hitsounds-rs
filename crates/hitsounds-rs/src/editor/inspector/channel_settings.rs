@@ -257,7 +257,12 @@ fn stacked_section(ui: &mut Ui, view: &ProjectView, channel: &Channel, props: &m
                 enabled: !top,
             })
             .collect();
-        if let Some(rule) = widgets::segmented(ui, props.stacked, &segments, true) {
+        if let Some(rule) = widgets::segmented(
+            ui,
+            props.stacked,
+            &segments,
+            widgets::SegmentFit::IconAndLabel,
+        ) {
             props.stacked = rule;
         }
         ui.add_space(2.0);

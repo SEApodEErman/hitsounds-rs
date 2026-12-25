@@ -467,7 +467,7 @@ where
             enabled: true,
         })
         .collect();
-    let picked = widgets::segmented(ui, current, &segments, true);
+    let picked = widgets::segmented(ui, current, &segments, widgets::SegmentFit::IconAndLabel);
     if let Some(tab) = picked {
         ui.data_mut(|d| d.insert_temp(id, tab));
     }
