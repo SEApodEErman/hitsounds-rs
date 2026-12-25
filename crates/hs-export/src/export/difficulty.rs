@@ -239,6 +239,7 @@ pub(super) fn write_difficulty(
             &written.hits,
             &tick_circles,
             file,
+            settings.combo_length(),
         ),
     };
     out.diffs.push(DiffExport {

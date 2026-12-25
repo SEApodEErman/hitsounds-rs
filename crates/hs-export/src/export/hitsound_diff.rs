@@ -31,14 +31,15 @@ pub(super) fn base_file_name(template: &str) -> String {
 }
 
 /// A copy of the difficulty holding nothing but its timing and one circle per hit,
-/// for mappers who copy hitsounds by hand (D-19). Every circle starts a combo and nothing
-/// stacks, as in [`base_document`] (D-214).
+/// for mappers who copy hitsounds by hand (D-19). Every `combo_length` circles start a
+/// combo and nothing stacks, as in [`base_document`] (D-214, D-217).
 pub(super) fn hitsound_only(
     written: &OsuDocument,
     timeline: &DiffTimeline,
     hits: &[crate::WrittenHit],
     ticks: &[(hs_core::Ms, SliderPlaying)],
     file: &str,
+    combo_length: usize,
 ) -> (String, String) {
     let mut doc = written.clone();
     let mut circles: Vec<_> = hits
@@ -63,8 +64,10 @@ pub(super) fn hitsound_only(
     circles.sort_by_key(|circle| circle.0);
     let lines = circles
         .iter()
-        .map(|&(time, flags, set, addition, index, volume)| {
-            format!("256,192,{time},5,{flags},{set}:{addition}:{index}:{volume}:")
+        .enumerate()
+        .map(|(i, &(time, flags, set, addition, index, volume))| {
+            let kind = circle_type(i, combo_length);
+            format!("256,192,{time},{kind},{flags},{set}:{addition}:{index}:{volume}:")
         })
         .collect();
     if let Some(section) = doc.section_mut("HitObjects") {
@@ -83,6 +86,15 @@ pub(super) fn hitsound_only(
         None => format!("{file} (hitsounds)"),
     };
     (out_file, doc.serialize())
+}
+
+/// The osu! object type of the circle at `position`: 5 when it starts a combo, else 1.
+fn circle_type(position: usize, combo_length: usize) -> u8 {
+    if position.is_multiple_of(combo_length) {
+        5
+    } else {
+        1
+    }
 }
 
 /// Sets `[Metadata] Version` from the old one and clears `BeatmapID`, so osu! treats
@@ -182,13 +194,22 @@ pub(super) fn base_template(
 /// difficulty made by hand. Its hitsounds are then applied like any difficulty's.
 ///
 /// Every circle starts a combo and nothing stacks, as in Mapping Tools' Hitsound Studio
-/// export: the circles share one spot, so stacking would only shift them (D-214).
-pub(super) fn base_document(template: &OsuDocument, timeline: &DiffTimeline) -> OsuDocument {
+/// export: the circles share one spot, so stacking would only shift them (D-214). A
+/// `combo_length` above 1 makes longer combos (D-217).
+pub(super) fn base_document(
+    template: &OsuDocument,
+    timeline: &DiffTimeline,
+    combo_length: usize,
+) -> OsuDocument {
     let mut doc = template.clone();
     let circles = timeline
         .edges
         .iter()
-        .map(|edge| format!("256,192,{},5,0,0:0:0:0:", edge.time))
+        .enumerate()
+        .map(|(i, edge)| {
+            let kind = circle_type(i, combo_length);
+            format!("256,192,{},{kind},0,0:0:0:0:", edge.time)
+        })
         .collect();
     if let Some(section) = doc.section_mut("HitObjects") {
         section.replace_lines(circles);

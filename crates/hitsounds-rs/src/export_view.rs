@@ -711,6 +711,27 @@ fn options(
     if advanced.fully_closed() {
         widgets::help(ui, &advanced_summary(options));
     }
+    brainrot(ui, options);
+}
+
+/// The hidden combo option (D-217): a bare "67" that turns into its checkbox when clicked.
+/// It shows only while the export writes a difficulty the option changes. Neither text is
+/// translated, since both are the joke.
+fn brainrot(ui: &mut Ui, options: &mut ExportSettings) {
+    if options.write_mode == WriteMode::Direct && !options.base_hitsound_diff {
+        return;
+    }
+    let found = egui::Id::new("export-brainrot-found");
+    if options.brainrot || ui.data(|data| data.get_temp(found).unwrap_or(false)) {
+        // Also found when the project had it on, so unticking it keeps the checkbox.
+        ui.data_mut(|data| data.insert_temp(found, true));
+        ui.checkbox(&mut options.brainrot, "brainrot");
+    } else if ui
+        .add(Button::new(t::muted("67")).frame_when_inactive(false))
+        .clicked()
+    {
+        ui.data_mut(|data| data.insert_temp(found, true));
+    }
 }
 
 /// One line naming the Advanced options that differ from the defaults, or
@@ -1534,6 +1555,39 @@ mod tests {
             Intent::Job(Job::Edit(hs_core::Edit::RemoveDiff { file })) if file == "hard.osu"
         )));
         assert_eq!(state.included.len(), 1);
+    }
+
+    /// D-217: clicking the 67 reveals the option, where the export has a use for it.
+    #[test]
+    fn brainrot_hides_behind_a_67() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut themed = false;
+        let mut harness = Harness::builder()
+            .with_size(vec2(600.0, 900.0))
+            .build_ui_state(
+                move |ui, state: &mut ExportSettings| {
+                    if !themed {
+                        t::install(ui.ctx());
+                        themed = true;
+                        return;
+                    }
+                    options(ui, state, &mut Vec::new(), &mut |_| {});
+                },
+                ExportSettings::default(),
+            );
+        harness.run();
+        assert!(harness.query_by_label("67").is_none());
+        harness.state_mut().base_hitsound_diff = true;
+        harness.run();
+        assert!(harness.query_by_label("brainrot").is_none());
+        harness.get_by_label("67").click();
+        harness.run();
+        assert!(harness.query_by_label("67").is_none());
+        for on in [true, false] {
+            harness.get_by_label("brainrot").click();
+            harness.run();
+            assert_eq!(harness.state().brainrot, on);
+        }
     }
 
     #[test]

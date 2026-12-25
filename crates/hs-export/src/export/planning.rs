@@ -535,10 +535,11 @@ fn prepare_base<'a>(
     out: &mut ExportPlan,
 ) -> Option<Prepared<'a>> {
     let mut plan = DiffPlan::for_base(project, Some(&template.timeline));
-    // Every circle is written as a new combo (D-214), and the read-back check compares
-    // combo numbers too.
-    for edge in &mut plan.timeline.edges {
-        edge.combo_number = 1;
+    // Combos are written anew (D-214, D-217), and the read-back check compares combo
+    // numbers too.
+    let combo_length = project.export.combo_length();
+    for (i, edge) in plan.timeline.edges.iter_mut().enumerate() {
+        edge.combo_number = (i % combo_length) as u32 + 1;
     }
     let file = base_file_name(&template.file);
     // Ours, if it is the file this export writes, under its own spelling of the name.
@@ -573,7 +574,7 @@ fn prepare_base<'a>(
         file,
         label: "Base hitsound difficulty".into(),
         original,
-        doc: base_document(&template.doc, &plan.timeline),
+        doc: base_document(&template.doc, &plan.timeline, combo_length),
         plan,
     })
 }

@@ -370,6 +370,18 @@ pub struct ExportSettings {
     /// copying to the difficulties with Hitsound Copier (D-95).
     #[serde(default)]
     pub base_hitsound_diff: bool,
+    /// Start a combo every 67 circles instead of on each one, in the difficulties made
+    /// for hitsounds alone (D-217).
+    #[serde(default)]
+    pub brainrot: bool,
+}
+
+impl ExportSettings {
+    /// Circles in each combo of the difficulties made for hitsounds alone: one, so every
+    /// circle starts a combo (D-214), or 67 (D-217).
+    pub fn combo_length(&self) -> usize {
+        if self.brainrot { 67 } else { 1 }
+    }
 }
 
 fn one() -> u32 {
@@ -407,6 +419,7 @@ impl Default for ExportSettings {
             mixed_format: SampleFormat::Wav16,
             remove_redundant_greenlines: true,
             base_hitsound_diff: false,
+            brainrot: false,
         }
     }
 }

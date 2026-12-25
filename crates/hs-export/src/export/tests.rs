@@ -1322,7 +1322,7 @@ fn base_document_drops_events_and_objects_but_keeps_its_sections_apart() {
         });
     }
     assert_eq!(
-        base_document(&template, &timeline).serialize(),
+        base_document(&template, &timeline, 1).serialize(),
         "osu file format v14\r\n\r\n[Metadata]\r\nVersion:Hitsounds (base layer)\r\nBeatmapID:0\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,0,75,1,0\r\n\r\n[HitObjects]\r\n256,192,500,5,0,0:0:0:0:\r\n256,192,750,5,0,0:0:0:0:\r\n"
     );
 }
@@ -1356,11 +1356,44 @@ fn base_document_never_stacks_its_circles() {
         assert_eq!(
             base_document(
                 &OsuDocument::parse(&text(general)),
-                &DiffTimeline::default()
+                &DiffTimeline::default(),
+                1
             )
             .serialize(),
             text(expected)
         );
+    }
+}
+
+/// D-217: both kinds of difficulty made for hitsounds alone start a combo every 67 circles.
+#[test]
+fn brainrot_starts_a_combo_every_67_circles() {
+    let mut fixture = Fixture::new();
+    let mut map = MAP.trim_end().to_owned();
+    for i in 0..150 {
+        let time = 10_000 + i * 100;
+        map.push_str(&format!("\r\n64,64,{time},1,0,0:0:0:0:"));
+        fixture.project.channels[0].add_event(time);
+    }
+    map.push_str("\r\n");
+    fs::write(fixture.map(), map).unwrap();
+    fixture.project.export.write_mode = WriteMode::HitsoundOnly;
+    fixture.project.export.base_hitsound_diff = true;
+    fixture.project.export.brainrot = true;
+    let plan = fixture.plan();
+    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+    assert_eq!(plan.diffs.len(), 2);
+    for diff in &plan.diffs {
+        let doc = OsuDocument::parse(&diff.updated);
+        let starts: Vec<usize> = doc
+            .hit_objects()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| object.type_bits & 4 != 0)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(starts, [0, 67, 134], "{}", diff.out_file);
     }
 }
 
