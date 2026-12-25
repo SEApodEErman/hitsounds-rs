@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Forwards the virtual-clock audio pump for deterministic capture builds; off by default.
+film-capture = ["hs-audio/film-capture"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

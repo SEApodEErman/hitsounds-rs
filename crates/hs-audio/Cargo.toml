@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Virtual-clock audio pump for deterministic capture builds; compiled out by default.
+film-capture = []
+
 # Audio stack (see docs/architecture.md#audio-engine):
 #   cpal      - output device / callback
 #   symphonia - decode mp3/ogg/wav

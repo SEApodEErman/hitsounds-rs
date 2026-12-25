@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Off-by-default TCP lockstep driver and virtual audio clock for QA and video captures.
+film-capture = ["hs-session/film-capture"]
+
 [dependencies]
 dirs = "6"
 eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence"] }

@@ -45,6 +45,10 @@ impl Spec {
     /// cross-platform.md §17.9).
     #[cfg(windows)]
     pub fn run_blocking(self, owner: &crate::platform::Owner) -> Option<PathBuf> {
+        #[cfg(feature = "film-capture")]
+        if let Some(path) = crate::film_mode::take_pick() {
+            return Some(path);
+        }
         let mut dialog = rfd::FileDialog::new()
             .set_title(&self.title)
             .set_parent(owner);
@@ -127,6 +131,10 @@ mod bridge {
         /// Opens the dialog on the UI thread and blocks until it closes. `None` when
         /// the user cancelled, or the app is closing and the host is gone.
         pub fn run(&self, spec: Spec) -> Option<PathBuf> {
+            #[cfg(feature = "film-capture")]
+            if let Some(path) = crate::film_mode::take_pick() {
+                return Some(path);
+            }
             let (answer, reply) = mpsc::channel();
             self.requests.send(Request { spec, answer }).ok()?;
             self.ctx.request_repaint();

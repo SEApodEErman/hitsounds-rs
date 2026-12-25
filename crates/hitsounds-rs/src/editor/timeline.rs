@@ -438,6 +438,40 @@ impl Timeline {
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let layout = Rows::new(&view.project, self.rack.resizing());
         let geometry = self.geometry(rect, view, &layout);
+        #[cfg(feature = "film-capture")]
+        if crate::film_mode::on() {
+            use std::fmt::Write as _;
+            let mut out = String::new();
+            let mut rect_line = |name: &str, r: Rect| {
+                let _ = writeln!(
+                    out,
+                    "{name}\t{:.2}\t{:.2}\t{:.2}\t{:.2}",
+                    r.left(),
+                    r.top(),
+                    r.right(),
+                    r.bottom()
+                );
+            };
+            rect_line("plot", geometry.plot);
+            rect_line("rack", geometry.rack);
+            rect_line("ruler", geometry.ruler);
+            rect_line("wave", geometry.wave);
+            rect_line("volume", geometry.volume);
+            rect_line("objects", geometry.objects);
+            rect_line("clips", geometry.clips);
+            rect_line("lanes", geometry.lanes);
+            rect_line("overview", geometry.overview_track());
+            for (i, c) in view.project.channels.iter().enumerate() {
+                let r = geometry.row(i, self.scroll);
+                rect_line(&format!("channel:{}", c.name), r);
+            }
+            let _ = writeln!(
+                out,
+                "view\t{:.9}\t{:.4}\t{LEAD}\t{}",
+                self.viewport.scale, self.viewport.left, self.divisor
+            );
+            crate::film_mode::set_geometry(out);
+        }
         if self.clips.in_place.is_some() {
             self.clips.banner(
                 ui,

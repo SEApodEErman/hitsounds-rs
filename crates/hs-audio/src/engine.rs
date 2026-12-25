@@ -31,6 +31,118 @@ pub enum EngineError {
     Timeout,
 }
 
+/// Current monotonic instant: the virtual film clock when `film-capture` is active,
+/// otherwise wall-clock [`Instant::now`].
+fn clock_now() -> Instant {
+    #[cfg(feature = "film-capture")]
+    {
+        film::now()
+    }
+    #[cfg(not(feature = "film-capture"))]
+    {
+        Instant::now()
+    }
+}
+
+/// Virtual-clock audio pump for deterministic capture builds (`--features film-capture`).
+/// Time stands still until the capture driver renders the next stereo block.
+#[cfg(feature = "film-capture")]
+pub mod film {
+    use super::*;
+    use std::sync::OnceLock;
+    use std::sync::atomic::AtomicU64;
+
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    static OUT: Mutex<Option<Output>> = Mutex::new(None);
+    const RATE: u32 = 48_000;
+
+    pub fn enable() {
+        BASE.get_or_init(Instant::now);
+    }
+
+    pub fn on() -> bool {
+        BASE.get().is_some()
+    }
+
+    pub fn now() -> Instant {
+        match BASE.get() {
+            Some(base) => *base + Duration::from_nanos(NANOS.load(Ordering::Acquire)),
+            None => Instant::now(),
+        }
+    }
+
+    pub(super) fn run(
+        rx: Receiver<MixerCommand>,
+        clock: Arc<Mutex<Clock>>,
+        stop: Arc<AtomicBool>,
+        ready: Sender<Result<u32, EngineError>>,
+    ) {
+        let (retire_tx, retire_rx) = mpsc::channel::<Retired>();
+        let output = Output {
+            render: Arc::new(Mutex::new(RenderState {
+                rx,
+                mixer: Mixer::with_retire(RATE, retire_tx),
+                block: Vec::new(),
+                seeks: 0,
+            })),
+            clock,
+            worker: std::thread::current(),
+            stop: stop.clone(),
+        };
+        *OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+        let _ = ready.send(Ok(RATE));
+        while !stop.load(Ordering::Acquire) {
+            while let Ok(item) = retire_rx.try_recv() {
+                item.discard();
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+        *OUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Renders the next `frames` stereo frames at 48 kHz and advances the virtual clock.
+    pub fn pump(frames: usize) -> Vec<f32> {
+        let mut block = vec![0.0f32; frames * 2];
+        let step = frames as u64 * 1_000_000_000 / u64::from(RATE);
+        let out = OUT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let after = now() + Duration::from_nanos(step);
+        if let Some(out) = out
+            && !out.stop.load(Ordering::Acquire)
+        {
+            let mut state = out.render.lock().unwrap_or_else(|e| e.into_inner());
+            let RenderState {
+                rx, mixer, seeks, ..
+            } = &mut *state;
+            while let Ok(command) = rx.try_recv() {
+                if matches!(command, MixerCommand::Seek(_)) {
+                    *seeks += 1;
+                }
+                mixer.handle(command);
+            }
+            mixer.render(&mut block, 2);
+            let mut c = out.clock.lock().unwrap_or_else(|e| e.into_inner());
+            let current = c.seeks == *seeks;
+            *c = Clock {
+                position_ms: if current {
+                    mixer.position_ms()
+                } else {
+                    c.position_ms
+                },
+                at: after,
+                playing: mixer.playing(),
+                rate: mixer.rate(),
+                monitor: mixer.monitor(),
+                length_ms: mixer.length_ms(),
+                latency: Duration::ZERO,
+                seeks: c.seeks,
+            };
+        }
+        NANOS.fetch_add(step, Ordering::AcqRel);
+        block
+    }
+}
+
 /// What the listener hears at instant `at`.
 #[derive(Debug, Clone, Copy)]
 struct Clock {
@@ -230,7 +342,7 @@ impl Engine {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, EngineError>>();
         let clock = Arc::new(Mutex::new(Clock {
             position_ms: 0.0,
-            at: Instant::now(),
+            at: clock_now(),
             playing: false,
             rate: 1.0,
             monitor: MonitorSource::Original,
@@ -282,7 +394,7 @@ impl Engine {
             // report, so a seek during playback doesn't jump back a moment later.
             let mut c = self.clock.lock().unwrap_or_else(|e| e.into_inner());
             c.position_ms = ms;
-            c.at = Instant::now() + c.latency;
+            c.at = clock_now() + c.latency;
             // Counted before sending, so the render thread never sees more seeks
             // than the clock has.
             c.seeks += 1;
@@ -294,7 +406,7 @@ impl Engine {
         let c = *self.clock.lock().unwrap_or_else(|e| e.into_inner());
         let mut position_ms = c.position_ms;
         if c.playing {
-            let now = Instant::now();
+            let now = clock_now();
             let delta = if now >= c.at {
                 now.duration_since(c.at).as_secs_f64()
             } else {
@@ -560,6 +672,11 @@ fn run_output(
     stop: Arc<AtomicBool>,
     ready: Sender<Result<u32, EngineError>>,
 ) {
+    #[cfg(feature = "film-capture")]
+    if film::on() {
+        film::run(rx, clock, stop, ready);
+        return;
+    }
     let (retire_tx, retire_rx) = mpsc::channel::<Retired>();
     let initial = default_output(None).and_then(|(device, supported)| {
         let rate = supported.sample_rate();

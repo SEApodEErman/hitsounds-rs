@@ -791,6 +791,10 @@ fn ago(ms: u64) -> String {
 /// A path without the Windows verbatim prefix.
 fn plain(path: &Path) -> String {
     let path = path.to_string_lossy();
+    #[cfg(feature = "film-capture")]
+    if crate::film_mode::on() {
+        return crate::film_mode::shown(&path);
+    }
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else if let Some(rest) = path.strip_prefix(r"\\?\") {

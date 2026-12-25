@@ -216,6 +216,8 @@ pub struct Studio {
     /// Windows, where nobody sees stderr (cross-platform.md §17.9). Shown once as a
     /// toast.
     crash_notice: Option<crash::Pending>,
+    #[cfg(feature = "film-capture")]
+    film: Option<crate::film_mode::Film>,
 }
 
 /// Where a drop lands when the OS tells nothing about the pointer: off Windows,
@@ -261,6 +263,10 @@ impl Studio {
         } else {
             crash::pending()
         };
+        #[cfg(feature = "film-capture")]
+        {
+            studio.film = crate::film_mode::Film::start(ctx);
+        }
         Ok(studio)
     }
 
@@ -338,6 +344,8 @@ impl Studio {
             library: crate::library_scanner::Scanner::new(library),
             library_confirm: None,
             crash_notice: None,
+            #[cfg(feature = "film-capture")]
+            film: None,
         }
     }
 
@@ -415,12 +423,26 @@ impl Studio {
         let at = (hovering || !dropped.is_empty())
             .then(|| crate::platform::cursor_point(ctx))
             .flatten();
-        // QA runs drop through the input hook, whose pointer is not the system cursor.
-        #[cfg(debug_assertions)]
-        let at = if std::env::var_os("HITSOUNDS_RS_QA_INPUT").is_some() {
-            ctx.input(|i| i.pointer.latest_pos())
-        } else {
-            at
+        // QA and film-capture runs drop through the input hook, whose pointer is not the
+        // system cursor.
+        #[cfg(any(debug_assertions, feature = "film-capture"))]
+        let at = {
+            let synthetic_input = {
+                #[cfg(debug_assertions)]
+                let qa = std::env::var_os("HITSOUNDS_RS_QA_INPUT").is_some();
+                #[cfg(not(debug_assertions))]
+                let qa = false;
+                #[cfg(feature = "film-capture")]
+                let film = crate::film_mode::on();
+                #[cfg(not(feature = "film-capture"))]
+                let film = false;
+                qa || film
+            };
+            if synthetic_input {
+                ctx.input(|i| i.pointer.latest_pos())
+            } else {
+                at
+            }
         };
         self.editor.os_drag = at.filter(|_| hovering && open);
         if hovering {
@@ -985,98 +1007,116 @@ fn text_has_focus(ctx: &Context) -> bool {
 }
 
 impl eframe::App for Studio {
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "film-capture"))]
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
-        let Some(path) = std::env::var_os("HITSOUNDS_RS_QA_INPUT") else {
+        #[cfg(feature = "film-capture")]
+        if let Some(mut film) = self.film.take() {
+            let status = crate::film_mode::Status {
+                busy: !self.ready() || self.pending_transport.is_some(),
+                playing: self.clock.playing,
+                position_ms: self.clock.position_ms,
+            };
+            film.before(ctx, input, &status);
+            self.film = Some(film);
             return;
-        };
-        input.focused = true;
-        let mut held = QA_HELD.get();
-        if let Ok(line) = std::fs::read_to_string(&path) {
-            let _ = std::fs::remove_file(&path);
-            let words: Vec<_> = line.split_whitespace().collect();
-            match words.as_slice() {
-                // Keys held from here on, for a Shift+drag or Ctrl+click: `hold shift`,
-                // then `hold` alone to let go.
-                ["hold", names @ ..] => {
-                    held = qa_modifiers(names);
-                    QA_HELD.set(held);
-                }
-                [action, x, y] if *action != "key" => {
-                    if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
-                        let pos = egui::pos2(x, y);
-                        input.events.push(Event::PointerMoved(pos));
-                        if *action != "move" {
-                            let button = if action.starts_with("right") {
-                                egui::PointerButton::Secondary
-                            } else {
-                                egui::PointerButton::Primary
-                            };
-                            input.events.push(Event::PointerButton {
-                                pos,
-                                button,
-                                pressed: action.ends_with("down"),
-                                modifiers: held,
-                            });
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = (ctx, input);
+        }
+        #[cfg(debug_assertions)]
+        {
+            let Some(path) = std::env::var_os("HITSOUNDS_RS_QA_INPUT") else {
+                return;
+            };
+            input.focused = true;
+            let mut held = QA_HELD.get();
+            if let Ok(line) = std::fs::read_to_string(&path) {
+                let _ = std::fs::remove_file(&path);
+                let words: Vec<_> = line.split_whitespace().collect();
+                match words.as_slice() {
+                    // Keys held from here on, for a Shift+drag or Ctrl+click: `hold shift`,
+                    // then `hold` alone to let go.
+                    ["hold", names @ ..] => {
+                        held = qa_modifiers(names);
+                        QA_HELD.set(held);
+                    }
+                    [action, x, y] if *action != "key" => {
+                        if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                            let pos = egui::pos2(x, y);
+                            input.events.push(Event::PointerMoved(pos));
+                            if *action != "move" {
+                                let button = if action.starts_with("right") {
+                                    egui::PointerButton::Secondary
+                                } else {
+                                    egui::PointerButton::Primary
+                                };
+                                input.events.push(Event::PointerButton {
+                                    pos,
+                                    button,
+                                    pressed: action.ends_with("down"),
+                                    modifiers: held,
+                                });
+                            }
                         }
                     }
-                }
-                ["key", name, mods @ ..] => {
-                    let modifiers = held | qa_modifiers(mods);
-                    // egui-winit sends these three as clipboard events, not keys.
-                    match (*name, modifiers.command) {
-                        ("C", true) => input.events.push(Event::Copy),
-                        ("X", true) => input.events.push(Event::Cut),
-                        ("V", true) => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
-                        _ => {
-                            if let Some(key) = Key::from_name(name) {
-                                held = modifiers;
-                                for pressed in [true, false] {
-                                    input.events.push(Event::Key {
-                                        key,
-                                        physical_key: Some(key),
-                                        pressed,
-                                        repeat: false,
-                                        modifiers,
-                                    });
+                    ["key", name, mods @ ..] => {
+                        let modifiers = held | qa_modifiers(mods);
+                        // egui-winit sends these three as clipboard events, not keys.
+                        match (*name, modifiers.command) {
+                            ("C", true) => input.events.push(Event::Copy),
+                            ("X", true) => input.events.push(Event::Cut),
+                            ("V", true) => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
+                            _ => {
+                                if let Some(key) = Key::from_name(name) {
+                                    held = modifiers;
+                                    for pressed in [true, false] {
+                                        input.events.push(Event::Key {
+                                            key,
+                                            physical_key: Some(key),
+                                            pressed,
+                                            repeat: false,
+                                            modifiers,
+                                        });
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                // Text typed into the focused field, such as a search.
-                ["type", ..] => {
-                    let text = line.trim_start().trim_start_matches("type").trim();
-                    input.events.push(Event::Text(text.to_owned()));
-                }
-                // A file dropped on the window, such as a .mid for the import
-                // (keysounds.md §12.9).
-                ["drop", ..] => {
-                    let path = line.trim_start().trim_start_matches("drop").trim();
-                    input.dropped_files.push(egui::DroppedFile {
-                        path: Some(path.into()),
-                        ..Default::default()
-                    });
-                }
-                // Ctrl+V's clipboard read (D-124), without a real key press.
-                ["pastefiles"] => crate::platform::paste_clipboard_files(),
-                ["wheel", x, y, lines, mods @ ..] => {
-                    if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
-                        let modifiers = held | qa_modifiers(mods);
-                        held = modifiers;
-                        input.events.push(Event::PointerMoved(egui::pos2(x, y)));
-                        input.events.push(Event::MouseWheel {
-                            unit: egui::MouseWheelUnit::Line,
-                            delta: egui::vec2(0.0, lines),
-                            modifiers,
+                    // Text typed into the focused field, such as a search.
+                    ["type", ..] => {
+                        let text = line.trim_start().trim_start_matches("type").trim();
+                        input.events.push(Event::Text(text.to_owned()));
+                    }
+                    // A file dropped on the window, such as a .mid for the import
+                    // (keysounds.md §12.9).
+                    ["drop", ..] => {
+                        let path = line.trim_start().trim_start_matches("drop").trim();
+                        input.dropped_files.push(egui::DroppedFile {
+                            path: Some(path.into()),
+                            ..Default::default()
                         });
                     }
+                    // Ctrl+V's clipboard read (D-124), without a real key press.
+                    ["pastefiles"] => crate::platform::paste_clipboard_files(),
+                    ["wheel", x, y, lines, mods @ ..] => {
+                        if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
+                            let modifiers = held | qa_modifiers(mods);
+                            held = modifiers;
+                            input.events.push(Event::PointerMoved(egui::pos2(x, y)));
+                            input.events.push(Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Line,
+                                delta: egui::vec2(0.0, lines),
+                                modifiers,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
+            input.modifiers = held;
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
-        input.modifiers = held;
-        ctx.request_repaint_after(Duration::from_millis(16));
     }
 
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {

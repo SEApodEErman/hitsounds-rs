@@ -88,7 +88,9 @@ cargo run -p hitsounds-rs
 `HITSOUNDS_RS_CONFIG_DIR` points the app at a separate config folder, so your own
 settings are never touched.
 
-## QA hooks (debug builds only)
+## QA hooks & capture builds
+
+### Lightweight QA hooks (debug and `capture` builds)
 
 | Variable | Effect |
 |---|---|
@@ -97,6 +99,34 @@ settings are never touched.
 | `HITSOUNDS_RS_QA_INPUT=<file>` | Reads one input event per write: `move x y`, `down x y`, `up x y`, `rightdown x y`, `key F8`, `key E ctrl shift`, `wheel x y lines [ctrl\|shift\|alt]`, `hold shift` (modifiers for the events that follow; `hold` alone lets go), `type some text`, `drop <path>`. Coordinates are in UI points (pixels divided by the interface scale). |
 
 These are compiled out of release builds. The README screenshots were taken with them.
+
+### Deterministic 60 fps film-capture build (off-by-default feature)
+
+For video captures that need lockstep 60 fps frames and synchronized audio without
+touching real settings or an audio device, build the off-by-default `film-capture`
+feature with the slim `capture` profile (no LTO, no PDBs, no incremental cache):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/build-capture.ps1
+# Or add -TrimTarget once finished to keep only the ~61 MB runnable binary:
+powershell -ExecutionPolicy Bypass -File tools/build-capture.ps1 -TrimTarget
+```
+
+This outputs a single shared binary at `sandbox/_capture-build/bin/hitsounds-rs.exe`
+(reusing one shared `CARGO_TARGET_DIR` instead of cloning the repo or creating a
+separate 1–2 GB `target/` per video). It supports both `HITSOUNDS_RS_QA_*` and
+`HITSOUNDS_RS_FILM=<tcp_port>`. Always set `HITSOUNDS_RS_CONFIG_DIR` to a disposable
+sandbox folder when driving it.
+
+### Storage maintenance
+
+To preview and reclaim stale Cargo artifacts and rebuildable `sandbox/` render
+intermediates (protecting master videos and anything modified within the last 2 hours):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/cleanup-storage.ps1        # dry run
+powershell -ExecutionPolicy Bypass -File tools/cleanup-storage.ps1 -Apply
+```
 
 ## Releasing
 

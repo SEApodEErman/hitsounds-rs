@@ -5,6 +5,8 @@ mod crash;
 mod editor;
 mod export_view;
 mod file_dialog;
+#[cfg(feature = "film-capture")]
+mod film_mode;
 mod i18n;
 #[cfg(test)]
 mod layout_check;
@@ -23,6 +25,10 @@ mod worker;
 fn main() {
     use eframe::egui::{ViewportBuilder, vec2};
 
+    #[cfg(feature = "film-capture")]
+    if film_mode::on() {
+        hs_session::film_enable();
+    }
     platform::harden_dll_search();
     crash::install();
     update::tidy();
@@ -55,6 +61,24 @@ fn main() {
         centered: true,
         persistence_path: worker::config_folder().map(|dir| dir.join("window.ron")),
         ..Default::default()
+    };
+    #[cfg(feature = "film-capture")]
+    let options = if film_mode::on() {
+        eframe::NativeOptions {
+            viewport: options
+                .viewport
+                .with_max_inner_size(vec2(9000.0, 6000.0))
+                .with_clamp_size_to_monitor_size(false)
+                .with_position(eframe::egui::pos2(-15000.0, -9000.0))
+                .with_active(false)
+                .with_taskbar(false),
+            centered: false,
+            persist_window: false,
+            vsync: false,
+            ..options
+        }
+    } else {
+        options
     };
     let result = eframe::run_native(
         "hitsounds-rs",

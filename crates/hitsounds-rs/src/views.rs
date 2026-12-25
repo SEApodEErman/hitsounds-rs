@@ -56,6 +56,12 @@ pub fn path_label(ui: &mut Ui, path: &Path) {
     } else {
         path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
     };
+    #[cfg(feature = "film-capture")]
+    let display = if crate::film_mode::on() {
+        crate::film_mode::shown(&display)
+    } else {
+        display
+    };
     ui.add(egui::Label::new(t::muted(&display)).truncate())
         .on_hover_text(display);
 }

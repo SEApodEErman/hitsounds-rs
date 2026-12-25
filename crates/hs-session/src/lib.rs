@@ -38,3 +38,15 @@ pub use session::{
 pub use session_notice::Notice;
 pub use settings::{Levels, Settings};
 pub use wave::SampleWave;
+
+/// Enables the virtual-clock audio pump for deterministic capture builds (`--features film-capture`).
+#[cfg(feature = "film-capture")]
+pub fn film_enable() {
+    hs_audio::engine::film::enable();
+}
+
+/// Renders `frames` stereo frames at 48 kHz and advances the virtual audio clock.
+#[cfg(feature = "film-capture")]
+pub fn film_pump(frames: usize) -> Vec<f32> {
+    hs_audio::engine::film::pump(frames)
+}
