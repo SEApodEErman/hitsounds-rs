@@ -503,3 +503,53 @@ fn the_palette_offers_templates() {
     let empty = labels(&Fixture::new(0));
     assert!(!empty.iter().any(|label| label == "Save setup as template"));
 }
+
+/// D-216: a rename moves the folder, and the row stays selected and open.
+#[test]
+fn a_renamed_template_stays_selected_and_open() {
+    let renamed = |to: &str| {
+        let mut listing = (*listing()).clone();
+        listing.templates[1].dir = dir(to);
+        listing.templates[1].template.name = to.into();
+        Arc::new(listing)
+    };
+    let mut h = templates_tab(Fixture::new(1));
+    h.get_by_label(EXPAND).click();
+    h.run_steps(3);
+    // The app's order: the new listing and the outcome come together, before a frame.
+    h.state_mut().state.templates = renamed("Zebra");
+    h.state_mut()
+        .editor
+        .template_renamed(&dir("My rack"), dir("Zebra"));
+    h.run_steps(3);
+    assert!(h.query_by_label("Hide the channels of Zebra").is_some());
+    let _ = h.get_by_label("3 channels · 3 samples");
+
+    // A question about it is still about it. Its answer names the new folder. The wait
+    // keeps the row's click from pairing with the caret's as a double-click.
+    h.run_steps(80);
+    click_at(&mut h, "Zebra 3", PointerButton::Primary, 1);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    h.state_mut().state.templates = renamed("Yak");
+    h.state_mut()
+        .editor
+        .template_renamed(&dir("Zebra"), dir("Yak"));
+    h.run_steps(3);
+    let delete = in_dock(&h, "Delete").expect("the bar still asks");
+    click_pos(&mut h, delete, PointerButton::Primary, 1);
+    assert!(matches!(
+        jobs(&mut h).as_slice(),
+        [Job::DeleteTemplate(from)] if *from == dir("Yak")
+    ));
+
+    // Another template picked in the meantime stays picked.
+    click_at(&mut h, "Layout 4", PointerButton::Primary, 1);
+    h.state_mut().state.templates = renamed("Emu");
+    h.state_mut()
+        .editor
+        .template_renamed(&dir("Yak"), dir("Emu"));
+    h.run_steps(3);
+    let _ = h.get_by_label("4 channels");
+    assert!(h.query_by_label("Hide the channels of Emu").is_some());
+}

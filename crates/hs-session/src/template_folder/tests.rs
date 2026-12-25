@@ -190,19 +190,96 @@ fn an_update_replaces_the_samples_and_keeps_the_name() {
 }
 
 #[test]
-fn renaming_keeps_the_folder_and_refuses_duplicates() {
+fn renaming_moves_the_folder_with_its_samples() {
+    let f = folders();
+    let kick = f.sources.join("kick.wav");
+    let saved = save(&f.root, template("Song", &[&kick])).unwrap();
+    let dir = rename(&f.root, &saved.dir, "  My rack ").unwrap();
+    assert_eq!(dir, f.root.join("My rack"));
+    assert_eq!(names(&f.root), ["My rack"]);
+    assert_eq!(names(&dir), ["samples", "template.json"]);
+    let moved = load(&f.root, &dir).unwrap();
+    assert_eq!(moved.template.name, "My rack");
+    let sample = moved.sample_path(moved.template.files().next().unwrap());
+    assert_eq!(std::fs::read(sample).unwrap(), b"kick");
+
+    // The folder is named as a new one's is: plain, short and never hidden (D-211).
+    let dir = rename(&f.root, &dir, "..a/b: c?").unwrap();
+    assert_eq!(dir, f.root.join("a_b_ c_"));
+    assert_eq!(load(&f.root, &dir).unwrap().template.name, "..a/b: c?");
+    let dir = rename(&f.root, &dir, &"x".repeat(300)).unwrap();
+    assert_eq!(dir, f.root.join("x".repeat(MAX_FOLDER_NAME)));
+    // A name that gives the same folder leaves it where it is.
+    let same = rename(&f.root, &dir, &"x".repeat(200)).unwrap();
+    assert_eq!(same, dir);
+    assert_eq!(names(&f.root).len(), 1);
+}
+
+#[test]
+fn renaming_onto_a_taken_folder_gets_a_number() {
+    let f = folders();
+    let saved = save(&f.root, template("Song", &[])).unwrap();
+    // Folders without a template the list shows still have their names.
+    std::fs::create_dir(f.root.join("Drums")).unwrap();
+    let dir = rename(&f.root, &saved.dir, "Drums").unwrap();
+    assert_eq!(dir, f.root.join("Drums (2)"));
+    assert_eq!(load(&f.root, &dir).unwrap().template.name, "Drums");
+    assert_eq!(names(&f.root), ["Drums", "Drums (2)"]);
+    // Its own folder isn't in its way.
+    assert_eq!(rename(&f.root, &dir, "Drums").unwrap(), dir);
+    assert_eq!(names(&f.root), ["Drums", "Drums (2)"]);
+}
+
+#[test]
+fn renaming_can_change_only_the_case() {
+    let f = folders();
+    let kick = f.sources.join("kick.wav");
+    let saved = save(&f.root, template("My rack", &[&kick])).unwrap();
+    // The name used on the way is taken too.
+    std::fs::create_dir(f.root.join("MY RACK (2)")).unwrap();
+    let dir = rename(&f.root, &saved.dir, "MY RACK").unwrap();
+    assert_eq!(dir, f.root.join("MY RACK"));
+    assert_eq!(names(&f.root), ["MY RACK", "MY RACK (2)"]);
+    assert_eq!(names(&dir.join("samples")), ["kick.wav"]);
+    assert_eq!(load(&f.root, &dir).unwrap().template.name, "MY RACK");
+}
+
+#[test]
+fn a_refused_name_moves_nothing() {
     let f = folders();
     let saved = save(&f.root, template("Song", &[])).unwrap();
     let other = save(&f.root, template("Other", &[])).unwrap();
-    rename(&f.root, &saved.dir, "  My rack ").unwrap();
-    assert_eq!(load(&f.root, &saved.dir).unwrap().template.name, "My rack");
+    for refused in ["  ", "other", " Other "] {
+        assert!(rename(&f.root, &saved.dir, refused).is_err(), "{refused:?}");
+    }
+    assert!(rename(&f.root, &f.sources, "Outside").is_err());
     assert_eq!(names(&f.root), ["Other", "Song"]);
-    assert!(rename(&f.root, &saved.dir, "  ").is_err());
-    // Case-only rename of itself is fine; taking another template's name is refused.
-    rename(&f.root, &saved.dir, "MY RACK").unwrap();
-    assert_eq!(load(&f.root, &saved.dir).unwrap().template.name, "MY RACK");
-    assert!(rename(&f.root, &saved.dir, "other").is_err());
-    assert_eq!(load(&f.root, &other.dir).unwrap().template.name, "Other");
+    assert_eq!(load(&f.root, &saved.dir).unwrap(), saved);
+    assert_eq!(load(&f.root, &other.dir).unwrap(), other);
+}
+
+/// The new name counts even while another program holds the folder.
+#[cfg(windows)]
+#[test]
+fn a_folder_in_use_keeps_its_name_and_the_template_gets_the_new_one() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = folders();
+    let saved = save(&f.root, template("Song", &[])).unwrap();
+    let held = saved.dir.join("held.txt");
+    let open = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(&held)
+        .unwrap();
+    for name in ["Drums", "SONG"] {
+        assert_eq!(rename(&f.root, &saved.dir, name).unwrap(), saved.dir);
+        assert_eq!(names(&f.root), ["Song"]);
+        assert_eq!(load(&f.root, &saved.dir).unwrap().template.name, name);
+    }
+    drop(open);
+    let dir = rename(&f.root, &saved.dir, "Drums").unwrap();
+    assert_eq!(dir, f.root.join("Drums"));
 }
 
 #[test]

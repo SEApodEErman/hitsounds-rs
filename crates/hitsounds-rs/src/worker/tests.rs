@@ -790,10 +790,14 @@ fn templates_are_saved_listed_added_and_deleted() {
         dir: dir.clone(),
         name: "Mine".into(),
     });
-    assert!(matches!(
-        renamed.result,
-        Ok(Some(Outcome::TemplateRenamed(ref to))) if to == &dir
-    ));
+    let Ok(Some(Outcome::TemplateRenamed { old_dir, new_dir })) = renamed.result else {
+        panic!("it is renamed");
+    };
+    assert_eq!(old_dir, dir);
+    assert_eq!(new_dir, root.path().join("templates").join("Mine"));
+    assert!(new_dir.is_dir() && !old_dir.exists(), "its folder too");
+    assert_eq!(renamed.snapshot.templates.templates[0].dir, new_dir);
+    let dir = new_dir;
     assert_eq!(names(&renamed.snapshot), ["Mine"]);
     assert!(
         Arc::ptr_eq(&picture, renamed.snapshot.active.as_ref().unwrap()),

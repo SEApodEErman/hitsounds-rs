@@ -72,6 +72,13 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
 - **Folder identity**: each template is identified by its folder path (direct child of
   `templates/`), never solely by display name. Names compare via `hs_core::paths::name_key`
   when generating unique default names (`Song`, `Song (2)`).
+- **Renaming moves the folder**: `template_folder::rename` writes the new name to
+  `template.json` first, then renames the folder to the slug a new template of that name
+  would get, numbered when another folder has it. When only the case differs, the folder
+  goes by a free numbered name in between, since Windows and macOS take both names for one
+  folder. If the system won't move it (File Explorer or a player has a file open), the
+  folder keeps its old name and the rename still counts. `Outcome::TemplateRenamed` carries
+  both paths, so the row stays selected, open and in view.
 - **Safe filenames (D-126, D-165, D-211)**: both the folder slug and every sample
   filename copied into `samples/` are sanitized with `hs_core::paths::plain_name` and
   deduplicated by byte content through the shared numbered copy helper (`copy_unique.rs`).
@@ -186,4 +193,5 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
 | Instrument channels in templates? | **Skip them** (with count in save toast) and drop instrument-only groups, keeping templates self-contained and portable. |
 | Project defaults (`default_hitnormal`, `fallback`, `slider_samples`)? | **Include on whole-rack save** as two atomic units (`default_hitnormal` + `fallback`, and `slider_samples`), applied only when target is still default. On *Add without samples*, only a channel-based fallback (`TemplateFallback::Channel`) carries over when target empty-object settings are at defaults. Never on group templates. |
 | Sharing / importing? | **Self-contained folders** under `<local_folder>/templates/` + *Open templates folder* and *Rescan* (no `.hstpl` archive or separate Import flow). |
+| Which folder does a renamed template have? | **One named after it**, so *Open templates folder* and a shared folder show the name the app does. |
 | Built-in templates? | **Starter drum kit only** (no extra 3-set empty layout). |

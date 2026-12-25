@@ -116,7 +116,10 @@ impl State {
     pub(super) fn rename_template(&mut self, dir: &Path, name: &str) -> Reply {
         let renamed = template_folder::rename(&self.templates_root()?, dir, name);
         self.list_templates();
-        renamed.map(|()| Some(Outcome::TemplateRenamed(dir.to_path_buf())))
+        Ok(Some(Outcome::TemplateRenamed {
+            old_dir: dir.to_path_buf(),
+            new_dir: renamed?,
+        }))
     }
 
     pub(super) fn delete_template(&mut self, dir: &Path) -> Reply {

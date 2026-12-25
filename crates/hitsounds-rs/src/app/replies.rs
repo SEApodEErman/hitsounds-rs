@@ -190,8 +190,8 @@ impl Studio {
                     self.announce(message, false, now);
                 }
             }
-            Outcome::TemplateRenamed(dir) => {
-                self.editor.reveal_template(dir);
+            Outcome::TemplateRenamed { old_dir, new_dir } => {
+                self.editor.template_renamed(&old_dir, new_dir);
             }
             Outcome::ExportPreview(review) => {
                 if let Some(export) = self.export.as_mut() {

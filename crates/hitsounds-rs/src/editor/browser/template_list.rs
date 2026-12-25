@@ -43,6 +43,12 @@ impl Confirm {
             Self::Delete(dir) | Self::Update(dir) => dir,
         }
     }
+
+    fn dir_mut(&mut self) -> &mut PathBuf {
+        match self {
+            Self::Delete(dir) | Self::Update(dir) => dir,
+        }
+    }
 }
 
 /// The list's state between frames.
@@ -102,10 +108,27 @@ impl Browser {
         self.templates.reveal = true;
     }
 
-    /// Scrolls a renamed template back into view after the list re-sorts (D-216).
-    pub(in crate::editor) fn reveal_template(&mut self, dir: PathBuf) {
-        self.templates.selected = Some(TemplateSource::Saved(dir));
-        self.templates.reveal = true;
+    /// Follows a renamed template to its new folder (D-216): it stays selected and open,
+    /// and in view if the list sorted it away.
+    pub(in crate::editor) fn template_renamed(&mut self, old: &Path, new: PathBuf) {
+        let list = &mut self.templates;
+        let was = TemplateSource::Saved(old.to_path_buf());
+        let now = TemplateSource::Saved(new.clone());
+        if list.open.remove(&was) {
+            list.open.insert(now.clone());
+        }
+        // Another template may have been picked since: a click on it ends the rename.
+        if list.selected.as_ref() == Some(&was) {
+            list.selected = Some(now);
+            list.reveal = true;
+        }
+        let waiting = list.confirm.as_mut().map(Confirm::dir_mut);
+        let typing = list.renaming.as_mut().map(|typing| &mut typing.id);
+        for dir in waiting.into_iter().chain(typing) {
+            if dir.as_path() == old {
+                dir.clone_from(&new);
+            }
+        }
     }
 
     /// The Templates list: the user's, then the app's, with an action bar under them.

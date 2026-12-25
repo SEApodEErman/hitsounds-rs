@@ -53,6 +53,7 @@ Reusable hitsound setups in the Browser (`D-216`), unifying the D-155 starter dr
 - [x] Wire empty timeline card (`Add starter drum kit` + `Use template ▾`), Rack
   `Add channel ▾`, `Edit` menu, Group header menu (*Save group as template*), Command
   Palette (`Ctrl+K`), and `?` Help sheet (D-185).
+- [x] Move a template's folder when it is renamed, and keep its row selected and open.
 
 ## 5. Localization, docs & verification
 

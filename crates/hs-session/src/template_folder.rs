@@ -135,9 +135,10 @@ pub fn update(root: &Path, dir: &Path, mut template: Template) -> Result<SavedTe
     }
 }
 
-/// Gives the template in `dir` another name. Its folder stays as it is. Refuses a name
+/// Gives the template in `dir` another name, and its folder too, so *Open templates
+/// folder* shows the names the app does. Returns where the template is now. Refuses a name
 /// another saved template already uses, while allowing case-only renames of itself.
-pub fn rename(root: &Path, dir: &Path, name: &str) -> Result<(), String> {
+pub fn rename(root: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
     let mut template = load(root, dir)?.template;
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -152,7 +153,43 @@ pub fn rename(root: &Path, dir: &Path, name: &str) -> Result<(), String> {
         return Err(format!("A template named \"{trimmed}\" already exists."));
     }
     template.name = trimmed.to_owned();
-    write_json(dir, &template)
+    write_json(dir, &template)?;
+    Ok(rename_folder(root, dir, trimmed))
+}
+
+/// Renames the folder `dir` after `name`, and returns where it is now. The template has
+/// its new name already, so a folder the system won't rename, such as one open in another
+/// program, keeps its old name.
+fn rename_folder(root: &Path, dir: &Path, name: &str) -> PathBuf {
+    let key = |path: &Path| path.file_name().map(|n| name_key(&n.to_string_lossy()));
+    let is_free = |path: &Path| std::fs::symlink_metadata(path).is_err();
+    let target = folder_choices(root, name)
+        .find(|choice| key(choice) == key(dir) || is_free(choice))
+        .expect("a free number is always found");
+    if target == dir {
+        return target;
+    }
+    if key(&target) != key(dir) {
+        return match std::fs::rename(dir, &target) {
+            Ok(()) => target,
+            Err(_) => dir.to_path_buf(),
+        };
+    }
+    // Only the case differs, which Windows and macOS take for the same folder. It goes by
+    // a free name in between, one that still lists the template if the app stops there.
+    let between = folder_choices(root, name)
+        .find(|choice| key(choice) != key(dir) && is_free(choice))
+        .expect("a free number is always found");
+    if std::fs::rename(dir, &between).is_err() {
+        return dir.to_path_buf();
+    }
+    // On Linux another folder can have the new case already.
+    for place in [target.as_path(), dir] {
+        if is_free(place) && std::fs::rename(&between, place).is_ok() {
+            return place.to_path_buf();
+        }
+    }
+    between
 }
 
 /// Deletes the template folder `dir`, which must be a folder of `root` itself. A link is
@@ -224,16 +261,22 @@ fn remove_unused(dir: &Path, template: &Template) {
     }
 }
 
-/// Makes the folder a new template goes in, named after it.
-fn new_folder(root: &Path, name: &str) -> Result<PathBuf, String> {
+/// The folders a template called `name` can go in, best first: its name, then numbered.
+fn folder_choices(root: &Path, name: &str) -> impl Iterator<Item = PathBuf> {
     let short: String = name.chars().take(MAX_FOLDER_NAME).collect();
     // A folder starting with a dot is hidden on macOS and Linux.
     let base = plain_name(short.trim_start_matches(['.', ' '])).into_owned();
-    for number in 1.. {
-        let dir = root.join(match number {
+    (1..).map(move |number| {
+        root.join(match number {
             1 => base.clone(),
             n => format!("{base} ({n})"),
-        });
+        })
+    })
+}
+
+/// Makes the folder a new template goes in, named after it.
+fn new_folder(root: &Path, name: &str) -> Result<PathBuf, String> {
+    for dir in folder_choices(root, name) {
         match std::fs::create_dir(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

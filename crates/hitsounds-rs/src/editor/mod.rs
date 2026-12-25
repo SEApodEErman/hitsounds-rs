@@ -464,9 +464,9 @@ impl Editor {
         self.browser.show_template(dir, name);
     }
 
-    /// Brings a renamed hitsound template back into view after the list re-sorts (D-216).
-    pub fn reveal_template(&mut self, dir: std::path::PathBuf) {
-        self.browser.reveal_template(dir);
+    /// Goes on showing a renamed hitsound template, whose folder moved with it (D-216).
+    pub fn template_renamed(&mut self, old: &std::path::Path, new: std::path::PathBuf) {
+        self.browser.template_renamed(old, new);
     }
 
     /// Whether an editor modal (such as the SoundFont preset picker) is open.
