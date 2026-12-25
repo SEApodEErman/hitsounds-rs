@@ -7,6 +7,7 @@
 //! whose names are packed into one string (D-197). [`index`] saves it compactly so the
 //! next start shows it at once and only re-reads folders that changed (D-196).
 
+use crate::copy_unique::{Content, Placed, copy_unique};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -842,99 +843,12 @@ pub fn add_files(folder: &Path, files: &[PathBuf]) -> Result<Added, String> {
         let name = file
             .file_name()
             .ok_or_else(|| format!("{}: no file name", file.display()))?;
-        let stem = Path::new(name)
-            .file_stem()
-            .unwrap_or(name)
-            .to_string_lossy()
-            .into_owned();
-        let extension = Path::new(name)
-            .extension()
-            .map(|e| e.to_string_lossy().into_owned());
-        let mut source = std::fs::File::open(file).map_err(io(file))?;
-        let mut tmp: Option<tempfile::NamedTempFile> = None;
-        for number in 1.. {
-            let candidate = if number == 1 {
-                folder.join(name)
-            } else {
-                let base = format!("{stem} ({number})");
-                folder.join(match &extension {
-                    Some(extension) => format!("{base}.{extension}"),
-                    None => base,
-                })
-            };
-            if candidate.is_file() {
-                if same_bytes(file, &candidate).map_err(io(&candidate))? {
-                    added.present.push(candidate);
-                    break;
-                }
-                continue;
-            }
-            let staged = match tmp.take() {
-                Some(t) => t,
-                None => {
-                    let mut t = tempfile::NamedTempFile::new_in(folder).map_err(io(folder))?;
-                    std::io::copy(&mut source, &mut t).map_err(io(&candidate))?;
-                    t.as_file().sync_all().map_err(io(&candidate))?;
-                    t
-                }
-            };
-            match staged.persist_noclobber(&candidate) {
-                Ok(_) => {
-                    added.copied.push(candidate);
-                    break;
-                }
-                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    tmp = Some(e.file);
-                    if candidate.is_file()
-                        && same_bytes(file, &candidate).map_err(io(&candidate))?
-                    {
-                        added.present.push(candidate);
-                        break;
-                    }
-                }
-                Err(e) => return Err(io(&candidate)(e.error)),
-            }
+        match copy_unique(folder, name, Content::File(file))? {
+            Placed::Copied(path) => added.copied.push(path),
+            Placed::Present(path) => added.present.push(path),
         }
     }
     Ok(added)
-}
-
-fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
-    move |e| format!("{}: {e}", path.display())
-}
-
-pub(crate) fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
-    if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
-        return Ok(false);
-    }
-    let mut fa = std::fs::File::open(a)?;
-    let mut fb = std::fs::File::open(b)?;
-    let mut ba = [0u8; 64 * 1024];
-    let mut bb = [0u8; 64 * 1024];
-    loop {
-        let na = read_chunk(&mut fa, &mut ba)?;
-        let nb = read_chunk(&mut fb, &mut bb)?;
-        if na != nb || ba[..na] != bb[..nb] {
-            return Ok(false);
-        }
-        if na == 0 {
-            return Ok(true);
-        }
-    }
-}
-
-fn read_chunk(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
-    use std::io::Read;
-    let mut total = 0;
-    while total < buf.len() {
-        match file.read(&mut buf[total..]) {
-            Ok(0) => break,
-            Ok(n) => total += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(total)
 }
 
 /// One run of a name: digits compare by value, text case-insensitively.

@@ -1195,3 +1195,28 @@ fn pausing_ends_a_pattern_loop() {
     let _ = session.transport(Transport::Rate { rate: 0.5 });
     assert_eq!(session.playback.loop_length_ms(), Some(1000.0));
 }
+
+/// D-203, D-216: a file heard outside the project is shaped as a channel would shape it,
+/// and read again each time, so a replaced file never plays its old sound.
+#[test]
+fn a_file_outside_the_project_is_shaped_and_never_cached() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("tone.wav");
+    std::fs::write(&file, tone_wav(0.2, 4410)).unwrap();
+    let peak = |a: &hs_audio::AudioBuffer| a.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let plain = audition::shaped_file(&file, &hs_core::SampleFx::default()).unwrap();
+    let louder = hs_core::SampleFx {
+        gain: 2.0,
+        end_ms: Some(50),
+        ..Default::default()
+    };
+    let shaped = audition::shaped_file(&file, &louder).unwrap();
+    assert!((peak(&shaped) - 2.0 * peak(&plain)).abs() < 0.01);
+    assert!((shaped.duration_ms() - 50.0).abs() < 1.0);
+    std::fs::write(&file, tone_wav(0.4, 2205)).unwrap();
+    let replaced = audition::shaped_file(&file, &hs_core::SampleFx::default()).unwrap();
+    assert_eq!(replaced.frames(), 2205);
+    let text = root.path().join("notes.txt");
+    std::fs::write(&text, "not audio").unwrap();
+    assert!(audition::shaped_file(&text, &louder).is_err());
+}

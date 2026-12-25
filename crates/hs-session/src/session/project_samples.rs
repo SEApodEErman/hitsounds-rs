@@ -1,12 +1,14 @@
 //! Copying samples into the project, their waveforms, and what shaping one costs (D-203).
 
-use super::{FileStamp, Session, err, run_export::same_contents};
+use super::{FileStamp, Session, err};
+use crate::copy_unique::{Content, copy_unique};
 use crate::midi_import::ImportChange;
 use hs_audio::decode_file;
 use hs_core::midi::SourceKey;
 use hs_core::packing::Source;
 use hs_core::paths::untrusted_message;
 use hs_core::{Edit, SampleSource};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -179,79 +181,30 @@ impl Session {
             crate::trim::Loaded::Unchanged => (None, extension),
         };
         drop(audio);
-        let same = |target: &Path| match &content {
-            Some(bytes) => std::fs::read(target).is_ok_and(|b| &b == bytes),
-            None => same_contents(path, target),
-        };
-        let mut source = std::fs::File::open(path).map_err(err)?;
         let dir = if stem { "stems" } else { "samples" };
-        let dest_dir = self.root().join(dir);
-        std::fs::create_dir_all(&dest_dir).map_err(err)?;
+        let folder = self.root().join(dir);
+        std::fs::create_dir_all(&folder).map_err(err)?;
         let name = path
             .file_stem()
             .and_then(|n| n.to_str())
             .ok_or("This file has no name.")?;
-        let mut staged: Option<tempfile::NamedTempFile> = None;
-        for number in 1.. {
-            let filename = if number == 1 {
-                format!("{name}.{extension}")
-            } else {
-                format!("{name} ({number}).{extension}")
-            };
-            let relative = Path::new(dir).join(filename);
-            let target = self.root().join(&relative);
-            if target.is_file() {
-                if same(&target) {
-                    if stem {
-                        self.edit(&Edit::SetStem {
-                            path: Some(relative.clone()),
-                            origin: None,
-                        })?;
-                    }
-                    return Ok(relative);
-                }
-                continue;
-            }
-            let tmp = match staged.take() {
-                Some(t) => t,
-                None => {
-                    let mut t = tempfile::NamedTempFile::new_in(&dest_dir).map_err(err)?;
-                    match &content {
-                        Some(bytes) => std::io::Write::write_all(&mut t, bytes).map_err(err)?,
-                        None => {
-                            std::io::copy(&mut source, &mut t).map_err(err)?;
-                        }
-                    }
-                    t.as_file().sync_all().map_err(err)?;
-                    t
-                }
-            };
-            match tmp.persist_noclobber(&target) {
-                Ok(_) => {
-                    if stem {
-                        self.edit(&Edit::SetStem {
-                            path: Some(relative.clone()),
-                            origin: None,
-                        })?;
-                    }
-                    return Ok(relative);
-                }
-                // The same file imported again (e.g. from the library) reuses the copy.
-                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    staged = Some(e.file);
-                    if same(&target) {
-                        if stem {
-                            self.edit(&Edit::SetStem {
-                                path: Some(relative.clone()),
-                                origin: None,
-                            })?;
-                        }
-                        return Ok(relative);
-                    }
-                }
-                Err(e) => return Err(err(e.error)),
-            }
+        // The same file imported again (e.g. from the library) reuses the copy.
+        let copy = copy_unique(
+            &folder,
+            OsStr::new(&format!("{name}.{extension}")),
+            match &content {
+                Some(bytes) => Content::Bytes(bytes),
+                None => Content::File(path),
+            },
+        )?
+        .into_path();
+        let relative = Path::new(dir).join(copy.file_name().ok_or("This file has no name.")?);
+        if stem {
+            self.edit(&Edit::SetStem {
+                path: Some(relative.clone()),
+                origin: None,
+            })?;
         }
-        unreachable!()
+        Ok(relative)
     }
 }

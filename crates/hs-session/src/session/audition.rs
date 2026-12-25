@@ -4,6 +4,7 @@ use super::{Session, err};
 use hs_audio::decode_file;
 use hs_core::packing::Source;
 use hs_core::{Ms, SampleSource};
+use hs_export::sample_library::fx_params;
 use std::path::Path;
 
 impl Session {
@@ -119,11 +120,21 @@ impl Session {
     }
 
     pub fn audition_file(&self, path: &Path) -> Result<(), String> {
-        if !crate::library_folders::is_audio(path) {
-            return Err("Choose a WAV, OGG, MP3 or FLAC file.".into());
-        }
-        let audio = decode_file(path).map_err(err)?;
-        self.playback.audition(&audio, 1.0)
+        self.audition_shaped_file(path, 1.0, &hs_core::SampleFx::default())
+    }
+
+    /// Plays a file that isn't the project's, shaped by `fx` (D-203) at `volume`, as a
+    /// channel using it would sound. It is read from the disk each time: the project's
+    /// sample cache knows a file by its path alone, and would go on playing the old sound
+    /// of a template that was updated (D-216).
+    pub fn audition_shaped_file(
+        &self,
+        path: &Path,
+        volume: f32,
+        fx: &hs_core::SampleFx,
+    ) -> Result<(), String> {
+        let audio = shaped_file(path, fx)?;
+        self.playback.audition(&audio, volume.clamp(0.0, 1.0))
     }
 
     /// Auditions a configured [`hs_core::SliderSample`] for `(set, sound)` (D-142, D-144).
@@ -164,4 +175,19 @@ impl Session {
             }
         }
     }
+}
+
+/// Decodes a sample file and shapes it (D-203).
+pub(super) fn shaped_file(
+    path: &Path,
+    fx: &hs_core::SampleFx,
+) -> Result<hs_audio::AudioBuffer, String> {
+    if !crate::library_folders::is_audio(path) {
+        return Err("Choose a WAV, OGG, MP3 or FLAC file.".into());
+    }
+    let audio = decode_file(path).map_err(err)?;
+    Ok(match fx.to_key() {
+        Some(key) => hs_audio::fx::process(&audio, &fx_params(&key)).0,
+        None => audio,
+    })
 }

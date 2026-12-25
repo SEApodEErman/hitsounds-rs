@@ -5,6 +5,7 @@
 //! This crate has no GUI dependency (D-48). The UI shell calls it directly and gets
 //! told about outside changes through callbacks. See docs/architecture.md#app-shell.
 
+mod copy_unique;
 pub mod find_mapset;
 pub mod hitsound_import;
 pub mod keysounds;

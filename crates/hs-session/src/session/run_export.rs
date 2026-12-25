@@ -80,7 +80,3 @@ pub(super) fn read_targets(dir: &Path) -> Result<Mapset, String> {
     }
     Ok(mapset)
 }
-
-pub(super) fn same_contents(a: &Path, b: &Path) -> bool {
-    crate::library_folders::same_bytes(a, b).unwrap_or(false)
-}
