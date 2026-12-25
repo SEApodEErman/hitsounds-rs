@@ -895,6 +895,8 @@ impl Palette {
 
         let id = Id::new("command-palette");
         let width = (ctx.content_rect().width() - t::PAGE_MARGIN * 2.0).min(t::MODAL_WIDTH);
+        let max_list =
+            (ctx.content_rect().height() - t::SECTION * 4.0 - 80.0).clamp(120.0, MAX_LIST_HEIGHT);
         let mut chosen = activate
             .then(|| matches.get(self.selected).copied())
             .flatten();
@@ -902,7 +904,9 @@ impl Palette {
             .area(
                 egui::Modal::default_area(id)
                     .anchor(Align2::CENTER_TOP, vec2(0.0, t::SECTION * 3.0))
-                    .default_size(vec2(width, 0.0)),
+                    // Give the scroll area room to grow up to `max_list` before shrinking
+                    // to fit short results; a 0-height default collapses it to 2 rows.
+                    .default_size(vec2(width, max_list + 80.0)),
             )
             .frame(t::overlay())
             .backdrop_color(t::SCRIM)
@@ -924,14 +928,14 @@ impl Palette {
                     ui.label(t::muted(i18n::t("palette-no-match")));
                 }
                 ScrollArea::vertical()
-                    .max_height(MAX_LIST_HEIGHT)
+                    .max_height(max_list)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for (row, &index) in matches.iter().enumerate() {
                             let command = &list[index];
                             let selected = row == self.selected;
                             let button = Button::new((
-                                RichText::new(command.icon).color(t::MUTED),
+                                t::icon(command.icon).color(t::MUTED),
                                 RichText::new(&command.label).color(t::TEXT),
                             ))
                             .selected(selected)
@@ -1167,12 +1171,17 @@ mod tests {
 
     fn run(keys: &[(Key, Modifiers)], text: &str) -> Vec<String> {
         use egui_kittest::Harness;
+        let mut installed = false;
         let mut state = (Palette::default(), Vec::<String>::new());
         let mut harness = Harness::builder()
             .with_size(vec2(920.0, 560.0))
             .build_state(
-                |ctx, (palette, got): &mut (Palette, Vec<String>)| {
-                    theme_once(ctx);
+                move |ctx, (palette, got): &mut (Palette, Vec<String>)| {
+                    if !installed {
+                        t::install(ctx);
+                        installed = true;
+                        return;
+                    }
                     let offer = Offer {
                         project: None,
                         ready: true,
@@ -1200,7 +1209,7 @@ mod tests {
                 },
                 std::mem::take(&mut state),
             );
-        harness.step();
+        harness.run_steps(2);
         if !text.is_empty() {
             harness.event(egui::Event::Text(text.to_owned()));
             harness.step();
@@ -1219,13 +1228,6 @@ mod tests {
             harness.step();
         }
         harness.state().1.clone()
-    }
-
-    fn theme_once(ctx: &Context) {
-        thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-        if !DONE.with(|d| d.replace(true)) {
-            t::install(ctx);
-        }
     }
 
     #[test]
@@ -1265,5 +1267,46 @@ mod tests {
     #[test]
     fn enter_with_no_match_does_nothing() {
         assert!(run(&[(Key::Enter, Modifiers::NONE)], "zzzzzz").is_empty());
+    }
+
+    #[test]
+    fn many_matches_expand_past_two_rows() {
+        use egui_kittest::Harness;
+        let mut installed = false;
+        let mut harness = Harness::builder()
+            .with_size(vec2(920.0, 560.0))
+            .build_state(
+                move |ctx, palette: &mut Palette| {
+                    if !installed {
+                        t::install(ctx);
+                        installed = true;
+                        return;
+                    }
+                    let offer = Offer {
+                        project: None,
+                        ready: true,
+                        exporting: false,
+                        playing: false,
+                        separating: false,
+                        larger: Some(1.1),
+                        smaller: None,
+                        levels: hs_session::Levels::default(),
+                        templates: &[],
+                        editor: None,
+                    };
+                    palette.show(ctx, &offer, true, &mut |_| {});
+                },
+                Palette::default(),
+            );
+        harness.run_steps(4);
+        let area = harness
+            .ctx
+            .memory(|m| m.area_rect(Id::new("command-palette")))
+            .expect("palette modal rect");
+        assert!(
+            area.height() > 220.0,
+            "palette should expand for a full list, got {} pt",
+            area.height()
+        );
     }
 }

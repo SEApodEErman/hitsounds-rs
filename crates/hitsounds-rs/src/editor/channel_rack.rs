@@ -104,6 +104,10 @@ impl ChannelRack {
         self.rename = Some(widgets::InlineRename::new(channel.id, &channel.name));
     }
 
+    pub fn is_renaming(&self) -> bool {
+        self.rename.is_some() || self.group_rename.is_some()
+    }
+
     /// Draws the rack. Returns a new Reference Objects choice when the Base layer's
     /// guide picker was used (D-154).
     pub(super) fn show(

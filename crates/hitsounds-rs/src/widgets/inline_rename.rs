@@ -1,7 +1,7 @@
 //! Typing a new name in place, over the row it names: a channel, a group, a pattern or a
 //! template (D-177, D-191, D-206, D-216).
 
-use eframe::egui::{Direction, Key, Layout, Rect, TextEdit, Ui, UiBuilder, text::CCursorRange};
+use eframe::egui::{Direction, Layout, Rect, TextEdit, Ui, UiBuilder, text::CCursorRange};
 use std::hash::Hash;
 
 /// The name being typed for the thing `id` names.
@@ -52,9 +52,9 @@ pub fn rename_box<T: Hash + PartialEq>(
         output.state.store(ui.ctx(), field);
         return true;
     }
-    // egui takes the keyboard away on Esc, so the editor's own keys may have used the
-    // press by now: it still shows as held this frame.
-    let escape = ui.input(|i| i.key_pressed(Key::Escape) || i.key_down(Key::Escape));
+    // egui takes the keyboard away on Esc before widgets run, so check raw events too so
+    // a quick tap or a consumed press still cancels rather than committing.
+    let escape = super::escape_pressed(ui.ctx());
     if escape {
         *slot = None;
     } else if !output.response.has_focus() {

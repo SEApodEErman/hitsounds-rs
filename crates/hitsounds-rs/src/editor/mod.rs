@@ -469,6 +469,12 @@ impl Editor {
         self.presets.is_some()
     }
 
+    /// Whether any inline text field (timecode jump, channel/group/pattern/template
+    /// rename) is open, so Esc cancels it before editor shortcuts run.
+    pub fn is_renaming(&self) -> bool {
+        self.jump.is_some() || self.timeline.rack.is_renaming() || self.browser.is_renaming()
+    }
+
     pub fn new_project(&mut self) {
         let (tool, show_wave, show_clips, keep_playhead) = (
             self.timeline.tool,
@@ -507,6 +513,11 @@ impl Editor {
 
     /// The piano roll gets first refusal on the shared shortcuts (keysounds.md §12.5).
     pub fn keys(&mut self, ctx: &Context, view: &ProjectView, clock: &Clock, emit: Emit<'_>) {
+        // egui drops a TextEdit's focus on Esc before this runs; let the inline rename
+        // box see Esc first rather than stealing it to deselect hits.
+        if self.is_renaming() {
+            return;
+        }
         if self.piano_open {
             self.piano.keys(ctx, view, clock, &self.timeline, emit);
         }

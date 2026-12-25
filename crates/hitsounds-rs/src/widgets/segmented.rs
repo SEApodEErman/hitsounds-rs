@@ -97,7 +97,8 @@ pub fn segmented<T: Copy + PartialEq>(
                     let colour = if selected { t::ACCENT } else { t::MUTED };
                     let icon = t::icon(segment.icon).color(colour);
                     let label = RichText::new(segment.label).color(colour);
-                    let button = match fit.parts(segment.icon) {
+                    let parts = fit.parts(segment.icon);
+                    let button = match parts {
                         (true, true) => Button::selectable(selected, (icon, label)),
                         (true, false) => Button::selectable(selected, icon),
                         (false, _) => Button::selectable(selected, label),
@@ -116,7 +117,15 @@ pub fn segmented<T: Copy + PartialEq>(
                             segment.label,
                         )
                     });
-                    if describe(response, segment.hint, segment.shortcut).clicked() && !selected {
+                    // When only the icon shows, name the tab or tool in its tooltip too.
+                    let hint = match (parts, segment.hint.is_empty()) {
+                        ((true, false), true) => std::borrow::Cow::Borrowed(segment.label),
+                        ((true, false), false) => {
+                            std::borrow::Cow::Owned(format!("{} — {}", segment.label, segment.hint))
+                        }
+                        _ => std::borrow::Cow::Borrowed(segment.hint),
+                    };
+                    if describe(response, &hint, segment.shortcut).clicked() && !selected {
                         picked = Some(segment.value);
                     }
                 }

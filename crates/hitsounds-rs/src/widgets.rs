@@ -595,6 +595,25 @@ pub fn percent_entry_open(ctx: &Context, id: Id) -> bool {
     ctx.data(|data| data.get_temp::<Typing>(id).is_some())
 }
 
+/// Whether Escape was pressed this frame, even if another handler already consumed
+/// `Key::Escape` or the key was tapped and released within one frame.
+pub fn escape_pressed(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        i.key_pressed(Key::Escape)
+            || i.key_down(Key::Escape)
+            || i.raw.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+    })
+}
+
 /// A percent readout under a fader that becomes a text field when clicked (D-87).
 /// Enter or clicking away sets the typed value, Esc keeps the old one. Returns the
 /// readout's response and the value typed, from 0 to 1.
@@ -627,9 +646,9 @@ pub fn percent_entry(
             ui.data_mut(|data| data.insert_temp(id, typing));
             return (response, None);
         }
-        // egui unfocuses on Esc, so the editor's keys may have consumed its press by
-        // now: it still shows as held this frame.
-        let escape = ui.input(|i| i.key_pressed(Key::Escape) || i.key_down(Key::Escape));
+        // egui unfocuses on Esc before widgets run, so check raw events too so a quick
+        // tap or a consumed press still cancels rather than committing.
+        let escape = escape_pressed(ui.ctx());
         if escape || !response.has_focus() {
             ui.data_mut(|data| data.remove::<Typing>(id));
             let typed = typing

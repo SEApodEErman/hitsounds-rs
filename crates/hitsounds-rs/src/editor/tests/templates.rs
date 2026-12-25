@@ -273,6 +273,55 @@ fn a_saved_template_is_shown_ready_to_be_named() {
     let _ = h.get_by_label("Double-click a template to add its channels.");
 }
 
+/// Pressing and releasing Escape within a single frame cancels an inline rename instead
+/// of committing the typed draft.
+#[test]
+fn escape_cancels_inline_rename_even_on_a_single_frame_tap() {
+    let mut h = templates_tab(Fixture::new(1));
+    h.state_mut()
+        .editor
+        .show_template(dir("My rack"), "My rack");
+    h.run_steps(3);
+    h.event(Event::Text("Garbage".into()));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    assert!(
+        jobs(&mut h).is_empty(),
+        "Escape must cancel without emitting RenameTemplate"
+    );
+    assert_eq!(h.query_all_by_role(Role::TextInput).count(), 0);
+
+    // Same for channel inline rename.
+    let channel = h.state().state.active.as_ref().unwrap().project.channels[0].clone();
+    h.state_mut().editor.timeline.rack.start_rename(&channel);
+    h.run_steps(3);
+    h.event(Event::Text("QQQ".into()));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    assert!(
+        jobs(&mut h).is_empty(),
+        "Escape must cancel channel rename without emitting SetChannel"
+    );
+}
+
 #[test]
 fn a_setup_is_saved_from_the_tab_the_edit_menu_and_a_group() {
     let mut fixture = Fixture::new(2);

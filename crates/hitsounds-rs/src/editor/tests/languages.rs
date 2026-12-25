@@ -85,6 +85,27 @@ fn an_empty_right_dock_fits_in_every_language() {
     });
 }
 
+/// D-155, D-216: the empty-project card with both docks open fits inside the lanes at
+/// 940×560 in every language, without clipping buttons horizontally or off the bottom.
+#[test]
+fn the_empty_project_card_fits_in_every_language() {
+    use super::templates::listing;
+    use crate::layout_check;
+    layout_check::every_locale(|locale, size| {
+        let mut problems = layout_check::Problems::new("Empty card", locale, size);
+        let editor = crate::editor::Editor::new(None);
+        let mut h = workspace_at(Fixture::new(0), editor, size, true);
+        h.state_mut().state.templates = listing();
+        h.run_steps(6);
+        check_workspace(&mut problems, &h);
+        let starter = crate::i18n::t("canvas-add-starter-kit");
+        if h.query_by_label_contains(&starter).is_none() {
+            problems.fail(format_args!("starter button ({starter:?}) is missing"));
+        }
+        problems.into_report()
+    });
+}
+
 /// localization.md §15.3, §15.6: the Base layer with Channel settings and the piano roll
 /// open on an instrument fits in every language at both window sizes.
 #[test]

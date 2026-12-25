@@ -163,6 +163,10 @@ fn nothing_saved(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>) {
 }
 
 impl TemplateList {
+    pub(super) fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
     /// Drops what is about a template that isn't there any more.
     fn forget_gone(&mut self, saved: &[Shown<'_>]) {
         let here = |dir: &PathBuf| saved.iter().any(|shown| shown.dir() == Some(dir));

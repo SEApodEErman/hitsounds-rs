@@ -830,6 +830,7 @@ impl Studio {
     fn shortcut(&self, ctx: &Context, alt_space: bool) -> Option<Intent> {
         if self.dialog.is_some()
             || self.editor.has_modal()
+            || self.editor.is_renaming()
             || egui::Popup::is_any_open(ctx)
             || text_has_focus(ctx)
         {

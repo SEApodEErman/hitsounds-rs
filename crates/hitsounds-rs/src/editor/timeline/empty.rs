@@ -22,16 +22,23 @@ impl Timeline {
             return;
         }
         // Centred in the lanes once its height is known (ux-and-onboarding.md §16.3), and
-        // never higher than 16 pt below their top when they are short.
+        // never higher than 16 pt below their top when they are short. When both docks are
+        // open on a small window, tighten the padding and scroll so nothing clips.
+        let tight = g.lanes.width() < 280.0;
+        let outer = if tight { t::SMALL } else { t::SPACE };
+        let inner = if tight { t::GAP } else { t::SPACE };
         let height_id = ui.id().with("empty-timeline-height");
         let height: Option<f32> = ui.data(|d| d.get_temp(height_id));
         let top = height.map_or(0.0, |height| {
             g.lanes.center().y - height / 2.0 - g.lanes.top()
         });
+        let top_pad = if tight { t::GAP } else { 16.0 };
         let area = Rect::from_min_max(
-            pos2(g.lanes.left() + t::SPACE, g.lanes.top() + top.max(16.0)),
-            pos2(g.lanes.right() - t::SPACE, g.lanes.bottom()),
+            pos2(g.lanes.left() + outer, g.lanes.top() + top.max(top_pad)),
+            pos2(g.lanes.right() - outer, g.lanes.bottom() - outer),
         );
+        let max_inner_height = (g.lanes.height() - top_pad - outer - 2.0 * inner).max(40.0);
+        let card_width = (area.width() - 2.0 * inner).clamp(120.0, 440.0);
         ui.scope_builder(
             UiBuilder::new()
                 .id_salt("empty-timeline")
@@ -49,16 +56,26 @@ impl Timeline {
                                 .fill(t::SURFACE)
                                 .stroke(t::stroke(t::EDGE))
                                 .corner_radius(t::CARD_RADIUS)
-                                .inner_margin(Margin::same(t::SPACE as i8))
+                                .inner_margin(Margin::same(inner as i8))
                                 .show(ui, |ui| {
-                                    ui.set_width(
-                                        (area.width() - 2.0 * t::SPACE).clamp(120.0, 440.0),
-                                    );
-                                    // The card sits centred, but reads from the left like the
-                                    // Home cards: wrapped button rows can't be centred.
-                                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                                        empty_card_body(ui, &self.rack.templates, emit);
-                                    });
+                                    ui.set_width(card_width);
+                                    if tight {
+                                        // Wrap multi-word buttons instead of clipping at
+                                        // 940×560 with both docks open.
+                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                                    }
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("empty-timeline-scroll")
+                                        .max_height(max_inner_height)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            // The card sits centred, but reads from the
+                                            // left like the Home cards: wrapped button
+                                            // rows can't be centred.
+                                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                                empty_card_body(ui, &self.rack.templates, emit);
+                                            });
+                                        });
                                 })
                                 .response
                                 .rect

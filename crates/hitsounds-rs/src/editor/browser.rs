@@ -378,6 +378,11 @@ impl Browser {
         self.has_focus
     }
 
+    /// Whether a pattern or template is currently being renamed inline.
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some() || self.templates.is_renaming()
+    }
+
     /// Closes every folder but the library folders themselves, favourites' included
     /// (D-198).
     pub fn collapse_all(&mut self) {
