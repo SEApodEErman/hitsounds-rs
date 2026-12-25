@@ -9,7 +9,8 @@ Current state:
 - **Steps 1–5 are implemented, and the workspace was then reworked in FL Studio's
   manner** (D-61 to D-65): menu bar and hint bar, toolbar with the four pointer tools,
   channel rack with step pads, docked Browser / Channel settings / Difficulty review /
-  Mixer on F8 / F6 / F7 / F9. The app lives in `crates/hitsounds-rs`. Run it with
+  Mixer on F8 / F6 / F7 / F9. The Browser has Samples, Patterns and Templates (D-216).
+  The app lives in `crates/hitsounds-rs`. Run it with
   `cargo run -p hitsounds-rs` on Windows. `cargo test --workspace` and clippy pass.
   The frame-budget test (release, 180 s song, 30 channels, 43,200 hits, playing)
   measured p95 1.7 ms CPU fitted to the song and 1.6 ms at the step-pad zoom.
@@ -17,7 +18,8 @@ Current state:
   form rows), `views.rs` (title bar, menus, status bar, dialogs, home), `editor/mod.rs`
   (toolbar, layer strip, docks, `EditorAction`), `editor/timeline.rs` (tools and gestures),
   `editor/timeline/paint_timeline.rs` (pads and hits), `editor/channel_rack.rs` (rack rows), `editor/inspector.rs`
-  (the two right-hand tabs), `editor/mixer.rs`, `editor/browser.rs` (Browser).
+  (the two right-hand tabs), `editor/mixer.rs`, `editor/browser.rs` and
+  `editor/browser/` (Browser).
 - **Checked on screen** with the synthetic smoke project at 1440 × 860 and 960 × 600:
   home, base layer, a difficulty layer, every menu, the slot popup, the channel menu,
   Project and App settings, the gesture sheet, the mixer, Export, and a paint stroke.

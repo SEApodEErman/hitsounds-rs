@@ -43,6 +43,7 @@ The [wiki](../../wiki) walks through [a first project](../../wiki/First-Project)
 | **Unlimited channels** | One sample and one osu! slot per channel, with volume, mute, solo, groups and volume curves. |
 | **Sample shaping** | Boost, trim, fade or change the speed of a sample without leaving the app. |
 | **Patterns** | Turn a groove into a pattern and place it across the song. Edit it once and every copy changes. |
+| **Templates** | Save your channels, groups and samples once, then add them to any project. |
 | **Default hitnormal** | Use your own hitnormal under claps, whistles and finishes, and on objects with no hit. |
 | **Keysounds and MIDI** *(in progress)* | Write melodies in a piano roll with a sample kit or SoundFont, or import a MIDI file. |
 | **Import hitsounds** | Start from a hitsounded map. Merged samples are split back into separate channels. |

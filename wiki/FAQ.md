@@ -96,6 +96,10 @@ Raise its **Gain** in **Channel** (**F6**), up to 400 %. See
 
 Yes, with [[patterns|First-Project#repeat-a-groove-with-patterns]].
 
+### Can I reuse my channels on another map?
+
+Yes, with [[templates|First-Project#reuse-your-channels-with-templates]].
+
 ### My hi-hat adds a whistle to every snare.
 
 Set the hat's **On shared hits** to **Mix in**. See

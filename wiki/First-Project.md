@@ -41,6 +41,9 @@ Rows are sample sets and columns are sounds. Give sounds that play together **di
 columns**. If two channels want the same column at once, the higher one wins and the
 other is mixed into it. Drag a row's left edge to reorder it.
 
+Made a setup you like? Save it as a [template](#reuse-your-channels-with-templates) and
+start your next map from it.
+
 Silence at the start and end of a sample is cut when you load it. To keep it, right-click
 the channel and pick **Choose again without trimming…**.
 
@@ -166,7 +169,7 @@ difficulty.
 
 **Other ways to export:** **Hitsound-only copies** writes to the project folder and leaves
 the mapset alone. **Base hitsounds only** writes one hitsound difficulty for Mapping
-Tools' Hitsound Copier.
+Tools' Hitsound Copier. In both, every circle starts a new combo and nothing stacks.
 
 ## Work faster
 
@@ -175,7 +178,7 @@ Tools' Hitsound Copier.
 A pattern is a groove you can place many times. Edit it once and every copy changes.
 
 1. On **Base**, select the hits and choose **Edit** > **Make pattern from selection**. For
-   an empty one, use **New pattern** in the Browser's **Patterns** tab.
+   an empty one, click **+** at the top of the Browser's **Patterns** tab.
 2. Pick the pattern in the **Patterns list (1)** or on the **Clips strip (5)**.
 3. With **Draw**, click the Clips strip to place it. With **Paint**, drag to place several.
 4. Double-click a **clip (2)** to edit its **steps (3)**.
@@ -193,6 +196,28 @@ A pattern is a groove you can place many times. Edit it once and every copy chan
 
 In the editor **(4)**, **Loop** plays the pattern, **Edit in place** lets you edit it on the
 timeline, and **×2** doubles its length.
+
+### Reuse your channels with templates
+
+A template keeps your channels, groups and samples, so your next map starts with the same
+setup. It doesn't keep hits or keysound instruments.
+
+**To save one**, open the Browser's **Templates (1)** tab, click the **save button (2)** and
+type a name. To save one group, right-click its header and choose **Save group as
+template**.
+
+**To add one**, double-click the **template (3)**. Its channels go below yours, and one undo
+removes them. **Without samples (4)** adds only the channels and groups, playing your skin's
+samples.
+
+![The Templates tab with a saved template open](https://raw.githubusercontent.com/SEApodEErman/hitsounds-rs/main/docs/images/first-project/15-templates.png)
+
+| To do this | Use |
+| --- | --- |
+| Hear a channel | Open the template and click the channel |
+| Add one channel | Double-click it, or drag it onto the timeline |
+| Rename, update or delete | Right-click the template |
+| Share a template | **Open templates folder**, then send its folder. The other person puts it in theirs and clicks **Rescan templates**. |
 
 ### Organize the channels
 

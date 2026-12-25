@@ -66,10 +66,11 @@ prefix. On macOS, press **Cmd+Shift+G** in the folder dialog to type a path.
 ## Your sample library
 
 Your samples show in the **Browser** (**F8**). Click one to hear it. Double-click it to
-load it into the selected channel, or drag it onto any channel.
+load it into the selected channel, or drag it onto any channel. The **Templates** tab keeps
+[whole channel setups](First-Project#reuse-your-channels-with-templates) to reuse.
 
 - **Add files**: drop them on a Browser folder, or copy them and press **Ctrl+V** over
-  the Browser.
+  the **Samples** tab.
 - **Find files**: **Recent** lists what you used last. Right-click a folder or sample to
   add it to **Favourites**, or a folder to search only inside it.
 - **New files missing?** Press the refresh button at the top of the Browser.
@@ -103,12 +104,13 @@ a new version and you download it yourself.
 |---|---|
 | Settings and `crash.log` | `%APPDATA%\dev.hitsounds-rs.app\` |
 | Updates, recovery copies and the drum model | `%LOCALAPPDATA%\dev.hitsounds-rs.app\` |
+| Templates | `%LOCALAPPDATA%\dev.hitsounds-rs.app\templates\` |
 | A project | The `.hsproj` folder you saved it in |
 | Export backups | `backups\` inside the project folder |
 | Hitsound-only exports | `exports\hitsound-only\` inside the project folder |
 
-On macOS, settings, updates and recovery copies are all in
+On macOS, settings, updates, recovery copies and templates are all in
 `~/Library/Application Support/dev.hitsounds-rs.app/`. On Linux, settings are in
 `~/.config/dev.hitsounds-rs.app/` and the rest in `~/.local/share/dev.hitsounds-rs.app/`.
 
-Uninstalling leaves your settings and projects in place.
+Uninstalling leaves your settings, templates and projects in place.

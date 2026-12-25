@@ -92,7 +92,8 @@ start with the [code tour](code-tour.md).
    samples are kept by default. Taking them over requires opting in and backs
    up every affected file.
 8. **Hitsound-only export** writes a new folder with circles for edge and custom
-   tick hits, the generated samples, and the original song when available.
+   tick hits, the generated samples, and the original song when available. Here and in
+   step 9, every circle starts a combo and nothing stacks (D-214).
 9. **The base hitsound difficulty** (D-95), when asked for, is planned as one more
    difficulty: the first difficulty's settings and timing with a circle per base-layer
    moment. It shares the schema of step 2, goes through steps 3 to 5 with the others,
