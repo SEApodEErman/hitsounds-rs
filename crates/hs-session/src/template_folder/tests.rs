@@ -76,7 +76,7 @@ fn a_saved_template_is_listed_with_its_samples() {
         std::fs::read(saved.sample_path(stored[0])).unwrap(),
         b"kick"
     );
-    assert_eq!(list(&f.root).templates, [saved.clone()]);
+    assert_eq!(list(&f.root).templates, std::slice::from_ref(&saved));
     assert_eq!(load(&f.root, &saved.dir).unwrap(), saved);
 }
 
