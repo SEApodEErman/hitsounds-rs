@@ -2,6 +2,7 @@
 
 use super::{Outcome, Reply, active};
 use crate::{
+    editor::template_menu::shown_name,
     i18n, theme,
     worker::{TemplateSource, state::State},
 };
@@ -54,11 +55,12 @@ impl State {
             &theme::CHANNEL_COLORS,
         )?;
         // The app's own kit is known; what a saved template brought is said.
-        let notice = dir.map(|_| {
+        let notice = dir.as_deref().map(|dir| {
+            let name = shown_name(&template.name, dir);
             let mut parts = vec![i18n::tf(
                 "worker-template-added",
                 &[
-                    ("template", template.name.as_str().into()),
+                    ("template", name.as_str().into()),
                     ("count", added.channels.into()),
                 ],
             )];
@@ -115,8 +117,10 @@ impl State {
             .templates
             .iter()
             .find(|saved| saved.dir == dir)
-            .map(|saved| saved.template.name.clone())
-            .unwrap_or_default();
+            .map_or_else(
+                || shown_name("", dir),
+                |saved| shown_name(&saved.template.name, &saved.dir),
+            );
         let deleted = template_folder::delete(&self.templates_root()?, dir);
         self.list_templates();
         deleted?;
@@ -167,10 +171,8 @@ impl State {
 
 /// What saving did, and how many instrument channels it left out.
 fn setup_notice(key: &str, setup: &SavedSetup) -> String {
-    let mut parts = vec![i18n::tf(
-        key,
-        &[("template", setup.saved.template.name.as_str().into())],
-    )];
+    let name = shown_name(&setup.saved.template.name, &setup.saved.dir);
+    let mut parts = vec![i18n::tf(key, &[("template", name.as_str().into())])];
     if setup.instruments > 0 {
         parts.push(i18n::tf(
             "worker-template-left-out",

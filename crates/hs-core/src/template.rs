@@ -253,7 +253,11 @@ impl Template {
     fn tidy(&mut self) {
         self.format_version = FORMAT_VERSION;
         for TemplateChannel { props, .. } in &mut self.channels {
-            props.volume = props.volume.clamp(0.0, 1.0);
+            props.volume = if props.volume.is_finite() {
+                props.volume.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
             props.sample_fx = props.sample_fx.normalized();
             if !is_hex_colour(&props.color) {
                 props.color.clear();

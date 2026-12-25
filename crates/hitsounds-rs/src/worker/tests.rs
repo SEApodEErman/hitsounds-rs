@@ -847,4 +847,38 @@ fn templates_are_saved_listed_added_and_deleted() {
         with_samples: true,
     });
     assert!(gone.result.is_err());
+
+    // A hand-edited template with an empty name falls back to its folder in toasts too.
+    let unnamed = root.path().join("templates").join("FallbackFolder");
+    std::fs::create_dir(&unnamed).unwrap();
+    let blank = r##"{
+        "format_version": 1,
+        "name": "",
+        "channels": [{
+            "props": {
+                "name": "Kick",
+                "color": "#ED8B8F",
+                "sample_set": "drum",
+                "hitsound": "normal",
+                "sample": { "kind": "skin_default" },
+                "volume": 1.0
+            }
+        }]
+    }"##;
+    std::fs::write(unnamed.join("template.json"), blank).unwrap();
+    match run(Job::ApplyTemplate {
+        template: TemplateSource::Saved(unnamed.clone()),
+        with_samples: true,
+    })
+    .result
+    {
+        Ok(Some(Outcome::TemplateAdded {
+            notice: Some(text), ..
+        })) => assert_eq!(text, "Added FallbackFolder (1 channel)"),
+        _ => panic!("expected folder fallback notice"),
+    }
+    match run(Job::DeleteTemplate(unnamed)).result {
+        Ok(Some(Outcome::Notice(text))) => assert_eq!(text, "Deleted FallbackFolder"),
+        _ => panic!("expected folder fallback delete notice"),
+    }
 }
