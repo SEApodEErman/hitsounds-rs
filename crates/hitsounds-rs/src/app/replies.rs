@@ -133,6 +133,7 @@ impl Studio {
     fn finish(&mut self, outcome: Outcome, ctx: &Context, now: f64) {
         match outcome {
             Outcome::Notice(message) => self.announce(message, false, now),
+            Outcome::Warning(message) => self.announce_warning(message, now),
             Outcome::Recoverable(copy) => {
                 self.toast = Some(Toast {
                     message: i18n::tf(
@@ -140,6 +141,7 @@ impl Studio {
                         &[("project", copy.name.as_str().into())],
                     ),
                     error: false,
+                    warning: false,
                     since: now,
                     action: Some(ToastAction::Recover),
                 });
@@ -164,6 +166,7 @@ impl Studio {
                 self.toast = Some(Toast {
                     message: text.join("\n"),
                     error: false,
+                    warning: false,
                     since: now,
                     action: Some(ToastAction::MidiChanged(reports[0].index)),
                 });
@@ -186,6 +189,9 @@ impl Studio {
                 if let Some(message) = notice {
                     self.announce(message, false, now);
                 }
+            }
+            Outcome::TemplateRenamed(dir) => {
+                self.editor.reveal_template(dir);
             }
             Outcome::ExportPreview(review) => {
                 if let Some(export) = self.export.as_mut() {

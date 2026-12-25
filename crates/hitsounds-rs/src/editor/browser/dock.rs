@@ -3,7 +3,7 @@
 
 use super::{Browser, BrowserTab};
 use crate::editor::{
-    EditorAction, Panel, dock_heading, template_menu::can_save, timeline::Timeline,
+    EditorAction, Panel, dock_heading, template_menu::save_disabled_reason, timeline::Timeline,
 };
 use crate::{
     app::Intent,
@@ -143,8 +143,13 @@ fn template_buttons(ui: &mut Ui, view: &ProjectView, ready: bool, emit: Emit<'_>
     if t::icon_button(ui, icons::FOLDER_OPEN, &i18n::t("template-open-folder")).clicked() {
         emit(Intent::OpenTemplates);
     }
-    ui.add_enabled_ui(ready && can_save(view, None), |ui| {
-        if t::icon_button(ui, icons::FLOPPY_DISK, &i18n::t("template-save-setup")).clicked() {
+    let disabled_reason = save_disabled_reason(view, None);
+    ui.add_enabled_ui(ready && disabled_reason.is_none(), |ui| {
+        let mut response = t::icon_button(ui, icons::FLOPPY_DISK, &i18n::t("template-save-as"));
+        if let Some(reason) = disabled_reason {
+            response = response.on_disabled_hover_text(i18n::t(reason));
+        }
+        if response.clicked() {
             emit(Intent::Job(Job::SaveTemplate { group: None }));
         }
     });

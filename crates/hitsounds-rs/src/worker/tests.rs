@@ -790,7 +790,10 @@ fn templates_are_saved_listed_added_and_deleted() {
         dir: dir.clone(),
         name: "Mine".into(),
     });
-    assert!(renamed.result.is_ok());
+    assert!(matches!(
+        renamed.result,
+        Ok(Some(Outcome::TemplateRenamed(ref to))) if to == &dir
+    ));
     assert_eq!(names(&renamed.snapshot), ["Mine"]);
     assert!(
         Arc::ptr_eq(&picture, renamed.snapshot.active.as_ref().unwrap()),
@@ -810,30 +813,46 @@ fn templates_are_saved_listed_added_and_deleted() {
     }
     assert_eq!(added.snapshot.active.unwrap().project.channels.len(), 2);
 
+    let layout = run(Job::ApplyTemplate {
+        template: TemplateSource::Saved(dir.clone()),
+        with_samples: false,
+    });
+    match layout.result {
+        Ok(Some(Outcome::TemplateAdded {
+            first: 3,
+            notice: Some(text),
+        })) => assert_eq!(text, "Added Mine (1 channel, without samples)"),
+        _ => panic!("layout-only apply says without samples"),
+    }
+    let _ = run(Job::History { redo: false });
+
     let kit = run(Job::ApplyTemplate {
         template: TemplateSource::Builtin(hs_core::BuiltinTemplate::StarterDrumKit),
         with_samples: true,
     });
-    assert!(matches!(
-        kit.result,
-        Ok(Some(Outcome::TemplateAdded {
-            first: 3,
-            notice: None
-        }))
-    ));
+    match &kit.result {
+        Ok(Some(Outcome::TemplateAdded { first, notice })) => {
+            assert_eq!((*first, notice.as_deref()), (4, None));
+        }
+        Ok(_) => panic!("unexpected ok variant"),
+        Err(e) => panic!("kit failed: {e}"),
+    }
     assert_eq!(kit.snapshot.active.unwrap().project.channels.len(), 6);
     let undone = run(Job::History { redo: false });
     assert_eq!(undone.snapshot.active.unwrap().project.channels.len(), 2);
 
-    // One put in the folder that can't be read is counted, not hidden.
+    // One put in the folder that can't be read is named and flagged as a warning.
     let junk = root.path().join("templates").join("junk");
     std::fs::create_dir(&junk).unwrap();
     std::fs::write(junk.join("template.json"), "{}").unwrap();
     match run(Job::RescanTemplates).result {
-        Ok(Some(Outcome::Notice(text))) => {
-            assert_eq!(text, "1 saved template · Skipped 1 that can't be read");
+        Ok(Some(Outcome::Warning(text))) => {
+            assert_eq!(
+                text,
+                "1 saved template · Skipped 1 that can't be read (junk)"
+            );
         }
-        _ => panic!("the rescan says what it found"),
+        _ => panic!("the rescan warns and names what was skipped"),
     }
 
     let deleted = run(Job::DeleteTemplate(dir.clone()));
@@ -848,12 +867,14 @@ fn templates_are_saved_listed_added_and_deleted() {
     });
     assert!(gone.result.is_err());
 
-    // A hand-edited template with an empty name falls back to its folder in toasts too.
+    // A hand-edited template with an empty name falls back to its folder in toasts too,
+    // and setting only Fallback reports "Fallback set" rather than "Default hitnormal set".
     let unnamed = root.path().join("templates").join("FallbackFolder");
     std::fs::create_dir(&unnamed).unwrap();
     let blank = r##"{
         "format_version": 1,
         "name": "",
+        "fallback": { "channel": 0 },
         "channels": [{
             "props": {
                 "name": "Kick",
@@ -874,7 +895,7 @@ fn templates_are_saved_listed_added_and_deleted() {
     {
         Ok(Some(Outcome::TemplateAdded {
             notice: Some(text), ..
-        })) => assert_eq!(text, "Added FallbackFolder (1 channel)"),
+        })) => assert_eq!(text, "Added FallbackFolder (1 channel) · Fallback set"),
         _ => panic!("expected folder fallback notice"),
     }
     match run(Job::DeleteTemplate(unnamed)).result {

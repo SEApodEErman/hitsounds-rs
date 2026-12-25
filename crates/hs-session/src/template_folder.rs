@@ -45,9 +45,9 @@ impl SavedTemplate {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listing {
     pub templates: Vec<SavedTemplate>,
-    /// Folders left out because their template is damaged, unsafe or from a newer version
-    /// (D-130).
-    pub skipped: usize,
+    /// Folder names left out because their template is damaged, unsafe or from a newer
+    /// version (D-130).
+    pub skipped: Vec<String>,
 }
 
 /// Lists the templates in `root`. A folder without a `template.json` isn't one.
@@ -66,12 +66,15 @@ pub fn list(root: &Path) -> Listing {
         }
         match load(root, &dir) {
             Ok(saved) => listing.templates.push(saved),
-            Err(_) => listing.skipped += 1,
+            Err(_) => listing
+                .skipped
+                .push(entry.file_name().to_string_lossy().into_owned()),
         }
     }
     listing.templates.sort_by(|a, b| {
         natural_order(&a.template.name, &b.template.name).then_with(|| a.dir.cmp(&b.dir))
     });
+    listing.skipped.sort_by(|a, b| natural_order(a, b));
     listing
 }
 
@@ -132,13 +135,23 @@ pub fn update(root: &Path, dir: &Path, mut template: Template) -> Result<SavedTe
     }
 }
 
-/// Gives the template in `dir` another name. Its folder stays as it is.
+/// Gives the template in `dir` another name. Its folder stays as it is. Refuses a name
+/// another saved template already uses, while allowing case-only renames of itself.
 pub fn rename(root: &Path, dir: &Path, name: &str) -> Result<(), String> {
     let mut template = load(root, dir)?.template;
-    template.name = name.trim().to_owned();
-    if template.name.is_empty() {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
         return Err("A template needs a name.".into());
     }
+    let key = name_key(trimmed);
+    let duplicate = list(root)
+        .templates
+        .iter()
+        .any(|other| other.dir != dir && name_key(&other.template.name) == key);
+    if duplicate {
+        return Err(format!("A template named \"{trimmed}\" already exists."));
+    }
+    template.name = trimmed.to_owned();
     write_json(dir, &template)
 }
 

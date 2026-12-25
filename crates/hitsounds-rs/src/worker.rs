@@ -85,6 +85,10 @@ pub enum Outcome {
         name: String,
         notice: Option<String>,
     },
+    /// A template was renamed (D-216): scroll it into view if it sorted away.
+    TemplateRenamed(PathBuf),
+    /// A non-fatal warning toast (amber, auto-dismissed).
+    Warning(String),
     /// Files went into the library (D-124): say so and show this one in the Browser.
     LibraryAdded {
         notice: String,

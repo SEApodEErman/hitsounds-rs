@@ -86,7 +86,8 @@ fn a_setup_is_saved_and_added_to_another_project() {
         AppliedTemplate {
             first: 1,
             channels: 1,
-            hitnormal: true,
+            default_hitnormal: true,
+            fallback: true,
             sliders: true
         }
     );
@@ -123,11 +124,12 @@ fn a_layout_copies_no_samples() {
     let added = other
         .apply_template(&saved.template, Some(&saved.dir), false, &PALETTE)
         .unwrap();
-    assert!(!added.hitnormal && !added.sliders);
+    assert!(!added.default_hitnormal && added.fallback && !added.sliders);
     assert!(sample_files(&other).is_empty());
     let kick = &other.project.channels[0];
     assert_eq!(kick.sample, SampleSource::SkinDefault);
     assert!(kick.sample_fx.is_default());
+    assert_eq!(other.project.fallback, FallbackTarget::Channel(kick.id));
 }
 
 /// The project-wide sounds a project has already keep the template's out, files and all.
@@ -147,7 +149,7 @@ fn sounds_that_are_not_used_are_not_copied() {
     let added = other
         .apply_template(&saved.template, Some(&saved.dir), true, &PALETTE)
         .unwrap();
-    assert!(!added.hitnormal && !added.sliders);
+    assert!(!added.default_hitnormal && !added.fallback && !added.sliders);
     assert_eq!(sample_files(&other), ["kick.wav"]);
 }
 
@@ -213,6 +215,11 @@ fn a_failed_copy_changes_nothing() {
             .apply_template(&saved.template, Some(&saved.dir), true, &PALETTE)
             .unwrap_err();
         assert!(error.contains("slide.wav"), "{error}");
+        assert!(error.contains(&saved.template.name), "{error}");
+        if damage.is_none() {
+            assert!(error.contains("Missing sample"), "{error}");
+            assert!(!error.contains("os error"), "{error}");
+        }
         assert_eq!(other.project, before);
         assert!(!other.history.can_undo());
         assert_eq!(sample_files(&other), ["own.wav"]);

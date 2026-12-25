@@ -190,13 +190,19 @@ fn an_update_replaces_the_samples_and_keeps_the_name() {
 }
 
 #[test]
-fn renaming_keeps_the_folder() {
+fn renaming_keeps_the_folder_and_refuses_duplicates() {
     let f = folders();
     let saved = save(&f.root, template("Song", &[])).unwrap();
+    let other = save(&f.root, template("Other", &[])).unwrap();
     rename(&f.root, &saved.dir, "  My rack ").unwrap();
     assert_eq!(load(&f.root, &saved.dir).unwrap().template.name, "My rack");
-    assert_eq!(names(&f.root), ["Song"]);
+    assert_eq!(names(&f.root), ["Other", "Song"]);
     assert!(rename(&f.root, &saved.dir, "  ").is_err());
+    // Case-only rename of itself is fine; taking another template's name is refused.
+    rename(&f.root, &saved.dir, "MY RACK").unwrap();
+    assert_eq!(load(&f.root, &saved.dir).unwrap().template.name, "MY RACK");
+    assert!(rename(&f.root, &saved.dir, "other").is_err());
+    assert_eq!(load(&f.root, &other.dir).unwrap().template.name, "Other");
 }
 
 #[test]
@@ -223,7 +229,13 @@ fn damaged_and_newer_templates_are_left_out() {
     std::fs::create_dir(f.root.join("not a template")).unwrap();
     std::fs::write(f.root.join("loose.txt"), "x").unwrap();
     let listing = list(&f.root);
-    assert_eq!((listing.templates, listing.skipped), (vec![good], 3));
+    assert_eq!(
+        (listing.templates, listing.skipped),
+        (
+            vec![good],
+            vec!["escape".into(), "junk".into(), "newer".into()]
+        )
+    );
 }
 
 /// Only a folder straight inside `templates` can be deleted.
@@ -267,7 +279,7 @@ fn links_are_refused() {
     link_folder(&elsewhere.join("samples"), &half.join("samples"));
     let error = load(&f.root, &half).unwrap_err();
     assert!(error.contains("links"), "{error}");
-    assert_eq!(list(&f.root).skipped, 1);
+    assert_eq!(list(&f.root).skipped, vec!["Half"]);
     delete(&f.root, &half).unwrap();
     assert_eq!(names(&elsewhere.join("samples")), ["kick.wav"]);
 }

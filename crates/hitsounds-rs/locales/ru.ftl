@@ -2901,6 +2901,9 @@ template-samples =
     }
 template-save-setup = Сохранить текущий набор
 template-save-as = Сохранить текущий набор как шаблон
+template-save-disabled-import = Сначала завершите или отмените импорт
+template-save-disabled-empty = Сначала добавьте канал сэмплов
+template-save-disabled-instruments = Шаблоны сохраняют только каналы сэмплов
 template-open-folder = Открыть папку шаблонов
 template-rescan = Перечитать шаблоны
 template-expand = Показать каналы: { $template }
@@ -2908,10 +2911,23 @@ template-collapse = Скрыть каналы: { $template }
 template-add = Добавить в проект
 template-add-hint = Добавить каналы под вашими одним шагом отмены
 template-add-layout = Добавить без сэмплов
-template-update = Обновить из текущего набора
+template-without-samples = Без сэмплов
+template-add-layout-hint = Добавить только каналы и группы со звуками скина
+template-update = Обновить из текущего набора…
+template-update-ask =
+    { $new ->
+        [one] Заменить «{ $template }» ({ $old }) на { $new } канал этого проекта?
+        [few] Заменить «{ $template }» ({ $old }) на { $new } канала этого проекта?
+        [many] Заменить «{ $template }» ({ $old }) на { $new } каналов этого проекта?
+       *[other] Заменить «{ $template }» ({ $old }) на { $new } канала этого проекта?
+    }
+template-update-yes = Заменить
 template-delete = Удалить…
 template-delete-ask = Удалить «{ $template }» вместе с сэмплами?
 template-delete-yes = Удалить
+template-default-hitnormal-hint = Применяется с сэмплами, если в проекте задан hitnormal по умолчанию
+template-fallback-hint = Применяется, если в проекте ещё не выбран запасной канал
+template-slider-sounds-hint = Применяется с сэмплами, если в проекте заданы звуки слайдеров по умолчанию
 template-from = Из шаблона
 template-use = Взять шаблон
 rail-save-group-template = Сохранить группу как шаблон
@@ -2929,7 +2945,15 @@ worker-template-added =
         [many] Добавлен шаблон «{ $template }» ({ $count } каналов)
        *[other] Добавлен шаблон «{ $template }» ({ $count } канала)
     }
+worker-template-added-layout =
+    { $count ->
+        [one] Добавлен шаблон «{ $template }» ({ $count } канал, без сэмплов)
+        [few] Добавлен шаблон «{ $template }» ({ $count } канала, без сэмплов)
+        [many] Добавлен шаблон «{ $template }» ({ $count } каналов, без сэмплов)
+       *[other] Добавлен шаблон «{ $template }» ({ $count } канала, без сэмплов)
+    }
 worker-template-hitnormal = Задан hitnormal по умолчанию
+worker-template-fallback = Задан запасной канал
 worker-template-sliders = Заданы звуки слайдеров
 worker-template-saved = Шаблон «{ $template }» сохранён
 worker-template-updated = Шаблон «{ $template }» обновлён
@@ -2942,7 +2966,7 @@ worker-template-left-out =
     }
 worker-template-deleted = Шаблон «{ $template }» удалён
 worker-templates-found = Сохранённых шаблонов: { $count }
-worker-templates-skipped = Пропущено нечитаемых: { $count }
+worker-templates-skipped = Пропущено нечитаемых: { $count } ({ $names })
 help-sheet-template-save = Браузер › Шаблоны или меню «Правка»
 help-sheet-template-hear = Прослушать канал шаблона
 help-sheet-template-open-and-click = Раскройте шаблон и щёлкните канал

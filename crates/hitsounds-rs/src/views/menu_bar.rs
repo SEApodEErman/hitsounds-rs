@@ -3,7 +3,11 @@
 use super::{Emit, Shell};
 use crate::{
     app::{Dialog, Intent},
-    editor::{EditorAction, Panel, Status, Tool, ruler::DIVISORS, template_menu::template_items},
+    editor::{
+        EditorAction, Panel, Status, Tool,
+        ruler::DIVISORS,
+        template_menu::{can_save, template_items},
+    },
     i18n,
     shortcuts::{self, Shortcut},
     theme as t,
@@ -389,14 +393,22 @@ impl Menus<'_> {
         if item(ui, &i18n::t("menu-add-channel"), "", editing) {
             emit(Intent::Job(Job::AddChannel));
         }
-        // The starter drum kit, the user's templates, and saving one (D-155, D-216).
+        // The starter drum kit and the user's templates (D-155, D-216).
         ui.add_enabled_ui(editing, |ui| {
             submenu(ui, &i18n::t("template-from"), |ui| {
-                if let (Some(state), Some(project)) = (shell.state, project) {
-                    template_items(ui, &state.templates, project, emit);
+                if let Some(state) = shell.state {
+                    template_items(ui, &state.templates, emit);
                 }
             });
         });
+        if item(
+            ui,
+            &i18n::t("template-save-as"),
+            "",
+            editing && project.is_some_and(|p| can_save(p, None)),
+        ) {
+            emit(Intent::Job(Job::SaveTemplate { group: None }));
+        }
         if item(
             ui,
             &i18n::t("menu-rename-selected-channel"),

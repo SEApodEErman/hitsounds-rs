@@ -3008,6 +3008,9 @@ template-samples =
     }
 template-save-setup = Guardar configuración actual
 template-save-as = Guardar configuración como plantilla
+template-save-disabled-import = Termina o cancela la importación primero
+template-save-disabled-empty = Añade primero un canal de sample
+template-save-disabled-instruments = Las plantillas solo guardan canales de sample
 template-open-folder = Abrir la carpeta de plantillas
 template-rescan = Volver a leer las plantillas
 template-expand = Mostrar los canales de { $template }
@@ -3015,10 +3018,21 @@ template-collapse = Ocultar los canales de { $template }
 template-add = Añadir al proyecto
 template-add-hint = Añade sus canales debajo de los tuyos, en un solo paso de deshacer
 template-add-layout = Añadir sin samples
-template-update = Actualizar con la configuración actual
+template-without-samples = Sin samples
+template-add-layout-hint = Añade solo sus canales y grupos, usando los samples del skin
+template-update = Actualizar con la configuración actual…
+template-update-ask =
+    { $new ->
+        [one] ¿Reemplazar { $template } ({ $old }) con el { $new } canal de este proyecto?
+       *[other] ¿Reemplazar { $template } ({ $old }) con los { $new } canales de este proyecto?
+    }
+template-update-yes = Reemplazar
 template-delete = Eliminar…
 template-delete-ask = ¿Eliminar { $template } y sus samples?
 template-delete-yes = Eliminar
+template-default-hitnormal-hint = Se aplica con samples cuando el proyecto usa el hitnormal por defecto
+template-fallback-hint = Se aplica cuando el proyecto aún no tiene respaldo
+template-slider-sounds-hint = Se aplica con samples cuando el proyecto usa los sonidos de slider por defecto
 template-from = Desde plantilla
 template-use = Usar plantilla
 rail-save-group-template = Guardar grupo como plantilla
@@ -3034,7 +3048,13 @@ worker-template-added =
         [one] Se añadió { $template } ({ $count } canal)
        *[other] Se añadió { $template } ({ $count } canales)
     }
+worker-template-added-layout =
+    { $count ->
+        [one] Se añadió { $template } ({ $count } canal, sin samples)
+       *[other] Se añadió { $template } ({ $count } canales, sin samples)
+    }
 worker-template-hitnormal = Hitnormal por defecto aplicado
+worker-template-fallback = Respaldo aplicado
 worker-template-sliders = Sonidos de slider aplicados
 worker-template-saved = Se guardó { $template }
 worker-template-updated = Se actualizó { $template }
@@ -3052,8 +3072,8 @@ worker-templates-found =
     }
 worker-templates-skipped =
     { $count ->
-        [one] Se omitió { $count } que no se puede leer
-       *[other] Se omitieron { $count } que no se pueden leer
+        [one] Se omitió { $count } que no se puede leer ({ $names })
+       *[other] Se omitieron { $count } que no se pueden leer ({ $names })
     }
 help-sheet-template-save = Explorador › Plantillas o el menú Edición
 help-sheet-template-hear = Escuchar un canal de una plantilla

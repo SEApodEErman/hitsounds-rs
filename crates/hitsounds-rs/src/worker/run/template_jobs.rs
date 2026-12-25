@@ -57,15 +57,23 @@ impl State {
         // The app's own kit is known; what a saved template brought is said.
         let notice = dir.as_deref().map(|dir| {
             let name = shown_name(&template.name, dir);
+            let key = if with_samples {
+                "worker-template-added"
+            } else {
+                "worker-template-added-layout"
+            };
             let mut parts = vec![i18n::tf(
-                "worker-template-added",
+                key,
                 &[
                     ("template", name.as_str().into()),
                     ("count", added.channels.into()),
                 ],
             )];
-            if added.hitnormal {
+            if added.default_hitnormal {
                 parts.push(i18n::t("worker-template-hitnormal"));
+            }
+            if added.fallback {
+                parts.push(i18n::t("worker-template-fallback"));
             }
             if added.sliders {
                 parts.push(i18n::t("worker-template-sliders"));
@@ -108,7 +116,7 @@ impl State {
     pub(super) fn rename_template(&mut self, dir: &Path, name: &str) -> Reply {
         let renamed = template_folder::rename(&self.templates_root()?, dir, name);
         self.list_templates();
-        renamed.map(|()| None)
+        renamed.map(|()| Some(Outcome::TemplateRenamed(dir.to_path_buf())))
     }
 
     pub(super) fn delete_template(&mut self, dir: &Path) -> Reply {
@@ -138,11 +146,26 @@ impl State {
             "worker-templates-found",
             &[("count", self.templates.templates.len().into())],
         )];
-        if self.templates.skipped > 0 {
+        if !self.templates.skipped.is_empty() {
+            let shown: Vec<&str> = self
+                .templates
+                .skipped
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .collect();
+            let mut names = shown.join(", ");
+            if self.templates.skipped.len() > 3 {
+                names.push_str(", …");
+            }
             parts.push(i18n::tf(
                 "worker-templates-skipped",
-                &[("count", self.templates.skipped.into())],
+                &[
+                    ("count", self.templates.skipped.len().into()),
+                    ("names", names.into()),
+                ],
             ));
+            return Ok(Some(Outcome::Warning(parts.join(" · "))));
         }
         Ok(Some(Outcome::Notice(parts.join(" · "))))
     }

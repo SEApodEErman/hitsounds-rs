@@ -129,6 +129,7 @@ pub enum ToastAction {
 pub struct Toast {
     pub message: String,
     pub error: bool,
+    pub warning: bool,
     pub since: f64,
     pub action: Option<ToastAction>,
 }
@@ -362,6 +363,17 @@ impl Studio {
         self.toast = Some(Toast {
             message: message.into(),
             error,
+            warning: false,
+            since: now,
+            action: None,
+        });
+    }
+
+    fn announce_warning(&mut self, message: impl Into<String>, now: f64) {
+        self.toast = Some(Toast {
+            message: message.into(),
+            error: false,
+            warning: true,
             since: now,
             action: None,
         });
@@ -656,6 +668,7 @@ impl Studio {
                 &[("path", pending.log.display().to_string().into())],
             ),
             error: true,
+            warning: false,
             since: now,
             action: None,
         });
@@ -695,6 +708,7 @@ impl Studio {
             self.toast = Some(Toast {
                 message: i18n::tf(key, &[("version", version.into())]),
                 error: false,
+                warning: false,
                 since: now,
                 action: Some(action),
             });

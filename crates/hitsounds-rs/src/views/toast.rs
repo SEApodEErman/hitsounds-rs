@@ -85,20 +85,19 @@ pub fn toast(ctx: &Context, toast: &Toast, reduced: bool, now: f64, lift: f32, e
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_opacity(enter);
-            let colour = if toast.error { t::ERROR } else { t::ACCENT };
+            let (colour, icon) = if toast.error {
+                (t::ERROR, icons::WARNING)
+            } else if toast.warning {
+                (t::WARNING, icons::WARNING)
+            } else {
+                (t::ACCENT, icons::CHECK)
+            };
             t::overlay()
                 .stroke(t::stroke(colour.gamma_multiply(0.45)))
                 .show(ui, |ui| {
                     ui.set_max_width(t::TOAST_WIDTH);
                     ui.horizontal_top(|ui| {
-                        ui.label(
-                            t::icon(if toast.error {
-                                icons::WARNING
-                            } else {
-                                icons::CHECK
-                            })
-                            .color(colour),
-                        );
+                        ui.label(t::icon(icon).color(colour));
                         let response = ui.add(
                             egui::Label::new(RichText::new(&toast.message).color(t::TEXT)).wrap(),
                         );

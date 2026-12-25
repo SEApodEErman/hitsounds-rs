@@ -22,8 +22,10 @@ pub struct AppliedTemplate {
     /// Its first channel in the project.
     pub first: ChannelId,
     pub channels: usize,
-    /// The default hitnormal and fallback came with it (D-202).
-    pub hitnormal: bool,
+    /// The default hitnormal came with it (D-202).
+    pub default_hitnormal: bool,
+    /// The project fallback came with it (D-18).
+    pub fallback: bool,
     /// The slider sounds came with it (D-142).
     pub sliders: bool,
 }
@@ -99,11 +101,29 @@ impl Session {
         let mut fitted = template.fitted_to(&self.project, with_samples);
         let before = self.sample_names();
         let mut copies: Vec<PathBuf> = Vec::new();
+        let template_name = if template.name.trim().is_empty() {
+            dir.and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            template.name.clone()
+        };
         let copied = fitted.map_files(|path| {
             let file = join_stored(dir.ok_or("This template has no samples.")?, path);
+            let sample_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            if !file.is_file() {
+                return Err(format!(
+                    "Missing sample \"{sample_name}\" in template \"{template_name}\"."
+                ));
+            }
             // Whole: silence the user kept was wanted, and the rest is trimmed already
             // (D-189).
-            let copy = self.import_audio_whole(&file)?;
+            let copy = self.import_audio_whole(&file).map_err(|e| {
+                format!("Can't read sample \"{sample_name}\" in template \"{template_name}\": {e}")
+            })?;
             copies.push(copy.clone());
             Ok::<_, String>(copy)
         });
@@ -123,7 +143,8 @@ impl Session {
         Ok(AppliedTemplate {
             first: edits.first,
             channels: fitted.channels.len(),
-            hitnormal: edits.hitnormal,
+            default_hitnormal: edits.default_hitnormal,
+            fallback: edits.fallback,
             sliders: edits.sliders,
         })
     }

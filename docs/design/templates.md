@@ -108,19 +108,25 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
   error names the file.
 - **Add without samples**: when `include_samples` is false, every channel is added with
   `SampleSource::SkinDefault` and `SampleFx::default()` (never keeping gain/speed on skin
-  defaults, D-203), and project-level defaults are not applied.
+  defaults, D-203), and `default_hitnormal` / `slider_samples` are not applied. A
+  channel-based fallback (`TemplateFallback::Channel`) still carries over when the target
+  project has both default `default_hitnormal` and `fallback == None`, since it is pure
+  layout wiring pointing to one of the template's own channels.
 - **Project-level defaults (two atomic units, D-202)**:
-  1. **`default_hitnormal` + `fallback` (one unit)**: applied only when `include_samples`
-     is true, the template has a custom `default_hitnormal` or non-`None` `fallback`, AND
-     the target project still has BOTH `default_hitnormal == DefaultHitnormal::default()`
-     and `fallback == FallbackTarget::None`. Keeping them atomic prevents a template's
+  1. **`default_hitnormal` + `fallback` (one unit)**: when `include_samples` is true,
+     applied only when the target project still has BOTH
+     `default_hitnormal == DefaultHitnormal::default()` and
+     `fallback == FallbackTarget::None`. Keeping them atomic prevents a template's
      `FallbackTarget::DefaultHitnormal` from activating the target project's own custom
-     hitnormal on empty objects.
+     hitnormal on empty objects. When `include_samples` is false, only a channel-based
+     `TemplateFallback::Channel` carries over under that same target-default check.
   2. **`slider_samples` (second unit)**: applied only when `include_samples` is true, the
      template specifies non-default `slider_samples`, AND the target project still has
      `slider_samples.is_all_default()`.
   - Group templates never carry either unit. Applying clones current `ExportSettings` and
-    replaces only the applied unit(s), noting what was applied in the toast.
+    replaces only the applied unit(s), noting separately in the toast whether
+    *Default hitnormal*, *Fallback*, and/or *Slider sounds* were set (and whether samples
+    were omitted).
 
 ## 28.5 In the editor (`hitsounds-rs`)
 
@@ -140,27 +146,31 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
   away (using a shared inline-rename widget across channels, groups, patterns and
   templates).
 - **Expandable rows & shaped audition (D-203, D-157)**:
-  - Clicking a template row selects it; clicking its caret expands/collapses its groups,
-    channels (name, slot code, sample filename) and any included project defaults.
+  - Clicking a template row (or any child row inside it) selects it; clicking its caret
+    expands/collapses its groups, channels (name, slot code, sample filename) and any
+    included project defaults (each with a hover hint).
   - Double-clicking a template row adds it to the project without toggling expansion
-    (matching kits in D-198 (10b)).
+    (matching kits in D-198 (10b)). Keyboard focus supports arrows, `Enter`, `F2`,
+    `Delete`, and `Esc`.
   - Clicking a file-backed channel inside an expanded template auditions it via
     `Job::AuditionTemplateChannel`, decoding directly and applying `hs_audio::fx::process`
     with `fx_params` and `volume` (never going through the project's `SampleLibrary`, so
     updating a template never plays stale cached audio). `SkinDefault` rows do not
     audition (D-157).
-  - Bottom action bar shows the selected template's name, summary and primary **Add to
-    project** button.
+  - Bottom action bar shows the selected template's name, summary, primary **Add to
+    project** button, and (when samples exist) a secondary **Without samples** button.
   - Context menu on a saved template (6 items): *Add to project*, *Add without samples*
-    (when it has samples), *Update from current setup*, *Rename*, *Show in
-    Explorer/Finder*, and *Delete* (inline or small confirm).
+    (when it has samples), *Update from current setup…* (confirming old and current
+    channel counts in the action bar), *Rename*, *Show in Explorer/Finder*, and *Delete…*
+    (confirming in the action bar; `Esc` cancels either confirmation).
   - Built-in section at the bottom lists *Starter drum kit* (expandable, double-clickable,
     cannot be renamed or deleted).
 - **Other entry points (D-185)**:
   - **Empty timeline card**: keeps 1-click *Add starter drum kit* primary button + compact
     *Use template ▾* menu button when saved templates exist.
-  - **Rack `Add channel ▾` & `Edit` menu**: *From template ▸* submenu (Starter drum kit,
-    saved templates, *Save current setup as template*).
+  - **Rack `Add channel ▾` & `Edit` menu**: *From template ▸* submenu (Starter drum kit
+    and saved templates); `Edit` menu also exposes *Save current setup as template*
+    directly beside it.
   - **Group header menu**: *Save group as template*.
   - **Command Palette (`Ctrl+K`)**: *Save setup as template*, *Rescan templates*, and
     *Add template: \<name\>* (including Starter drum kit).
@@ -174,6 +184,6 @@ for tests and QA, keeping audio copies out of roaming profiles and `~/.config`):
 | Support *Replace current setup*? | **No** (v1): always append in one undo step; `RemoveChannel` leaves dead clips/overrides/MIDI links behind. |
 | Save dialog vs. 1-click save + inline rename? | **1-click save + inline rename** (matching D-191 new groups and D-198 "few words"). Always bundle samples at save time; offer *Add without samples* on apply. |
 | Instrument channels in templates? | **Skip them** (with count in save toast) and drop instrument-only groups, keeping templates self-contained and portable. |
-| Project defaults (`default_hitnormal`, `fallback`, `slider_samples`)? | **Include on whole-rack save** as two atomic units (`default_hitnormal` + `fallback`, and `slider_samples`), applied only when target is still default. Never on group templates or *Add without samples*. |
+| Project defaults (`default_hitnormal`, `fallback`, `slider_samples`)? | **Include on whole-rack save** as two atomic units (`default_hitnormal` + `fallback`, and `slider_samples`), applied only when target is still default. On *Add without samples*, only a channel-based fallback (`TemplateFallback::Channel`) carries over when target empty-object settings are at defaults. Never on group templates. |
 | Sharing / importing? | **Self-contained folders** under `<local_folder>/templates/` + *Open templates folder* and *Rescan* (no `.hstpl` archive or separate Import flow). |
 | Built-in templates? | **Starter drum kit only** (no extra 3-set empty layout). |

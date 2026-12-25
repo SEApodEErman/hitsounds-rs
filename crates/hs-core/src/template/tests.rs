@@ -78,7 +78,7 @@ fn a_rack_survives_saving_and_adding() {
     target.add_channel(Channel::new(0, "Own", SampleSet::Drum, Hitsound::Normal));
     let edits = apply(&template, &mut target, true);
     assert_eq!(edits.first, 2);
-    assert!(edits.hitnormal && edits.sliders);
+    assert!(edits.default_hitnormal && edits.fallback && edits.sliders);
     let names: Vec<&str> = target.channels.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Own", "Hat", "Clap", "Kick", "Ride"]);
     for (added, name) in target.channels[1..]
@@ -142,11 +142,11 @@ fn an_instrument_can_not_be_the_saved_fallback() {
 }
 
 #[test]
-fn without_samples_only_the_layout_is_added() {
+fn without_samples_keeps_layout_and_channel_fallback() {
     let (template, _) = Template::from_project(&project(), "t", None);
     let mut target = Project::new("Other", "elsewhere");
     let edits = apply(&template, &mut target, false);
-    assert!(!edits.hitnormal && !edits.sliders);
+    assert!(!edits.default_hitnormal && edits.fallback && !edits.sliders);
     for channel in &target.channels {
         assert_eq!(channel.sample, SampleSource::SkinDefault);
         assert!(channel.sample_fx.is_default(), "D-203");
@@ -155,7 +155,34 @@ fn without_samples_only_the_layout_is_added() {
     assert_eq!(target.channels[0].stacked, Stacked::Mix);
     assert_eq!(target.groups.len(), 2);
     assert_eq!(target.export, Project::new("", "").export);
-    assert!(target.fallback.is_none());
+    // Channel-based fallback is pure layout wiring, so it survives without samples (D-216).
+    let kick = target.channels[2].id;
+    assert_eq!(target.fallback, FallbackTarget::Channel(kick));
+
+    // A DefaultHitnormal fallback is still skipped without samples.
+    let mut dh_fallback = template.clone();
+    dh_fallback.fallback = TemplateFallback::DefaultHitnormal;
+    let mut blank = Project::new("Blank", "elsewhere");
+    let edits = apply(&dh_fallback, &mut blank, false);
+    assert!(!edits.default_hitnormal && !edits.fallback && !edits.sliders);
+    assert!(blank.fallback.is_none());
+
+    // A target with custom empty-object silence keeps its own setting.
+    let mut silent = Project::new("Silent", "elsewhere");
+    silent.export.default_hitnormal = DefaultHitnormal::new(DefaultHitnormalSource::Silent);
+    let edits = apply(&template, &mut silent, false);
+    assert!(!edits.fallback);
+    assert!(silent.fallback.is_none());
+}
+
+#[test]
+fn fallback_only_template_reports_fallback_without_default_hitnormal() {
+    let mut source = project();
+    source.export.default_hitnormal = DefaultHitnormal::default();
+    let (template, _) = Template::from_project(&source, "t", None);
+    let mut target = Project::new("Other", "elsewhere");
+    let edits = apply(&template, &mut target, true);
+    assert!(!edits.default_hitnormal && edits.fallback && edits.sliders);
 }
 
 #[test]
@@ -166,14 +193,15 @@ fn the_projects_own_sounds_are_kept() {
     own_hitnormal.export.default_hitnormal = DefaultHitnormal::new(DefaultHitnormalSource::Silent);
     let before = own_hitnormal.export.default_hitnormal.clone();
     let edits = apply(&template, &mut own_hitnormal, true);
-    assert!(!edits.hitnormal && edits.sliders);
+    assert!(!edits.default_hitnormal && !edits.fallback && edits.sliders);
     assert_eq!(own_hitnormal.export.default_hitnormal, before);
     assert!(own_hitnormal.fallback.is_none());
 
     let mut own_fallback = Project::new("Other", "elsewhere");
     let id = own_fallback.add_channel(Channel::new(0, "A", SampleSet::Soft, Hitsound::Normal));
     own_fallback.fallback = FallbackTarget::Channel(id);
-    assert!(!apply(&template, &mut own_fallback, true).hitnormal);
+    let edits = apply(&template, &mut own_fallback, true);
+    assert!(!edits.default_hitnormal && !edits.fallback);
     assert_eq!(own_fallback.fallback, FallbackTarget::Channel(id));
     assert_eq!(
         own_fallback.export.default_hitnormal,
@@ -184,7 +212,7 @@ fn the_projects_own_sounds_are_kept() {
     own_sliders.export.slider_samples.tick.all = SliderSample::Silent;
     let before = own_sliders.export.slider_samples.clone();
     let edits = apply(&template, &mut own_sliders, true);
-    assert!(edits.hitnormal && !edits.sliders);
+    assert!(edits.default_hitnormal && edits.fallback && !edits.sliders);
     assert_eq!(own_sliders.export.slider_samples, before);
 }
 

@@ -383,6 +383,16 @@ impl Browser {
         self.renaming.is_some() || self.templates.is_renaming()
     }
 
+    /// Whether the Templates tab is asking to confirm a delete or update.
+    pub fn has_template_confirm(&self) -> bool {
+        self.tab == BrowserTab::Templates && self.templates.has_confirm()
+    }
+
+    /// Dismisses an active delete or update confirmation on the Templates tab.
+    pub fn cancel_template_confirm(&mut self) {
+        self.templates.cancel_confirm();
+    }
+
     /// Closes every folder but the library folders themselves, favourites' included
     /// (D-198).
     pub fn collapse_all(&mut self) {

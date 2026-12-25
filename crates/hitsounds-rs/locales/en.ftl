@@ -2948,6 +2948,9 @@ template-samples =
 # The setup is the project's sample channels with their groups and samples.
 template-save-setup = Save current setup
 template-save-as = Save current setup as template
+template-save-disabled-import = Finish or cancel the import first
+template-save-disabled-empty = Add a sample channel first
+template-save-disabled-instruments = Templates save sample channels only
 template-open-folder = Open templates folder
 template-rescan = Rescan templates
 template-expand = Show the channels of { $template }
@@ -2955,10 +2958,21 @@ template-collapse = Hide the channels of { $template }
 template-add = Add to project
 template-add-hint = Add its channels below yours, as one undo step
 template-add-layout = Add without samples
-template-update = Update from current setup
+template-without-samples = Without samples
+template-add-layout-hint = Add only its channels and groups, using skin samples
+template-update = Update from current setup…
+template-update-ask =
+    { $new ->
+        [one] Replace { $template } ({ $old }) with this project's { $new } channel?
+       *[other] Replace { $template } ({ $old }) with this project's { $new } channels?
+    }
+template-update-yes = Replace
 template-delete = Delete…
 template-delete-ask = Delete { $template } and its samples?
 template-delete-yes = Delete
+template-default-hitnormal-hint = Applied with samples when the project uses its default hitnormal
+template-fallback-hint = Applied when the project has no fallback yet
+template-slider-sounds-hint = Applied with samples when the project uses default slider sounds
 # A menu that lists the templates to add.
 template-from = From template
 template-use = Use template
@@ -2975,8 +2989,14 @@ worker-template-added =
         [one] Added { $template } ({ $count } channel)
        *[other] Added { $template } ({ $count } channels)
     }
-# These two follow "Added …" when the template also set the project's own sounds.
+worker-template-added-layout =
+    { $count ->
+        [one] Added { $template } ({ $count } channel, without samples)
+       *[other] Added { $template } ({ $count } channels, without samples)
+    }
+# These follow "Added …" when the template also set the project's own sounds.
 worker-template-hitnormal = Default hitnormal set
+worker-template-fallback = Fallback set
 worker-template-sliders = Slider sounds set
 worker-template-saved = Saved { $template }
 worker-template-updated = Updated { $template }
@@ -2995,8 +3015,8 @@ worker-templates-found =
     }
 worker-templates-skipped =
     { $count ->
-        [one] Skipped { $count } that can't be read
-       *[other] Skipped { $count } that can't be read
+        [one] Skipped { $count } that can't be read ({ $names })
+       *[other] Skipped { $count } that can't be read ({ $names })
     }
 help-sheet-template-save = Browser › Templates or the Edit menu
 help-sheet-template-hear = Hear a template's channel

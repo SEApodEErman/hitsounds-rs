@@ -464,6 +464,11 @@ impl Editor {
         self.browser.show_template(dir, name);
     }
 
+    /// Brings a renamed hitsound template back into view after the list re-sorts (D-216).
+    pub fn reveal_template(&mut self, dir: std::path::PathBuf) {
+        self.browser.reveal_template(dir);
+    }
+
     /// Whether an editor modal (such as the SoundFont preset picker) is open.
     pub fn has_modal(&self) -> bool {
         self.presets.is_some()
@@ -516,6 +521,13 @@ impl Editor {
         // egui drops a TextEdit's focus on Esc before this runs; let the inline rename
         // box see Esc first rather than stealing it to deselect hits.
         if self.is_renaming() {
+            return;
+        }
+        if self.browser_open
+            && self.browser.has_template_confirm()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.browser.cancel_template_confirm();
             return;
         }
         if self.piano_open {

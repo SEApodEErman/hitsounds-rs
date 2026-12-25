@@ -106,8 +106,10 @@ pub struct TemplateEdits {
     pub edit: Edit,
     /// The id its first channel gets.
     pub first: ChannelId,
-    /// The default hitnormal and fallback come with it.
-    pub hitnormal: bool,
+    /// The project's default hitnormal comes with it.
+    pub default_hitnormal: bool,
+    /// The project's fallback comes with it.
+    pub fallback: bool,
     /// The slider sounds come with it.
     pub sliders: bool,
 }
@@ -283,9 +285,12 @@ impl Template {
 
     /// The template as it will be added to `project`. Without samples it is the layout
     /// alone: every channel plays the skin, with no shaping meant for another file
-    /// (D-203). The project-wide sounds come only with samples, and only while the
-    /// project hasn't chosen its own. The default hitnormal and the fallback go together,
-    /// or a fallback on the default hitnormal would switch on the project's own one.
+    /// (D-203). A fallback pointing to one of the template's own channels still carries
+    /// over in layout-only mode while the project's empty-object sounds are at defaults
+    /// (D-216), since it names a channel rather than an audio file. The default hitnormal
+    /// and slider sounds come only with samples, and only while the project hasn't chosen
+    /// its own. A fallback on the default hitnormal goes only with the default hitnormal,
+    /// so it can't switch on the project's own one.
     pub fn fitted_to(&self, project: &Project, with_samples: bool) -> Self {
         let mut fitted = self.clone();
         if !with_samples {
@@ -295,10 +300,14 @@ impl Template {
             }
         }
         let export = &project.export;
-        if !(with_samples
-            && export.default_hitnormal == DefaultHitnormal::default()
-            && project.fallback.is_none())
-        {
+        let empty_sounds_free =
+            export.default_hitnormal == DefaultHitnormal::default() && project.fallback.is_none();
+        if !with_samples {
+            fitted.default_hitnormal = None;
+            if !(empty_sounds_free && matches!(fitted.fallback, TemplateFallback::Channel(_))) {
+                fitted.fallback = TemplateFallback::None;
+            }
+        } else if !empty_sounds_free {
             fitted.default_hitnormal = None;
             fitted.fallback = TemplateFallback::None;
         }
@@ -352,9 +361,10 @@ impl Template {
         if !fallback.is_none() {
             edits.push(Edit::SetFallback { channel: fallback });
         }
-        let hitnormal = fitted.default_hitnormal.is_some() || !fallback.is_none();
+        let default_hitnormal = fitted.default_hitnormal.is_some();
+        let fallback_set = !fallback.is_none();
         let sliders = fitted.slider_samples.is_some();
-        if fitted.default_hitnormal.is_some() || sliders {
+        if default_hitnormal || sliders {
             let mut export = project.export.clone();
             if let Some(default) = fitted.default_hitnormal {
                 export.default_hitnormal = default;
@@ -367,7 +377,8 @@ impl Template {
         TemplateEdits {
             edit: Edit::Batch { edits },
             first,
-            hitnormal,
+            default_hitnormal,
+            fallback: fallback_set,
             sliders,
         }
     }

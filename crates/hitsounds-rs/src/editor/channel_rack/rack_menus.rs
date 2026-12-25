@@ -21,7 +21,7 @@ use hs_core::{Channel, ChannelId, ChannelProps, Edit, Override, SampleSource, Ta
 pub(super) fn add_channel_items(
     ui: &mut Ui,
     rack: &ChannelRack,
-    view: &ProjectView,
+    _view: &ProjectView,
     emit: Emit<'_>,
 ) {
     ui.set_min_width(t::MENU_WIDTH - 40.0);
@@ -31,7 +31,7 @@ pub(super) fn add_channel_items(
     }
     // The starter drum kit is one of these (D-155, D-216).
     ui.menu_button(i18n::t("template-from"), |ui| {
-        template_items(ui, &rack.templates, view, emit);
+        template_items(ui, &rack.templates, emit);
     });
     kit_menu(
         ui,

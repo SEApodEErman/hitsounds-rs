@@ -61,7 +61,7 @@ pub(super) fn listing() -> Arc<Listing> {
             saved("Layout", Template::starter_drum_kit()),
             saved("My rack", Template::from_project(&project, "", None).0),
         ],
-        skipped: 0,
+        skipped: Vec::new(),
     })
 }
 
@@ -132,17 +132,23 @@ fn a_template_opens_to_its_channels_and_plays_their_files() {
         "Hat · Soft · Whistle · Skin sample",
         "Kick · Soft · Normal · kick.wav",
         "Default hitnormal · base.wav",
-        "Empty objects · Kick",
+        "Fallback · Kick",
         "Slider sounds",
     ] {
         assert!(h.query_by_label(line).is_some(), "{line}");
     }
+    // Select Layout first, then click a child row of My rack: My rack becomes selected
+    // (and clicking Layout right after My rack's caret must not double-click-add Layout).
+    click_at(&mut h, "Layout 4", PointerButton::Primary, 1);
+    assert!(jobs(&mut h).is_empty());
+    let _ = h.get_by_label("Layout");
     h.get_by_label_contains("Kick · Soft").click();
     h.run_steps(3);
     assert!(matches!(
         jobs(&mut h).as_slice(),
         [Job::AuditionTemplateChannel { dir: from, channel: 2 }] if *from == dir("My rack")
     ));
+    let _ = h.get_by_label("3 channels · 3 samples");
     // D-157: the skin's own sound isn't played, so its row isn't a button.
     click_at(&mut h, "Hat · Soft", PointerButton::Primary, 1);
     assert!(jobs(&mut h).is_empty());
@@ -155,17 +161,37 @@ fn a_template_opens_to_its_channels_and_plays_their_files() {
 fn a_double_click_adds_a_template_and_leaves_the_list_as_it_is() {
     let mut h = templates_tab(Fixture::new(0));
     click_at(&mut h, "My rack 3", PointerButton::Primary, 2);
-    assert!(matches!(
-        jobs(&mut h).as_slice(),
-        [Job::ApplyTemplate { template: TemplateSource::Saved(from), with_samples: true }]
-            if *from == dir("My rack")
-    ));
+    let got = jobs(&mut h);
+    let kinds: Vec<_> = got.iter().map(Job::busy).collect();
+    assert!(
+        matches!(
+            got.as_slice(),
+            [Job::ApplyTemplate { template: TemplateSource::Saved(from), with_samples: true }]
+                if *from == dir("My rack")
+        ),
+        "got {kinds:?}"
+    );
     assert!(h.query_by_label(EXPAND).is_some(), "still closed");
-    // The click selected it, so the action bar is about it.
+    // The click selected it, so the action bar offers both Add and Without samples.
     let _ = h.get_by_label("3 channels · 3 samples");
     h.get_by_label("Add to project").click();
     h.run_steps(3);
-    assert_eq!(jobs(&mut h).len(), 1);
+    assert!(matches!(
+        jobs(&mut h).as_slice(),
+        [Job::ApplyTemplate {
+            with_samples: true,
+            ..
+        }]
+    ));
+    h.get_by_label("Without samples").click();
+    h.run_steps(3);
+    assert!(matches!(
+        jobs(&mut h).as_slice(),
+        [Job::ApplyTemplate {
+            with_samples: false,
+            ..
+        }]
+    ));
     click_at(&mut h, "Starter drum kit 4", PointerButton::Primary, 2);
     assert!(matches!(
         jobs(&mut h).as_slice(),
@@ -193,8 +219,17 @@ fn a_right_click_offers_the_rest() {
             ..
         }]
     ));
+    // Updating asks before replacing the template, naming both channel counts.
+    assert!(menu(&mut h, "My rack 3", "Update from current setup…").is_empty());
+    let _ = h.get_by_label("Replace My rack (3) with this project's 1 channel?");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(in_dock(&h, "Replace").is_none(), "Esc cancels update");
+    assert!(menu(&mut h, "My rack 3", "Update from current setup…").is_empty());
+    let replace = in_dock(&h, "Replace").expect("the bar asks");
+    click_pos(&mut h, replace, PointerButton::Primary, 1);
     assert!(matches!(
-        menu(&mut h, "My rack 3", "Update from current setup").as_slice(),
+        jobs(&mut h).as_slice(),
         [Job::UpdateTemplate(from)] if *from == dir("My rack")
     ));
     assert!(matches!(
@@ -215,9 +250,13 @@ fn a_right_click_offers_the_rest() {
         [Job::RenameTemplate { name, .. }] if name == "Drums"
     ));
 
-    // Deleting asks first, in the action bar.
+    // Deleting asks first, in the action bar, and Esc dismisses it too.
     assert!(menu(&mut h, "My rack 3", "Delete…").is_empty());
     let _ = h.get_by_label("Delete My rack and its samples?");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(in_dock(&h, "Delete").is_none(), "Esc cancels delete");
+    assert!(menu(&mut h, "My rack 3", "Delete…").is_empty());
     h.get_by_label("Cancel").click();
     h.run_steps(3);
     assert!(in_dock(&h, "Delete").is_none());
@@ -236,7 +275,7 @@ fn a_right_click_offers_the_rest() {
     h.key_press(Key::Escape);
     h.run_steps(3);
     click_at(&mut h, "Starter drum kit 4", PointerButton::Secondary, 1);
-    for item in ["Rename", "Delete…", "Update from current setup"] {
+    for item in ["Rename", "Delete…", "Update from current setup…"] {
         assert!(h.query_by_label(item).is_none(), "{item}");
     }
 }
@@ -330,7 +369,7 @@ fn a_setup_is_saved_from_the_tab_the_edit_menu_and_a_group() {
         channels: vec![1],
     });
     let mut h = templates_tab(fixture);
-    h.get_by_label("Save current setup").click();
+    h.get_by_label("Save current setup as template").click();
     h.run_steps(3);
     assert!(matches!(
         jobs(&mut h).as_slice(),
@@ -392,11 +431,43 @@ fn add_channel_offers_templates() {
     h.run_steps(2);
     h.get_by_label_contains("From template").click();
     h.run_steps(3);
-    assert!(h.query_by_label_contains("Save current setup as").is_some());
     assert!(h.query_by_label_contains("My rack").is_some());
     h.get_by_label_contains("Starter drum kit").click();
     h.run_steps(2);
     assert_eq!(h.state().starter_kits, 1);
+}
+
+#[test]
+fn keyboard_navigates_and_acts_on_templates() {
+    let mut h = templates_tab(Fixture::new(1));
+    click_at(&mut h, "Layout 4", PointerButton::Primary, 1);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(3);
+    let _ = h.get_by_label("3 channels · 3 samples");
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Clap ·").is_some());
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let got = jobs(&mut h);
+    let kinds: Vec<_> = got.iter().map(Job::busy).collect();
+    assert!(
+        matches!(
+            got.as_slice(),
+            [Job::ApplyTemplate { template: TemplateSource::Saved(from), with_samples: true }]
+                if *from == dir("My rack")
+        ),
+        "got {kinds:?}"
+    );
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    let _ = h.get_by_label("Delete My rack and its samples?");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(in_dock(&h, "Delete").is_none());
+    h.key_press(Key::F2);
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_role(Role::TextInput).count(), 1);
 }
 
 /// D-185: every template is a command, and so is saving one when there is a setup.

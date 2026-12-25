@@ -37,17 +37,37 @@ pub(crate) fn add(template: TemplateSource) -> Intent {
 /// Whether there is a setup to save: a sample channel, of `group` when given. A pending
 /// import's channels aren't in the project yet, so it has to be finished first.
 pub(crate) fn can_save(view: &ProjectView, group: Option<GroupId>) -> bool {
-    view.import.is_none()
-        && view.hs_import.is_none()
-        && view
-            .project
-            .channels
-            .iter()
-            .any(|c| !c.is_instrument() && (group.is_none() || c.group == group))
+    save_disabled_reason(view, group).is_none()
 }
 
-/// A *From template* menu's rows: the app's templates, the user's, and saving one.
-pub(crate) fn template_items(ui: &mut Ui, templates: &Listing, view: &ProjectView, emit: Emit<'_>) {
+/// The Fluent key explaining why saving a template is disabled right now, or `None` when
+/// saving is allowed.
+pub(crate) fn save_disabled_reason(
+    view: &ProjectView,
+    group: Option<GroupId>,
+) -> Option<&'static str> {
+    if view.import.is_some() || view.hs_import.is_some() {
+        return Some("template-save-disabled-import");
+    }
+    let mut any_in_scope = false;
+    for channel in &view.project.channels {
+        if group.is_some() && channel.group != group {
+            continue;
+        }
+        any_in_scope = true;
+        if !channel.is_instrument() {
+            return None;
+        }
+    }
+    Some(if any_in_scope {
+        "template-save-disabled-instruments"
+    } else {
+        "template-save-disabled-empty"
+    })
+}
+
+/// A *From template* menu's rows: the app's templates and the user's.
+pub(crate) fn template_items(ui: &mut Ui, templates: &Listing, emit: Emit<'_>) {
     ui.set_min_width(t::MENU_WIDTH - 40.0);
     for builtin in BuiltinTemplate::ALL {
         let source = TemplateSource::Builtin(builtin);
@@ -63,23 +83,22 @@ pub(crate) fn template_items(ui: &mut Ui, templates: &Listing, view: &ProjectVie
         ui.separator();
         saved_items(ui, templates, emit);
     }
-    ui.separator();
-    let save = Button::new(i18n::t("template-save-as"));
-    if ui.add_enabled(can_save(view, None), save).clicked() {
-        emit(Intent::Job(Job::SaveTemplate { group: None }));
-        ui.close();
-    }
 }
 
 /// The user's templates, one row each.
 pub(crate) fn saved_items(ui: &mut Ui, templates: &Listing, emit: Emit<'_>) {
-    ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-        ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-        for saved in &templates.templates {
-            let source = TemplateSource::Saved(saved.dir.clone());
-            let name = shown_name(&saved.template.name, &saved.dir);
-            item(ui, &name, &saved.template, source, emit);
-        }
+    ui.scope(|ui| {
+        // Show the scrollbar immediately whenever the list overflows `max_height`, so
+        // lower entries don't look missing before hovering.
+        ui.style_mut().spacing.scroll.floating = false;
+        ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+            for saved in &templates.templates {
+                let source = TemplateSource::Saved(saved.dir.clone());
+                let name = shown_name(&saved.template.name, &saved.dir);
+                item(ui, &name, &saved.template, source, emit);
+            }
+        });
     });
 }
 
