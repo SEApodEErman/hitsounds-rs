@@ -1583,6 +1583,56 @@ mod tests {
         }
     }
 
+    /// v1.5.5 release: a 1.5.1 install on any OS, installed, portable or told only,
+    /// moves on to it.
+    #[test]
+    fn a_v1_5_1_install_moves_on_to_v1_5_5() {
+        let v1_5_5 = both("1.5.5");
+        let v1_5_1 = both("1.5.1");
+        let assets = |v: &str| {
+            let version = Version::parse(v).unwrap();
+            (
+                notice_asset("macos", "aarch64", &version),
+                notice_asset("linux", "x86_64", &version),
+            )
+        };
+        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.5.5"), assets("1.5.1"));
+        let releases = [
+            release(
+                "v1.5.5",
+                false,
+                &[
+                    &v1_5_5[0],
+                    &v1_5_5[1],
+                    &mac_new,
+                    &linux_new,
+                    SUMS,
+                    SUMS_SIGNATURE,
+                ],
+            ),
+            release(
+                "v1.5.1",
+                false,
+                &[
+                    &v1_5_1[0],
+                    &v1_5_1[1],
+                    &mac_old,
+                    &linux_old,
+                    SUMS,
+                    SUMS_SIGNATURE,
+                ],
+            ),
+        ];
+        for install in [Install::Installed, Install::Portable, Install::Notify] {
+            assert_eq!(
+                pick(&releases, "1.5.1", install).as_deref(),
+                Some("1.5.5"),
+                "{install:?}"
+            );
+            assert_eq!(pick(&releases, "1.5.5", install), None, "{install:?}");
+        }
+    }
+
     #[test]
     fn a_stable_install_never_gets_a_prerelease() {
         let a = both("0.2.0-alpha.1");
@@ -1654,14 +1704,14 @@ mod tests {
 
     #[test]
     fn notice_packages_are_named_as_the_release_workflow_names_them() {
-        let v = Version::parse("1.5.1").unwrap();
+        let v = Version::parse("1.5.5").unwrap();
         assert_eq!(
             notice_asset("macos", "aarch64", &v),
-            "hitsounds-rs-1.5.1-macos-arm64.dmg"
+            "hitsounds-rs-1.5.5-macos-arm64.dmg"
         );
         assert_eq!(
             notice_asset("linux", "x86_64", &v),
-            "hitsounds-rs-1.5.1-linux-x86_64.AppImage"
+            "hitsounds-rs-1.5.5-linux-x86_64.AppImage"
         );
     }
 

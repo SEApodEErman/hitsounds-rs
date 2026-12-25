@@ -96,7 +96,17 @@ Active and planned milestones live here; each larger planned feature gets its ow
   separation, Songs scan and SoundFont errors that no longer close the app (D-130).
   Same project format 5 as 1.5.0. A `1.5.0` install picks it up on every OS (unit test
   in `update.rs`).
-- [ ] Push `main` and tag `v1.5.1`; the user reviews the drafted notes and publishes.
+- [x] Push `main` and tag `v1.5.1`; published.
+
+## v1.5.5 release
+- [x] Version `1.5.5` (2026-12-25): hitsound templates in the Browser (D-216), new combos
+  and no stacking in the difficulties made for hitsounds alone (D-214), a hidden combo
+  option (D-217), and editor fixes (Escape in rename boxes and the Samples search, the
+  right dock's tabs, pasting files on the Patterns tab), with the wiki and its Browser
+  screenshots brought up to date. Same project format 5 as 1.5.0. A `1.5.1` install picks
+  it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.5.5`; the user reviews the drafted notes and publishes, then
+  the wiki is published with `tools/publish-wiki.ps1`.
 
 ## Planned milestones
 
