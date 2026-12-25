@@ -79,10 +79,10 @@ pub struct ChannelProps {
     #[serde(default)]
     pub stacked: crate::Stacked,
     /// Set when the channel is added; [`Edit::SetChannel`] can't change it (D-96).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ChannelKind::is_sample")]
     pub kind: ChannelKind,
     /// An instrument channel's source. Replacing it keeps the notes (a kit swap, D-99).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instrument: Option<InstrumentSource>,
 }
 

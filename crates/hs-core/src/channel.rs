@@ -6,40 +6,6 @@ use osu_format::{Hitsound, SampleSet};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// One channel of the starter drum kit (D-155): a name and its osu! slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StarterChannel {
-    pub name: &'static str,
-    pub sample_set: SampleSet,
-    pub hitsound: Hitsound,
-}
-
-/// The four starter channels of a new project, in rack order (D-155).
-pub fn starter_drum_kit() -> [StarterChannel; 4] {
-    [
-        StarterChannel {
-            name: "Kick",
-            sample_set: SampleSet::Drum,
-            hitsound: Hitsound::Normal,
-        },
-        StarterChannel {
-            name: "Snare",
-            sample_set: SampleSet::Normal,
-            hitsound: Hitsound::Clap,
-        },
-        StarterChannel {
-            name: "Hat",
-            sample_set: SampleSet::Soft,
-            hitsound: Hitsound::Whistle,
-        },
-        StarterChannel {
-            name: "Finish",
-            sample_set: SampleSet::Soft,
-            hitsound: Hitsound::Finish,
-        },
-    ]
-}
-
 const KICK_WORDS: &[&str] = &["kick", "bd", "bassdrum", "subkick"];
 const SNARE_WORDS: &[&str] = &["snare", "sd", "clap", "rim", "rimshot", "sidestick", "snap"];
 const HAT_WORDS: &[&str] = &[
@@ -138,6 +104,12 @@ pub fn infer_slot(path: &Path) -> (SampleSet, Hitsound) {
     slot_from_tokens(&tokens_of(path.file_stem()))
         .or_else(|| slot_from_tokens(&tokens_of(path.parent().and_then(Path::file_name))))
         .unwrap_or((SampleSet::Normal, Hitsound::Normal))
+}
+
+/// Whether `text` is a colour as the app writes one: `#rrggbb`.
+pub fn is_hex_colour(text: &str) -> bool {
+    text.strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Stable identifier; never reused within a project so overrides stay valid.
@@ -396,24 +368,6 @@ mod tests {
 
     fn slot(path: &str) -> (SampleSet, Hitsound) {
         infer_slot(Path::new(path))
-    }
-
-    #[test]
-    fn starter_kit_has_four_distinct_slots() {
-        let kit = starter_drum_kit();
-        let slots: Vec<_> = kit
-            .iter()
-            .map(|c| (c.name, c.sample_set, c.hitsound))
-            .collect();
-        assert_eq!(
-            slots,
-            vec![
-                ("Kick", SampleSet::Drum, Hitsound::Normal),
-                ("Snare", SampleSet::Normal, Hitsound::Clap),
-                ("Hat", SampleSet::Soft, Hitsound::Whistle),
-                ("Finish", SampleSet::Soft, Hitsound::Finish),
-            ]
-        );
     }
 
     #[test]

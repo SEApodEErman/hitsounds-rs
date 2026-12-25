@@ -26,6 +26,7 @@ pub mod resolve;
 pub mod sample_fx;
 pub mod slider_end_mute;
 pub mod slider_samples;
+pub mod template;
 pub mod volume;
 
 pub use channel::{Channel, ChannelId, SampleSource, Stacked};
@@ -43,6 +44,7 @@ pub use projection::{
 pub use sample_fx::{SampleFx, SampleFxKey};
 pub use slider_end_mute::SliderEndMute;
 pub use slider_samples::{PerSet, SliderDefaults, SliderSample};
+pub use template::{BuiltinTemplate, Template};
 pub use volume::{Curve, VolumeEnvelope, VolumePoint};
 
 /// Milliseconds, matching osu!'s integer object times.

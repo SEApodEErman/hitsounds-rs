@@ -287,38 +287,13 @@ pub(super) fn add_empty_channel(slot: &mut Option<Session>) -> Reply {
 /// Adds the four starter drum channels as one undo step (D-155).
 pub(super) fn add_starter_kit(slot: &mut Option<Session>) -> Reply {
     let session = active(slot)?;
-    let first = session.project.next_channel_id;
-    // D-155: colours the project doesn't use yet come first, so the kit stays distinct.
-    let taken: Vec<String> = session
-        .project
-        .channels
-        .iter()
-        .map(|c| c.color.to_ascii_lowercase())
-        .collect();
-    let (free, used): (Vec<&str>, Vec<&str>) = theme::CHANNEL_COLORS
-        .iter()
-        .copied()
-        .partition(|c| !taken.contains(&c.to_ascii_lowercase()));
-    let colors = free.into_iter().chain(used);
-    let edits = hs_core::channel::starter_drum_kit()
-        .into_iter()
-        .zip(colors)
-        .enumerate()
-        .map(|(offset, (starter, color))| {
-            let mut edit = new_channel(
-                first + offset as u32,
-                starter.name.to_owned(),
-                SampleSource::SkinDefault,
-                (starter.sample_set, starter.hitsound),
-            );
-            if let Edit::AddChannel { props, .. } = &mut edit {
-                props.color = color.into();
-            }
-            edit
-        })
-        .collect();
-    session.edit(&Edit::Batch { edits })?;
-    Ok(Some(Outcome::SelectChannel(first)))
+    let kit = hs_core::Template::starter_drum_kit().to_edits(
+        &session.project,
+        &theme::CHANNEL_COLORS,
+        true,
+    );
+    session.edit(&kit.edit)?;
+    Ok(Some(Outcome::SelectChannel(kit.first)))
 }
 
 fn add_channel(session: &mut Session, name: String, sample: SampleSource) -> Result<(), String> {

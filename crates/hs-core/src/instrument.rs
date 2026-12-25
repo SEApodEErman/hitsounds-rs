@@ -95,6 +95,12 @@ pub enum ChannelKind {
     Instrument,
 }
 
+impl ChannelKind {
+    pub fn is_sample(&self) -> bool {
+        *self == Self::Sample
+    }
+}
+
 /// The kit convention for octave numbers: which name MIDI 60 has (findings §13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
