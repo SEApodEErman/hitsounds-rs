@@ -18,6 +18,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod output_delay;
+use output_delay::DelayCheck;
+
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("no audio output device is available")]
@@ -835,6 +838,9 @@ where
     let channels = config.channels as usize;
     let mut convert = (config.sample_rate != mixer_rate)
         .then(|| RateConverter::new(mixer_rate, config.sample_rate, channels));
+    // Only WASAPI's delay comes from counts that can slip (D-218). The other systems
+    // report a measured delay, which may really change while the stream is open.
+    let mut delay_check = cfg!(windows).then(DelayCheck::new);
     let Output {
         render,
         clock,
@@ -867,10 +873,13 @@ where
                     mixer.handle(command);
                 }
                 let stamp = info.timestamp();
-                let latency = stamp
-                    .playback
-                    .duration_since(stamp.callback)
-                    .min(MAX_LATENCY);
+                let mut latency = stamp.playback.duration_since(stamp.callback);
+                if let Some(check) = &mut delay_check {
+                    let frames = data.len() / channels.max(1);
+                    let block = frames as f64 / f64::from(config.sample_rate.max(1));
+                    latency = check.check(latency, Duration::from_secs_f64(block));
+                }
+                let latency = latency.min(MAX_LATENCY);
                 let heard_at = Instant::now() + latency;
                 let position_ms = mixer.position_ms();
 

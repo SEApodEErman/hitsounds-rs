@@ -73,6 +73,12 @@ Getting builds to alpha testers and keeping them current without a reinstall.
 |---|---|
 | D-209 | **No audio device means a warning, not a broken app** (user, 2026-12-22). Opening a project waited without a limit for the driver to open the output device, so a driver that never answered left the project opening forever. The app now waits 5 s, then goes on without sound; closing a project waits at most 2 s for a stuck driver. A thread left behind closes the stream itself if the driver comes back. With no sound, everything but playing works: moving the playhead and changing the speed, the levels or *keep pitch* used to fail too, and the levels weren't saved. The warning says *No sound*, why, and that reopening the project tries again. The app doesn't retry by itself, because the project's audio is converted to the device's sample rate when it opens. |
 
+## Playhead and sound drifting apart (2026-12-30)
+
+| ID | Decision |
+|---|---|
+| D-218 | **On Windows the reported output delay is checked before it places the playhead** (user, 2026-12-30, after a tester's report). After about an hour the playhead no longer matched the sound; pausing put it right, and so did a restart. The playhead is drawn one output delay behind the mixer, and cpal derives that delay from all the audio written minus all the audio played since the stream opened, never letting it go back, so one slip lasts until the stream is reopened. WASAPI asks for whatever is free in a fixed buffer, so delay plus block length is constant: the engine learns that sum over the first 99 blocks (about 1 s, middle value) and replaces a report more than 15 ms away from it. macOS and Linux keep the reported delay, which is measured there and can really change. The cause is **unverified**: it could not be reproduced, and stalls and sample rate conversion don't trigger it. Covered by tests with made-up bad reports. |
+
 ## Base hitsound difficulty, as Mapping Tools writes it (2026-12-24)
 
 | ID | Decision |

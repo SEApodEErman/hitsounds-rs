@@ -126,6 +126,9 @@ The real-time stack uses the following components.
 - **Seeks and the clock** (D-92): `Engine::send` shows a seek at once, dated one output
   latency ahead as the callback will report it, and counts it. A callback that rendered
   before handling every sent seek keeps that position instead of writing its older one.
+- **Output delay** (D-218): the clock dates each block by the delay cpal reports. On Windows
+  `engine/output_delay.rs` checks that delay against the block's size first, because cpal
+  derives it from lifetime counts that can slip.
 - **Offline render** (export, bounce) reuses `hs_audio::mix`, so preview and export
   produce the same output.
 

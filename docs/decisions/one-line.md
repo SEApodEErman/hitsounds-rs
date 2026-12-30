@@ -5,6 +5,7 @@ Each ID links to the file with the whole decision and its reasons.
 
 | ID | Decision |
 |---|---|
+| [D-218](releases-and-feedback.md) | On Windows the reported output delay is checked before it places the playhead |
 | [D-217](releases-and-feedback.md) | A hidden *brainrot* export option starts a new combo every 67 circles |
 | [D-216](templates.md) | Hitsound templates in the Browser, unifying the starter drum kit |
 | [D-215](drum-separation.md) | Only the drums are separated, not the song's other parts |
