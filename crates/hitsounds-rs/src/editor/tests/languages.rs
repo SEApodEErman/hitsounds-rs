@@ -41,7 +41,7 @@ pub(super) fn check_workspace(
 /// switch and Use shared button keep to the rack, and nothing runs past its panel.
 #[test]
 fn difficulty_workspace_fits_in_every_language() {
-    use crate::editor::{Panel, Words};
+    use crate::editor::{Panel, toolbar::Words};
     use crate::{i18n::Locale, layout_check};
     layout_check::every_locale(|locale, size| {
         let mut problems = layout_check::Problems::new("Difficulty review", locale, size);

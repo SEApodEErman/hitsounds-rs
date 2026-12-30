@@ -50,7 +50,8 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 |---|---|
 | Menus, home page, status bar, dialogs, toasts | `views/`, one file each |
 | App settings, Project settings, Help | `views/app_settings.rs`, `views/project_settings.rs`, `views/help.rs` |
-| Toolbar and difficulty tabs | `editor/mod.rs` |
+| Toolbar | `editor/toolbar.rs` |
+| Base and difficulty tabs | `editor/difficulty_tabs.rs` |
 | Timeline: what a click or drag does | `editor/timeline/timeline_input.rs`, then `editor/timeline/timeline_gestures.rs` |
 | Timeline: zoom, scroll, jumps | `editor/timeline/navigate.rs` |
 | Timeline: how it looks | `editor/timeline/paint_timeline.rs` |

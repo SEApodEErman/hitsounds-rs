@@ -16,7 +16,8 @@ Current state:
   measured p95 1.7 ms CPU fitted to the song and 1.6 ms at the step-pad zoom.
 - **Where things are**: `widgets.rs` (hint bar, light, knob, fader, segmented switch,
   form rows), `views.rs` (title bar, menus, status bar, dialogs, home), `editor/mod.rs`
-  (toolbar, layer strip, docks, `EditorAction`), `editor/timeline.rs` (tools and gestures),
+  (docks, `EditorAction`), `editor/toolbar.rs`, `editor/difficulty_tabs.rs` (layer strip),
+  `editor/timeline.rs` (tools and gestures),
   `editor/timeline/paint_timeline.rs` (pads and hits), `editor/channel_rack.rs` (rack rows), `editor/inspector.rs`
   (the two right-hand tabs), `editor/mixer.rs`, `editor/browser.rs` and
   `editor/browser/` (Browser).
