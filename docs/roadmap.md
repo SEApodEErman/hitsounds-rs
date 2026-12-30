@@ -105,8 +105,20 @@ Active and planned milestones live here; each larger planned feature gets its ow
   right dock's tabs, pasting files on the Patterns tab), with the wiki and its Browser
   screenshots brought up to date. Same project format 5 as 1.5.0. A `1.5.1` install picks
   it up on every OS (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.5.5`; the user reviews the drafted notes and publishes, then
-  the wiki is published with `tools/publish-wiki.ps1`.
+- [x] Push `main` and tag `v1.5.5`; published, with the wiki.
+
+## v1.5.6 patch
+- [x] Version `1.5.6` (2026-12-30): on Windows, a playhead that stays with the sound when
+  the output delay is misreported (D-218; the tester's report could not be reproduced, so
+  the cause is unverified), and D-Bus crates patched for three advisories
+  (RUSTSEC-2026-0724, 0740 and 0741). The rest is internal: `app.rs` and the editor's
+  `mod.rs` split
+  into smaller files, and a film-capture build that releases leave out. Same project
+  format 5 as 1.5.5. A `1.5.5` install picks it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.5.6`; the user reviews the drafted notes and publishes, then
+  the wiki is published with `tools/publish-wiki.ps1` (Development page only).
+- [ ] The tester who reported the drifting playhead confirms it stays right after an hour
+  or more.
 
 ## Planned milestones
 
