@@ -14,7 +14,7 @@ use crate::{
     worker::{Job, ProjectView},
 };
 use eframe::egui::{self, Id, Key, Modifiers, Rect, Sense, Ui, WidgetInfo, WidgetType, pos2};
-use hs_core::{Channel, ChannelId, Edit, Ms, Note, Target};
+use hs_core::{Channel, ChannelId, Edit, Ms, Target};
 use hs_session::{Clock, Transport};
 use std::collections::BTreeSet;
 
@@ -31,16 +31,19 @@ mod template_drop;
 mod timeline_gestures;
 mod timeline_input;
 mod timeline_readout;
+mod view_options;
 mod volume_lane;
 pub(crate) use geometry::{Geometry, Viewport, rack_width};
 pub(crate) use guide::guide_file;
 pub(crate) use navigate::WheelArea;
 use navigate::Zoom;
+use selection::HitClipboard;
 pub(super) use selection::{Clip, take_clipboard};
 use slider_drop::SliderDrop;
 pub(crate) use timeline_gestures::Gesture;
 use timeline_gestures::PendingToggle;
 use timeline_input::ContextTarget;
+pub use view_options::ViewOptions;
 use volume_lane::VolumeEntry;
 pub(crate) use volume_lane::{VolumeBubble, bubble_place};
 pub use volume_lane::{curve, envelope};
@@ -138,34 +141,9 @@ pub struct Timeline {
     slider_drop: Option<SliderDrop>,
     pub issue: Option<Issue>,
     pub divisor: u32,
-    pub follow: bool,
-    /// While playing, keep the playhead in place and scroll the lanes under it, as the
-    /// osu! editor does, instead of turning the page (D-122).
-    pub keep_playhead: bool,
-    /// A plain click on empty Hit volume lane adds a point, without Ctrl (D-123). The
-    /// app copies it from App settings every frame.
-    pub plain_click_adds: bool,
-    /// The song overview moves only the view and leaves the playhead alone (D-194,
-    /// issue #4). The app copies it from App settings every frame.
-    pub lock_playhead: bool,
-    /// The song waveform is drawn; hidden, its strip shrinks to the monitor switch
-    /// (D-92).
-    pub show_wave: bool,
-    /// The Clips strip shows on Base once there is a pattern (D-181); View can hide it
-    /// to give the lanes its height (D-191).
-    pub show_clips: bool,
-    /// Which difficulty's objects the Base layer's read-only Guide strip shows (D-154):
-    /// `None` picks the one with the most objects, `Some("")` hides the guide, and
-    /// `Some(file)` pins that difficulty. It lasts for the session.
-    pub guide_diff: Option<String>,
-    /// The drums model is set up, so the rack's Stem menu can separate (D-158). The
-    /// editor copies it from the app snapshot every frame.
-    pub model_ready: bool,
-    /// ONNX Runtime is present next to the app (D-158), copied like `model_ready`.
-    pub runtime_ready: bool,
-    /// A drum separation is running, so the Stem menu shows its progress and cancel
-    /// instead of starting another (D-158). Copied like `model_ready`.
-    pub separating: bool,
+    pub options: ViewOptions,
+    /// Whether the rack's Stem menu can separate the drums (D-158).
+    pub stem: channel_rack::StemStatus,
     pub hover: String,
     pub rack: channel_rack::ChannelRack,
     pub(crate) scroll: f32,
@@ -182,17 +160,9 @@ pub struct Timeline {
     context: Option<ContextTarget>,
     /// The playhead position of the previous frame, to tell a seek from a scroll.
     last_position: f64,
+    clipboard: HitClipboard,
     /// Every channel is muted from the mixer (D-77), so no mute light is lit.
     pub all_muted: bool,
-    /// Copied hits as (channel, ms after the earliest copied hit) (D-88). It outlives
-    /// layer switches, so hits copy between the base layer and difficulties.
-    clipboard: Vec<Hit>,
-    /// The notes of copied instrument moments, timed like `clipboard`, so a paste
-    /// brings their pitches back (D-96).
-    clip_notes: Vec<(ChannelId, Note)>,
-    /// Text for the system clipboard, written on the next frame. Without text there,
-    /// egui-winit sends no paste event for Ctrl+V at all.
-    clipboard_text: Option<String>,
     /// A click on a volume point, shown at once but sent only once the double-click
     /// time has passed, so a double-click types a value instead of switching twice
     /// (D-93).
@@ -221,16 +191,8 @@ impl Default for Timeline {
             slider_drop: None,
             issue: None,
             divisor: 4,
-            follow: true,
-            keep_playhead: true,
-            plain_click_adds: false,
-            lock_playhead: false,
-            show_wave: true,
-            show_clips: true,
-            guide_diff: None,
-            model_ready: false,
-            runtime_ready: false,
-            separating: false,
+            options: ViewOptions::default(),
+            stem: channel_rack::StemStatus::default(),
             all_muted: false,
             hover: String::new(),
             rack: channel_rack::ChannelRack::default(),
@@ -247,9 +209,7 @@ impl Default for Timeline {
             gesture: None,
             context: None,
             last_position: 0.0,
-            clipboard: Vec::new(),
-            clip_notes: Vec::new(),
-            clipboard_text: None,
+            clipboard: HitClipboard::default(),
             pending_toggle: None,
             volume_entry: None,
             level: None,
@@ -424,7 +384,7 @@ impl Timeline {
         reduced: bool,
         emit: Emit<'_>,
     ) {
-        if let Some(text) = self.clipboard_text.take() {
+        if let Some(text) = self.clipboard.text.take() {
             ui.ctx().copy_text(text);
         }
         // D-206: while a clip is edited in place, lane edits become pattern steps.
@@ -543,15 +503,13 @@ impl Timeline {
             selected: self.channel,
             level: self.level,
             range: self.range(),
-            follow: self.follow,
-            wave: self.show_wave,
-            model_ready: self.model_ready,
-            runtime_ready: self.runtime_ready,
-            separating: self.separating,
-            guide: self.guide_diff.clone(),
+            follow: self.options.follow,
+            wave: self.options.show_wave,
+            stem: self.stem,
+            guide: self.options.guide_diff.clone(),
         };
         if let Some(pick) = self.rack.show(ui, &canvas, &rack, emit) {
-            self.guide_diff = pick;
+            self.options.guide_diff = pick;
         }
         // D-206: the active-pattern pill sits on the rack's Clips row.
         self.clips.rack_pill(ui, &canvas);
@@ -598,7 +556,7 @@ impl Timeline {
         // playback never pulls the view from under the pointer.
         let pass = ctx.cumulative_pass_nr();
         let roll_held = self.roll_held.is_some_and(|at| at + 1 >= pass);
-        if self.follow
+        if self.options.follow
             && moved
             && self.tween.is_none()
             && self.gesture.is_none()
@@ -608,7 +566,7 @@ impl Timeline {
         {
             // D-122: playing, the lanes scroll under a still playhead. Reduced motion
             // and a paused seek turn the page instead, so the view never slides.
-            if self.keep_playhead && clock.playing && !reduced {
+            if self.options.keep_playhead && clock.playing && !reduced {
                 self.pin(view, clock.position_ms);
             } else {
                 // Measured from the plot's left edge, which `Viewport::x` adds back.

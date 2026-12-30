@@ -15,6 +15,20 @@ pub(in crate::editor) enum Clip {
     Paste,
 }
 
+/// What was last copied from the lanes, ready to paste.
+#[derive(Default)]
+pub(super) struct HitClipboard {
+    /// Copied hits as (channel, ms after the earliest copied hit) (D-88). It outlives
+    /// layer switches, so hits copy between the base layer and difficulties.
+    hits: Vec<Hit>,
+    /// The notes of copied instrument moments, timed like `hits`, so a paste
+    /// brings their pitches back (D-96).
+    notes: Vec<(ChannelId, Note)>,
+    /// Text for the system clipboard, written on the next frame. Without text there,
+    /// egui-winit sends no paste event for Ctrl+V at all.
+    pub(super) text: Option<String>,
+}
+
 /// egui-winit turns Ctrl+C/X/V into clipboard events. The app already leaves
 /// these to a focused text field. Consume them once for the active surface.
 pub(in crate::editor) fn take_clipboard(ctx: &egui::Context) -> Option<Clip> {
@@ -74,12 +88,12 @@ impl Timeline {
         let Some(range) = self.range() else {
             return;
         };
-        self.clipboard = self
+        self.clipboard.hits = self
             .selection
             .iter()
             .map(|&(id, time)| (id, time - range.start))
             .collect();
-        self.clip_notes = self
+        self.clipboard.notes = self
             .selection
             .iter()
             .filter_map(|&(id, time)| Some((id, view.project.channel(id)?.notes_at(time))))
@@ -95,8 +109,8 @@ impl Timeline {
                 })
             })
             .collect();
-        let count = self.clipboard.len();
-        self.clipboard_text = Some(i18n::tf("canvas-hits-copied", &[("count", count.into())]));
+        let count = self.clipboard.hits.len();
+        self.clipboard.text = Some(i18n::tf("canvas-hits-copied", &[("count", count.into())]));
     }
 
     pub fn cut_selection(&mut self, view: &ProjectView, emit: Emit<'_>) {
@@ -109,7 +123,7 @@ impl Timeline {
     pub fn copy_any(&mut self, view: &ProjectView) {
         if self.clips.owns_copy(view) {
             if let Some(text) = self.clips.copy(view) {
-                self.clipboard_text = Some(text);
+                self.clipboard.text = Some(text);
             }
         } else {
             self.copy_selection(view);
@@ -139,7 +153,7 @@ impl Timeline {
 
     /// How many hits a paste would place.
     pub fn clipboard_len(&self) -> usize {
-        self.clipboard.len()
+        self.clipboard.hits.len()
     }
 
     /// Pastes the copied hits with the earliest at the snapped playhead (D-88). On each
@@ -154,6 +168,7 @@ impl Timeline {
             |id: ChannelId| view.project.channel(id).is_some_and(Channel::is_instrument);
         let pasted: BTreeSet<Hit> = self
             .clipboard
+            .hits
             .iter()
             // A channel deleted since the copy is skipped; ids are never reused.
             .filter(|(id, _)| view.layer.rows.contains_key(id))
@@ -182,7 +197,7 @@ impl Timeline {
             .filter(|hit| !instrument(hit.0) && !view.layer.contains(hit))
             .collect();
         let mut notes: BTreeMap<ChannelId, Vec<Note>> = BTreeMap::new();
-        for &(id, note) in &self.clip_notes {
+        for &(id, note) in &self.clipboard.notes {
             if let Some(time) = at.checked_add(note.time)
                 && pasted.contains(&(id, time))
             {

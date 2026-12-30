@@ -532,15 +532,15 @@ fn base_guide_defaults_to_the_busiest_difficulty_and_can_be_turned_off() {
         guide(&timeline),
         Some(("hard.osu".to_owned(), vec![500, 1000, 1500]))
     );
-    timeline.guide_diff = Some("easy.osu".into());
+    timeline.options.guide_diff = Some("easy.osu".into());
     assert_eq!(
         guide(&timeline),
         Some(("easy.osu".to_owned(), vec![500, 1000]))
     );
-    timeline.guide_diff = Some(String::new());
+    timeline.options.guide_diff = Some(String::new());
     assert_eq!(guide(&timeline), None);
     // A difficulty that is gone falls back to the busiest.
-    timeline.guide_diff = Some("gone.osu".into());
+    timeline.options.guide_diff = Some("gone.osu".into());
     assert_eq!(
         guide(&timeline).map(|(file, _)| file),
         Some("hard.osu".into())
@@ -595,7 +595,7 @@ fn base_guide_strip_shows_reference_objects_and_seeks() {
     assert!(h.state().timeline.slider_bodies.is_empty());
 
     // Off keeps the lane, so the picker can turn it back on, but it has no ticks.
-    h.state_mut().timeline.guide_diff = Some(String::new());
+    h.state_mut().timeline.options.guide_diff = Some(String::new());
     h.run_steps(2);
     let seeks = h.state().transport.len();
     click(&mut h, tick, PointerButton::Primary, Modifiers::NONE);
@@ -651,11 +651,11 @@ fn base_cues_follow_the_guide_difficulty() {
     let (marks, kiai) = fixture.timeline.cues(&fixture.view);
     assert_eq!((marks, kiai), (&[5_000][..], &[(6_000, 7_000)][..]));
     assert_eq!(seek(&mut fixture), Some(5_000.0));
-    fixture.timeline.guide_diff = Some("easy.osu".into());
+    fixture.timeline.options.guide_diff = Some("easy.osu".into());
     let (marks, kiai) = fixture.timeline.cues(&fixture.view);
     assert_eq!((marks, kiai), (&[8_000][..], &[][..]));
     assert_eq!(seek(&mut fixture), Some(8_000.0));
-    fixture.timeline.guide_diff = Some(String::new());
+    fixture.timeline.options.guide_diff = Some(String::new());
     let (marks, kiai) = fixture.timeline.cues(&fixture.view);
     assert_eq!((marks, kiai), (&[100][..], &[(0, 50)][..]));
     assert_eq!(seek(&mut fixture), Some(100.0));

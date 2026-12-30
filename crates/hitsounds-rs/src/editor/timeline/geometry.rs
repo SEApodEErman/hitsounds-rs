@@ -223,7 +223,7 @@ impl Timeline {
         if self.clips.in_place.is_some() {
             body.min.y = (body.top() + 34.0).min(body.bottom());
         }
-        let clips_height = if crate::editor::clips::strip_shown(view) && self.show_clips {
+        let clips_height = if crate::editor::clips::strip_shown(view) && self.options.show_clips {
             crate::editor::clips::strip_height(view)
         } else {
             0.0
@@ -232,7 +232,7 @@ impl Timeline {
             body,
             objects_strip(view),
             clips_height,
-            self.show_wave,
+            self.options.show_wave,
             layout,
         )
     }

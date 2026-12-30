@@ -74,7 +74,7 @@ fn overview_click_and_drag_seek_and_bring_the_view() {
 #[test]
 fn overview_moves_the_view_with_follow_off() {
     let mut h = harness(Fixture::new(1));
-    h.state_mut().timeline.follow = false;
+    h.state_mut().timeline.options.follow = false;
     let (at, time, pixel) = overview_point(&h, 0.75);
     click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
     assert!((h.state().clock.position_ms - time).abs() <= pixel);
@@ -180,7 +180,7 @@ fn view_centre(h: &Harness<'_, Fixture>) -> f64 {
 #[test]
 fn locked_overview_moves_only_the_view() {
     let mut h = harness(Fixture::new(1));
-    h.state_mut().timeline.lock_playhead = true;
+    h.state_mut().timeline.options.lock_playhead = true;
     let (from, first, pixel) = overview_point(&h, 0.5);
     let (to, second, _) = overview_point(&h, 0.6);
     let position = h.state().clock.position_ms;
@@ -205,7 +205,7 @@ fn locked_overview_moves_only_the_view() {
 #[test]
 fn locked_overview_leaves_playback_running() {
     let mut h = harness(Fixture::new(1));
-    h.state_mut().timeline.lock_playhead = true;
+    h.state_mut().timeline.options.lock_playhead = true;
     h.state_mut().clock.playing = true;
     let (at, _, _) = overview_point(&h, 0.7);
     click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
@@ -220,7 +220,7 @@ fn locked_overview_bookmark_click_centres_the_bookmark() {
     let mut fixture = Fixture::new(1);
     fixture.view.bookmarks = Arc::new(vec![61_234]);
     let mut h = harness(fixture);
-    h.state_mut().timeline.lock_playhead = true;
+    h.state_mut().timeline.options.lock_playhead = true;
     h.step();
     let bar = h.state().geometry().overview_track();
     let x = bar.left() + (61_234.0 / h.state().view.length_ms) as f32 * bar.width();

@@ -69,7 +69,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
     let steps = ruler(&painter, g, state, view, from, until);
     pads(&lanes, g, state, view, &steps, &rows);
     clip_bands(&lanes, g, state, view);
-    if state.show_wave {
+    if state.options.show_wave {
         waveform(&painter, g, state.viewport, view, from, until);
     } else {
         painter.with_clip_rect(g.wave).text(
@@ -99,7 +99,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
         lane_accent,
         VolumeLane {
             lit: state.lit_segment(canvas, hover),
-            plain_click_adds: state.plain_click_adds,
+            plain_click_adds: state.options.plain_click_adds,
         },
     );
     if let Some(bubble) = state.volume_bubble(canvas, hover) {
@@ -215,7 +215,7 @@ pub fn timeline(ui: &Ui, state: &Timeline, canvas: &Canvas<'_>, hover: Option<Po
 /// D-206: a faint band in each clip's pattern colour behind the Base lanes it lays, so
 /// the hits it owns read as one block, under the hit glyphs and their marks.
 fn clip_bands(painter: &Painter, g: Geometry, state: &Timeline, view: &ProjectView) {
-    if view.layer.file.is_some() || !state.show_clips {
+    if view.layer.file.is_some() || !state.options.show_clips {
         return;
     }
     for clip in &view.project.clips {

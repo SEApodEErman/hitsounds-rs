@@ -88,6 +88,19 @@ pub struct ChannelRack {
     group_rename: Option<widgets::InlineRename<GroupId>>,
 }
 
+/// What the Stem button's menu can offer. The editor copies it from the app snapshot
+/// every frame (D-158).
+#[derive(Clone, Copy, Default)]
+pub struct StemStatus {
+    /// The drums model is set up, so the menu can separate.
+    pub model_ready: bool,
+    /// ONNX Runtime is present next to the app.
+    pub runtime_ready: bool,
+    /// A drum separation is running, so the menu shows its progress and cancel instead
+    /// of starting another.
+    pub separating: bool,
+}
+
 /// What the rack needs to know about the timeline it sits beside.
 pub(super) struct RackState {
     pub scroll: f32,
@@ -97,12 +110,7 @@ pub(super) struct RackState {
     pub range: Option<TimeRange>,
     pub follow: bool,
     pub wave: bool,
-    /// The drums model is set up, for the Stem button's menu (D-158).
-    pub model_ready: bool,
-    /// `onnxruntime.dll` is present, for the Stem button's menu (D-158).
-    pub runtime_ready: bool,
-    /// A drum separation is running, for the Stem button's menu (D-158).
-    pub separating: bool,
+    pub stem: StemStatus,
     /// The Base layer's Reference Objects choice: `None` auto-picks, `Some("")` is off,
     /// else a difficulty file (D-154).
     pub guide: Option<String>,

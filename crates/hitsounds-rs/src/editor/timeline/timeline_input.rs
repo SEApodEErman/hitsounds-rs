@@ -172,7 +172,7 @@ impl Timeline {
                 .flatten();
             let on_hit = lane_hit.is_some();
             // D-206: prefer the owner of a hit, then the band under empty lane space.
-            if self.show_clips
+            if self.options.show_clips
                 && view.layer.file.is_none()
                 && g.lanes.contains(point)
                 && let Some(pattern) =

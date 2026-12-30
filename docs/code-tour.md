@@ -54,6 +54,7 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | Base and difficulty tabs | `editor/difficulty_tabs.rs` |
 | Timeline: what a click or drag does | `editor/timeline/timeline_input.rs`, then `editor/timeline/timeline_gestures.rs` |
 | Timeline: zoom, scroll, jumps | `editor/timeline/navigate.rs` |
+| Timeline: what the View menu shows, hides and follows | `editor/timeline/view_options.rs` |
 | Timeline: how it looks | `editor/timeline/paint_timeline.rs` |
 | Volume lane | `editor/timeline/volume_lane.rs` |
 | Channel rack (the rows on the left) | `editor/channel_rack/` |

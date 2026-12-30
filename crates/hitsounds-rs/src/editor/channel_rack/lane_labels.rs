@@ -341,7 +341,7 @@ fn stem_popup(ui: &mut Ui, under: Rect, toggle: bool, state: &RackState, emit: E
         .show(|ui| {
             ui.set_width(t::MENU_WIDTH - 20.0);
             ui.label(t::display(i18n::t("rail-drum-stem"), t::TITLE_SIZE));
-            if state.separating {
+            if state.stem.separating {
                 ui.label(t::meta(i18n::t("rail-separating"), t::ACCENT));
                 if ui
                     .button((t::icon(icons::STOP), i18n::t("rail-cancel")))
@@ -350,10 +350,10 @@ fn stem_popup(ui: &mut Ui, under: Rect, toggle: bool, state: &RackState, emit: E
                     emit(Intent::CancelSeparation);
                     ui.close();
                 }
-            } else if !state.runtime_ready {
+            } else if !state.stem.runtime_ready {
                 ui.add_enabled(false, Button::new(i18n::t("rail-separate")));
                 ui.label(t::meta(crate::shortcuts::t("rail-no-runtime"), t::WARNING));
-            } else if state.model_ready {
+            } else if state.stem.model_ready {
                 if ui.button(i18n::t("rail-separate")).clicked() {
                     emit(Intent::Job(Job::Separate));
                     ui.close();
@@ -369,7 +369,10 @@ fn stem_popup(ui: &mut Ui, under: Rect, toggle: bool, state: &RackState, emit: E
                 ui.close();
             }
             if ui
-                .add_enabled(!state.separating, Button::new(i18n::t("rail-import-stem")))
+                .add_enabled(
+                    !state.stem.separating,
+                    Button::new(i18n::t("rail-import-stem")),
+                )
                 .clicked()
             {
                 emit(Intent::Job(Job::ImportStem));

@@ -113,7 +113,7 @@ fn a_right_click_on_a_segment_switches_it_and_a_plain_click_can_add_points() {
 
     // With the setting on, a plain click on empty lane adds a point, and a plain click
     // on a point still switches it rather than adding another.
-    h.state_mut().timeline.plain_click_adds = true;
+    h.state_mut().timeline.options.plain_click_adds = true;
     let d = h.state().volume(1800.0, 50.0);
     click(&mut h, d, PointerButton::Primary, Modifiers::NONE);
     assert_eq!(h.state().view.project.volume.points.len(), 4);

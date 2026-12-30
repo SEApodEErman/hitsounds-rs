@@ -58,7 +58,7 @@ impl Timeline {
         if view.layer.file.is_some() {
             return None;
         }
-        let file = guide_file(self.guide_diff.as_deref(), view)?;
+        let file = guide_file(self.options.guide_diff.as_deref(), view)?;
         Some((file, view.guide_objects.get(file)?))
     }
 

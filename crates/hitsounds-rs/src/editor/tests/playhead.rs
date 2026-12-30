@@ -25,7 +25,7 @@ fn stable_wheel_seek_shift_playing_zoom_divisor_and_channel_scroll() {
     assert_eq!(h.state().clock.position_ms, 1000.0);
     wheel(&mut h, cursor, 1.0, Modifiers::CTRL);
     assert_eq!(h.state().timeline.divisor, 8);
-    h.state_mut().timeline.follow = false;
+    h.state_mut().timeline.options.follow = false;
     let anchor = h.state().timeline.viewport.time(plot, cursor.x);
     let scale = h.state().timeline.viewport.scale;
     wheel(&mut h, cursor, 1.0, Modifiers::ALT);
@@ -136,7 +136,7 @@ fn a_kept_playhead_stays_in_place_while_playing_and_the_page_turns_otherwise() {
     assert!(anchor(&h) < first);
 
     // Turning it off brings back the page turn: the playhead walks across the view.
-    h.state_mut().timeline.keep_playhead = false;
+    h.state_mut().timeline.options.keep_playhead = false;
     h.state_mut().clock.position_ms = 60_000.0;
     h.step();
     let before = anchor(&h);
@@ -145,7 +145,7 @@ fn a_kept_playhead_stays_in_place_while_playing_and_the_page_turns_otherwise() {
     assert!(anchor(&h) > before + 10.0);
 
     // Reduced motion turns the page even when the playhead is kept.
-    h.state_mut().timeline.keep_playhead = true;
+    h.state_mut().timeline.options.keep_playhead = true;
     h.state_mut().reduced = true;
     let before = anchor(&h);
     h.state_mut().clock.position_ms = 61_200.0;
@@ -371,7 +371,7 @@ fn the_jump_box_keeps_the_toolbar_words() {
 fn go_to_the_start_scrolls_back_with_the_playhead_already_there() {
     let mut fixture = Fixture::new(1);
     let mut editor = crate::editor::Editor::new(None);
-    editor.timeline.follow = false;
+    editor.timeline.options.follow = false;
     let intents = act(&mut fixture, &mut editor, EditorAction::GoToStart);
     assert!(matches!(
         intents.as_slice(),

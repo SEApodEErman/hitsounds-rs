@@ -190,9 +190,9 @@ impl Editor {
             os_drop: None,
             timeline: {
                 let mut timeline = Timeline::default();
-                timeline.show_wave = flag("waveform-shown", true);
-                timeline.show_clips = flag("clips-shown", true);
-                timeline.keep_playhead = flag("keep-playhead", true);
+                timeline.options.show_wave = flag("waveform-shown", true);
+                timeline.options.show_clips = flag("clips-shown", true);
+                timeline.options.keep_playhead = flag("keep-playhead", true);
                 timeline
             },
             inspector: inspector::Inspector::default(),
@@ -217,9 +217,15 @@ impl Editor {
         storage.set_string("inspector-open", self.inspector_open.to_string());
         storage.set_string("mixer-open", self.mixer_open.to_string());
         storage.set_string("piano-open", self.piano_open.to_string());
-        storage.set_string("waveform-shown", self.timeline.show_wave.to_string());
-        storage.set_string("clips-shown", self.timeline.show_clips.to_string());
-        storage.set_string("keep-playhead", self.timeline.keep_playhead.to_string());
+        storage.set_string(
+            "waveform-shown",
+            self.timeline.options.show_wave.to_string(),
+        );
+        storage.set_string("clips-shown", self.timeline.options.show_clips.to_string());
+        storage.set_string(
+            "keep-playhead",
+            self.timeline.options.keep_playhead.to_string(),
+        );
         // D-198: Recent and Favourites stay as they were left.
         let (recent, favourites) = self.browser.sections_closed();
         storage.set_string("library-recent-closed", recent.to_string());
@@ -284,17 +290,10 @@ impl Editor {
     }
 
     pub fn new_project(&mut self) {
-        let (tool, show_wave, show_clips, keep_playhead) = (
-            self.timeline.tool,
-            self.timeline.show_wave,
-            self.timeline.show_clips,
-            self.timeline.keep_playhead,
-        );
+        let (tool, options) = (self.timeline.tool, self.timeline.options.for_new_project());
         self.timeline = Timeline::default();
         self.timeline.tool = tool;
-        self.timeline.show_wave = show_wave;
-        self.timeline.show_clips = show_clips;
-        self.timeline.keep_playhead = keep_playhead;
+        self.timeline.options = options;
         self.inspector = inspector::Inspector::default();
         self.piano = piano_roll::PianoRoll::default();
         self.presets = None;
@@ -436,10 +435,10 @@ impl Editor {
         Status {
             tool: self.timeline.tool,
             divisor: self.timeline.divisor,
-            follow: self.timeline.follow,
-            keep_playhead: self.timeline.keep_playhead,
-            waveform: self.timeline.show_wave,
-            clips: self.timeline.show_clips,
+            follow: self.timeline.options.follow,
+            keep_playhead: self.timeline.options.keep_playhead,
+            waveform: self.timeline.options.show_wave,
+            clips: self.timeline.options.show_clips,
             browser: self.browser_open,
             inspector: self.inspector_open.then_some(self.inspector.tab),
             mixer: self.mixer_open,
@@ -500,12 +499,16 @@ impl Editor {
             EditorAction::ZoomIn => self.timeline.zoom_center(view, 1.34, now, reduced),
             EditorAction::ZoomOut => self.timeline.zoom_center(view, 0.75, now, reduced),
             EditorAction::Fit => self.timeline.fit(view, now, reduced),
-            EditorAction::Follow => self.timeline.follow = !self.timeline.follow,
+            EditorAction::Follow => self.timeline.options.follow = !self.timeline.options.follow,
             EditorAction::KeepPlayhead => {
-                self.timeline.keep_playhead = !self.timeline.keep_playhead
+                self.timeline.options.keep_playhead = !self.timeline.options.keep_playhead
             }
-            EditorAction::Waveform => self.timeline.show_wave = !self.timeline.show_wave,
-            EditorAction::ClipsStrip => self.timeline.show_clips = !self.timeline.show_clips,
+            EditorAction::Waveform => {
+                self.timeline.options.show_wave = !self.timeline.options.show_wave
+            }
+            EditorAction::ClipsStrip => {
+                self.timeline.options.show_clips = !self.timeline.options.show_clips
+            }
             EditorAction::SelectAll => match piano_channel {
                 Some(ch) => self.piano.select_all(view, ch),
                 None => self.timeline.select_all(view),
@@ -557,7 +560,7 @@ impl Editor {
                         // The new pattern is what the strip's clicks place next (D-206).
                         self.timeline.clips.active = Some(view.project.next_pattern_id.max(1));
                         // The new clip must be seen (D-191).
-                        self.timeline.show_clips = true;
+                        self.timeline.options.show_clips = true;
                     }
                     None => emit(Intent::Notice(i18n::t("notice-pattern-needs-hits"))),
                 }
@@ -568,7 +571,7 @@ impl Editor {
                     self.timeline.clips.opening = Some(id);
                     // The new pattern is what the strip's clicks place next (D-206).
                     self.timeline.clips.active = Some(id);
-                    self.timeline.show_clips = true;
+                    self.timeline.options.show_clips = true;
                 }
                 None => emit(Intent::Notice(i18n::t("notice-pattern-needs-base"))),
             },
@@ -691,11 +694,11 @@ impl Editor {
     ) {
         let width = ctx.content_rect().width();
         self.timeline.all_muted = state.settings.levels.hits_muted;
-        self.timeline.plain_click_adds = state.settings.plain_click_adds_volume();
-        self.timeline.lock_playhead = state.settings.locks_overview_playhead();
-        self.timeline.model_ready = state.model_ready;
-        self.timeline.runtime_ready = state.runtime_ready;
-        self.timeline.separating = separating;
+        self.timeline.options.plain_click_adds = state.settings.plain_click_adds_volume();
+        self.timeline.options.lock_playhead = state.settings.locks_overview_playhead();
+        self.timeline.stem.model_ready = state.model_ready;
+        self.timeline.stem.runtime_ready = state.runtime_ready;
+        self.timeline.stem.separating = separating;
         // The piano roll draws before the timeline, with the same view.
         self.timeline.advance(ctx, view, clock, reduced);
         if !self.piano_open {

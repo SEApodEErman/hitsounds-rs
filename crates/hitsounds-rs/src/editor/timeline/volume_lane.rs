@@ -55,7 +55,7 @@ impl Timeline {
             });
             return;
         }
-        if !ctrl && !self.plain_click_adds {
+        if !ctrl && !self.options.plain_click_adds {
             return;
         }
         let mut changed = false;

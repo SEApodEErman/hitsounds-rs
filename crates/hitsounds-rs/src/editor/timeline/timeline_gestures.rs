@@ -157,7 +157,7 @@ impl Timeline {
             }
             Self::send_toggle(pending, view, self.level, emit);
         }
-        if g.hscroll.contains(point) && self.lock_playhead {
+        if g.hscroll.contains(point) && self.options.lock_playhead {
             // D-194 (issue #4): with the playhead locked the overview only moves the
             // view. Playback, the playhead and the selection are left alone.
             let under = Self::overview_time(canvas, point.x);

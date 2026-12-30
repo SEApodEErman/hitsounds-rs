@@ -13,7 +13,7 @@ impl Timeline {
         let line = Hint::new(self.hover.clone());
         if g.hscroll.contains(point) {
             // D-194: with the playhead locked the bar moves only the view.
-            let does = if self.lock_playhead {
+            let does = if self.options.lock_playhead {
                 "canvas-do-move-view"
             } else {
                 "canvas-do-seek"
@@ -36,7 +36,7 @@ impl Timeline {
                         i18n::t("canvas-do-delete-point"),
                     )
             } else {
-                let add = if self.plain_click_adds {
+                let add = if self.options.plain_click_adds {
                     i18n::t("key-click")
                 } else {
                     shortcuts::t("key-ctrl-click")

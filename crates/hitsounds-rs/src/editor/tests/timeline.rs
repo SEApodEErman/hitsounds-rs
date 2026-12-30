@@ -411,7 +411,7 @@ pub(super) fn frame_budget(fixture: &mut Fixture, fit: bool) {
 fn hiding_the_waveform_gives_its_room_to_the_lanes() {
     let mut h = harness(Fixture::new(4));
     let shown = h.state().geometry();
-    h.state_mut().timeline.show_wave = false;
+    h.state_mut().timeline.options.show_wave = false;
     h.step();
     let hidden = h.state().geometry();
     assert_eq!(hidden.wave.height(), theme::WAVE_HIDDEN_HEIGHT);
@@ -653,4 +653,24 @@ fn follow_waits_while_a_drag_is_held() {
     release(&mut h, from + vec2(0.0, 1.0));
     h.run_steps(2);
     assert!(h.state().timeline.viewport.left > left, "and follows again");
+}
+
+/// The view choices saved between runs outlast opening another project. The rest start
+/// over: Follow is on again, and the guide no longer names the old project's difficulty.
+#[test]
+fn a_new_project_keeps_only_the_saved_view_choices() {
+    let mut editor = crate::editor::Editor::new(None);
+    editor.timeline.tool = Tool::Paint;
+    let options = &mut editor.timeline.options;
+    options.show_wave = false;
+    options.show_clips = false;
+    options.keep_playhead = false;
+    options.follow = false;
+    options.guide_diff = Some("easy.osu".into());
+    editor.new_project();
+    let options = &editor.timeline.options;
+    assert_eq!(editor.timeline.tool, Tool::Paint);
+    assert!(!options.show_wave && !options.show_clips && !options.keep_playhead);
+    assert!(options.follow);
+    assert_eq!(options.guide_diff, None);
 }

@@ -546,8 +546,8 @@ fn pending_import_rows_in_rack_are_non_interactive() {
 #[test]
 fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
     let mut fixture = Fixture::new(1);
-    fixture.timeline.model_ready = true;
-    fixture.timeline.runtime_ready = true;
+    fixture.timeline.stem.model_ready = true;
+    fixture.timeline.stem.runtime_ready = true;
     let mut h = harness(fixture);
     h.step();
     h.get_by_label("Stem").click();
@@ -559,7 +559,7 @@ fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
 
     // Without the model the menu points to App settings, and importing still works.
     let mut fixture = Fixture::new(1);
-    fixture.timeline.runtime_ready = true;
+    fixture.timeline.stem.runtime_ready = true;
     let mut h = harness(fixture);
     h.step();
     h.get_by_label("Stem").click();
@@ -576,9 +576,9 @@ fn stem_button_offers_to_separate_or_import_when_there_is_no_stem() {
 #[test]
 fn stem_menu_shows_a_running_separation_and_cancels_it() {
     let mut fixture = Fixture::new(1);
-    fixture.timeline.model_ready = true;
-    fixture.timeline.runtime_ready = true;
-    fixture.timeline.separating = true;
+    fixture.timeline.stem.model_ready = true;
+    fixture.timeline.stem.runtime_ready = true;
+    fixture.timeline.stem.separating = true;
     let mut h = harness(fixture);
     h.step();
     h.get_by_label("Stem").click();
@@ -609,7 +609,7 @@ fn stem_menu_shows_a_running_separation_and_cancels_it() {
 #[test]
 fn stem_menu_explains_a_missing_runtime() {
     let mut fixture = Fixture::new(1);
-    fixture.timeline.model_ready = true;
+    fixture.timeline.stem.model_ready = true;
     let mut h = harness(fixture);
     h.step();
     h.get_by_label("Stem").click();

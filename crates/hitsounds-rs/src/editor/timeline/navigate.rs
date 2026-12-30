@@ -480,7 +480,7 @@ impl Timeline {
 
     fn seek_snapped(&mut self, view: &ProjectView, time: f64, emit: Emit<'_>) {
         seek(emit, time);
-        if self.follow {
+        if self.options.follow {
             self.jump(view, time as Ms);
         }
     }

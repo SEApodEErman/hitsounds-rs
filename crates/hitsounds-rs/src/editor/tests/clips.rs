@@ -98,13 +98,13 @@ fn selected_hits_become_a_pattern_with_a_clip() {
     assert_eq!(h.state().acts, [EditorAction::MakePattern]);
     let mut editor = crate::editor::Editor::new(None);
     editor.timeline = std::mem::take(&mut h.state_mut().timeline);
-    editor.timeline.show_clips = false;
+    editor.timeline.options.show_clips = false;
     let intents = act(h.state_mut(), &mut editor, EditorAction::MakePattern);
     assert!(
         matches!(intents.as_slice(), [Intent::Job(Job::Edit(_))]),
         "one undo step"
     );
-    assert!(editor.timeline.show_clips);
+    assert!(editor.timeline.options.show_clips);
     assert_eq!(
         editor.timeline.clips.active,
         Some(h.state().view.project.patterns[0].id)
@@ -519,7 +519,7 @@ fn the_clips_strip_hides_and_a_new_pattern_brings_it_back() {
     let mut editor = crate::editor::Editor::new(None);
     act(&mut fixture, &mut editor, EditorAction::ClipsStrip);
     assert!(!editor.status(&fixture.view).clips);
-    fixture.timeline.show_clips = editor.timeline.show_clips;
+    fixture.timeline.options.show_clips = editor.timeline.options.show_clips;
     let h = harness(fixture);
     assert_eq!(h.state().geometry().clips.height(), 0.0, "hidden");
     let mut fixture = with_clip();
@@ -1181,7 +1181,7 @@ fn clip_box_scrolls_and_keeps_its_first_corner() {
 fn clip_left_grip_scrolls_back_and_preserves_phase() {
     let mut f = with_clips(&[(6000, 7000)]);
     f.timeline.viewport.left = 800.0;
-    f.timeline.follow = false;
+    f.timeline.options.follow = false;
     let mut h = harness(f);
     h.run_steps(2);
     let y = strip_row(&h, 0, 1);
