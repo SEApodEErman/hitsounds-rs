@@ -1252,384 +1252,52 @@ mod tests {
         }
     }
 
-    /// v1.1.0 (D-154 to D-161): a 1.0.0 install, installed or portable, updates to it.
-    #[test]
-    fn a_v1_install_moves_on_to_v1_1() {
-        let v1_1 = both("1.1.0");
-        let v1 = both("1.0.0");
-        let releases = [
-            release("v1.1.0", false, &[&v1_1[0], &v1_1[1]]),
-            release("v1.0.0", false, &[&v1[0], &v1[1]]),
-        ];
-        for install in [Install::Installed, Install::Portable] {
-            assert_eq!(pick(&releases, "1.0.0", install).as_deref(), Some("1.1.0"));
-            assert_eq!(pick(&releases, "1.1.0", install), None);
-        }
+    /// Every stable release, oldest first. Add each new one at the end.
+    const STABLE_RELEASES: [&str; 10] = [
+        "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.3.2", "1.4.0", "1.5.0", "1.5.1", "1.5.5",
+    ];
+
+    /// 1.2.0 was the first release with a macOS and a Linux package, so the first one a
+    /// build there hears about (D-169, D-170).
+    fn has_packages(version: &str) -> bool {
+        Version::parse(version).unwrap() >= Version::new(1, 2, 0)
     }
 
-    /// v1.2.0 (D-150 to D-172): a 1.1.0 install, installed or portable, updates to it.
-    /// It is the first release with a macOS and a Linux package, so a build there
-    /// hears about it too (D-169, D-170).
-    #[test]
-    fn a_v1_1_install_moves_on_to_v1_2() {
-        let v1_2 = both("1.2.0");
-        let v1_1 = both("1.1.0");
-        let version = Version::parse("1.2.0").unwrap();
-        let (mac, linux) = (
-            notice_asset("macos", "aarch64", &version),
-            notice_asset("linux", "x86_64", &version),
-        );
-        let releases = [
-            release(
-                "v1.2.0",
-                false,
-                &[&v1_2[0], &v1_2[1], &mac, &linux, SUMS, SUMS_SIGNATURE],
-            ),
-            release("v1.1.0", false, &[&v1_1[0], &v1_1[1]]),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.1.0", install).as_deref(),
-                Some("1.2.0"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.2.0", install), None, "{install:?}");
+    /// A stable release with the files it was published with.
+    fn stable(version: &str) -> Release {
+        let mut assets = both(version).to_vec();
+        if has_packages(version) {
+            let v = Version::parse(version).unwrap();
+            assets.push(notice_asset("macos", "aarch64", &v));
+            assets.push(notice_asset("linux", "x86_64", &v));
+            assets.push(SUMS.into());
+            assets.push(SUMS_SIGNATURE.into());
         }
+        let assets: Vec<&str> = assets.iter().map(String::as_str).collect();
+        release(&format!("v{version}"), false, &assets)
     }
 
-    /// v1.3.0 (D-173 to D-193): a 1.2.0 install on any OS, installed, portable or
-    /// told only, moves on to it.
+    /// An install of each stable release, installed, portable or told only, moves on to
+    /// the next one and stays there.
     #[test]
-    fn a_v1_2_install_moves_on_to_v1_3() {
-        let v1_3 = both("1.3.0");
-        let v1_2 = both("1.2.0");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac3, linux3), (mac2, linux2)) = (assets("1.3.0"), assets("1.2.0"));
-        let releases = [
-            release(
-                "v1.3.0",
-                false,
-                &[&v1_3[0], &v1_3[1], &mac3, &linux3, SUMS, SUMS_SIGNATURE],
-            ),
-            release(
-                "v1.2.0",
-                false,
-                &[&v1_2[0], &v1_2[1], &mac2, &linux2, SUMS, SUMS_SIGNATURE],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.2.0", install).as_deref(),
-                Some("1.3.0"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.3.0", install), None, "{install:?}");
-        }
-    }
-
-    /// v1.3.1 hotfix: a 1.3.0 install on any OS, installed, portable or told only,
-    /// moves on to it.
-    #[test]
-    fn a_v1_3_install_moves_on_to_v1_3_1() {
-        let v1_3_1 = both("1.3.1");
-        let v1_3 = both("1.3.0");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.3.1"), assets("1.3.0"));
-        let releases = [
-            release(
-                "v1.3.1",
-                false,
-                &[
-                    &v1_3_1[0],
-                    &v1_3_1[1],
-                    &mac_new,
-                    &linux_new,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-            release(
-                "v1.3.0",
-                false,
-                &[
-                    &v1_3[0],
-                    &v1_3[1],
-                    &mac_old,
-                    &linux_old,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.3.0", install).as_deref(),
-                Some("1.3.1"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.3.1", install), None, "{install:?}");
-        }
-    }
-
-    /// v1.3.2 patch: a 1.3.1 install on any OS, installed, portable or told only,
-    /// moves on to it.
-    #[test]
-    fn a_v1_3_1_install_moves_on_to_v1_3_2() {
-        let v1_3_2 = both("1.3.2");
-        let v1_3_1 = both("1.3.1");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.3.2"), assets("1.3.1"));
-        let releases = [
-            release(
-                "v1.3.2",
-                false,
-                &[
-                    &v1_3_2[0],
-                    &v1_3_2[1],
-                    &mac_new,
-                    &linux_new,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-            release(
-                "v1.3.1",
-                false,
-                &[
-                    &v1_3_1[0],
-                    &v1_3_1[1],
-                    &mac_old,
-                    &linux_old,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.3.1", install).as_deref(),
-                Some("1.3.2"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.3.2", install), None, "{install:?}");
-        }
-    }
-
-    /// v1.4.0 release: a 1.3.2 install on any OS, installed, portable or told only,
-    /// moves on to it.
-    #[test]
-    fn a_v1_3_2_install_moves_on_to_v1_4_0() {
-        let v1_4_0 = both("1.4.0");
-        let v1_3_2 = both("1.3.2");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.4.0"), assets("1.3.2"));
-        let releases = [
-            release(
-                "v1.4.0",
-                false,
-                &[
-                    &v1_4_0[0],
-                    &v1_4_0[1],
-                    &mac_new,
-                    &linux_new,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-            release(
-                "v1.3.2",
-                false,
-                &[
-                    &v1_3_2[0],
-                    &v1_3_2[1],
-                    &mac_old,
-                    &linux_old,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.3.2", install).as_deref(),
-                Some("1.4.0"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.4.0", install), None, "{install:?}");
-        }
-    }
-
-    /// v1.5.0 release: a 1.4.0 install on any OS, installed, portable or told only,
-    /// moves on to it.
-    #[test]
-    fn a_v1_4_0_install_moves_on_to_v1_5_0() {
-        let v1_5_0 = both("1.5.0");
-        let v1_4_0 = both("1.4.0");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.5.0"), assets("1.4.0"));
-        let releases = [
-            release(
-                "v1.5.0",
-                false,
-                &[
-                    &v1_5_0[0],
-                    &v1_5_0[1],
-                    &mac_new,
-                    &linux_new,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-            release(
-                "v1.4.0",
-                false,
-                &[
-                    &v1_4_0[0],
-                    &v1_4_0[1],
-                    &mac_old,
-                    &linux_old,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.4.0", install).as_deref(),
-                Some("1.5.0"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.5.0", install), None, "{install:?}");
-        }
-    }
-
-    /// v1.5.1 release: a 1.5.0 install on any OS, installed, portable or told only,
-    /// moves on to it.
-    #[test]
-    fn a_v1_5_0_install_moves_on_to_v1_5_1() {
-        let v1_5_1 = both("1.5.1");
-        let v1_5_0 = both("1.5.0");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.5.1"), assets("1.5.0"));
-        let releases = [
-            release(
-                "v1.5.1",
-                false,
-                &[
-                    &v1_5_1[0],
-                    &v1_5_1[1],
-                    &mac_new,
-                    &linux_new,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-            release(
-                "v1.5.0",
-                false,
-                &[
-                    &v1_5_0[0],
-                    &v1_5_0[1],
-                    &mac_old,
-                    &linux_old,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.5.0", install).as_deref(),
-                Some("1.5.1"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.5.1", install), None, "{install:?}");
-        }
-    }
-
-    /// v1.5.5 release: a 1.5.1 install on any OS, installed, portable or told only,
-    /// moves on to it.
-    #[test]
-    fn a_v1_5_1_install_moves_on_to_v1_5_5() {
-        let v1_5_5 = both("1.5.5");
-        let v1_5_1 = both("1.5.1");
-        let assets = |v: &str| {
-            let version = Version::parse(v).unwrap();
-            (
-                notice_asset("macos", "aarch64", &version),
-                notice_asset("linux", "x86_64", &version),
-            )
-        };
-        let ((mac_new, linux_new), (mac_old, linux_old)) = (assets("1.5.5"), assets("1.5.1"));
-        let releases = [
-            release(
-                "v1.5.5",
-                false,
-                &[
-                    &v1_5_5[0],
-                    &v1_5_5[1],
-                    &mac_new,
-                    &linux_new,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-            release(
-                "v1.5.1",
-                false,
-                &[
-                    &v1_5_1[0],
-                    &v1_5_1[1],
-                    &mac_old,
-                    &linux_old,
-                    SUMS,
-                    SUMS_SIGNATURE,
-                ],
-            ),
-        ];
-        for install in [Install::Installed, Install::Portable, Install::Notify] {
-            assert_eq!(
-                pick(&releases, "1.5.1", install).as_deref(),
-                Some("1.5.5"),
-                "{install:?}"
-            );
-            assert_eq!(pick(&releases, "1.5.5", install), None, "{install:?}");
+    fn a_stable_install_moves_on_to_the_next_release() {
+        for pair in STABLE_RELEASES.windows(2) {
+            let [current, next] = pair else {
+                unreachable!("windows of two")
+            };
+            let releases = [stable(next), stable(current)];
+            let mut installs = vec![Install::Installed, Install::Portable];
+            if has_packages(next) {
+                installs.push(Install::Notify);
+            }
+            for install in installs {
+                assert_eq!(
+                    pick(&releases, current, install).as_deref(),
+                    Some(*next),
+                    "{current}, {install:?}"
+                );
+                assert_eq!(pick(&releases, next, install), None, "{next}, {install:?}");
+            }
         }
     }
 
