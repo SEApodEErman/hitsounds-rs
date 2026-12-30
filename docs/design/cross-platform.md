@@ -77,7 +77,7 @@ and a double-click zooms. **Unverified** on a real Mac: the button placement at
 and drops under the pointer.
 - **File dialogs** run on the UI thread off Windows (`file_dialog.rs`, 17.9).
 - **Quit:** `take_quit_request` (macOS) reports Cmd+Q and the app, Dock or menu Quit,
-  which `app.rs` routes through `request_exit` (17.9).
+  which `app/quit.rs` routes through `request_exit` (17.9).
 - **File paste (D-124):** `watch_paste` sees Cmd/Ctrl+V in egui's input (egui-winit
   sends V's release but not its press, and `Event::Paste` only when there is text) and
   reads the clipboard's files through `arboard`: NSPasteboard file URLs on macOS,
@@ -295,7 +295,7 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
   menu/sheet fixed labels use `⌘Q` / `⌘C` / `⌘X` / `⌘V` (`Alt+F4` / `Ctrl+…`
   elsewhere), and `Binding::reserved_for(true)` additionally reserves `⌘H`, `⌥⌘H`,
   `⌘M` and `⌘Q`.
-- `app.rs` uses `shortcuts::encore_binding().pressed(i)`, matching both `Ctrl` and `Command`
+- `app/pressed_shortcut.rs` uses `shortcuts::encore_binding().pressed(i)`, matching both `Ctrl` and `Command`
   on `Ctrl/Cmd+Shift+Alt+H`.
 - The shortcut search in App settings (D-161) uses `Binding::matches_search`: the text
   on screen, the stored form (`Ctrl+Shift+Z`) and, from two letters on, the modifier
@@ -393,7 +393,7 @@ place (`platform::macos::registered_osu_install`). The plan is kept for the reco
   a quit has to wait (`platform::set_quit_blocked`: unsaved changes or a running job,
   `Studio::quit_blocked`). With nothing to wait for the method answers
   `NSTerminateNow`, so a logout or restart goes on. Otherwise it answers
-  `NSTerminateLater` and asks the app to close, and `app.rs` calls `request_exit`, so
+  `NSTerminateLater` and asks the app to close, and `app/quit.rs` calls `request_exit`, so
   the save prompt (D-131) comes first.
   - *Leaving.* An approved exit (Discard, or a save that succeeded) goes the normal
     way: `depart` sends `ViewportCommand::Close`, eframe ends its loop, `Worker::drop`

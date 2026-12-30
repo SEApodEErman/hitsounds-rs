@@ -1,5 +1,9 @@
 use super::*;
-use std::path::{Path, PathBuf};
+use eframe::egui::{Event, Key, Modifiers};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 fn make_synthetic_project(root: &Path) -> PathBuf {
     let mapset = root.join("1 A - B");

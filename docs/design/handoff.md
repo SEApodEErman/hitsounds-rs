@@ -62,7 +62,7 @@ Current state:
   written file landed in the mapset, and the editor's layer strip did not list it.
   **Not checked** in osu! or with Hitsound Copier since D-214 changed its stack leniency
   and combos.
-- **Debug-only QA hooks** in `app.rs` and `main.rs`: `HITSOUNDS_RS_QA_INPUT` (a file with
+- **Debug-only QA hooks** in `app/qa_hooks.rs` and `main.rs`: `HITSOUNDS_RS_QA_INPUT` (a file with
   one pointer, key or wheel event per write), `HITSOUNDS_RS_QA_CAPTURE` (a file naming the
   PNG to write) and `HITSOUNDS_RS_QA_SIZE` (`960x600`). They are compiled out of release
   builds.

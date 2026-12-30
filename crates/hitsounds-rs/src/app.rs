@@ -2,34 +2,35 @@
 
 use crate::{
     crash,
-    editor::{Editor, EditorAction, Panel, Tool},
+    editor::{Editor, EditorAction},
     export_view::{ExportPage, Included},
     i18n,
     mapset_picker::{Picker, Purpose, Songs},
     palette::Palette,
-    platform,
-    shortcuts::{self, Shortcut},
-    theme as t, update, views,
+    platform, shortcuts, theme as t, views,
     widgets::{self, Hint},
     worker::{Busy, Job, Snapshot, Worker},
 };
 use eframe::egui::{
-    self, ColorImage, Context, Event, IconData, Key, Modifiers, TextureFilter, TextureHandle,
-    TextureOptions, ViewportCommand,
+    self, ColorImage, Context, IconData, TextureFilter, TextureHandle, TextureOptions,
+    ViewportCommand,
 };
-use hs_core::{ChannelId, project::Monitor};
-use hs_session::{
-    Clock, Transport,
-    separation::{SeparatedStem, Separation, Stage},
-};
-use std::{
-    sync::{Arc, atomic::Ordering},
-    time::Duration,
-};
+use hs_core::ChannelId;
+use hs_session::{Clock, Transport, separation::SeparatedStem};
+use std::time::Duration;
 
 mod dispatch;
+mod drum_separation;
 mod frame;
+mod pressed_shortcut;
+#[cfg(debug_assertions)]
+mod qa_hooks;
+mod quit;
 mod replies;
+mod watch;
+
+use drum_separation::Running;
+pub use drum_separation::SeparationCard;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dialog {
@@ -132,20 +133,6 @@ pub struct Toast {
     pub warning: bool,
     pub since: f64,
     pub action: Option<ToastAction>,
-}
-
-/// A drum separation on its own thread (D-72) and what its progress card shows.
-struct Running {
-    job: Separation,
-    /// When segments started, for the time estimate.
-    segments_from: Option<f64>,
-}
-
-/// What the separation progress card shows.
-pub struct SeparationCard {
-    pub fraction: f32,
-    pub detail: String,
-    pub cancelling: bool,
 }
 
 enum Departure {
@@ -387,29 +374,6 @@ impl Studio {
         });
     }
 
-    fn start_separation(
-        &mut self,
-        request: hs_session::separation::Request,
-        ctx: &Context,
-        now: f64,
-    ) {
-        let repaint = ctx.clone();
-        match Separation::start(request, Arc::new(move || repaint.request_repaint())) {
-            Ok(job) => {
-                self.separation = Some(Running {
-                    job,
-                    segments_from: None,
-                });
-                self.toast = None;
-            }
-            Err(e) => self.announce(
-                i18n::tf("app-separation-failed", &[("detail", e.to_string().into())]),
-                true,
-                now,
-            ),
-        }
-    }
-
     /// D-124: files from Explorer, dragged over the window, dropped on it, or pasted
     /// with Ctrl+V, go to the editor, which knows its rows and folders.
     fn take_files(
@@ -478,92 +442,6 @@ impl Studio {
         }
     }
 
-    /// D-121: the model script runs outside the app, so once it was written look for
-    /// its file every two seconds, until that file is the model in use.
-    fn poll_made_model(&mut self, ctx: &Context, now: f64) {
-        let (Some(state), Some(at)) = (self.state.as_mut(), self.made_model_at) else {
-            return;
-        };
-        if state.made_model.is_some() && state.settings.separation_model == state.made_model {
-            self.made_model_at = None;
-            return;
-        }
-        if now >= at {
-            self.made_model_at = Some(now + 2.0);
-            let made = crate::worker::made_model();
-            if made != state.made_model {
-                state.made_model = made;
-                ctx.request_repaint();
-            }
-        }
-        ctx.request_repaint_after(Duration::from_secs(2));
-    }
-
-    /// Picks up a finished separation and hands it to the worker when it is free.
-    fn poll_separation(&mut self, now: f64) {
-        if let Some(running) = self.separation.as_mut() {
-            if let Some(Stage::Separating(p)) = running.job.stage()
-                && p.total > 0
-            {
-                running.segments_from.get_or_insert(now);
-            }
-            if let Some(result) = running.job.take_result() {
-                let cancelled = running.job.cancelling();
-                self.separation = None;
-                match result {
-                    Ok(stem) => self.separated = Some(Box::new(stem)),
-                    Err(_) if cancelled => {
-                        self.announce(i18n::t("app-separation-cancelled"), false, now)
-                    }
-                    Err(error) => self.announce(error, true, now),
-                }
-            }
-        }
-        if self.separated.is_some() && self.ready() {
-            let stem = self.separated.take().expect("checked above");
-            if let Some(export) = self.export.as_mut() {
-                export.invalidate();
-            }
-            self.start(Job::ApplySeparation(stem), now);
-        }
-    }
-
-    fn separation_card(&self, now: f64) -> Option<SeparationCard> {
-        let running = self.separation.as_ref()?;
-        let stage = running.job.stage()?;
-        let detail = match stage {
-            Stage::Preparing => i18n::t("app-separation-preparing"),
-            Stage::Separating(p) if p.total > 0 => {
-                let args = [
-                    ("segment", (p.done + 1).min(p.total).into()),
-                    ("total", p.total.into()),
-                ];
-                match running.segments_from.filter(|_| p.done > 0) {
-                    Some(from) => {
-                        let left = (now - from) / p.done as f64 * (p.total - p.done) as f64;
-                        if left < 60.0 {
-                            i18n::tf("app-separation-segment-soon", &args)
-                        } else {
-                            let [segment, total] = args;
-                            i18n::tf(
-                                "app-separation-segment-minutes",
-                                &[segment, total, ("minutes", (left / 60.0).ceil().into())],
-                            )
-                        }
-                    }
-                    None => i18n::tf("app-separation-segment", &args),
-                }
-            }
-            Stage::Separating(_) => i18n::t("app-separation-starting"),
-            Stage::Writing => i18n::t("app-separation-writing"),
-        };
-        Some(SeparationCard {
-            fraction: stage.fraction(),
-            detail,
-            cancelling: running.job.cancelling(),
-        })
-    }
-
     fn worker_lost(&mut self, now: f64) {
         self.offline = true;
         self.busy = None;
@@ -593,212 +471,6 @@ impl Studio {
                 self.preview_in_flight = true;
             } else {
                 self.busy = Some(busy);
-            }
-        }
-    }
-
-    fn request_departure(&mut self, departure: Departure, ctx: &Context, now: f64) {
-        if self.active().is_some_and(|p| p.dirty) {
-            self.pending_departure = Some(departure);
-            self.dialog = Some(Dialog::Confirm);
-        } else {
-            self.depart(departure, ctx, now);
-        }
-    }
-
-    fn depart(&mut self, departure: Departure, ctx: &Context, now: f64) {
-        match departure {
-            // A new project starts by choosing its mapset in the picker (D-82).
-            Departure::Job(job) if matches!(*job, Job::Create) => {
-                self.open_picker(Purpose::Create, ctx)
-            }
-            Departure::Job(job) => self.start(*job, now),
-            Departure::Exit => {
-                self.approve_exit();
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-        }
-    }
-
-    /// Records that the user approved closing the app so shutdown may remove the
-    /// recovery copy (D-131).
-    ///
-    /// This runs inside an egui frame, so it must not reply to a macOS quit that is
-    /// waiting (Quit, logout, restart): a yes makes AppKit terminate, and its
-    /// `applicationWillTerminate:` would re-enter winit's event handler, which is
-    /// borrowed by this frame, and abort. The close that follows (`depart`, or the
-    /// window's own) ends the event loop normally, the worker shuts down with the exit
-    /// approved, and the waiting quit goes on because the process is gone. Only a refusal
-    /// is ever sent ([`platform::refuse_quit`]).
-    fn approve_exit(&mut self) {
-        self.exit_approved = true;
-        self.worker.approve_exit();
-    }
-
-    /// Whether leaving has to wait for the app: unsaved changes to ask about, or a job
-    /// to let finish (D-131). Closing the window and a macOS quit both go through the
-    /// prompt then; otherwise they just proceed.
-    fn quit_blocked(&self) -> bool {
-        !self.exit_approved && (self.busy.is_some() || self.active().is_some_and(|p| p.dirty))
-    }
-
-    fn handle_exit_requests(&mut self, ctx: &Context, now: f64) {
-        // So macOS can answer a logout without asking the UI thread: with nothing to
-        // wait for, the logout goes on; otherwise the quit comes back as a request here.
-        platform::set_quit_blocked(self.quit_blocked());
-        if self.exit_when_ready && self.busy.is_none() {
-            self.exit_when_ready = false;
-            self.request_exit(ctx, now);
-        }
-        // D-131: Cmd+Q, the macOS app menu's Quit and a logout ask like closing the
-        // window.
-        if platform::take_quit_request() {
-            self.request_exit(ctx, now);
-        }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.exit_approved {
-            if self.quit_blocked() {
-                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                self.request_exit(ctx, now);
-            } else {
-                self.approve_exit();
-            }
-        }
-    }
-
-    fn request_exit(&mut self, ctx: &Context, now: f64) {
-        if self.busy.is_some() {
-            self.exit_when_ready = true;
-        } else {
-            self.request_departure(Departure::Exit, ctx, now);
-        }
-    }
-
-    /// Tells the user once, after a crash ended the last run, where `crash.log` is. It
-    /// stays up until dismissed, like an error. It waits for a quiet moment, so the
-    /// offer to restore the unsaved project that usually follows a crash is not pushed
-    /// aside, and it is gone from disk only once it has been shown.
-    fn watch_crash_notice(&mut self, now: f64) {
-        if self.state.is_none() || self.toast.is_some() || self.dialog.is_some() {
-            return;
-        }
-        let Some(pending) = self.crash_notice.take() else {
-            return;
-        };
-        self.toast = Some(Toast {
-            message: i18n::tf(
-                "app-crash-notice",
-                &[("path", pending.log.display().to_string().into())],
-            ),
-            error: true,
-            warning: false,
-            since: now,
-            action: None,
-        });
-        pending.told();
-    }
-
-    /// D-84: one check after startup, and a toast once an update is downloaded, or on
-    /// macOS and Linux once a newer release is found (D-170). The toast waits for a
-    /// quiet moment: no other toast, dialog or separation.
-    fn watch_updates(&mut self, ctx: &Context, now: f64) {
-        let Some(enabled) = self.state.as_ref().map(|s| s.settings.checks_for_updates()) else {
-            return;
-        };
-        update::set_enabled(enabled);
-        if !self.update_started {
-            self.update_started = true;
-            if enabled {
-                update::check(ctx, Duration::from_secs(5));
-            }
-        }
-        if enabled
-            && !self.update_announced
-            && self.toast.is_none()
-            && self.dialog.is_none()
-            && self.separation.is_none()
-        {
-            let (key, version, action) = match update::status() {
-                update::Status::Ready(ready) => {
-                    ("app-update-ready", ready.version, ToastAction::Update)
-                }
-                update::Status::Available { version, .. } => {
-                    ("update-status-available", version, ToastAction::Available)
-                }
-                _ => return,
-            };
-            self.update_announced = true;
-            self.toast = Some(Toast {
-                message: i18n::tf(key, &[("version", version.into())]),
-                error: false,
-                warning: false,
-                since: now,
-                action: Some(action),
-            });
-        }
-    }
-
-    /// Keeps the scanner in step with the library folders in the settings, and puts its
-    /// listings where every view reads them (D-195). The worker's snapshot is replaced
-    /// on each reply, so this runs every frame.
-    fn poll_library(&mut self, ctx: &Context) {
-        let Some(state) = self.state.as_mut() else {
-            return;
-        };
-        self.library.sync(&state.settings.library, ctx);
-        self.library.poll(ctx);
-        let listings = self.library.listings();
-        if !state
-            .library
-            .as_ref()
-            .is_some_and(|l| Arc::ptr_eq(l, &listings))
-        {
-            state.library = Some(listings);
-        }
-        state.library_status = self.library.status();
-    }
-
-    fn watch(&mut self, ctx: &Context, now: f64) {
-        // Coalesce the multiple filesystem notifications emitted by an editor save
-        // (D-20).
-        const DEBOUNCE: f64 = 0.36;
-        if self
-            .active()
-            .is_some_and(|project| project.mapset_changed.swap(false, Ordering::Relaxed))
-        {
-            self.refresh_at = Some(now + DEBOUNCE);
-            if let Some(export) = self.export.as_mut() {
-                export.invalidate();
-            }
-        }
-        // D-104: a DAW writes a file in several steps, so wait 500 ms for it to settle.
-        if self
-            .active()
-            .is_some_and(|project| project.midi_changed.swap(false, Ordering::Relaxed))
-        {
-            self.midi_check_at = Some(now + 0.5);
-        }
-        if let Some(due) = self.midi_check_at
-            && self.active().is_some()
-            && self.ready()
-            && self.export.is_none()
-        {
-            if now >= due {
-                self.midi_check_at = None;
-                self.start(Job::CheckMidiLinks, now);
-            } else {
-                ctx.request_repaint_after(Duration::from_secs_f64(due - now));
-            }
-        }
-        if let Some(due) = self.refresh_at
-            && self.ready()
-            && self.dialog != Some(Dialog::Confirm)
-            && !self.exit_approved
-        {
-            if now >= due {
-                self.refresh_at = None;
-                self.start(Job::Refresh { automatic: true }, now);
-            } else {
-                ctx.request_repaint_after(Duration::from_secs_f64(due - now));
             }
         }
     }
@@ -862,143 +534,6 @@ impl Studio {
             }
         }
     }
-
-    fn shortcut(&self, ctx: &Context, alt_space: bool) -> Option<Intent> {
-        if self.dialog.is_some()
-            || self.editor.has_modal()
-            || self.editor.is_renaming()
-            || egui::Popup::is_any_open(ctx)
-            || text_has_focus(ctx)
-        {
-            return None;
-        }
-        // Read before `input_mut`: the context lock is not re-entrant.
-        let scale = self.ui_scale();
-        let larger = t::step_scale(ctx, scale, true);
-        let smaller = t::step_scale(ctx, scale, false);
-        let map = shortcuts::current();
-        // D-198: while the Browser has the keyboard, its arrows open and close folders.
-        let browser = self.editor.browser_has_focus();
-        let pressed = |i: &mut egui::InputState, action| map.pressed(i, action);
-        ctx.input_mut(|i| {
-            // `?` stays a fixed second key for the gesture sheet unless a binding uses
-            // it.
-            let question = !map.uses(Key::Questionmark)
-                && i.events
-                    .iter()
-                    .any(|event| matches!(event, Event::Text(text) if text == "?"));
-            if pressed(i, Shortcut::Help) || question {
-                return Some(Intent::Show(Dialog::Help));
-            }
-            if shortcuts::encore_binding().pressed(i) {
-                // D-56: the encore is a visual detail in About and never edits the
-                // project.
-                return Some(Intent::Show(Dialog::Encore));
-            }
-            if pressed(i, Shortcut::Palette) {
-                return Some(Intent::Show(Dialog::Palette));
-            }
-            if pressed(i, Shortcut::Settings) {
-                return Some(Intent::Show(Dialog::Settings));
-            }
-            // D-68: browser-style interface scale keys, saved as an app setting.
-            if pressed(i, Shortcut::ScaleUp) {
-                return larger.map(|s| Intent::Job(Job::UiScale(Some(s))));
-            }
-            if pressed(i, Shortcut::ScaleDown) {
-                return smaller.map(|s| Intent::Job(Job::UiScale(Some(s))));
-            }
-            if pressed(i, Shortcut::ScaleReset) && scale != 1.0 {
-                return Some(Intent::Job(Job::UiScale(None)));
-            }
-            if self.export.is_some() {
-                return i
-                    .consume_key(Modifiers::NONE, Key::Escape)
-                    .then_some(Intent::CloseExport);
-            }
-            if !self.ready() {
-                return None;
-            }
-            if pressed(i, Shortcut::NewProject) {
-                return Some(Intent::Job(Job::Create));
-            }
-            if pressed(i, Shortcut::OpenProject) {
-                return Some(Intent::Job(Job::Open));
-            }
-            let project = self.active()?;
-            if pressed(i, Shortcut::Export) {
-                return Some(Intent::OpenExport);
-            }
-            for panel in Panel::ALL {
-                if pressed(i, panel.action()) {
-                    return Some(Intent::Editor(EditorAction::Toggle(panel)));
-                }
-            }
-            for tool in Tool::ALL {
-                if pressed(i, tool.action()) {
-                    return Some(Intent::Editor(EditorAction::Tool(tool)));
-                }
-            }
-            if pressed(i, Shortcut::ToggleWaveform) {
-                return Some(Intent::Editor(EditorAction::Waveform));
-            }
-            if pressed(i, Shortcut::PreviousBookmark) {
-                return Some(Intent::Editor(EditorAction::PreviousBookmark));
-            }
-            if pressed(i, Shortcut::NextBookmark) {
-                return Some(Intent::Editor(EditorAction::NextBookmark));
-            }
-            if !browser && pressed(i, Shortcut::SeekBack) {
-                return Some(Intent::Editor(EditorAction::StepSnap(-1)));
-            }
-            if !browser && pressed(i, Shortcut::SeekForward) {
-                return Some(Intent::Editor(EditorAction::StepSnap(1)));
-            }
-            // D-191: four snaps at once, as Shift+wheel steps.
-            if pressed(i, Shortcut::SeekBackFar) {
-                return Some(Intent::Editor(EditorAction::StepSnap(-4)));
-            }
-            if pressed(i, Shortcut::SeekForwardFar) {
-                return Some(Intent::Editor(EditorAction::StepSnap(4)));
-            }
-            if project.layer.file.is_some() {
-                if pressed(i, Shortcut::NextIssue) {
-                    return Some(Intent::StepIssue { backwards: false });
-                }
-                if pressed(i, Shortcut::PreviousIssue) {
-                    return Some(Intent::StepIssue { backwards: true });
-                }
-            }
-            if pressed(i, Shortcut::Save) {
-                return Some(Intent::Job(Job::Save));
-            }
-            if pressed(i, Shortcut::CloseProject) {
-                return Some(Intent::Job(Job::Close));
-            }
-            if project.can_redo && pressed(i, Shortcut::Redo) {
-                return Some(Intent::Job(Job::History { redo: true }));
-            }
-            if project.can_undo && pressed(i, Shortcut::Undo) {
-                return Some(Intent::Job(Job::History { redo: false }));
-            }
-            if pressed(i, Shortcut::GoToStart) {
-                return Some(Intent::Editor(EditorAction::GoToStart));
-            }
-            if project.stem_ready && pressed(i, Shortcut::ToggleMonitor) {
-                let source = match project.project.audio.monitor {
-                    Monitor::Original => Monitor::Stems,
-                    Monitor::Stems => Monitor::Original,
-                };
-                return Some(Intent::Job(Job::Monitor(source)));
-            }
-            // D-46: Alt+Space plays and pauses while Space does.
-            let alt_space = alt_space && map.has_plain(Shortcut::PlayPause, Key::Space);
-            if pressed(i, Shortcut::PlayPause) || alt_space {
-                return Some(Intent::TogglePlayback);
-            }
-            None
-        })
-    }
 }
 
 fn text_has_focus(ctx: &Context) -> bool {
@@ -1026,102 +561,13 @@ impl eframe::App for Studio {
         }
         #[cfg(debug_assertions)]
         {
-            let Some(path) = std::env::var_os("HITSOUNDS_RS_QA_INPUT") else {
-                return;
-            };
-            input.focused = true;
-            let mut held = QA_HELD.get();
-            if let Ok(line) = std::fs::read_to_string(&path) {
-                let _ = std::fs::remove_file(&path);
-                let words: Vec<_> = line.split_whitespace().collect();
-                match words.as_slice() {
-                    // Keys held from here on, for a Shift+drag or Ctrl+click: `hold shift`,
-                    // then `hold` alone to let go.
-                    ["hold", names @ ..] => {
-                        held = qa_modifiers(names);
-                        QA_HELD.set(held);
-                    }
-                    [action, x, y] if *action != "key" => {
-                        if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
-                            let pos = egui::pos2(x, y);
-                            input.events.push(Event::PointerMoved(pos));
-                            if *action != "move" {
-                                let button = if action.starts_with("right") {
-                                    egui::PointerButton::Secondary
-                                } else {
-                                    egui::PointerButton::Primary
-                                };
-                                input.events.push(Event::PointerButton {
-                                    pos,
-                                    button,
-                                    pressed: action.ends_with("down"),
-                                    modifiers: held,
-                                });
-                            }
-                        }
-                    }
-                    ["key", name, mods @ ..] => {
-                        let modifiers = held | qa_modifiers(mods);
-                        // egui-winit sends these three as clipboard events, not keys.
-                        match (*name, modifiers.command) {
-                            ("C", true) => input.events.push(Event::Copy),
-                            ("X", true) => input.events.push(Event::Cut),
-                            ("V", true) => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
-                            _ => {
-                                if let Some(key) = Key::from_name(name) {
-                                    held = modifiers;
-                                    for pressed in [true, false] {
-                                        input.events.push(Event::Key {
-                                            key,
-                                            physical_key: Some(key),
-                                            pressed,
-                                            repeat: false,
-                                            modifiers,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Text typed into the focused field, such as a search.
-                    ["type", ..] => {
-                        let text = line.trim_start().trim_start_matches("type").trim();
-                        input.events.push(Event::Text(text.to_owned()));
-                    }
-                    // A file dropped on the window, such as a .mid for the import
-                    // (keysounds.md §12.9).
-                    ["drop", ..] => {
-                        let path = line.trim_start().trim_start_matches("drop").trim();
-                        input.dropped_files.push(egui::DroppedFile {
-                            path: Some(path.into()),
-                            ..Default::default()
-                        });
-                    }
-                    // Ctrl+V's clipboard read (D-124), without a real key press.
-                    ["pastefiles"] => crate::platform::paste_clipboard_files(),
-                    ["wheel", x, y, lines, mods @ ..] => {
-                        if let (Ok(x), Ok(y), Ok(lines)) = (x.parse(), y.parse(), lines.parse()) {
-                            let modifiers = held | qa_modifiers(mods);
-                            held = modifiers;
-                            input.events.push(Event::PointerMoved(egui::pos2(x, y)));
-                            input.events.push(Event::MouseWheel {
-                                unit: egui::MouseWheelUnit::Line,
-                                delta: egui::vec2(0.0, lines),
-                                modifiers,
-                            });
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            input.modifiers = held;
-            ctx.request_repaint_after(Duration::from_millis(16));
+            qa_hooks::input(ctx, input);
         }
     }
 
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
-        qa_capture(ctx);
+        qa_hooks::capture(ctx);
         let now = ctx.input(|i| i.time);
         let hovered = widgets::begin_hints(ctx);
         // cross-platform.md §17.9: off Windows the worker's file dialogs run on this
@@ -1299,72 +745,6 @@ fn restore_notice(report: &hs_export::RestoreReport) -> String {
             ("removed", report.files_removed.into()),
         ],
     )
-}
-
-#[cfg(debug_assertions)]
-thread_local! {
-    /// The modifier keys the QA input hook holds down between events.
-    static QA_HELD: std::cell::Cell<Modifiers> = const { std::cell::Cell::new(Modifiers::NONE) };
-}
-
-/// The modifiers a QA input line names, as egui-winit reports them: Ctrl is also the
-/// command key, except on macOS.
-#[cfg(debug_assertions)]
-fn qa_modifiers(names: &[&str]) -> Modifiers {
-    names.iter().fold(Modifiers::NONE, |held, name| {
-        held | match *name {
-            "ctrl" if cfg!(target_os = "macos") => Modifiers::CTRL,
-            "ctrl" => Modifiers::CTRL | Modifiers::COMMAND,
-            "shift" => Modifiers::SHIFT,
-            "alt" => Modifiers::ALT,
-            _ => Modifiers::NONE,
-        }
-    })
-}
-
-#[cfg(debug_assertions)]
-fn qa_capture(ctx: &Context) {
-    use eframe::icon_data::IconDataExt as _;
-    let Some(trigger) = std::env::var_os("HITSOUNDS_RS_QA_CAPTURE") else {
-        return;
-    };
-    if let Ok(target) = std::fs::read_to_string(&trigger) {
-        let _ = std::fs::remove_file(&trigger);
-        let target = target.trim().to_owned();
-        if !target.is_empty() {
-            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::new(target)));
-        }
-    }
-    ctx.input(|input| {
-        for event in &input.events {
-            if let Event::Screenshot {
-                user_data, image, ..
-            } = event
-                && let Some(target) = user_data
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.downcast_ref::<String>())
-            {
-                let icon = IconData {
-                    rgba: image
-                        .pixels
-                        .iter()
-                        .flat_map(|p| p.to_srgba_unmultiplied())
-                        .collect(),
-                    width: image.size[0] as u32,
-                    height: image.size[1] as u32,
-                };
-                // A QA hook: a bad capture path is reported, not a crash.
-                let written = icon
-                    .to_png_bytes()
-                    .map_err(|e| e.to_string())
-                    .and_then(|png| std::fs::write(target, png).map_err(|e| e.to_string()));
-                if let Err(error) = written {
-                    eprintln!("QA capture to {target:?} failed: {error}");
-                }
-            }
-        }
-    });
 }
 
 #[cfg(test)]

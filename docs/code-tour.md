@@ -66,6 +66,8 @@ Paths in the first table are inside `crates/hitsounds-rs/src/`.
 | MIDI import tab, hitsound import tab | `editor/midi_import_tab.rs`, `editor/hitsound_import_tab.rs` |
 | Export page | `export_view.rs` |
 | Shortcuts and their default keys | `shortcuts.rs` |
+| What an app-wide shortcut does | `app/pressed_shortcut.rs` |
+| Closing the app, and asking about unsaved changes | `app/quit.rs` |
 | Command palette (Ctrl+K) | `palette.rs` |
 | Colours, sizes and fonts; shared controls | `theme.rs`, `widgets.rs` and `widgets/` |
 | Any text | `../locales/en.ftl` and the five other languages beside it |
