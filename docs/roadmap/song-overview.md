@@ -22,7 +22,7 @@ Fixes issue #3 (D-172) and issue #4 (D-194).
 - [x] `AppSettings::overview_lock_playhead` (None = off) with `locks_overview_playhead`
   and `set_overview_lock_playhead`, saved by `Job::OverviewLockPlayhead`.
 - [x] *Song overview* section on the *Editor & Audio* tab with the checkbox; the app
-  copies it into `Timeline::lock_playhead` every frame.
+  copies it into `ViewOptions::lock_playhead` every frame.
 - [x] `Gesture::Browse`: a press or drag centres the view on the pointer's time (or the
   pressed bookmark) without touching the transport.
 - [x] Hint bar reads *Move the view* while locked; strings in all six locales.

@@ -129,7 +129,7 @@ and the title bar at default and compact sizes. The user confirmed Windows 10 wo
   - Timeline: `paint_timeline::note_row` draws an instrument lane as dashes by pitch over
     `Lane::keys`; no pads there. Draw and Paint select instead of placing; a moment is
     grabbed anywhere along its notes (`hit_at`); a drag never moves moments onto a
-    sample row or back; paste sends `AddNotes` (`Timeline::clip_notes`) and skips
+    sample row or back; paste sends `AddNotes` (`HitClipboard::notes`) and skips
     instrument channels in a difficulty.
   - Channel settings: a *Sound* section for instruments (kit, keys, middle C with a
     play button, variant rule, missing-key count; SoundFont preset picker and render
