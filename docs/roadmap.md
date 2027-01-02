@@ -127,7 +127,8 @@ Active and planned milestones live here; each larger planned feature gets its ow
   full level while leaving 32-bit float WAV unclipped (D-219). Empty objects playing a
   Match-hit default hitnormal fallback keep the difficulty's existing greenline volume
   when no Hit Volume curve is drawn, with Direct-export baseline volumes tracked in the
-  manifest across re-exports and previews (D-220). Same project format 5 as 1.5.6. A
+  manifest across re-exports and previews (D-220), plus `zbus` updated to 5.19.3 for
+  RUSTSEC-2026-0752. Same project format 5 as 1.5.6. A
   `1.5.6` install picks it up on every OS (unit test in `update.rs`).
 - [ ] Push `main` and tag `v1.5.7`; the user reviews the drafted notes and publishes.
 
