@@ -34,13 +34,36 @@ pub(super) fn render_slot(
         settings.mixed_format
     };
     let sustained = is_sustained_stem(stem);
+    let float_output = match (single.as_ref(), format) {
+        (_, SampleFormat::WavFloat) => true,
+        (Some(s), SampleFormat::Source) => !s.keysound && s.kind == SourceKind::WavFloat,
+        _ => false,
+    };
+    let copy_candidate = single.as_ref().is_some_and(|s| {
+        let target = if s.keysound && format == SampleFormat::Source && s.kind != SourceKind::Wav16
+        {
+            SampleFormat::Wav16
+        } else {
+            format
+        };
+        s.full_gain && s.kind.copies_as(target)
+    });
     match library.render(mixes) {
         Ok(mut buf) => {
+            // Mapping Tools' SoftLimiterEffect runs before 16-bit PCM and Ogg Vorbis
+            // output when a mix exceeds full scale, leaving 32-bit float WAV unclipped
+            // and untouched copies byte-identical (D-219).
+            if !float_output && !copy_candidate {
+                hs_audio::offline_mix::soft_limit(&mut buf);
+            }
             let fixes = if settings.auto_fix {
                 auto_fix_with(&mut buf, sustained)
             } else {
                 Vec::new()
             };
+            if !float_output && copy_candidate && !fixes.is_empty() {
+                hs_audio::offline_mix::soft_limit(&mut buf);
+            }
             if settings.auto_fix && buf.peak() == 0.0 {
                 out.samples.push(blank_sample(
                     stem,

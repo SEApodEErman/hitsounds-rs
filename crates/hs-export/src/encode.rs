@@ -74,7 +74,8 @@ pub fn extension(format: SampleFormat) -> &'static str {
     }
 }
 
-/// Encodes `buf`. 16-bit WAV and Vorbis clip at full scale; float WAV does not.
+/// Encodes `buf`. 16-bit WAV and Vorbis clamp at full scale (export soft-limits
+/// clipping mixes first, D-219); float WAV keeps values above full scale.
 /// `Source` encodes as 16-bit WAV (the caller resolves it per source first).
 pub fn encode(buf: &AudioBuffer, format: SampleFormat) -> Result<Vec<u8>, String> {
     match format {

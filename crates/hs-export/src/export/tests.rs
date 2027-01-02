@@ -2220,3 +2220,84 @@ fn keysound_paths_are_read_with_either_separator() {
         assert!(!is_keysound(Path::new(path)), "{path}");
     }
 }
+
+#[test]
+fn clipping_mixes_use_soft_limiter_for_pcm_and_ogg_and_stay_unclipped_in_float_wav() {
+    // D-219: summing two loud transients must not peak-normalise the quiet tail down.
+    let mut fixture = Fixture::new();
+    fixture.project.diffs[0].overrides.clear();
+    fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+    fixture.project.export.auto_fix = false;
+    // 100 ms sample: 1 ms hot transient at 0.9, then a 0.25 body (below -9.1 dBFS).
+    let make_hit = |sign: f32| {
+        let mut samples = vec![0.25 * sign; 4410];
+        for s in &mut samples[..44] {
+            *s = 0.9;
+        }
+        AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples,
+        }
+    };
+    fs::write(fixture.root.join("kick.wav"), encode_pcm16(&make_hit(1.0))).unwrap();
+    fs::write(fixture.root.join("layer.wav"), encode_pcm16(&make_hit(0.0))).unwrap();
+    let mut layer = Channel::new(0, "Layer", SampleSet::Drum, Hitsound::Normal);
+    layer.sample = SampleSource::File {
+        path: "layer.wav".into(),
+    };
+    layer.add_event(1000);
+    fixture.project.add_channel(layer);
+    fixture.library.clear();
+
+    // 16-bit PCM WAV: soft-limited to ~-0.1 dBFS at the peak, body stays at 0.25.
+    fixture.project.export.mixed_format = SampleFormat::Wav16;
+    let pcm_plan = fixture.plan();
+    assert!(pcm_plan.problems.is_empty(), "{:?}", pcm_plan.problems);
+    let pcm_file = pcm_plan
+        .samples
+        .iter()
+        .find(|s| s.name.starts_with("drum-hitnormal") && s.mixes.len() == 2)
+        .unwrap();
+    let pcm = hs_audio::decode_bytes(pcm_file.bytes.clone(), "wav").unwrap();
+    let ceiling = (-0.1_f64 / 8.6562).exp() as f32;
+    assert!((pcm.peak() - ceiling).abs() < 1e-3, "peak={}", pcm.peak());
+    assert!(
+        (pcm.samples[200] - 0.25).abs() < 1e-3,
+        "body must not drop: {}",
+        pcm.samples[200]
+    );
+
+    // Ogg Vorbis: soft-limited too, body stays near 0.25 rather than dropping ~6 dB.
+    fixture.project.export.mixed_format = SampleFormat::Ogg;
+    let ogg_plan = fixture.plan();
+    assert!(ogg_plan.problems.is_empty(), "{:?}", ogg_plan.problems);
+    let ogg_file = ogg_plan
+        .samples
+        .iter()
+        .find(|s| s.name.starts_with("drum-hitnormal") && s.mixes.len() == 2)
+        .unwrap();
+    let ogg = hs_audio::decode_bytes(ogg_file.bytes.clone(), "ogg").unwrap();
+    assert!(
+        (ogg.samples[200] - 0.25).abs() < 0.02,
+        "ogg body must not drop: {}",
+        ogg.samples[200]
+    );
+
+    // 32-bit float WAV: unclipped sum preserved (> 1.0).
+    fixture.project.export.mixed_format = SampleFormat::WavFloat;
+    let float_plan = fixture.plan();
+    assert!(float_plan.problems.is_empty(), "{:?}", float_plan.problems);
+    let float_file = float_plan
+        .samples
+        .iter()
+        .find(|s| s.name.starts_with("drum-hitnormal") && s.mixes.len() == 2)
+        .unwrap();
+    let float = hs_audio::decode_bytes(float_file.bytes.clone(), "wav").unwrap();
+    assert!(
+        (float.peak() - 1.8).abs() < 1e-2,
+        "float WAV keeps unclipped peak: {}",
+        float.peak()
+    );
+    assert!((float.samples[200] - 0.25).abs() < 1e-3);
+}

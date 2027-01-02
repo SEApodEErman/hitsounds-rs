@@ -46,6 +46,7 @@ Ported so far:
 |---|---|
 | `crates/hs-core/src/packing.rs` (priority resolution, `CustomIndex` fits/merge/optimize, index matching) | `Mapping_Tools.Core/HitsoundStuff/SamplePackage.cs`, `CustomIndex.cs`, `Tools/HitsoundStudio/HitsoundStudioEngine.cs` |
 | `crates/osu-format/src/timing.rs` (`TimingPointChange` merge semantics) | `Mapping_Tools.Core/BeatmapHelper/TimingPointChange.cs` |
+| `crates/hs-audio/src/offline_mix.rs` (`soft_limit` transfer curve) | `Mapping_Tools.Core/Audio/Effects/SoftLimiterEffect.cs` |
 
 ## Demucs
 

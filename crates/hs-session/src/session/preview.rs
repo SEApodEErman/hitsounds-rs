@@ -136,7 +136,7 @@ impl Session {
             self.slider_plays = slider_plays;
         }
         self.playback
-            .set_schedule(preview, &mut self.library, shown.export.auto_fix);
+            .set_schedule(preview, &mut self.library, &shown.export);
         self.refresh_pattern_loop();
     }
 

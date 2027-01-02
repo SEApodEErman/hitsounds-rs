@@ -1550,10 +1550,15 @@ mod tests {
 
     #[test]
     fn a_clip_normalised_mix_keeps_its_relative_gains() {
-        // Loud enough to clip, so `mix` scales both down equally (0.93 / 0.93 in the
-        // planning example).
+        // Published maps sometimes peak-normalise a clipping mix, scaling both parts down
+        // equally (0.93 / 0.93 in the planning example, findings §14).
         let (a1, b1) = (hit(4, 300, 300.0, 0.9), hit(5, 300, 1200.0, 0.9));
-        let both = mix(&[(&a1, 1.0), (&b1, 1.0)]).unwrap();
+        let mut both = mix(&[(&a1, 1.0), (&b1, 1.0)]).unwrap();
+        let peak = both.peak();
+        assert!(peak > 1.0);
+        for s in &mut both.samples {
+            *s /= peak;
+        }
         assert!(both.peak() <= 1.0);
         let a = analysis(&[a1, b1, both]);
         let got = mix_gains(&a, 2);

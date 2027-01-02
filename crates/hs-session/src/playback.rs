@@ -6,7 +6,7 @@ use hs_audio::{
     SKIN_DEFAULT_VOICES, Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
 };
 use hs_core::packing::{Source, SourceMix};
-use hs_core::project::Monitor;
+use hs_core::project::{ExportSettings, Monitor, SampleFormat};
 use hs_export::{SampleLibrary, auto_fix_with};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
@@ -133,7 +133,7 @@ pub struct Clock {
     pub length_ms: f64,
 }
 
-type RenderKey = (BTreeSet<SourceMix>, bool, bool);
+type RenderKey = (BTreeSet<SourceMix>, bool, bool, bool);
 type Renders = HashMap<RenderKey, (u64, Result<Arc<AudioBuffer>, String>)>;
 
 /// Bound the in-memory preview render cache so long editing sessions with many
@@ -326,7 +326,7 @@ impl Playback {
         &mut self,
         preview: Result<Vec<hs_export::PreviewHit>, hs_core::packing::PackingError>,
         library: &mut SampleLibrary,
-        fix: bool,
+        export: &ExportSettings,
     ) {
         self.preview_warnings.clear();
         self.cut_short.clear();
@@ -346,7 +346,7 @@ impl Playback {
         if self.engine.is_err() {
             return;
         }
-        let schedule = self.render_schedule(hits, library, fix);
+        let schedule = self.render_schedule(hits, library, export);
         self.cut_short = hs_audio::cut_short(&schedule)
             .into_iter()
             .map(|time| time.round() as hs_core::Ms)
@@ -367,7 +367,7 @@ impl Playback {
         &mut self,
         hits: Vec<hs_export::PreviewHit>,
         library: &mut SampleLibrary,
-        fix: bool,
+        export: &ExportSettings,
     ) -> Vec<Scheduled> {
         let Ok(engine) = &self.engine else {
             return Vec::new();
@@ -379,9 +379,23 @@ impl Playback {
         for hit in hits {
             for sound in hit.sounds {
                 let sustained = sound.end_ms.is_some();
-                let do_fix = fix && sound.generated;
+                let do_fix = export.auto_fix && sound.generated;
+                let audible = sound
+                    .content
+                    .iter()
+                    .filter(|m| m.source != Source::Silent)
+                    .count();
+                let do_limit = sound.generated
+                    && if audible <= 1 {
+                        matches!(
+                            export.single_format,
+                            SampleFormat::Wav16 | SampleFormat::Ogg
+                        )
+                    } else {
+                        export.mixed_format != SampleFormat::WavFloat
+                    };
                 let max_voices = voice_limit(&sound.content);
-                let key = (sound.content, do_fix, sustained);
+                let key = (sound.content, do_fix, do_limit, sustained);
                 let result =
                     if let Some((last_gen, cached)) = self.renders.get_mut(&key) {
                         *last_gen = epoch;
@@ -389,6 +403,16 @@ impl Playback {
                     } else {
                         let rendered = library.render(&key.0).map_err(|e| e.to_string()).and_then(
                             |mut audio| {
+                                if do_limit {
+                                    // Match export's SoftLimiterEffect on 16-bit WAV / OGG (D-219).
+                                    hs_audio::offline_mix::soft_limit(&mut audio);
+                                } else if audio.peak() > 1.0 {
+                                    // BASS converts 32-bit float WAVs to 16-bit on load
+                                    // (findings §10), clamping peaks before channel gain.
+                                    for s in &mut audio.samples {
+                                        *s = s.clamp(-1.0, 1.0);
+                                    }
+                                }
                                 if do_fix && audio.frames() > 0 {
                                     auto_fix_with(&mut audio, sustained);
                                 }
@@ -429,11 +453,11 @@ impl Playback {
         &mut self,
         hits: Vec<hs_export::PreviewHit>,
         library: &mut SampleLibrary,
-        fix: bool,
+        export: &ExportSettings,
         length_ms: f64,
         resume_ms: f64,
     ) -> Result<(), String> {
-        self.lay_loop(hits, library, fix, length_ms, Some(resume_ms))
+        self.lay_loop(hits, library, export, length_ms, Some(resume_ms))
     }
 
     /// Replaces the sound of the loop playing after an edit of its own pattern
@@ -442,10 +466,10 @@ impl Playback {
         &mut self,
         hits: Vec<hs_export::PreviewHit>,
         library: &mut SampleLibrary,
-        fix: bool,
+        export: &ExportSettings,
         length_ms: f64,
     ) -> Result<(), String> {
-        self.lay_loop(hits, library, fix, length_ms, None)
+        self.lay_loop(hits, library, export, length_ms, None)
     }
 
     /// [`Self::start_loop`] with `Some(resume_ms)`, [`Self::refresh_loop`] with `None`.
@@ -453,7 +477,7 @@ impl Playback {
         &mut self,
         hits: Vec<hs_export::PreviewHit>,
         library: &mut SampleLibrary,
-        fix: bool,
+        export: &ExportSettings,
         length_ms: f64,
         restart: Option<f64>,
     ) -> Result<(), String> {
@@ -464,7 +488,7 @@ impl Playback {
         if restart.is_none() && self.loop_state().is_none() {
             return Err("No pattern loop is playing.".into());
         }
-        let schedule = self.render_schedule(hits, library, fix);
+        let schedule = self.render_schedule(hits, library, export);
         let engine = self.engine.as_ref().map_err(Clone::clone)?;
         let mut looping = self.looping.lock().unwrap_or_else(|e| e.into_inner());
         let commands = loop_commands(&mut looping, schedule, length_ms, restart)

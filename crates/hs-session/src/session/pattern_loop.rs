@@ -27,9 +27,9 @@ impl Session {
     ) -> Result<(), String> {
         let resume = self.playback.clock().position_ms;
         let (hits, state) = self.pattern_loop_hits(pattern, bpm_at_ms)?;
-        let fix = self.shown().export.auto_fix;
+        let export = self.shown().export.clone();
         self.playback
-            .start_loop(hits, &mut self.library, fix, state.length_ms, resume)?;
+            .start_loop(hits, &mut self.library, &export, state.length_ms, resume)?;
         self.pattern_loop = Some(state);
         Ok(())
     }
@@ -63,10 +63,10 @@ impl Session {
         }
         match self.pattern_loop_hits(state.pattern, state.at_ms) {
             Ok((hits, fresh)) => {
-                let fix = self.shown().export.auto_fix;
+                let export = self.shown().export.clone();
                 if self
                     .playback
-                    .refresh_loop(hits, &mut self.library, fix, fresh.length_ms)
+                    .refresh_loop(hits, &mut self.library, &export, fresh.length_ms)
                     .is_ok()
                 {
                     self.pattern_loop = Some(fresh);

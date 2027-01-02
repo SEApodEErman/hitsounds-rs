@@ -482,8 +482,8 @@ stable plays them; stable's rules are §1 and §2.
   noise), and at least 29 % for files that weren't mixes. The importer's split
   (D-140) found four mixes among the 16 sounds, each two whistles at about equal
   gain, with 3 to 4 % left over. One mix had both parts at
-  0.93, which is peak normalisation of a mix that would clip (`hs_audio::mix` does the
-  same). The other had parts at 1.31 and 0.90, so a part can sit louder in a mix than
+  0.93, which is peak normalisation of a mix that would clip (`hs_audio::offline_mix::mix`
+  used to peak-normalise too before D-219 switched to Mapping Tools' soft limiter). The other had parts at 1.31 and 0.90, so a part can sit louder in a mix than
   in its solo file.
 - **The plain hitnormal is mostly the skin's.** 255 edges played the skin's
   `soft-hitnormal` (no file for their index), the sound every object makes. Five played

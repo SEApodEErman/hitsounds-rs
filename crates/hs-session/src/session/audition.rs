@@ -115,7 +115,8 @@ impl Session {
             parts.push(part);
         }
         let inputs: Vec<(&hs_audio::AudioBuffer, f32)> = parts.iter().map(|p| (p, 0.8)).collect();
-        let mixed = hs_audio::offline_mix::mix(&inputs).map_err(err)?;
+        let mut mixed = hs_audio::offline_mix::mix(&inputs).map_err(err)?;
+        hs_audio::offline_mix::soft_limit(&mut mixed);
         self.playback.audition(&mixed, 1.0)
     }
 
