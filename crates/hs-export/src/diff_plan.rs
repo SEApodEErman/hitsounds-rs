@@ -56,22 +56,31 @@ impl DiffPlan {
     ) -> Self {
         // The volume envelope scales each hit's greenline, never the mix (D-44).
         let envelope = project.volume_for(profile);
+        let default_hitnormal = &project.export.default_hitnormal;
         let mut resolved: Vec<ResolvedPackage> = packing::packages_for(project, &projection)
             .iter()
-            .map(|p| match p.target {
-                Target::Edge(i) => packing::resolve(
-                    p,
-                    &project.export.default_hitnormal,
-                    timeline.edges[i].point_set,
-                ),
-                Target::Tick(i) => {
-                    let set = bodies
-                        .get(&timeline.ticks[i].object)
-                        .map_or(SampleSet::Auto, |b| b.sample_set);
-                    packing::resolve_tick(p, set)
+            .map(|p| {
+                let mut r = match p.target {
+                    Target::Edge(i) => {
+                        packing::resolve(p, default_hitnormal, timeline.edges[i].point_set)
+                    }
+                    Target::Tick(i) => {
+                        let set = bodies
+                            .get(&timeline.ticks[i].object)
+                            .map_or(SampleSet::Auto, |b| b.sample_set);
+                        packing::resolve_tick(p, set)
+                    }
+                };
+                // Empty objects playing the default hitnormal at Match-hit volume keep
+                // the difficulty's existing greenline volume when no Hit Volume curve
+                // is drawn, instead of jumping to 100 % (D-220).
+                if p.default_hitnormal
+                    && default_hitnormal.fixed_volume().is_none()
+                    && envelope.is_empty()
+                    && let Some(vol) = timeline.point_volume_at(p.time)
+                {
+                    r.volume = vol;
                 }
-            })
-            .map(|mut r| {
                 // Read where stable reads the hit's greenline: edges at +5 ms, ticks at
                 // +2 ms, so a point just after an object still sets it (D-171).
                 r.volume = match r.target {

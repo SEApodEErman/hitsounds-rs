@@ -64,9 +64,7 @@ fn slider_diff_fixture() -> Fixture {
                 combo_number: 0,
             },
         ],
-        ticks: Vec::new(),
-        redlines: Vec::new(),
-        sample_sets: Vec::new(),
+        ..Default::default()
     };
     let profile = &f.view.project.diffs[0];
     let projection = hs_core::projection::project(&f.view.project, profile, &timeline);
@@ -353,7 +351,7 @@ fn objects_precomputes_slider_lookups_and_visuals() {
                 combo_number: 0,
             },
         ],
-        ticks: Vec::new(),
+        ..Default::default()
     };
     let proj = hs_core::projection::project(&project, &project.diffs[0], &tl);
     let mut layer = Layer::new(
@@ -433,9 +431,7 @@ fn with_guides(fixture: &mut Fixture) {
     };
     let timeline = |edges: Vec<Edge>| DiffTimeline {
         edges,
-        ticks: Vec::new(),
-        redlines: Vec::new(),
-        sample_sets: Vec::new(),
+        ..Default::default()
     };
     let hard = timeline(vec![
         edge(500, EdgeKind::Circle, 0, 1),

@@ -81,6 +81,11 @@ pub struct DiffTimeline {
     /// SampleSet` for a point that says 0), sorted by time (D-91). Empty for the base
     /// layer.
     pub sample_sets: Vec<(f64, SampleSet)>,
+    /// Each timing point's time and clamped volume (`5..=100`), sorted by time, so an
+    /// empty object playing the default hitnormal at Match-hit volume keeps the
+    /// difficulty's own volume when no Hit Volume curve is drawn (D-220). Empty for
+    /// the base layer.
+    pub point_volumes: Vec<(f64, u32)>,
 }
 
 impl DiffTimeline {
@@ -268,6 +273,11 @@ impl DiffTimeline {
             tl.sample_sets.push((0.0, general));
         }
         tl.sample_sets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        tl.point_volumes = points
+            .iter()
+            .map(|p| (p.time, p.volume.clamp(5, 100)))
+            .collect();
+        tl.point_volumes.sort_by(|a, b| a.0.total_cmp(&b.0));
         for i in 0..tl.edges.len() {
             tl.edges[i].point_set = tl.point_set_at(tl.edges[i].time);
         }
@@ -285,6 +295,19 @@ impl DiffTimeline {
             self.sample_sets
                 .first()
                 .map_or(SampleSet::Auto, |&(_, set)| set)
+        }
+    }
+
+    /// The volume the difficulty's timing points give `time`, looked up 5 ms ahead as
+    /// osu! does (findings §1, D-220). `None` when the timeline has no timing points
+    /// (the base layer).
+    pub fn point_volume_at(&self, time: Ms) -> Option<u32> {
+        let t = f64::from(time) + HITSOUND_LOOKAHEAD_MS;
+        let pos = self.point_volumes.partition_point(|&(at, _)| at <= t);
+        if pos > 0 {
+            Some(self.point_volumes[pos - 1].1)
+        } else {
+            self.point_volumes.first().map(|&(_, vol)| vol)
         }
     }
 
@@ -616,7 +639,7 @@ mod tests {
                 beat_length: 500.0,
                 meter: 4,
             }],
-            sample_sets: Vec::new(),
+            ..Default::default()
         }
     }
 

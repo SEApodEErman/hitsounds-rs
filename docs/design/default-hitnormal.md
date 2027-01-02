@@ -54,7 +54,9 @@ bit-identical.
 - **Empty objects**: `DiffProfile::fallback` overrides `Project::fallback`. When
   `FallbackTarget::DefaultHitnormal` applies, empty edges project as `HitKind::Fallback`
   with an explicit `normal_set` (so a `Soft` custom file reaches Normal-set sections
-  too) and `volume.unwrap_or(1.0)` scaled by the master volume envelope (D-44).
+  too). When `volume` is `None` and the Hit Volume envelope is empty, they keep the
+  difficulty's existing greenline volume at `+5 ms` (D-220); otherwise they use
+  `volume.unwrap_or(1.0)` scaled by the master volume envelope (D-44).
 - **Exclusions**: never applies to slider ticks (`resolve_tick`), slider bodies, or
   muted slider ends (D-33). Base preview borrows the first difficulty's sets (D-91).
 - **Smart index filling**:

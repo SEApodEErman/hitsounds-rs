@@ -202,8 +202,7 @@ impl Fixture {
                 time: 750,
                 object: 0,
             }],
-            redlines: Vec::new(),
-            sample_sets: Vec::new(),
+            ..Default::default()
         };
         let profile = &self.view.project.diffs[0];
         let projection = hs_core::projection::project(&self.view.project, profile, &timeline);

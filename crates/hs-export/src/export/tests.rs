@@ -2301,3 +2301,62 @@ fn clipping_mixes_use_soft_limiter_for_pcm_and_ogg_and_stay_unclipped_in_float_w
     );
     assert!((float.samples[200] - 0.25).abs() < 1e-3);
 }
+
+#[test]
+fn default_hitnormal_fallback_keeps_difficulty_volume_until_envelope_or_fixed_is_set() {
+    // D-220: MAP's timing points sit at 75 %. With Match-hit volume and no Hit Volume
+    // curve, empty objects playing the default hitnormal stay at 75 % instead of
+    // jumping to 100 % — including right after a muted 5 % slider end.
+    let mut fixture = custom_default_fixture(false);
+    fixture.project.fallback = hs_core::FallbackTarget::DefaultHitnormal;
+    fixture.project.diffs[0].overrides.clear();
+    fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+    fixture.project.diffs[0].slider_end_mute = Some(hs_core::SliderEndMute {
+        muted: vec![1],
+        ..hs_core::SliderEndMute::default()
+    });
+    let volume_at = |plan: &ExportPlan, time: hs_core::Ms| -> u32 {
+        let doc = OsuDocument::parse(&plan.diffs[0].updated);
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let sounds = edge_sounds(
+            &tl,
+            &doc.hit_objects().unwrap(),
+            &doc.timing_points().unwrap(),
+            general_sample_set(&doc),
+        );
+        let idx = tl.edges.iter().position(|e| e.time == time).unwrap();
+        sounds[idx][0].volume
+    };
+
+    let plan = fixture.plan();
+    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+    // 1000 ms is the kick channel (100 %); 2000 ms is an empty slider head (75 %);
+    // 3000 ms is the muted tail (5 %); 4500 ms is an empty circle (restored to 75 %).
+    assert_eq!(volume_at(&plan, 1000), 100);
+    assert_eq!(volume_at(&plan, 2000), 75);
+    assert_eq!(volume_at(&plan, 3000), 5);
+    assert_eq!(volume_at(&plan, 4500), 75);
+
+    // Fixed volume overrides the map's greenline volume.
+    fixture.project.export.default_hitnormal.volume = Some(0.6);
+    let fixed_plan = fixture.plan();
+    assert!(fixed_plan.problems.is_empty(), "{:?}", fixed_plan.problems);
+    assert_eq!(volume_at(&fixed_plan, 2000), 60);
+    assert_eq!(volume_at(&fixed_plan, 4500), 60);
+
+    // Match-hit volume with a Hit Volume curve follows the curve.
+    fixture.project.export.default_hitnormal.volume = None;
+    fixture.project.volume = hs_core::VolumeEnvelope::new(vec![hs_core::VolumePoint {
+        time: 0,
+        volume: 55,
+        curve: hs_core::Curve::Step,
+    }]);
+    let curved_plan = fixture.plan();
+    assert!(
+        curved_plan.problems.is_empty(),
+        "{:?}",
+        curved_plan.problems
+    );
+    assert_eq!(volume_at(&curved_plan, 2000), 55);
+    assert_eq!(volume_at(&curved_plan, 4500), 55);
+}
