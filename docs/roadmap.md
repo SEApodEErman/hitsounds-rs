@@ -115,10 +115,21 @@ Active and planned milestones live here; each larger planned feature gets its ow
   `mod.rs` split
   into smaller files, and a film-capture build that releases leave out. Same project
   format 5 as 1.5.5. A `1.5.5` install picks it up on every OS (unit test in `update.rs`).
-- [ ] Push `main` and tag `v1.5.6`; the user reviews the drafted notes and publishes, then
-  the wiki is published with `tools/publish-wiki.ps1` (Development page only).
+- [x] Push `main` and tag `v1.5.6`; published.
 - [ ] The tester who reported the drifting playhead confirms it stays right after an hour
   or more.
+
+## v1.5.7 patch
+- [x] Version `1.5.7` (2027-01-02): hotfixes for mixed-sample loudness and custom default
+  hitnormal volume. Merged samples now sum unnormalized in float and run through Mapping
+  Tools' `SoftLimiterEffect` before 16-bit WAV and Ogg Vorbis output (and matching
+  preview) instead of whole-buffer peak normalization, keeping quiet bodies and tails at
+  full level while leaving 32-bit float WAV unclipped (D-219). Empty objects playing a
+  Match-hit default hitnormal fallback keep the difficulty's existing greenline volume
+  when no Hit Volume curve is drawn, with Direct-export baseline volumes tracked in the
+  manifest across re-exports and previews (D-220). Same project format 5 as 1.5.6. A
+  `1.5.6` install picks it up on every OS (unit test in `update.rs`).
+- [ ] Push `main` and tag `v1.5.7`; the user reviews the drafted notes and publishes.
 
 ## Planned milestones
 

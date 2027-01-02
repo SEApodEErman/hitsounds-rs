@@ -1253,9 +1253,9 @@ mod tests {
     }
 
     /// Every stable release, oldest first. Add each new one at the end.
-    const STABLE_RELEASES: [&str; 11] = [
+    const STABLE_RELEASES: [&str; 12] = [
         "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.3.2", "1.4.0", "1.5.0", "1.5.1", "1.5.5",
-        "1.5.6",
+        "1.5.6", "1.5.7",
     ];
 
     /// 1.2.0 was the first release with a macOS and a Linux package, so the first one a
@@ -1373,14 +1373,14 @@ mod tests {
 
     #[test]
     fn notice_packages_are_named_as_the_release_workflow_names_them() {
-        let v = Version::parse("1.5.6").unwrap();
+        let v = Version::parse("1.5.7").unwrap();
         assert_eq!(
             notice_asset("macos", "aarch64", &v),
-            "hitsounds-rs-1.5.6-macos-arm64.dmg"
+            "hitsounds-rs-1.5.7-macos-arm64.dmg"
         );
         assert_eq!(
             notice_asset("linux", "x86_64", &v),
-            "hitsounds-rs-1.5.6-linux-x86_64.AppImage"
+            "hitsounds-rs-1.5.7-linux-x86_64.AppImage"
         );
     }
 
