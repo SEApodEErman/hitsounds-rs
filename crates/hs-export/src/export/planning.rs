@@ -179,6 +179,11 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     // disk a file that only differs in case from one of ours is not (D-166).
     let ours = manifest.owned(mapset, out.inputs.keys().map(String::as_str));
     let direct = settings.write_mode == WriteMode::Direct;
+    if direct {
+        out.volumes
+            .diffs
+            .retain(|file, _| out.inputs.contains_key(file));
+    }
     let foreign: Vec<Foreign> = out
         .inputs
         .keys()

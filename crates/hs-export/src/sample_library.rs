@@ -1,5 +1,6 @@
 //! Loading sample sources and rendering merged sample files.
 
+use crate::encode::SourceKind;
 use crate::file_lookup::Lookup;
 use hs_audio::fx::{FxParams, ProcessStats};
 use hs_audio::{AudioBuffer, conform, decode_file};
@@ -111,6 +112,9 @@ pub struct SampleLibrary {
     /// so a 48 kHz sample mixed into dozens of slots is resampled once, not per mix.
     /// Shaped sources are held to [`MAX_SHAPED`] like `processed`.
     conformed: HashMap<(Source, u16), (Arc<AudioBuffer>, u64)>,
+    /// Cached file classifications (`SourceKind::of_file`) so preview's `slot_handling`
+    /// never re-opens sample files on every edit (D-219).
+    kinds: HashMap<PathBuf, Option<SourceKind>>,
     /// The use clock of the two bounded caches.
     clock: u64,
 }
@@ -127,6 +131,7 @@ impl SampleLibrary {
             cache: HashMap::new(),
             processed: HashMap::new(),
             conformed: HashMap::new(),
+            kinds: HashMap::new(),
             clock: 0,
         }
     }
@@ -163,6 +168,7 @@ impl SampleLibrary {
                 .retain(|s, _| !matches!(s, Source::Skin { .. } | Source::SkinSlider { .. }));
             self.conformed
                 .retain(|(s, _), _| !matches!(s, Source::Skin { .. } | Source::SkinSlider { .. }));
+            self.kinds.clear();
         }
     }
 
@@ -171,6 +177,7 @@ impl SampleLibrary {
         self.cache.clear();
         self.processed.clear();
         self.conformed.clear();
+        self.kinds.clear();
         self.forget_skin_listing();
     }
 
@@ -188,6 +195,8 @@ impl SampleLibrary {
             self.processed.retain(|(p, _), _| p != path);
             self.conformed
                 .retain(|(s, _), _| !matches!(s, Source::File { path: p, .. } if p == path));
+            let resolved = self.resolve_path(path);
+            self.kinds.remove(&resolved);
         } else {
             self.conformed.retain(|(s, _), _| s != &source);
         }
@@ -201,6 +210,19 @@ impl SampleLibrary {
         self.processed.retain(|(p, _), _| p != path);
         self.conformed
             .retain(|(s, _), _| !matches!(s, Source::File { path: p, .. } if p == path));
+        let resolved = self.resolve_path(path);
+        self.kinds.remove(&resolved);
+        self.kinds.remove(path);
+    }
+
+    /// Cached header-only classification of an already-resolved sample path (D-219).
+    pub(crate) fn source_kind(&mut self, resolved: &Path) -> Option<SourceKind> {
+        if let Some(&cached) = self.kinds.get(resolved) {
+            return cached;
+        }
+        let kind = SourceKind::of_file(resolved);
+        self.kinds.insert(resolved.to_path_buf(), kind);
+        kind
     }
 
     /// A file shaped by `fx` and what shaping found (D-203): the decode is cached by
@@ -250,6 +272,7 @@ impl SampleLibrary {
     /// a SoundFont note just rendered) loads on the next try.
     pub fn forget_failures(&mut self) {
         self.cache.retain(|_, loaded| loaded.is_ok());
+        self.kinds.retain(|_, kind| kind.is_some());
         self.forget_skin_listing();
     }
 

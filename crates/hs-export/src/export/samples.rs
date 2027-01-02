@@ -28,11 +28,12 @@ pub enum SlotHandling {
 }
 
 /// Decides [`SlotHandling`] for `mixes` under `settings`, reading at most a WAV header
-/// (never the full audio) so preview and export stay in lockstep (D-26, D-219).
+/// (cached in `library`, never the full audio) so preview and export stay in lockstep
+/// (D-26, D-219).
 pub fn slot_handling(
     mixes: &BTreeSet<SourceMix>,
     settings: &ExportSettings,
-    library: &SampleLibrary,
+    library: &mut SampleLibrary,
 ) -> SlotHandling {
     match single_meta(mixes, library) {
         Some(meta) => meta.handling(settings.single_format),
@@ -220,9 +221,9 @@ fn single_path(
     Some((path, mix.gain_pct == 100 && !shaped, keysound))
 }
 
-fn single_meta(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option<SingleMeta> {
+fn single_meta(mixes: &BTreeSet<SourceMix>, library: &mut SampleLibrary) -> Option<SingleMeta> {
     let (path, full_gain, keysound) = single_path(mixes, library)?;
-    let kind = SourceKind::of_file(&path)?;
+    let kind = library.source_kind(&path)?;
     Some(SingleMeta {
         kind,
         full_gain,

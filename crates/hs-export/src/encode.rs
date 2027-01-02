@@ -1,7 +1,7 @@
 //! Encoding rendered samples in the chosen export format (D-69): 16-bit or float WAV,
 //! or Ogg Vorbis, plus deciding when a source file can be copied as it is.
 
-use crate::wav::{encode_float32, encode_pcm16, wav_encoding};
+use crate::wav::{encode_float32, encode_pcm16, wav_encoding, wav_encoding_reader};
 use hs_audio::AudioBuffer;
 use hs_core::project::SampleFormat;
 use std::num::{NonZeroU8, NonZeroU32};
@@ -45,11 +45,9 @@ impl SourceKind {
         }
     }
 
-    /// Reads only what is needed to classify `path` on disk (none of the file for non-WAVs,
-    /// and a 4 KiB header peek for WAVs unless `fmt ` sits further in). Returns `None` if
-    /// the file cannot be opened.
+    /// Reads only RIFF chunk headers and up to 40 bytes of `fmt ` to classify `path` on
+    /// disk (never reading audio data). Returns `None` if the file cannot be opened.
     pub fn of_file(path: &Path) -> Option<Self> {
-        use std::io::Read;
         let mut file = std::fs::File::open(path).ok()?;
         let ext = path
             .extension()
@@ -57,24 +55,11 @@ impl SourceKind {
             .map(str::to_ascii_lowercase);
         match ext.as_deref() {
             Some("ogg") => Some(Self::Ogg),
-            Some("wav") => {
-                let mut head = vec![0u8; 4096];
-                let n = file.read(&mut head).ok()?;
-                head.truncate(n);
-                let encoding = wav_encoding(&head).or_else(|| {
-                    if n == 4096 {
-                        let bytes = std::fs::read(path).ok()?;
-                        wav_encoding(&bytes)
-                    } else {
-                        None
-                    }
-                });
-                Some(match encoding {
-                    Some((1, 16)) => Self::Wav16,
-                    Some((3, 32)) => Self::WavFloat,
-                    _ => Self::WavOther,
-                })
-            }
+            Some("wav") => Some(match wav_encoding_reader(&mut file) {
+                Some((1, 16)) => Self::Wav16,
+                Some((3, 32)) => Self::WavFloat,
+                _ => Self::WavOther,
+            }),
             _ => Some(Self::Other),
         }
     }

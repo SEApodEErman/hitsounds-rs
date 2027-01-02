@@ -2480,7 +2480,7 @@ fn default_hitnormal_reexport_and_preview_restore_baseline_volumes_and_keep_mapp
 fn slot_handling_matches_export_across_single_mixed_keysound_and_skin_slider() {
     // D-219: preview and export share `slot_handling` so single-source copies, keysound
     // float WAVs, OGG copies, SkinSlider slots, and float/PCM mixes never drift.
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     let float = crate::wav::encode_float32(&tone());
     let ogg = crate::encode::encode_vorbis(&tone()).unwrap();
     fs::create_dir_all(fixture.root.join("samples/kits/Piano")).unwrap();
@@ -2509,7 +2509,7 @@ fn slot_handling_matches_export_across_single_mixed_keysound_and_skin_slider() {
         slot_handling(
             &single("samples/kits/Piano/C5.wav", 100),
             &settings,
-            &fixture.library
+            &mut fixture.library
         ),
         SlotHandling::SoftLimit
     );
@@ -2518,24 +2518,36 @@ fn slot_handling_matches_export_across_single_mixed_keysound_and_skin_slider() {
         slot_handling(
             &single("samples/float.wav", 100),
             &settings,
-            &fixture.library
+            &mut fixture.library
         ),
         SlotHandling::Float
     );
     // MP3 under Source re-encodes to Wav16 -> SoftLimit.
     assert_eq!(
-        slot_handling(&single("samples/hit.mp3", 100), &settings, &fixture.library),
+        slot_handling(
+            &single("samples/hit.mp3", 100),
+            &settings,
+            &mut fixture.library
+        ),
         SlotHandling::SoftLimit
     );
     // Full-gain OGG under Ogg copies untouched unless auto_fix edits it -> CopyOrSoftLimit.
     settings.single_format = SampleFormat::Ogg;
     assert_eq!(
-        slot_handling(&single("samples/hit.ogg", 100), &settings, &fixture.library),
+        slot_handling(
+            &single("samples/hit.ogg", 100),
+            &settings,
+            &mut fixture.library
+        ),
         SlotHandling::CopyOrSoftLimit
     );
     // Scaled OGG under Ogg re-encodes -> SoftLimit.
     assert_eq!(
-        slot_handling(&single("samples/hit.ogg", 70), &settings, &fixture.library),
+        slot_handling(
+            &single("samples/hit.ogg", 70),
+            &settings,
+            &mut fixture.library
+        ),
         SlotHandling::SoftLimit
     );
     // Single SkinSlider follows mixed_format, matching `single_source` returning None.
@@ -2549,7 +2561,48 @@ fn slot_handling_matches_export_across_single_mixed_keysound_and_skin_slider() {
     settings.single_format = SampleFormat::Wav16;
     settings.mixed_format = SampleFormat::WavFloat;
     assert_eq!(
-        slot_handling(&skin_slider, &settings, &fixture.library),
+        slot_handling(&skin_slider, &settings, &mut fixture.library),
         SlotHandling::Float
     );
+}
+
+#[test]
+fn equal_time_redline_and_removed_greenline_restores_greenline_volume() {
+    // D-220: a redline (75 %) and greenline (50 %) share timestamp 1000 ms. Export #1
+    // places a 100 % kick at 1000 ms so `remove_redundant_greenlines` removes the 1000 ms
+    // greenline. Deleting the kick must restore 50 %, not the redline's 75 %.
+    let mut fixture = custom_default_fixture(false);
+    let map = "osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.wav\r\nMode: 0\r\nSampleSet: Soft\r\n\r\n[Metadata]\r\nVersion: Hard\r\n\r\n[Difficulty]\r\nSliderMultiplier:1\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,0,75,1,0\r\n1000,500,4,2,0,75,1,0\r\n1000,-100,4,2,0,50,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n";
+    fs::write(fixture.map(), map).unwrap();
+    fixture.project.fallback = hs_core::FallbackTarget::DefaultHitnormal;
+    fixture.project.diffs[0].overrides.clear();
+    fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+    fixture.project.channels[0].events = vec![1000, 2000];
+    let volume_at = |plan: &ExportPlan, time: hs_core::Ms| -> u32 {
+        let doc = OsuDocument::parse(&plan.diffs[0].updated);
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let sounds = edge_sounds(
+            &tl,
+            &doc.hit_objects().unwrap(),
+            &doc.timing_points().unwrap(),
+            general_sample_set(&doc),
+        );
+        let idx = tl.edges.iter().position(|e| e.time == time).unwrap();
+        sounds[idx][0].volume
+    };
+
+    // Export #1 writes 100 % on both 1000 ms (overwriting redline/greenline; redundant
+    // greenline at 1000 ms is removed) and 2000 ms.
+    let p1 = fixture.plan();
+    assert!(p1.problems.is_empty(), "{:?}", p1.problems);
+    assert_eq!(volume_at(&p1, 1000), 100);
+    execute(&p1, &fixture.root).unwrap();
+    fixture.project.schema = p1.schema;
+
+    // Delete both kicks: 1000 ms and 2000 ms must recover the 50 % greenline, not 75 %.
+    fixture.project.channels[0].events.clear();
+    let p2 = fixture.plan();
+    assert!(p2.problems.is_empty(), "{:?}", p2.problems);
+    assert_eq!(volume_at(&p2, 1000), 50);
+    assert_eq!(volume_at(&p2, 2000), 50);
 }

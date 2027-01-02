@@ -53,6 +53,7 @@ impl VolumeHistory {
     /// Reconstructs the difficulty's baseline `(time, uninherited, volume)` entries from
     /// the `.osu` timing points currently on disk, undoing only our prior volume edits
     /// that still match what we wrote (leaving mapper edits made in osu! intact).
+    /// Runs in O(N log N) using sorted time-window lookups.
     pub fn restore_baseline(&self, file: &str, raw_points: &[TimingPoint]) -> Vec<BaselinePoint> {
         let mut points: Vec<&TimingPoint> =
             raw_points.iter().filter(|p| p.time.is_finite()).collect();
@@ -71,7 +72,7 @@ impl VolumeHistory {
         for edit in edits {
             match *edit {
                 VolumeEdit::Inserted { time, after } if time.is_finite() => {
-                    inserted.push((time, after));
+                    inserted.push((time, after.clamp(5, 100)));
                 }
                 VolumeEdit::Modified {
                     time,
@@ -79,35 +80,62 @@ impl VolumeHistory {
                     before,
                     after,
                 } if time.is_finite() => {
-                    modified.push((time, uninherited, before, after));
+                    modified.push((time, uninherited, before.clamp(5, 100), after.clamp(5, 100)));
                 }
                 VolumeEdit::Removed { time, before } if time.is_finite() => {
-                    removed.push((time, before));
+                    removed.push((time, before.clamp(5, 100)));
                 }
                 _ => {}
             }
         }
+        inserted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        modified.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut used_inserted = vec![false; inserted.len()];
+        let mut used_modified = vec![false; modified.len()];
 
         let mut out: Vec<BaselinePoint> = Vec::with_capacity(points.len() + removed.len());
+        let mut out_greenline_times: Vec<f64> = Vec::with_capacity(points.len());
         for point in &points {
-            if let Some(i) = modified.iter().position(|&(t, uninh, _, after)| {
-                uninh == point.uninherited && (t - point.time).abs() < 0.01 && after == point.volume
-            }) {
-                let (_, _, before, _) = modified.remove(i);
-                out.push((point.time, point.uninherited, before.clamp(5, 100)));
+            let vol = point.volume.clamp(5, 100);
+            if let Some(i) = find_in_window(
+                &modified,
+                &used_modified,
+                point.time,
+                |e| e.0,
+                |e| e.1 == point.uninherited && e.3 == vol,
+            ) {
+                used_modified[i] = true;
+                out.push((point.time, point.uninherited, modified[i].2));
+                if !point.uninherited {
+                    out_greenline_times.push(point.time);
+                }
             } else if !point.uninherited
-                && let Some(i) = inserted
-                    .iter()
-                    .position(|&(t, after)| (t - point.time).abs() < 0.01 && after == point.volume)
+                && let Some(i) = find_in_window(
+                    &inserted,
+                    &used_inserted,
+                    point.time,
+                    |e| e.0,
+                    |e| e.1 == vol,
+                )
             {
-                inserted.remove(i);
+                used_inserted[i] = true;
             } else {
-                out.push((point.time, point.uninherited, point.volume.clamp(5, 100)));
+                out.push((point.time, point.uninherited, vol));
+                if !point.uninherited {
+                    out_greenline_times.push(point.time);
+                }
             }
         }
+        // Only suppress a restored Removed greenline if a surviving greenline (not a
+        // redline, and not a stripped Inserted greenline) already exists at that time.
         for (time, before) in removed {
-            if !points.iter().any(|p| (p.time - time).abs() < 0.01) {
-                out.push((time, false, before.clamp(5, 100)));
+            let lo = out_greenline_times.partition_point(|&t| t < time - TIME_EPS);
+            let has_greenline = out_greenline_times[lo..]
+                .iter()
+                .take_while(|&&t| t <= time + TIME_EPS)
+                .any(|&t| (t - time).abs() < TIME_EPS);
+            if !has_greenline {
+                out.push((time, false, before));
             }
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -143,27 +171,29 @@ impl VolumeHistory {
 
     /// Records the volume delta between `baseline` (original mapper volumes) and
     /// `after_points` (the final timing points written to disk by Direct export).
+    /// Runs in O(N log N) using sorted time-window lookups.
     pub fn remember(
         &mut self,
         file: &str,
         baseline: &[BaselinePoint],
         after_points: &[TimingPoint],
     ) {
-        let mut remaining_after: Vec<(f64, bool, u32)> = after_points
+        let mut after: Vec<(f64, bool, u32)> = after_points
             .iter()
             .filter(|p| p.time.is_finite())
-            .map(|p| (p.time, p.uninherited, p.volume))
+            .map(|p| (p.time, p.uninherited, p.volume.clamp(5, 100)))
             .collect();
-        remaining_after.sort_by(|a, b| a.0.total_cmp(&b.0));
+        after.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut used_after = vec![false; after.len()];
 
         let mut edits = Vec::new();
         let mut prev_baseline_vol: Option<u32> = None;
         for &(time, uninherited, before_vol) in baseline {
-            if let Some(i) = remaining_after
-                .iter()
-                .position(|&(t, uninh, _)| uninh == uninherited && (t - time).abs() < 0.01)
+            if let Some(i) =
+                find_in_window(&after, &used_after, time, |e| e.0, |e| e.1 == uninherited)
             {
-                let (after_time, _, after_vol) = remaining_after.remove(i);
+                used_after[i] = true;
+                let (after_time, _, after_vol) = after[i];
                 if after_vol != before_vol {
                     edits.push(VolumeEdit::Modified {
                         time: after_time,
@@ -180,8 +210,8 @@ impl VolumeHistory {
             }
             prev_baseline_vol = Some(before_vol);
         }
-        for (time, uninherited, after_vol) in remaining_after {
-            if !uninherited {
+        for (i, &(time, uninherited, after_vol)) in after.iter().enumerate() {
+            if !used_after[i] && !uninherited {
                 edits.push(VolumeEdit::Inserted {
                     time,
                     after: after_vol,
@@ -194,6 +224,31 @@ impl VolumeHistory {
             self.diffs.insert(file.to_owned(), edits);
         }
     }
+}
+
+const TIME_EPS: f64 = 0.01;
+
+/// Finds the first unused entry in time-sorted `entries` within `±TIME_EPS` of `time`
+/// matching `pred`.
+fn find_in_window<T>(
+    entries: &[T],
+    used: &[bool],
+    time: f64,
+    time_of: impl Fn(&T) -> f64,
+    pred: impl Fn(&T) -> bool,
+) -> Option<usize> {
+    let lo = entries.partition_point(|e| time_of(e) < time - TIME_EPS);
+    for (offset, entry) in entries[lo..].iter().enumerate() {
+        let t = time_of(entry);
+        if t > time + TIME_EPS {
+            break;
+        }
+        let i = lo + offset;
+        if !used[i] && (t - time).abs() < TIME_EPS && pred(entry) {
+            return Some(i);
+        }
+    }
+    None
 }
 
 /// The sample files hitsounds-rs wrote into the mapset last time. Only these are ever

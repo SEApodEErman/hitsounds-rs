@@ -68,6 +68,23 @@ const KS_SUBTYPE_TAIL: [u8; 14] = [
     0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
 ];
 
+/// Parses a `fmt ` chunk body (at least 16 bytes) into `(format_tag, bits_per_sample)`.
+fn parse_fmt_body(body: &[u8]) -> Option<(u16, u16)> {
+    if body.len() < 16 {
+        return None;
+    }
+    let mut tag = u16::from_le_bytes([body[0], body[1]]);
+    let bits = u16::from_le_bytes([body[14], body[15]]);
+    if tag == 0xFFFE {
+        if body.len() >= 40 && body[26..40] == KS_SUBTYPE_TAIL {
+            tag = u16::from_le_bytes([body[24], body[25]]);
+        } else {
+            return None;
+        }
+    }
+    Some((tag, bits))
+}
+
 /// The sample encoding of a WAV file's `fmt ` chunk: (format tag, bits per sample).
 /// `WAVE_FORMAT_EXTENSIBLE` reports the tag of its sub-format only when the full GUID
 /// matches Microsoft's standard `KSDATAFORMAT_SUBTYPE_*` layout.
@@ -80,22 +97,45 @@ pub fn wav_encoding(bytes: &[u8]) -> Option<(u16, u16)> {
         let id = &bytes[at..at + 4];
         let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?) as usize;
         let body = bytes.get(at + 8..at.checked_add(8)?.checked_add(size)?)?;
-        if id == b"fmt " && body.len() >= 16 {
-            let mut tag = u16::from_le_bytes([body[0], body[1]]);
-            let bits = u16::from_le_bytes([body[14], body[15]]);
-            if tag == 0xFFFE {
-                if body.len() >= 40 && body[26..40] == KS_SUBTYPE_TAIL {
-                    tag = u16::from_le_bytes([body[24], body[25]]);
-                } else {
-                    return None;
-                }
-            }
-            return Some((tag, bits));
+        if id == b"fmt " {
+            return parse_fmt_body(body);
         }
         at = at
             .checked_add(8)?
             .checked_add(size)?
             .checked_add(size & 1)?;
+    }
+    None
+}
+
+/// Like [`wav_encoding`], streaming only RIFF chunk headers and at most 40 bytes of the
+/// `fmt ` chunk via `Read + Seek` (capped at 256 chunks, never reading audio data).
+pub fn wav_encoding_reader<R: std::io::Read + std::io::Seek>(reader: &mut R) -> Option<(u16, u16)> {
+    const MAX_CHUNKS: usize = 256;
+    let mut riff = [0u8; 12];
+    reader.read_exact(&mut riff).ok()?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut header = [0u8; 8];
+    for _ in 0..MAX_CHUNKS {
+        if reader.read_exact(&mut header).is_err() {
+            return None;
+        }
+        let size = u64::from(u32::from_le_bytes([
+            header[4], header[5], header[6], header[7],
+        ]));
+        if &header[0..4] == b"fmt " {
+            if size < 16 {
+                return None;
+            }
+            let want = (size as usize).min(40);
+            let mut body = [0u8; 40];
+            reader.read_exact(&mut body[..want]).ok()?;
+            return parse_fmt_body(&body[..want]);
+        }
+        let skip = i64::try_from(size.checked_add(size & 1)?).ok()?;
+        reader.seek(std::io::SeekFrom::Current(skip)).ok()?;
     }
     None
 }
@@ -125,5 +165,31 @@ mod tests {
             "float keeps values above full scale"
         );
         assert_eq!(wav_encoding(&encode_pcm16(&buf)), Some((1, 16)));
+    }
+
+    #[test]
+    fn wav_encoding_reader_handles_large_metadata_chunks_and_truncated_files() {
+        let buf = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.25, -0.25],
+        };
+        let float_wav = encode_float32(&buf);
+        // Splice an 8 KiB odd-sized JUNK chunk before `fmt ` (well past 4 KiB).
+        let junk_len: u32 = 8193;
+        let mut with_junk = Vec::new();
+        with_junk.extend_from_slice(b"RIFF");
+        with_junk.extend_from_slice(&0u32.to_le_bytes());
+        with_junk.extend_from_slice(b"WAVE");
+        with_junk.extend_from_slice(b"JUNK");
+        with_junk.extend_from_slice(&junk_len.to_le_bytes());
+        with_junk.extend(std::iter::repeat_n(0u8, junk_len as usize + 1)); // +1 pad byte
+        with_junk.extend_from_slice(&float_wav[12..]);
+        let mut cursor = std::io::Cursor::new(&with_junk);
+        assert_eq!(wav_encoding_reader(&mut cursor), Some((3, 32)));
+
+        // Truncated header returns None without panicking.
+        let mut short = std::io::Cursor::new(&float_wav[..20]);
+        assert_eq!(wav_encoding_reader(&mut short), None);
     }
 }

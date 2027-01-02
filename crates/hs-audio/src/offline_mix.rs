@@ -111,7 +111,7 @@ pub fn soft_limit(buf: &mut AudioBuffer) -> bool {
             continue;
         }
         let db = AMP_DB * abs.ln();
-        let over = (db - threshold).min(VERTEX_OVER);
+        let over = (db - threshold).clamp(0.0, VERTEX_OVER);
         let bent = A * over + B * over * over;
         let out_db = (threshold + bent).min(BRICKWALL_DB);
         *s = ((out_db / AMP_DB).exp() * f64::from(s.signum())) as f32;
