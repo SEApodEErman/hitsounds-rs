@@ -2359,4 +2359,197 @@ fn default_hitnormal_fallback_keeps_difficulty_volume_until_envelope_or_fixed_is
     );
     assert_eq!(volume_at(&curved_plan, 2000), 55);
     assert_eq!(volume_at(&curved_plan, 4500), 55);
+
+    // Per-difficulty volume override also takes precedence over the difficulty's greenlines.
+    fixture.project.volume = hs_core::VolumeEnvelope::default();
+    fixture.project.diffs[0].volume =
+        Some(hs_core::VolumeEnvelope::new(vec![hs_core::VolumePoint {
+            time: 0,
+            volume: 45,
+            curve: hs_core::Curve::Step,
+        }]));
+    let diff_curved = fixture.plan();
+    assert!(
+        diff_curved.problems.is_empty(),
+        "{:?}",
+        diff_curved.problems
+    );
+    assert_eq!(volume_at(&diff_curved, 2000), 45);
+    assert_eq!(volume_at(&diff_curved, 4500), 45);
+}
+
+#[test]
+fn default_hitnormal_reexport_and_preview_restore_baseline_volumes_and_keep_mapper_edits() {
+    // D-220: Direct export writes greenlines into the `.osu` on disk; re-exports and
+    // post-export previews must recover the mapper's baseline volumes via Manifest while
+    // preserving edits the mapper makes in osu!.
+    let mut fixture = custom_default_fixture(false);
+    fixture.project.fallback = hs_core::FallbackTarget::DefaultHitnormal;
+    fixture.project.diffs[0].overrides.clear();
+    fixture.project.diffs[0].tick_policy = TickPolicy::Ignore;
+    fixture.project.diffs[0].slider_end_mute = Some(hs_core::SliderEndMute {
+        muted: vec![1],
+        ..hs_core::SliderEndMute::default()
+    });
+    let volume_at = |plan: &ExportPlan, time: hs_core::Ms| -> u32 {
+        let doc = OsuDocument::parse(&plan.diffs[0].updated);
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let sounds = edge_sounds(
+            &tl,
+            &doc.hit_objects().unwrap(),
+            &doc.timing_points().unwrap(),
+            general_sample_set(&doc),
+        );
+        let idx = tl.edges.iter().position(|e| e.time == time).unwrap();
+        sounds[idx][0].volume
+    };
+    let preview_gain_at = |fixture: &Fixture, time: hs_core::Ms| -> f32 {
+        let doc = OsuDocument::parse(&fs::read_to_string(fixture.map()).unwrap());
+        let tl = DiffTimeline::from_document(&doc).unwrap();
+        let hits = crate::diff_plan::preview_in_project(
+            &fixture.project,
+            Some(&crate::diff_plan::PreviewDiff {
+                profile: &fixture.project.diffs[0],
+                timeline: &tl,
+                objects: &doc.hit_objects().unwrap(),
+                points: &doc.timing_points().unwrap(),
+                general_set: general_sample_set(&doc),
+            }),
+            None,
+            &fixture.root,
+        )
+        .unwrap();
+        hits.iter().find(|h| h.time == time).unwrap().sounds[0].gain
+    };
+
+    // Export #1: 1000 ms kick = 100 %, 3000 ms muted tail = 5 %, 2000/4500 = 75 %.
+    let p1 = fixture.plan();
+    assert!(p1.problems.is_empty(), "{:?}", p1.problems);
+    execute(&p1, &fixture.root).unwrap();
+    fixture.project.schema = p1.schema;
+
+    // Unmute slider tail and delete kick at 1000 ms: both must revert to baseline 75 %
+    // in both live preview and Direct re-export #2.
+    fixture.project.diffs[0].slider_end_mute = None;
+    fixture.project.channels[0].remove_event(1000);
+    assert!((preview_gain_at(&fixture, 1000) - 0.75 * 0.8).abs() < 1e-4);
+    assert!((preview_gain_at(&fixture, 3000) - 0.75 * 0.8).abs() < 1e-4);
+    let p2 = fixture.plan();
+    assert!(p2.problems.is_empty(), "{:?}", p2.problems);
+    assert_eq!(volume_at(&p2, 1000), 75);
+    assert_eq!(volume_at(&p2, 3000), 75);
+    assert_eq!(volume_at(&p2, 4500), 75);
+    execute(&p2, &fixture.root).unwrap();
+    fixture.project.schema = p2.schema;
+
+    // Export #3 with a Hit Volume curve (55 %) -> execute -> clear curve -> Export #4
+    // and preview recover baseline 75 %.
+    fixture.project.volume = hs_core::VolumeEnvelope::new(vec![hs_core::VolumePoint {
+        time: 0,
+        volume: 55,
+        curve: hs_core::Curve::Step,
+    }]);
+    let p3 = fixture.plan();
+    assert!(p3.problems.is_empty(), "{:?}", p3.problems);
+    assert_eq!(volume_at(&p3, 2000), 55);
+    execute(&p3, &fixture.root).unwrap();
+    fixture.project.schema = p3.schema;
+
+    fixture.project.volume = hs_core::VolumeEnvelope::default();
+    assert!((preview_gain_at(&fixture, 2000) - 0.75 * 0.8).abs() < 1e-4);
+    let p4 = fixture.plan();
+    assert!(p4.problems.is_empty(), "{:?}", p4.problems);
+    assert_eq!(volume_at(&p4, 2000), 75);
+    assert_eq!(volume_at(&p4, 4500), 75);
+    execute(&p4, &fixture.root).unwrap();
+
+    // Mapper edits the `.osu` timing point at 2000 ms to 85 % in osu!: Export #5 respects it.
+    let edited = fs::read_to_string(fixture.map())
+        .unwrap()
+        .replace("2000,-100,4,2,2,75,0,1", "2000,-100,4,2,2,85,0,1")
+        .replace("2000,-100,4,2,1,75,0,1", "2000,-100,4,2,1,85,0,1")
+        .replace("2000,-100,4,2,0,75,0,1", "2000,-100,4,2,0,85,0,1");
+    fs::write(fixture.map(), edited).unwrap();
+    let p5 = fixture.plan();
+    assert!(p5.problems.is_empty(), "{:?}", p5.problems);
+    assert_eq!(volume_at(&p5, 2000), 85);
+    assert_eq!(volume_at(&p5, 4500), 85);
+}
+
+#[test]
+fn slot_handling_matches_export_across_single_mixed_keysound_and_skin_slider() {
+    // D-219: preview and export share `slot_handling` so single-source copies, keysound
+    // float WAVs, OGG copies, SkinSlider slots, and float/PCM mixes never drift.
+    let fixture = Fixture::new();
+    let float = crate::wav::encode_float32(&tone());
+    let ogg = crate::encode::encode_vorbis(&tone()).unwrap();
+    fs::create_dir_all(fixture.root.join("samples/kits/Piano")).unwrap();
+    fs::write(fixture.root.join("samples/kits/Piano/C5.wav"), &float).unwrap();
+    fs::write(fixture.root.join("samples/float.wav"), &float).unwrap();
+    fs::write(fixture.root.join("samples/hit.ogg"), &ogg).unwrap();
+    fs::write(fixture.root.join("samples/hit.mp3"), b"mp3").unwrap();
+
+    let single = |path: &str, gain_pct: u8| {
+        BTreeSet::from([SourceMix {
+            source: Source::File {
+                path: path.into(),
+                fx: None,
+            },
+            gain_pct,
+        }])
+    };
+
+    let mut settings = hs_core::project::ExportSettings {
+        single_format: SampleFormat::Source,
+        mixed_format: SampleFormat::Wav16,
+        ..Default::default()
+    };
+    // Keysound float WAV under Source re-encodes to Wav16 -> SoftLimit.
+    assert_eq!(
+        slot_handling(
+            &single("samples/kits/Piano/C5.wav", 100),
+            &settings,
+            &fixture.library
+        ),
+        SlotHandling::SoftLimit
+    );
+    // Plain float WAV under Source stays float -> Float.
+    assert_eq!(
+        slot_handling(
+            &single("samples/float.wav", 100),
+            &settings,
+            &fixture.library
+        ),
+        SlotHandling::Float
+    );
+    // MP3 under Source re-encodes to Wav16 -> SoftLimit.
+    assert_eq!(
+        slot_handling(&single("samples/hit.mp3", 100), &settings, &fixture.library),
+        SlotHandling::SoftLimit
+    );
+    // Full-gain OGG under Ogg copies untouched unless auto_fix edits it -> CopyOrSoftLimit.
+    settings.single_format = SampleFormat::Ogg;
+    assert_eq!(
+        slot_handling(&single("samples/hit.ogg", 100), &settings, &fixture.library),
+        SlotHandling::CopyOrSoftLimit
+    );
+    // Scaled OGG under Ogg re-encodes -> SoftLimit.
+    assert_eq!(
+        slot_handling(&single("samples/hit.ogg", 70), &settings, &fixture.library),
+        SlotHandling::SoftLimit
+    );
+    // Single SkinSlider follows mixed_format, matching `single_source` returning None.
+    let skin_slider = BTreeSet::from([SourceMix {
+        source: Source::SkinSlider {
+            set: SampleSet::Soft,
+            sound: hs_core::packing::SliderSound::Slide,
+        },
+        gain_pct: 100,
+    }]);
+    settings.single_format = SampleFormat::Wav16;
+    settings.mixed_format = SampleFormat::WavFloat;
+    assert_eq!(
+        slot_handling(&skin_slider, &settings, &fixture.library),
+        SlotHandling::Float
+    );
 }

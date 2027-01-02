@@ -4,7 +4,7 @@ use super::{
     ExportPlan,
     difficulty::{Rules, SampleNeeds, write_difficulty},
     hitsound_diff::{Template, base_document, base_file_name, base_template},
-    manifest::Manifest,
+    manifest::{BaselinePoint, Manifest, VolumeHistory},
     samples::render_slot,
     write::audio_filename,
 };
@@ -38,6 +38,9 @@ pub(super) struct Prepared<'a> {
     pub original: String,
     pub doc: OsuDocument,
     pub plan: DiffPlan,
+    /// Pre-export baseline `(time, uninherited, volume)` entries restored from disk and
+    /// the prior manifest, used to record the next volume delta after Direct export (D-220).
+    pub baseline_volumes: Vec<BaselinePoint>,
 }
 pub(crate) fn osu_file(file: &str) -> bool {
     let mut parts = Path::new(file).components();
@@ -131,6 +134,7 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
         retained: Vec::new(),
         targets: BTreeMap::new(),
         sliders: slider_sounds::History::default(),
+        volumes: VolumeHistory::default(),
     };
 
     if let (Ok(proj), Ok(ms)) = (project_dir.canonicalize(), mapset.canonicalize())
@@ -152,7 +156,13 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
     } else {
         slider_sounds::History::default()
     };
+    let previous_volumes = if manifest.applies_to(mapset) {
+        manifest.volumes.clone()
+    } else {
+        VolumeHistory::default()
+    };
     out.sliders = previous_sliders.clone();
+    out.volumes = previous_volumes.clone();
     out.inputs = match crate::safe_write::snapshot(mapset, |file| {
         osu_file(file) || parse_sample_name(file).is_some()
     }) {
@@ -251,6 +261,8 @@ pub fn plan(project: &Project, project_dir: &Path, library: &mut SampleLibrary) 
             project,
             profile,
             direct,
+            &previous_sliders,
+            &previous_volumes,
             &mut in_use,
             &mut out,
         ));
@@ -457,6 +469,8 @@ fn read_difficulty<'a>(
     project: &Project,
     profile: &'a DiffProfile,
     direct: bool,
+    previous_sliders: &slider_sounds::History,
+    previous_volumes: &VolumeHistory,
     in_use: &mut InUse,
     out: &mut ExportPlan,
 ) -> Option<Prepared<'a>> {
@@ -496,8 +510,39 @@ fn read_difficulty<'a>(
         });
         return None;
     }
-    match DiffTimeline::from_document(&doc) {
-        Ok(timeline) => {
+    let raw_points = match doc.timing_points() {
+        Ok(p) => p,
+        Err(e) => {
+            out.problems.push(Notice::FileFailed {
+                file: profile.file.clone(),
+                detail: e.to_string(),
+            });
+            return None;
+        }
+    };
+    let raw_objects = match doc.hit_objects() {
+        Ok(o) => o,
+        Err(e) => {
+            out.problems.push(Notice::FileFailed {
+                file: profile.file.clone(),
+                detail: e.to_string(),
+            });
+            return None;
+        }
+    };
+    match DiffTimeline::from_parts(&doc, &raw_points, &raw_objects) {
+        Ok(mut timeline) => {
+            // D-220: restore the mapper's pre-export greenline volumes so re-exports
+            // never bake our own previous export greenlines into `point_volumes`.
+            let baseline_volumes =
+                if previous_volumes.has_diff(file) || previous_sliders.tick_indices.is_empty() {
+                    previous_volumes.restore_baseline(file, &raw_points)
+                } else {
+                    let mut restored = raw_points.clone();
+                    previous_sliders.restore(file, &mut [], &mut restored);
+                    previous_volumes.restore_baseline(file, &restored)
+                };
+            timeline.point_volumes = baseline_volumes.iter().map(|&(t, _, v)| (t, v)).collect();
             in_use.audio.extend(audio_filename(&doc));
             let plan = DiffPlan::for_diff(project, profile, timeline);
             if direct
@@ -514,6 +559,7 @@ fn read_difficulty<'a>(
                 original,
                 doc,
                 plan,
+                baseline_volumes,
             })
         }
         Err(e) => {
@@ -576,6 +622,7 @@ fn prepare_base<'a>(
         original,
         doc: base_document(&template.doc, &plan.timeline, combo_length),
         plan,
+        baseline_volumes: Vec::new(),
     })
 }
 

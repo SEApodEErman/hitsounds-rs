@@ -13,6 +13,34 @@ use hs_core::project::{ExportSettings, SampleFormat};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// How a rendered sample's peaks above full scale are handled to match its export
+/// format (D-219). Export and preview share this decision so they never drift (D-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SlotHandling {
+    /// Source file is copied unchanged unless `auto_fix` modifies it, in which case it
+    /// is re-encoded through Mapping Tools' `SoftLimiterEffect`.
+    CopyOrSoftLimit,
+    /// Rendered to 16-bit PCM WAV or Ogg Vorbis: run `SoftLimiterEffect` before
+    /// `auto_fix` and encoding.
+    SoftLimit,
+    /// Written as 32-bit float WAV (unclipped on disk; BASS clamps on load in preview).
+    Float,
+}
+
+/// Decides [`SlotHandling`] for `mixes` under `settings`, reading at most a WAV header
+/// (never the full audio) so preview and export stay in lockstep (D-26, D-219).
+pub fn slot_handling(
+    mixes: &BTreeSet<SourceMix>,
+    settings: &ExportSettings,
+    library: &SampleLibrary,
+) -> SlotHandling {
+    match single_meta(mixes, library) {
+        Some(meta) => meta.handling(settings.single_format),
+        None if settings.mixed_format == SampleFormat::WavFloat => SlotHandling::Float,
+        None => SlotHandling::SoftLimit,
+    }
+}
+
 /// Mixes one sample file and adds it to `out`, or the reason it can't be made.
 pub(super) fn render_slot(
     stem: &str,
@@ -33,27 +61,18 @@ pub(super) fn render_slot(
     } else {
         settings.mixed_format
     };
-    let sustained = is_sustained_stem(stem);
-    let float_output = match (single.as_ref(), format) {
-        (_, SampleFormat::WavFloat) => true,
-        (Some(s), SampleFormat::Source) => !s.keysound && s.kind == SourceKind::WavFloat,
-        _ => false,
+    let handling = match &single {
+        Some(s) => s.meta.handling(settings.single_format),
+        None if settings.mixed_format == SampleFormat::WavFloat => SlotHandling::Float,
+        None => SlotHandling::SoftLimit,
     };
-    let copy_candidate = single.as_ref().is_some_and(|s| {
-        let target = if s.keysound && format == SampleFormat::Source && s.kind != SourceKind::Wav16
-        {
-            SampleFormat::Wav16
-        } else {
-            format
-        };
-        s.full_gain && s.kind.copies_as(target)
-    });
+    let sustained = is_sustained_stem(stem);
     match library.render(mixes) {
         Ok(mut buf) => {
             // Mapping Tools' SoftLimiterEffect runs before 16-bit PCM and Ogg Vorbis
             // output when a mix exceeds full scale, leaving 32-bit float WAV unclipped
             // and untouched copies byte-identical (D-219).
-            if !float_output && !copy_candidate {
+            if handling == SlotHandling::SoftLimit {
                 hs_audio::offline_mix::soft_limit(&mut buf);
             }
             let fixes = if settings.auto_fix {
@@ -61,7 +80,7 @@ pub(super) fn render_slot(
             } else {
                 Vec::new()
             };
-            if !float_output && copy_candidate && !fixes.is_empty() {
+            if handling == SlotHandling::CopyOrSoftLimit && !fixes.is_empty() {
                 hs_audio::offline_mix::soft_limit(&mut buf);
             }
             if settings.auto_fix && buf.peak() == 0.0 {
@@ -121,12 +140,9 @@ pub(super) fn blank_sample(
     }
 }
 
-/// The one audible source of a slot, if it has exactly one: Mapping Tools exports such
-/// a sample with the single-sample format, and copies it unchanged only at full gain
-/// (`SampleGeneratingArgs.CanCopyPaste`).
-pub(super) struct Single {
-    path: PathBuf,
-    bytes: Vec<u8>,
+/// Metadata of a single audible source, enough to decide its format and [`SlotHandling`].
+#[derive(Debug, Clone, Copy)]
+struct SingleMeta {
     kind: SourceKind,
     /// Whether the source file is what plays, unchanged: full gain and no shaping
     /// (D-203). Only then may it be copied as it is.
@@ -134,6 +150,41 @@ pub(super) struct Single {
     /// A kit key or SoundFont render (D-99, D-100), which *Same as source* writes as
     /// 16-bit PCM WAV unless it already is one (OQ-12).
     keysound: bool,
+}
+
+impl SingleMeta {
+    fn target_format(self, format: SampleFormat) -> SampleFormat {
+        if self.keysound && format == SampleFormat::Source && self.kind != SourceKind::Wav16 {
+            SampleFormat::Wav16
+        } else {
+            format
+        }
+    }
+
+    fn handling(self, format: SampleFormat) -> SlotHandling {
+        let target = self.target_format(format);
+        let float_output = match target {
+            SampleFormat::WavFloat => true,
+            SampleFormat::Source => self.kind == SourceKind::WavFloat,
+            _ => false,
+        };
+        if float_output {
+            SlotHandling::Float
+        } else if self.full_gain && self.kind.copies_as(target) {
+            SlotHandling::CopyOrSoftLimit
+        } else {
+            SlotHandling::SoftLimit
+        }
+    }
+}
+
+/// The one audible source of a slot, if it has exactly one: Mapping Tools exports such
+/// a sample with the single-sample format, and copies it unchanged only at full gain
+/// (`SampleGeneratingArgs.CanCopyPaste`).
+pub(super) struct Single {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    meta: SingleMeta,
 }
 
 /// Whether a project-relative sample path is a kit copy or a render (D-106). The path
@@ -145,10 +196,10 @@ pub(super) fn is_keysound(path: &Path) -> bool {
         && parts.get(1).is_some_and(|p| p == "kits" || p == "rendered")
 }
 
-pub(super) fn single_source(
+fn single_path(
     mixes: &BTreeSet<SourceMix>,
     library: &SampleLibrary,
-) -> Option<Single> {
+) -> Option<(PathBuf, bool, bool)> {
     let mut audible = mixes.iter().filter(|m| m.source != Source::Silent);
     let mix = audible.next()?;
     if audible.next().is_some() {
@@ -166,14 +217,34 @@ pub(super) fn single_source(
     if !library.allows(&path) {
         return None;
     }
+    Some((path, mix.gain_pct == 100 && !shaped, keysound))
+}
+
+fn single_meta(mixes: &BTreeSet<SourceMix>, library: &SampleLibrary) -> Option<SingleMeta> {
+    let (path, full_gain, keysound) = single_path(mixes, library)?;
+    let kind = SourceKind::of_file(&path)?;
+    Some(SingleMeta {
+        kind,
+        full_gain,
+        keysound,
+    })
+}
+
+pub(super) fn single_source(
+    mixes: &BTreeSet<SourceMix>,
+    library: &SampleLibrary,
+) -> Option<Single> {
+    let (path, full_gain, keysound) = single_path(mixes, library)?;
     let bytes = std::fs::read(&path).ok()?;
     let kind = SourceKind::of(&path, &bytes);
     Some(Single {
         path,
         bytes,
-        kind,
-        full_gain: mix.gain_pct == 100 && !shaped,
-        keysound,
+        meta: SingleMeta {
+            kind,
+            full_gain,
+            keysound,
+        },
     })
 }
 
@@ -190,18 +261,9 @@ pub(super) fn sample_file(
     sustained: bool,
 ) -> Result<(String, Vec<u8>, Vec<SampleIssue>, bool), String> {
     let mut format = format;
-    if let Some(Single {
-        path,
-        bytes,
-        kind,
-        full_gain,
-        keysound,
-    }) = single
-    {
-        if keysound && format == SampleFormat::Source && kind != SourceKind::Wav16 {
-            format = SampleFormat::Wav16;
-        }
-        if full_gain && fixes.is_empty() && kind.copies_as(format) {
+    if let Some(Single { path, bytes, meta }) = single {
+        format = meta.target_format(format);
+        if meta.full_gain && fixes.is_empty() && meta.kind.copies_as(format) {
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -217,7 +279,7 @@ pub(super) fn sample_file(
             return Ok((format!("{stem}.{ext}"), bytes, issues, true));
         }
         if format == SampleFormat::Source {
-            format = kind.source_format();
+            format = meta.kind.source_format();
         }
     }
     let bytes = encode(buf, format)?;

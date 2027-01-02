@@ -374,6 +374,7 @@ fn restored_manifest(
             .collect(),
         mapset_dir: manifest.mapset_dir.clone(),
         sliders: slider_sounds::History::default(),
+        volumes: Default::default(),
         hitsound_diff: manifest.hitsound_diff.as_deref().and_then(restored_file),
     };
     if updated == *manifest {

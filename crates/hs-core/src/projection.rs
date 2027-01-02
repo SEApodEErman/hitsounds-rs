@@ -109,7 +109,11 @@ impl DiffTimeline {
         raw_points: &[TimingPoint],
         objects: &[HitObject],
     ) -> osu_format::Result<Self> {
-        let mut points = raw_points.to_vec();
+        let mut points: Vec<TimingPoint> = raw_points
+            .iter()
+            .filter(|p| p.time.is_finite())
+            .cloned()
+            .collect();
         points.sort_by(|a, b| a.time.total_cmp(&b.time));
         let multiplier: f64 = doc
             .value("Difficulty", "SliderMultiplier")
@@ -253,8 +257,8 @@ impl DiffTimeline {
         tl.edges.sort_by_key(|e| e.time);
         tl.ticks.sort_by_key(|t| t.time);
 
-        // D-91: the set each edge gets from the greenlines. A stable sort keeps file
-        // order at equal times, so the later of two points at one time wins.
+        // `points` is already finite and stably sorted by time (keeping file order at
+        // equal times, so the later of two points at one time wins, D-91, D-220).
         let general = crate::import::general_sample_set(doc);
         tl.sample_sets = points
             .iter()
@@ -272,12 +276,10 @@ impl DiffTimeline {
         if tl.sample_sets.is_empty() {
             tl.sample_sets.push((0.0, general));
         }
-        tl.sample_sets.sort_by(|a, b| a.0.total_cmp(&b.0));
         tl.point_volumes = points
             .iter()
             .map(|p| (p.time, p.volume.clamp(5, 100)))
             .collect();
-        tl.point_volumes.sort_by(|a, b| a.0.total_cmp(&b.0));
         for i in 0..tl.edges.len() {
             tl.edges[i].point_set = tl.point_set_at(tl.edges[i].time);
         }
@@ -986,5 +988,37 @@ SampleSet: Normal
             tl.ticks.iter().map(|t| t.time).collect::<Vec<_>>(),
             vec![500, 1000, 1500, 2000]
         );
+    }
+
+    #[test]
+    fn point_volume_at_follows_osu_lookahead_and_filters_non_finite_points() {
+        // Empty timeline (base layer) returns None.
+        assert_eq!(DiffTimeline::default().point_volume_at(1000), None);
+
+        let pt = |time: f64, volume: u32, uninherited: bool| TimingPoint {
+            time,
+            beat_length: if uninherited { 500.0 } else { -100.0 },
+            meter: 4,
+            sample_set: SampleSet::Soft,
+            sample_index: 0,
+            volume,
+            uninherited,
+            effects: 0,
+        };
+        let points = vec![
+            pt(f64::NAN, 99, false),
+            pt(500.0, 0, true), // clamps to 5
+            pt(1005.0, 40, false),
+            pt(1005.0, 65, false),  // later point at equal time wins
+            pt(2006.0, 150, false), // clamps to 100; 6 ms ahead does not govern 2000
+        ];
+        let tl = DiffTimeline::from_parts(&OsuDocument::parse(""), &points, &[]).unwrap();
+        // Before the first timing point: uses the first point (clamped 0 -> 5).
+        assert_eq!(tl.point_volume_at(0), Some(5));
+        // +5 ms lookahead: 1005 governs 1000, with the later equal-time point winning.
+        assert_eq!(tl.point_volume_at(1000), Some(65));
+        // +6 ms is outside lookahead: 2000 still sees 65, while 2001 sees 100.
+        assert_eq!(tl.point_volume_at(2000), Some(65));
+        assert_eq!(tl.point_volume_at(2001), Some(100));
     }
 }

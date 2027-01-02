@@ -119,6 +119,7 @@ fn execute_direct(plan: &ExportPlan, project_dir: &Path) -> Result<ExportReport,
             .collect(),
         mapset_dir: Some(mapset.clone()),
         sliders: plan.sliders.clone(),
+        volumes: plan.volumes.clone(),
         hitsound_diff: plan.diffs.iter().find(|d| d.base).map(|d| d.file.clone()),
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(std::io::Error::other)?;

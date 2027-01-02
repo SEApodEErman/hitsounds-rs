@@ -6,9 +6,195 @@ use crate::same_file::same_file;
 use crate::sample_names::parse_sample_name;
 use crate::slider_sounds;
 use hs_core::paths::{claim_owned, is_plain_name};
+use osu_format::TimingPoint;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+/// One timing point's baseline `(time, uninherited, clamped_volume)` before hitsounds-rs
+/// wrote greenlines onto the difficulty (D-220).
+pub(crate) type BaselinePoint = (f64, bool, u32);
+
+/// Record of greenline volume changes hitsounds-rs wrote to each difficulty on its last
+/// Direct export, so re-exports and post-export previews recover the mapper's baseline
+/// volumes while respecting edits made in osu! since then (D-220).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct VolumeHistory {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub diffs: BTreeMap<String, Vec<VolumeEdit>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum VolumeEdit {
+    /// A greenline hitsounds-rs inserted (not present in the baseline timing points).
+    Inserted { time: f64, after: u32 },
+    /// An existing timing point whose volume hitsounds-rs changed.
+    Modified {
+        time: f64,
+        uninherited: bool,
+        before: u32,
+        after: u32,
+    },
+    /// A baseline timing point removed by `remove_redundant_greenlines` (D-80) whose
+    /// volume differed from the preceding baseline point.
+    Removed { time: f64, before: u32 },
+}
+
+impl VolumeHistory {
+    pub fn is_empty(&self) -> bool {
+        self.diffs.is_empty()
+    }
+
+    pub fn has_diff(&self, file: &str) -> bool {
+        self.diffs.contains_key(file)
+    }
+
+    /// Reconstructs the difficulty's baseline `(time, uninherited, volume)` entries from
+    /// the `.osu` timing points currently on disk, undoing only our prior volume edits
+    /// that still match what we wrote (leaving mapper edits made in osu! intact).
+    pub fn restore_baseline(&self, file: &str, raw_points: &[TimingPoint]) -> Vec<BaselinePoint> {
+        let mut points: Vec<&TimingPoint> =
+            raw_points.iter().filter(|p| p.time.is_finite()).collect();
+        points.sort_by(|a, b| a.time.total_cmp(&b.time));
+
+        let Some(edits) = self.diffs.get(file).filter(|e| !e.is_empty()) else {
+            return points
+                .into_iter()
+                .map(|p| (p.time, p.uninherited, p.volume.clamp(5, 100)))
+                .collect();
+        };
+
+        let mut inserted: Vec<(f64, u32)> = Vec::new();
+        let mut modified: Vec<(f64, bool, u32, u32)> = Vec::new();
+        let mut removed: Vec<(f64, u32)> = Vec::new();
+        for edit in edits {
+            match *edit {
+                VolumeEdit::Inserted { time, after } if time.is_finite() => {
+                    inserted.push((time, after));
+                }
+                VolumeEdit::Modified {
+                    time,
+                    uninherited,
+                    before,
+                    after,
+                } if time.is_finite() => {
+                    modified.push((time, uninherited, before, after));
+                }
+                VolumeEdit::Removed { time, before } if time.is_finite() => {
+                    removed.push((time, before));
+                }
+                _ => {}
+            }
+        }
+
+        let mut out: Vec<BaselinePoint> = Vec::with_capacity(points.len() + removed.len());
+        for point in &points {
+            if let Some(i) = modified.iter().position(|&(t, uninh, _, after)| {
+                uninh == point.uninherited && (t - point.time).abs() < 0.01 && after == point.volume
+            }) {
+                let (_, _, before, _) = modified.remove(i);
+                out.push((point.time, point.uninherited, before.clamp(5, 100)));
+            } else if !point.uninherited
+                && let Some(i) = inserted
+                    .iter()
+                    .position(|&(t, after)| (t - point.time).abs() < 0.01 && after == point.volume)
+            {
+                inserted.remove(i);
+            } else {
+                out.push((point.time, point.uninherited, point.volume.clamp(5, 100)));
+            }
+        }
+        for (time, before) in removed {
+            if !points.iter().any(|p| (p.time - time).abs() < 0.01) {
+                out.push((time, false, before.clamp(5, 100)));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    /// Computes the `(time, volume)` list for [`hs_core::DiffTimeline::point_volumes`],
+    /// falling back to `sliders.restore` for manifests saved before `VolumeHistory`
+    /// existed so legacy custom-tick greenlines never leak into `point_volumes` (D-220).
+    pub fn restored_point_volumes(
+        &self,
+        file: &str,
+        raw_points: &[TimingPoint],
+        sliders: &slider_sounds::History,
+    ) -> Vec<(f64, u32)> {
+        if self.has_diff(file) || sliders.tick_indices.is_empty() {
+            self.restore_baseline(file, raw_points)
+                .into_iter()
+                .map(|(t, _, v)| (t, v))
+                .collect()
+        } else {
+            let mut restored = raw_points.to_vec();
+            sliders.restore(file, &mut [], &mut restored);
+            let mut out: Vec<(f64, u32)> = restored
+                .into_iter()
+                .filter(|p| p.time.is_finite())
+                .map(|p| (p.time, p.volume.clamp(5, 100)))
+                .collect();
+            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+            out
+        }
+    }
+
+    /// Records the volume delta between `baseline` (original mapper volumes) and
+    /// `after_points` (the final timing points written to disk by Direct export).
+    pub fn remember(
+        &mut self,
+        file: &str,
+        baseline: &[BaselinePoint],
+        after_points: &[TimingPoint],
+    ) {
+        let mut remaining_after: Vec<(f64, bool, u32)> = after_points
+            .iter()
+            .filter(|p| p.time.is_finite())
+            .map(|p| (p.time, p.uninherited, p.volume))
+            .collect();
+        remaining_after.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut edits = Vec::new();
+        let mut prev_baseline_vol: Option<u32> = None;
+        for &(time, uninherited, before_vol) in baseline {
+            if let Some(i) = remaining_after
+                .iter()
+                .position(|&(t, uninh, _)| uninh == uninherited && (t - time).abs() < 0.01)
+            {
+                let (after_time, _, after_vol) = remaining_after.remove(i);
+                if after_vol != before_vol {
+                    edits.push(VolumeEdit::Modified {
+                        time: after_time,
+                        uninherited,
+                        before: before_vol,
+                        after: after_vol,
+                    });
+                }
+            } else if prev_baseline_vol != Some(before_vol) {
+                edits.push(VolumeEdit::Removed {
+                    time,
+                    before: before_vol,
+                });
+            }
+            prev_baseline_vol = Some(before_vol);
+        }
+        for (time, uninherited, after_vol) in remaining_after {
+            if !uninherited {
+                edits.push(VolumeEdit::Inserted {
+                    time,
+                    after: after_vol,
+                });
+            }
+        }
+        if edits.is_empty() {
+            self.diffs.remove(file);
+        } else {
+            self.diffs.insert(file.to_owned(), edits);
+        }
+    }
+}
 
 /// The sample files hitsounds-rs wrote into the mapset last time. Only these are ever
 /// overwritten or cleaned up without asking (findings 7, "no unused files").
@@ -21,6 +207,9 @@ pub struct Manifest {
     pub mapset_dir: Option<PathBuf>,
     #[serde(default)]
     pub(crate) sliders: slider_sounds::History,
+    /// Pre-export greenline volume deltas per difficulty (D-220).
+    #[serde(default, skip_serializing_if = "VolumeHistory::is_empty")]
+    pub(crate) volumes: VolumeHistory,
     /// The base hitsound difficulty written into the mapset last time (D-95).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hitsound_diff: Option<String>,

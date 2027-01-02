@@ -63,9 +63,12 @@ pub fn mix(inputs: &[(&AudioBuffer, f32)]) -> Result<AudioBuffer, MixError> {
 /// Mapping Tools' `SoftLimiterEffect` transfer curve (0 dB boost, -0.1 dBFS ceiling,
 /// threshold at -9.1 dBFS), applied in place only when `buf` exceeds full scale (D-219).
 ///
-/// Samples below -9.1 dBFS (~0.35) pass untouched; samples above it bend along a
-/// quadratic dB curve up to -0.1 dBFS (~0.9885). Returns `true` if the limiter ran.
+/// Non-finite samples are always sanitized to `0.0`. Samples at or below -9.1 dBFS
+/// (~0.35) pass untouched bit for bit; samples above it bend along a quadratic dB curve
+/// up to -0.1 dBFS (~0.9885). Returns `true` if the limiter curve ran.
 pub fn soft_limit(buf: &mut AudioBuffer) -> bool {
+    // Intentionally matches Mapping Tools / JSFX `SoftLimiterEffect` (8.6562 rather than
+    // exact `20.0 / LN_10` ≈ 8.6859) so exported samples match Mapping Tools.
     const AMP_DB: f64 = 8.6562;
     const BASELINE_THRESHOLD_DB: f64 = -9.0;
     const BRICKWALL_DB: f64 = -0.1;
@@ -76,27 +79,42 @@ pub fn soft_limit(buf: &mut AudioBuffer) -> bool {
     // Mapping Tools up to ~+18.6 dBFS while keeping extreme sums on the ceiling.
     const VERTEX_OVER: f64 = A / (-2.0 * B);
 
-    let peak = buf.peak();
-    if !peak.is_finite() || peak <= 1.0 {
+    let mut finite_peak = 0.0_f32;
+    let mut has_non_finite = false;
+    for &s in &buf.samples {
+        if s.is_finite() {
+            finite_peak = finite_peak.max(s.abs());
+        } else {
+            has_non_finite = true;
+        }
+    }
+    if finite_peak <= 1.0 {
+        if has_non_finite {
+            for s in &mut buf.samples {
+                if !s.is_finite() {
+                    *s = 0.0;
+                }
+            }
+        }
         return false;
     }
+
     let threshold = BASELINE_THRESHOLD_DB + BRICKWALL_DB;
+    let threshold_amp = (threshold / AMP_DB).exp();
     for s in &mut buf.samples {
         if !s.is_finite() {
             *s = 0.0;
             continue;
         }
         let abs = f64::from(s.abs());
-        if abs == 0.0 {
+        if abs <= threshold_amp {
             continue;
         }
-        let mut db = AMP_DB * abs.ln();
-        if db > threshold {
-            let over = (db - threshold).min(VERTEX_OVER);
-            let bent = A * over + B * over * over;
-            db = (threshold + bent).min(BRICKWALL_DB);
-        }
-        *s = ((db / AMP_DB).exp() * f64::from(s.signum())) as f32;
+        let db = AMP_DB * abs.ln();
+        let over = (db - threshold).min(VERTEX_OVER);
+        let bent = A * over + B * over * over;
+        let out_db = (threshold + bent).min(BRICKWALL_DB);
+        *s = ((out_db / AMP_DB).exp() * f64::from(s.signum())) as f32;
     }
     true
 }
@@ -168,8 +186,8 @@ mod tests {
             "{}",
             hot.samples[2]
         );
-        // Quiet body below -9.1 dBFS (~0.35) is untouched.
-        assert!((hot.samples[3] - 0.2).abs() < 1e-6, "{}", hot.samples[3]);
+        // Quiet body below -9.1 dBFS (~0.35) passes bit for bit.
+        assert_eq!(hot.samples[3].to_bits(), 0.2_f32.to_bits());
         // Extreme sum stays on the -0.1 dBFS ceiling rather than folding back down.
         assert!(
             (hot.samples[4] - ceiling).abs() < 1e-5,
@@ -177,5 +195,49 @@ mod tests {
             hot.samples[4]
         );
         assert_eq!(hot.samples[5], 0.0);
+    }
+
+    #[test]
+    fn soft_limit_sanitizes_non_finite_samples_and_is_monotonic() {
+        // Empty buffer is a clean no-op.
+        let mut empty = AudioBuffer::silent(44_100, 2, 0);
+        assert!(!soft_limit(&mut empty));
+
+        // Non-finite samples with no finite peak > 1.0 are still sanitized to 0.0.
+        let mut nan_only = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![0.5, f32::NAN, f32::NEG_INFINITY, -0.25],
+        };
+        assert!(!soft_limit(&mut nan_only));
+        assert_eq!(nan_only.samples, vec![0.5, 0.0, 0.0, -0.25]);
+
+        // ±Inf alongside a clipping finite sample still limits the finite peak and zeros ±Inf.
+        let mut inf_and_hot = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: vec![1.5, f32::INFINITY, f32::NAN, -0.0, 1e-40],
+        };
+        assert!(soft_limit(&mut inf_and_hot));
+        let ceiling = (-0.1_f64 / 8.6562).exp() as f32;
+        assert!(inf_and_hot.samples[0] <= ceiling + 1e-5 && inf_and_hot.samples[0] > 0.9);
+        assert_eq!(inf_and_hot.samples[1], 0.0);
+        assert_eq!(inf_and_hot.samples[2], 0.0);
+        assert_eq!(inf_and_hot.samples[3], 0.0);
+        assert_eq!(inf_and_hot.samples[4], 1e-40);
+
+        // Monotonically non-decreasing across [0, 20], bounded by the -0.1 dBFS ceiling.
+        let mut ramp = AudioBuffer {
+            sample_rate: 44_100,
+            channels: 1,
+            samples: (0..=2000).map(|i| i as f32 * 0.01).collect(),
+        };
+        assert!(soft_limit(&mut ramp));
+        assert!(
+            ramp.samples
+                .iter()
+                .all(|s| s.is_finite() && *s <= ceiling + 1e-5)
+        );
+        assert!(ramp.samples.windows(2).all(|w| w[1] >= w[0]));
     }
 }

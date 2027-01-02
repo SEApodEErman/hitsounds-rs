@@ -139,6 +139,9 @@ pub(super) fn write_difficulty(
     } else {
         0
     };
+    if direct && p.profile.is_some() {
+        out.volumes.remember(file, &p.baseline_volumes, &points);
+    }
     let objects_changed = objects
         .iter()
         .zip(&before)

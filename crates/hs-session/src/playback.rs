@@ -6,8 +6,8 @@ use hs_audio::{
     SKIN_DEFAULT_VOICES, Scheduled, conform, decode_file_with_mp3_trim, peaks::peaks,
 };
 use hs_core::packing::{Source, SourceMix};
-use hs_core::project::{ExportSettings, Monitor, SampleFormat};
-use hs_export::{SampleLibrary, auto_fix_with};
+use hs_core::project::{ExportSettings, Monitor};
+use hs_export::{SampleLibrary, SlotHandling, auto_fix_with, slot_handling};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -133,7 +133,13 @@ pub struct Clock {
     pub length_ms: f64,
 }
 
-type RenderKey = (BTreeSet<SourceMix>, bool, bool, bool);
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct RenderKey {
+    content: BTreeSet<SourceMix>,
+    auto_fix: bool,
+    handling: SlotHandling,
+    sustained: bool,
+}
 type Renders = HashMap<RenderKey, (u64, Result<Arc<AudioBuffer>, String>)>;
 
 /// Bound the in-memory preview render cache so long editing sessions with many
@@ -376,53 +382,42 @@ impl Playback {
         let epoch = self.render_gen;
         let mut schedule = Vec::with_capacity(hits.len());
         let rate = engine.sample_rate();
+        let mut handlings: HashMap<BTreeSet<SourceMix>, SlotHandling> = HashMap::new();
         for hit in hits {
             for sound in hit.sounds {
                 let sustained = sound.end_ms.is_some();
                 let do_fix = export.auto_fix && sound.generated;
-                let audible = sound
-                    .content
-                    .iter()
-                    .filter(|m| m.source != Source::Silent)
-                    .count();
-                let do_limit = sound.generated
-                    && if audible <= 1 {
-                        matches!(
-                            export.single_format,
-                            SampleFormat::Wav16 | SampleFormat::Ogg
-                        )
-                    } else {
-                        export.mixed_format != SampleFormat::WavFloat
-                    };
+                // Unmodified skin or mapset samples play straight through BASS without
+                // soft-limiting; generated files follow export's exact SlotHandling (D-219).
+                let handling = if sound.generated {
+                    *handlings
+                        .entry(sound.content.clone())
+                        .or_insert_with(|| slot_handling(&sound.content, export, library))
+                } else {
+                    SlotHandling::Float
+                };
                 let max_voices = voice_limit(&sound.content);
-                let key = (sound.content, do_fix, do_limit, sustained);
-                let result =
-                    if let Some((last_gen, cached)) = self.renders.get_mut(&key) {
-                        *last_gen = epoch;
-                        cached
-                    } else {
-                        let rendered = library.render(&key.0).map_err(|e| e.to_string()).and_then(
-                            |mut audio| {
-                                if do_limit {
-                                    // Match export's SoftLimiterEffect on 16-bit WAV / OGG (D-219).
-                                    hs_audio::offline_mix::soft_limit(&mut audio);
-                                } else if audio.peak() > 1.0 {
-                                    // BASS converts 32-bit float WAVs to 16-bit on load
-                                    // (findings §10), clamping peaks before channel gain.
-                                    for s in &mut audio.samples {
-                                        *s = s.clamp(-1.0, 1.0);
-                                    }
-                                }
-                                if do_fix && audio.frames() > 0 {
-                                    auto_fix_with(&mut audio, sustained);
-                                }
-                                conform(&audio, rate, 2)
-                                    .map(Arc::new)
-                                    .map_err(|e| e.to_string())
-                            },
-                        );
-                        &self.renders.entry(key).or_insert((epoch, rendered)).1
-                    };
+                let key = RenderKey {
+                    content: sound.content,
+                    auto_fix: do_fix,
+                    handling,
+                    sustained,
+                };
+                let result = if let Some((last_gen, cached)) = self.renders.get_mut(&key) {
+                    *last_gen = epoch;
+                    cached
+                } else {
+                    let rendered = library
+                        .render(&key.content)
+                        .map_err(|e| e.to_string())
+                        .and_then(|mut audio| {
+                            prepare_preview_audio(&mut audio, do_fix, handling, sustained);
+                            conform(&audio, rate, 2)
+                                .map(Arc::new)
+                                .map_err(|e| e.to_string())
+                        });
+                    &self.renders.entry(key).or_insert((epoch, rendered)).1
+                };
                 match result {
                     Ok(buf) if buf.frames() > 0 => schedule.push(Scheduled {
                         time_ms: f64::from(hit.time),
@@ -577,6 +572,37 @@ impl Playback {
                 }
             },
         )
+    }
+}
+
+/// Applies the same soft-limit / auto-fix / BASS-load clamping sequence to preview audio
+/// that export and osu!stable apply (D-26, D-219).
+fn prepare_preview_audio(
+    audio: &mut AudioBuffer,
+    do_fix: bool,
+    handling: SlotHandling,
+    sustained: bool,
+) {
+    if handling == SlotHandling::SoftLimit {
+        hs_audio::offline_mix::soft_limit(audio);
+    }
+    let fixes = if do_fix && audio.frames() > 0 {
+        auto_fix_with(audio, sustained)
+    } else {
+        Vec::new()
+    };
+    if handling == SlotHandling::CopyOrSoftLimit && !fixes.is_empty() {
+        hs_audio::offline_mix::soft_limit(audio);
+    } else if handling != SlotHandling::SoftLimit {
+        // BASS converts 32-bit float WAVs (and any copied sample overshoot) to 16-bit
+        // on load (findings §10), clamping peaks before channel gain.
+        for s in &mut audio.samples {
+            *s = if s.is_finite() {
+                s.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+        }
     }
 }
 

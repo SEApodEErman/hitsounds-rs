@@ -27,6 +27,7 @@ pub use hitsound_diff::{BASE_VERSION, is_base_file};
 pub use manifest::Manifest;
 pub(crate) use planning::{ExistingSample, existing_samples, osu_file};
 pub use planning::{plan, silent_notes};
+pub use samples::{SlotHandling, slot_handling};
 pub use write::execute;
 pub(crate) use write::{audio_filename, unix_ms};
 
@@ -130,6 +131,8 @@ pub struct ExportPlan {
     targets: BTreeMap<String, String>,
     #[serde(skip)]
     sliders: slider_sounds::History,
+    #[serde(skip)]
+    volumes: manifest::VolumeHistory,
 }
 
 impl ExportPlan {
